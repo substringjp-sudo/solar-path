@@ -19,7 +19,7 @@ import { CLOUD_DIFFUSE_3D_APP, VOL_REFINE_FRAMES, VOL_REFINE_MAX_MS, layerOptics
 import { evaluateVolDateSync } from '../../utils/time/sliderSettle';
 import { type SceneComposerHandle } from '../../engine';
 import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
-import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
+import { getForecastWeather, type CloudPathData } from '../../utils/weather/weather';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { loadVolumetric, loadLiveScene, loadSceneKey } from './skyScene3DShared';
 import { createVolMotionState, recordVolRenderMs, syncVolMotionAndAscent } from './skyScene3DVolMotion';
@@ -148,7 +148,7 @@ export function glStage3(k: GK3) {
         const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
         const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
         if (!volBucketWxRef.current || volBucketWxRef.current.ms !== vBucketMs || volBucketWxRef.current.path !== vPath || volBucketWxRef.current.live !== weatherRef.current) {
-          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getInterpolatedWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
+          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getForecastWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
         }
         const vWx = volBucketWxRef.current.wx;
         const vObs = vWx?.[0] ?? null;
@@ -369,7 +369,7 @@ export function glStage3(k: GK3) {
           if (live && !volPendingRef.current && vol.updateContinuousScene && lastVolContMinRef.current !== curMin && contThrottleOk) {
             lastVolContMinRef.current = curMin;
             lastVolContWallMsRef.current = nowPerf;
-            const contWx = vPath.length ? getInterpolatedWeather(vPath, vDate) : (weatherRef.current ?? []);
+            const contWx = vPath.length ? getForecastWeather(vPath, vDate) : (weatherRef.current ?? []);
             if (contWx.length > 0) {
               const tCont0 = performance.now();
               const contBuilt = live.buildLiveScene({

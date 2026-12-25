@@ -11,6 +11,7 @@ import { setAppIcon, getAppIcon } from 'expo-dynamic-app-icon';
 import { useCelestialStore } from '../store/useCelestialStore';
 import { getCelestialEvents } from '../utils/astronomy/celestial';
 import { cachedSunForecast, eventVerdict, hasDataAt, isGoodOrBetter, observerElevationFrom, type EventSide, type Quality } from '../utils/weather/sunForecast';
+import { observedPath } from '../utils/weather/observedWeather';
 import { fetchDayWeatherRing, getInterpolatedWeather, type CloudPathData } from '../utils/weather/weather';
 import { localDateString } from '../utils/localDate';
 import { sameBucket } from '../utils/cache/cachePolicy';
@@ -117,7 +118,7 @@ const fmtHHMM = (d: Date, tzHours: number) => {
 };
 
 export const verdictFromWeather = (
-  wx: readonly CloudPathData[],
+  forecast: readonly CloudPathData[],
   eventTime: Date,
   side: EventSide,
   lat: number,
@@ -125,10 +126,13 @@ export const verdictFromWeather = (
   language: Language,
   tzHours: number,
 ): NotifVerdict | null => {
-  const peak = eventVerdict(wx, eventTime, side, lat, lon, elevFor(lat, lon));
+  // 화면이 받아 둔 관측이 있으면 같은 보정을 씁니다(없으면 예보 그대로 — 알림 때문에 따로 받지는 않음).
+  const groundM = elevFor(lat, lon);
+  const wx = observedPath(forecast as CloudPathData[], { lat, lon, groundM });
+  const peak = eventVerdict(wx, eventTime, side, lat, lon, groundM);
   if (!peak) return null;
   const pred = peak.prediction;
-  const obs = getInterpolatedWeather(wx as CloudPathData[], peak.time)[0];
+  const obs = getInterpolatedWeather(wx, peak.time)[0];
   return {
     verdictLabel: t(('verdict' + pred.quality) as any, language),
     score: Math.round(pred.score),

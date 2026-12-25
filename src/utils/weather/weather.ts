@@ -1424,7 +1424,7 @@ export const fetchDayWeatherRing = async (
   }
 };
 
-export { getInterpolatedWeather, bracketIndex } from './weatherInterp';
+export { getInterpolatedWeather, getForecastWeather, bracketIndex } from './weatherInterp';
 
 
 export { fetchTerrainProfile, fetchWeatherCanary } from './weatherTerrain';

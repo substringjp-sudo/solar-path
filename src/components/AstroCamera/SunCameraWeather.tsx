@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { InteractionManager } from 'react-native';
+import { useObservedPath } from '../../hooks/useObservedPath';
 import { useAppActive } from '../../hooks/useAppActive';
 import { localDateString } from '../../utils/localDate';
 import { weatherCacheKey, findEntry, findNearestEntry } from '../../utils/cache/cachePolicy';
@@ -96,11 +97,16 @@ export function useSunWeather(c: C3) {
     const hit = findEntry(weatherCacheList as any, latitude, longitude, camDateStr) as any;
     return hit && Array.isArray(hit.data) && hit.data.length > 0 ? hit.data : null;
   }, [weatherCacheList, latitude, longitude, camDateStr]);
-  const camWeatherData = useMemo(() => {
+  const camForecast = useMemo(() => {
     if (camExactWeather) return camExactWeather;
     const near = findNearestEntry(weatherCacheList as any, latitude, longitude, camDateStr) as any;
     return near && Array.isArray(near.data) && near.data.length > 0 ? near.data : null;
   }, [camExactWeather, weatherCacheList, latitude, longitude, camDateStr]);
+  // 하늘 화면과 같은 순서로 고릅니다: 내장 프리셋 → 캐시. (예전에는 프리셋을 건너뛰어, 프리셋이
+  // 있는 자리에서 두 화면의 산이 달랐습니다.)
+  const cachedTerrain = useMemo(() => findPresetTerrain(latitude, longitude)
+    ?? pickTerrainForLocation(terrainCacheList as any, latitude, longitude), [terrainCacheList, latitude, longitude]);
+  const camWeatherData = useObservedPath(camForecast, latitude, longitude, cachedTerrain?.observerElevation, visible);
   // 받기 상태는 ref 로 둡니다 — 효과가 다시 돌 때(GPS 흔들림 등) 진행 중인 요청을 버리거나 같은 요청을
   // 거듭 보내지 않게. 실패하면 1분 뒤 다시 시도합니다. 예전에는 한 번 실패하면 그 자리·날짜로는 다시
   // 안 받아, 호숫가에서 통신이 한 번 끊긴 뒤로 촬영하기 하늘이 계속 맑았습니다(§115).
@@ -156,17 +162,13 @@ export function useSunWeather(c: C3) {
     //   를 **아예 안 부릅니다** — AR 시뮬레이터와 촬영 썸네일에 산이 통째로
     //   안 나오던 원인입니다(§62). SkyScreen 과 **같은 스토어 캐시**를 봅니다.
     //   캐시가 없으면 예전처럼 빈 지형으로 물러납니다(산만 안 나올 뿐 나머지는 그립니다).
-    // 하늘 화면과 같은 순서로 고릅니다: 내장 프리셋 → 캐시. (예전에는 프리셋을 건너뛰어, 프리셋이
-    // 있는 자리에서 두 화면의 산이 달랐습니다.)
-    const cachedTerrain = findPresetTerrain(latitude, longitude)
-      ?? pickTerrainForLocation(terrainCacheList as any, latitude, longitude);
     return {
       pathData,
       azimuth: dynamicEventAzimuths.sunset,
       eventTime: currentTime,
       terrain: cachedTerrain ?? fallbackTerrain(),
     };
-  }, [camWeatherData, currentTime, dynamicEventAzimuths.sunset, terrainCacheList, latitude, longitude]);
+  }, [camWeatherData, currentTime, dynamicEventAzimuths.sunset, cachedTerrain]);
 
   // 하늘 화면과 **같은 식**(scenePrediction) — 예전에는 시정 15km·습도 50%·고도 0 을 박았습니다.
   const camInterpolated = useMemo(

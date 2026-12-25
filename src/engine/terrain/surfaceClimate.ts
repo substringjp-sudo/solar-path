@@ -8,6 +8,7 @@
  */
 import type * as THREE from 'three';
 import { computeSeasonalSnowState, computeSurfaceRainWetness } from '../scene/SkyScene3DHelpers';
+import { metarTimeWeight } from '../../utils/weather/metarRing';
 import { computeBiomeProfile, type BiomeProfile } from './biomeProfile';
 
 type SnowArgs = Parameters<typeof computeSeasonalSnowState>[0];
@@ -21,9 +22,11 @@ export interface SurfaceClimate {
   biome: BiomeProfile;
 }
 
-export function computeSurfaceClimate(a: { date: Date; latitude: number; longitude: number; obsElevM: number; obs: SnowArgs['obs']; metar: SnowArgs['metar'] }): SurfaceClimate {
-  const snow = computeSeasonalSnowState({ date: a.date, latitude: a.latitude, longitude: a.longitude, obsElevM: a.obsElevM, obs: a.obs, metar: a.metar });
-  const rainWetness = computeSurfaceRainWetness({ obs: a.obs, metar: a.metar, snowCover: snow.snowCover });
+export function computeSurfaceClimate(a: { date: Date; latitude: number; longitude: number; obsElevM: number; obs: SnowArgs['obs']; metar?: (NonNullable<SnowArgs['metar']> & { timeMs?: number }) | null }): SurfaceClimate {
+  // 지금 보고를 다른 시각의 땅에 쓰지 않게 — 보고 시각에서 멀면(4 시간) 예보만.
+  const metar = a.metar && metarTimeWeight((a.date.getTime() - (a.metar.timeMs ?? a.date.getTime())) / 60_000) > 0 ? a.metar : null;
+  const snow = computeSeasonalSnowState({ date: a.date, latitude: a.latitude, longitude: a.longitude, obsElevM: a.obsElevM, obs: a.obs, metar });
+  const rainWetness = computeSurfaceRainWetness({ obs: a.obs, metar, snowCover: snow.snowCover });
   const startOfYear = Date.UTC(a.date.getUTCFullYear(), 0, 1);
   const dayOfYear = (a.date.getTime() - startOfYear) / 86_400_000;
   const seasonPhase = (((dayOfYear / 365.25) + (a.latitude < 0 ? 0.5 : 0)) % 1 + 1) % 1;

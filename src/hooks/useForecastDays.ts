@@ -20,6 +20,7 @@ import {
 import { localDateString } from '../utils/localDate';
 import { hapticError } from '../utils/ui/haptics';
 import { sameBucket } from '../utils/weather/weatherCacheKey';
+import { useObservePath } from './useObservedPath';
 import type { CloudPathData } from '../utils/weather/weather';
 
 export type ForecastLoadState = { kind: 'idle' | 'loading' | 'ready' } | { kind: 'error'; rateLimited: boolean };
@@ -43,7 +44,7 @@ export function useForecastDays({ fetch, compute, days: dayCount, haptic = true 
   const lat = location?.coords?.latitude;
   const lon = location?.coords?.longitude;
 
-  const [forecast, setForecast] = useState<CloudPathData[] | null>(() =>
+  const [forecastRaw, setForecast] = useState<CloudPathData[] | null>(() =>
     lat != null && lon != null ? cachedSunForecast(lat, lon)?.path ?? null : null);
   // 16일 자료를 받은 시각(ms). 학습 페이지의 "다운로드 시점" 이 씁니다.
   const [fetchedAt, setFetchedAt] = useState<number | null>(() =>
@@ -78,7 +79,13 @@ export function useForecastDays({ fetch, compute, days: dayCount, haptic = true 
     const dateStr = localDateString(at);
     return weatherCacheList.find(c => c.key.includes(dateStr) && sameBucket(c.latitude, c.longitude, lat, lon)) ?? null;
   }, [weatherCacheList, lat, lon]);
-  const ringFor = useCallback((at: Date) => (ringEntryFor(at)?.data as CloudPathData[] | undefined) ?? null, [ringEntryFor]);
+  // 점수 · 근거 자료 모두 관측 보정이 매달린 고리로(01 하늘과 같은 값).
+  const observe = useObservePath(lat, lon, elev, fetch || compute);
+  const forecast = useMemo(() => (forecastRaw ? observe(forecastRaw) : null), [forecastRaw, observe]);
+  const ringFor = useCallback((at: Date) => {
+    const ring = ringEntryFor(at)?.data as CloudPathData[] | undefined;
+    return ring ? observe(ring) : null;
+  }, [ringEntryFor, observe]);
 
   const days: ForecastDay[] = useMemo(() => {
     if (!compute || lat == null || lon == null) return [];

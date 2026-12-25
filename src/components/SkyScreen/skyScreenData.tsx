@@ -15,6 +15,7 @@ import { isCurrentTerrainModel } from '../../utils/terrain/terrainPick';
 import { weatherCacheKey, sameBucket, shouldSkipWeatherDownload, canaryPrint } from '../../utils/cache/cachePolicy';
 import { hapticError } from '../../utils/ui/haptics';
 import { backgroundWorkInfo } from '../../utils/perf/loadingProgress';
+import { useObservedPath } from '../../hooks/useObservedPath';
 import { useAppLoadingProgress } from '../../hooks/useAppLoadingProgress';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
@@ -226,7 +227,9 @@ export function useSkyData(c: C1) {
     return [];
   }, [matchedWeatherCache]);
 
-  const [pathData, setPathData] = useState<CloudPathData[]>(initialWeather);
+  // 상태에는 받은 예보 원본을 두고, 화면에는 관측 보정이 매달린 고리를 넘깁니다(하늘 · 땅 · 비 · 점수가 같은 날씨를 읽게).
+  const [forecastPath, setPathData] = useState<CloudPathData[]>(initialWeather);
+  const pathData = useObservedPath(forecastPath, latitude, longitude, terrainData.observerElevation);
   const [isWeatherLoading, setIsWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   // 값은 더 이상 화면에 쓰이지 않고(옛 화면의 새로고침 줄) 설정자만 흐름 정리에 남습니다.

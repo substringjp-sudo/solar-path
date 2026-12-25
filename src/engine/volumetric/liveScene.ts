@@ -6,7 +6,7 @@
  * 하늘 화면이 같은 함수를 씁니다.
  */
 import { sunPosition } from '../../utils/astronomy/solarPosition';
-import { getInterpolatedWeather, type CloudData } from '../../utils/weather/weather';
+import { getForecastWeather, type CloudData } from '../../utils/weather/weather';
 import { classifyGenus, type ForecastGenus } from '../../utils/weather/cloudGenusForecast'; import { withObservedBases } from '../../utils/weather/deckBaseObs';
 import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
@@ -16,9 +16,9 @@ import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
-import { visibilityFromReports } from '../../utils/weather/metarRing';
+import { correctObserver, observerAnchorWeight, observerCorrectionAt, satNightWeight } from '../../utils/weather/observedWeather';
 import { withHazeRegion } from './hazeRegion';
-import { assimilateObserverWeather, assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing, satObserverTerms } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
+import { assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { atmosphericStabilityState, effectiveCapeJkg, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
 import { buildMacroWeatherField } from '../../utils/weather/macroWeatherField';
@@ -66,25 +66,16 @@ function observeScene(a: LiveSceneArgs) {
   const sun = sunPosition(a.date, a.lat, a.lon);
   const sunAz = ((sun.azimuth * 180) / Math.PI + 180 + 360) % 360;
   const sunAltDeg = (sun.altitude * 180) / Math.PI;
-  const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date)[0] ?? null : null)); const sat = a.satCloud === undefined ? getSatCloudFor(a.lat, a.lon, a.date.getTime()) : a.satCloud;
-  // 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS): METAR 연직 가시 한계(clearBelowM)와 다중 NWP 앙상블 분산, 주간 위성 일사를 결합합니다.
-  const assim = obsRaw ? assimilateObserverWeather({
-    obs: obsRaw,
-    lat: a.lat,
-    lon: a.lon,
-    groundM: a.heightM,
-    sceneMs: a.date.getTime(),
-    sunAltDeg,
-    metars: a.metars,
-    nearestMetar: a.metar, extraTerms: sat && obsRaw ? satObserverTerms(sat, obsRaw, a.heightM, a.date.getTime(), 1 - smooth01(sunAltDeg, -4, 8)) : null,
-  }) : null;
-  const metarOv = assim && assim.assimilated ? { obs: assim.obs, note: assim.diagnostics.note } : null;
-  const assimilation = assim?.diagnostics ?? null;
-  // 관측 시정: 주변 공항 여러 곳의 거리 · 시간 무게 평균(예보 시정은 맑게 나오는 날이 많음 — 2026-11-27 예보 24 km, 공항 4~13 km 박무).
-  // 단, 모든 관측소가 상한 보고(9999 / 6+ SM / CAVOK = '10km 이상 맑음')일 때는 capped=true 로 전달해 10km 박무(AOD ~0.60)로 오인하지 않게 한다.
-  const visFix = obsRaw && a.metars?.length ? visibilityFromReports(a.metars, a.date.getTime(), a.lat, a.lon) : null;
-  const obs0 = assim?.obs ?? obsRaw;
-  const obs = obs0 && visFix ? { ...obs0, visibilityObs: visFix.visM, visibilityObsWeight: visFix.weight, visibilityObsCapped: visFix.capped } : obs0;
+  const ms = a.date.getTime();
+  // 관측 보정은 `observedWeather` 한 곳에서만 합니다. 고리에 보정이 매달려 있으면(앱 화면) 다른 화면이 읽는 바로 그 값을, 없으면(하네스 · 시험) 같은 식으로 여기서 구합니다.
+  const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getForecastWeather(a.pathData, a.date)[0] ?? null : null));
+  const sat = a.satCloud === undefined ? getSatCloudFor(a.lat, a.lon, ms) : a.satCloud;
+  const fix = observerCorrectionAt(a.pathData, ms) ?? (obsRaw ? correctObserver({ obs: obsRaw, lat: a.lat, lon: a.lon, groundM: a.heightM, sceneMs: ms, sunAltDeg, metars: a.metars, nearestMetar: a.metar, sat }) : null);
+  const metarOv = fix?.assim.assimilated ? { obs: fix.assim.obs, note: fix.assim.diagnostics.note } : null;
+  const assimilation = fix?.assim.diagnostics ?? null;
+  const visFix = fix?.visFix ?? null;
+  const obs0 = fix?.assim.obs ?? obsRaw;
+  const obs = fix?.obs ?? obs0;
   const base: VolumetricSceneInput = {
     lat: a.lat, lon: a.lon, heightM: a.heightM, date: a.date,
     az: a.az ?? sunAz, el: a.el ?? 15, fov: a.fov ?? 60,
@@ -100,7 +91,7 @@ function weatherStage(c: C1) {
   // §132 거시 상태장: 주변 10여개 좌표로부터 동서/남북 1차 운량 기울기와 해 방향 직달광 차폐율 계산
   const interpolatedList = (a.interpolatedWeather && a.interpolatedWeather.length > 1)
     ? a.interpolatedWeather
-    : (a.pathData?.length ? getInterpolatedWeather(a.pathData, a.date) : [obs]);
+    : (a.pathData?.length ? getForecastWeather(a.pathData, a.date) : [obs]);
   const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg, metarOv ? { low: obs.low, mid: obs.mid, high: obs.high } : undefined);
 
   const forecast = withObservedBases(classifyGenus({   // 덱 밑면은 METAR 층별 밑면 쪽으로(deckBaseObs)
@@ -804,7 +795,7 @@ function summaryStage(c: C14) {
 function macroRingStage(c: C15) {
   const { a, obs, mist, k0Ms, k1Ms, macroRing, macroRingNext, sat, sunAltDeg, midKeep, spatialThermo, assimilation } = c;
   const gainMid = assimilation?.kalmanGain.mid ?? 0;
-  const satNightW = 1 - smooth01(sunAltDeg, -4, 8);
+  const satNightW = satNightWeight(sunAltDeg);
   // 공항 관측으로 거시 고리 보정(30 분 매듭마다 그 시각 기준 — 시간 무게가 매듭 사이에서 이어짐). 캐시된 고리는 바꾸지 않고 복사본을 씁니다.
   // 관측점(dist=0) 운량(METAR 공항 융합 obs.low / obs.mid)도 거시 고리의 안쪽 반경(0~30km)에 정박시켜, 관측점이 저 0% · 중 19% 일 때
   // 주변 20~40km 공항 하나(예: 성남 BKN 75%)나 외곽 예보 잔차가 머리 위~근거리 시야(3~15km)까지 구름을 밀어 넣지 않도록 합니다.
@@ -819,7 +810,7 @@ function macroRingStage(c: C15) {
       return pts.map(q => {
         const d = Math.max(0, q.distance ?? 0);
         if (d <= 0.5) return { ...q, cover: obsFrac };
-        const wObs = Math.exp(-0.5 * (d / 18) ** 2);
+        const wObs = observerAnchorWeight(d);
         return wObs > 1e-3 ? { ...q, cover: q.cover * (1 - wObs) + obsFrac * wObs } : q;
       });
     };

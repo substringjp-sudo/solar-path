@@ -34,17 +34,38 @@ const monotoneCubicHermite = (y0: number, y1: number, y2: number, y3: number, u:
  */
 const INTERP_MEMO_MAX = 8;
 const interpMemo = new WeakMap<CloudPathData[], Map<number, CloudData[]>>();
-export const getInterpolatedWeather = (pathData: CloudPathData[], targetTime: Date): CloudData[] => {
-  if (!pathData || !Array.isArray(pathData)) return [];
-  const ms = targetTime.getTime();
-  let memo = interpMemo.get(pathData);
+type PathMemo = WeakMap<CloudPathData[], Map<number, CloudData[]>>;
+function memoAt(store: PathMemo, path: CloudPathData[], ms: number, compute: () => CloudData[]): CloudData[] {
+  let memo = store.get(path);
   const hit = memo?.get(ms);
   if (hit) return hit;
-  const out = interpolateWeatherAt(pathData, ms);
-  if (!memo) { memo = new Map(); interpMemo.set(pathData, memo); }
+  const out = compute();
+  if (!memo) { memo = new Map(); store.set(path, memo); }
   memo.set(ms, out);
   if (memo.size > INTERP_MEMO_MAX) memo.delete(memo.keys().next().value as number);
   return out;
+}
+
+/** 그 시각의 **예보 그대로**(관측 보정 없음). 구름 엔진의 입력과 원자료 표만 씁니다 — 나머지는 `getInterpolatedWeather`. */
+export const getForecastWeather = (pathData: CloudPathData[], targetTime: Date): CloudData[] => {
+  if (!pathData || !Array.isArray(pathData)) return [];
+  const ms = targetTime.getTime();
+  return memoAt(interpMemo, pathData, ms, () => interpolateWeatherAt(pathData, ms));
+};
+
+/** 보간된 예보 고리에 관측을 합치는 함수(`observedWeather.ts` 가 매답니다 — 이 파일은 동화 코드를 모릅니다). */
+export type WeatherCorrector = (forecast: CloudData[], ms: number) => CloudData[];
+const correctors = new WeakMap<CloudPathData[], WeatherCorrector>();
+const correctedMemo: PathMemo = new WeakMap();
+export const bindWeatherCorrector = (pathData: CloudPathData[], fn: WeatherCorrector): void => { correctors.set(pathData, fn); };
+
+/** 그 시각의 날씨. `observedPath` 로 만든 고리면 관측으로 보정된 값, 아니면 예보 그대로입니다. */
+export const getInterpolatedWeather = (pathData: CloudPathData[], targetTime: Date): CloudData[] => {
+  const forecast = getForecastWeather(pathData, targetTime);
+  const fix = forecast.length ? correctors.get(pathData) : undefined;
+  if (!fix) return forecast;
+  const ms = targetTime.getTime();
+  return memoAt(correctedMemo, pathData, ms, () => fix(forecast, ms));
 };
 
 /** 시각 배열에서 targetMs 를 넘지 않는 마지막 칸(앞 칸) — 예전 선형 탐색(while times[i+1] < target)과 같은 i 를 이분 탐색으로. */

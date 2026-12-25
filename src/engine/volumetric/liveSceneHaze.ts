@@ -1,5 +1,5 @@
 /** liveScene.ts 분할 조각 — 계산 그대로, 파일만 나눔. */
-import { getInterpolatedWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
+import { getForecastWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
 import { type GenusKey } from './cloudGenus';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
@@ -480,7 +480,7 @@ export function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): M
     byKnot.set(knotMs, hit);
     return hit;
   }
-  const wx = getInterpolatedWeather(pathData, new Date(knotMs));
+  const wx = getForecastWeather(pathData, new Date(knotMs));
   const ring = toMacroRing(wx);
   if (ring) {
     byKnot.set(knotMs, ring);

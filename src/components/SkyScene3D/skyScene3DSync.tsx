@@ -6,7 +6,6 @@
  */
 import { getPrimarySky, setPrimarySky } from './primarySky';
 import React, { useRef, useCallback, useEffect } from 'react';
-import { AppState } from 'react-native';
 
 import * as THREE from 'three';
 import { pickTargetAt } from '../../utils/terrain/pickTarget';
@@ -25,7 +24,9 @@ import { useDesktopSkyControls } from './useDesktopSkyControls';
 import { type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { type BottomCompassRulerHandle } from './BottomCompassRuler';
 import { P_FOV_END, P_HANDOFF, lonDeltaForProgress, progressForLonDelta } from '../../utils/navigation/zoomContinuum';
-import { fetchMetarReports, nearestStationLatest } from '../../utils/weather/metar';
+import { nearestStationLatest, type MetarObs } from '../../utils/weather/metar';
+import { observationsFor, subscribeObservations } from '../../utils/weather/observationStore';
+import { useObservationFeed } from '../../hooks/useObservedPath';
 import { PRESET_OPTICS, representativePresetForObserver } from '../../utils/weather/cloudPresets';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import type { LayerWinds } from '../../utils/weather/weather';
@@ -144,26 +145,21 @@ export function useSky3D2(c: C2) {
     });
     return () => { alive = false; };
   }, [location?.coords?.latitude, location?.coords?.longitude, requestRender]);
-  // §160 METAR — 자리가 바뀌면 바로, 그 뒤 10 분마다. 실패하면 null(예보 그대로). 볼륨 하늘이 꺼져 있으면 받지 않습니다.
+  // §160 METAR — 받는 일 · 들고 있는 일은 앱 공용(`observationStore`). 여기서는 구름 엔진에 넘길 참조만 맞춥니다.
   const metarLat = location?.coords?.latitude, metarLon = location?.coords?.longitude; useSatelliteCloud(metarLat, metarLon, VOLUMETRIC_SKY_ENABLED && !!skySettings.volumetricSatCloud, requestRender);   // 위성 적외 구름(실험, 기본 끔)
+  useObservationFeed(metarLat, metarLon, VOLUMETRIC_SKY_ENABLED);
   useEffect(() => {
-    if (!VOLUMETRIC_SKY_ENABLED || metarLat == null || metarLon == null) return;
-    const ctl = new AbortController();
-    let alive = true;
-    const pull = () => fetchMetarReports(metarLat, metarLon, ctl.signal).then(reports => {
-      if (!alive) return;
-      const before = metarRef.current;
-      const m = nearestStationLatest(reports);
-      metarRef.current = m;
-      const prevSig = metarsRef.current.length + '|' + metarsRef.current.reduce((a, r) => Math.max(a, r.timeMs), 0);
-      metarsRef.current = reports;
-      const sig = reports.length + '|' + reports.reduce((a, r) => Math.max(a, r.timeMs), 0);
+    if (metarLat == null || metarLon == null) return;
+    const sync = () => {
+      const reports = observationsFor(metarLat, metarLon) as MetarObs[];
+      if (metarsRef.current === reports) return;
       // 씬이 이미/곧 그려진 상태에서 무작정 키를 비우면 권운 등 전 층이 2번 계산됨 — effectiveVolSceneKey 가 실제 운량/강수 변화 여부로 재빌드를 결정
-      if ((before?.icao ?? '') !== (m?.icao ?? '') || (before?.timeMs ?? 0) !== (m?.timeMs ?? 0) || prevSig !== sig) { requestRender(3); }
-    }).catch(() => {});
-    pull();
-    const id = setInterval(() => { if (AppState.currentState === 'active') pull(); }, 10 * 60_000);
-    return () => { alive = false; ctl.abort(); clearInterval(id); };
+      metarsRef.current = reports;
+      metarRef.current = nearestStationLatest(reports);
+      requestRender(3);
+    };
+    sync();
+    return subscribeObservations(sync);
   }, [metarLat, metarLon, requestRender]);
   useEffect(() => { layersRef.current = layers; sceneDirtyRef.current = true; lastAppliedTuningRef.current = null; requestRender(3); }, [layers, requestRender]);
   useEffect(() => { timelineRef.current = timeline; sceneDirtyRef.current = true; requestRender(3); }, [timeline, requestRender]);

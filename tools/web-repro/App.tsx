@@ -38,6 +38,7 @@ import { useCelestialStore } from '../../src/store/useCelestialStore';
 import { getVolumetricStatus } from '../../src/engine/volumetric/volumetricStatus';
 import { volumetricStats } from '../../src/utils/perf/volumetricGovernor';
 (globalThis as any).__volStats = volumetricStats;
+import { useObservedPath } from '../../src/hooks/useObservedPath';
 import { fetchDayWeatherRing, getInterpolatedWeather } from '../../src/utils/weather/weather';
 import { getSubsolarPoint, getSublunarPoint, getMoonPhase, getTerminatorSegments, getSunPosition } from '../../src/utils/astronomy/celestial';
 import { buildTopicResult, type TopicResult } from '../../src/utils/learn/calcTopic';
@@ -495,7 +496,10 @@ export default function App() {
   const wx = dyn.wx ?? Q.wx;
   const lat = dyn.lat ?? Q.lat, lon = dyn.lon ?? Q.lon, elevM = dyn.elevM ?? Q.elevM;
   // ring:1 — 앱처럼 고리 예보(시간별 바람 포함)를 받아 sim.pathData 와 분 단위 보간 날씨로 넘깁니다(구름 이동 재현, 2026-11-18).
-  const [ring, setRing] = React.useState<any[] | null>(null);
+  const [ringRaw, setRing] = React.useState<any[] | null>(null);
+  // 앱과 같은 관측 보정(noobs:1 이면 예보 그대로 — 전후 비교용)
+  const ringObs = useObservedPath(ringRaw as any, lat ?? 37.5, lon ?? 127, elevM ?? 0, !Q.noobs);
+  const ring: any[] | null = Q.noobs ? ringRaw : ringObs;
   React.useEffect(() => {
     if (!Q.ring) return;
     // ringFile: 미리 받아 둔 고리(JSON)를 같은 폴더에서 읽음 — 예보 서버 한도와 모델 런 차이 없이 같은 자료로 재현(2026-11-19).

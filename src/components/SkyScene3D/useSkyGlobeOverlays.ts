@@ -1,6 +1,7 @@
 /**
  * useSkyGlobeOverlays.ts — 지도/지구본 오버레이용 천체 위치, 24시간 등시선(터미네이터), 야간 그림자 폴리곤 및 구름 탑다운 링 훅.
  */
+import { useObservedPath } from '../../hooks/useObservedPath';
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as d3 from 'd3-geo';
 import {
@@ -135,13 +136,15 @@ export function useSkyGlobeOverlays(params: UseSkyGlobeOverlaysParams) {
 
   const cRaw = cloudRingFetchRef.current ?? (location?.coords ? { lat: location.coords.latitude, lon: location.coords.longitude } : null);
   const cloudRingCenter = cRaw ? { lat: cRaw.lat, lon: cRaw.lon } : null;
+  // 지구본의 근처 구름도 하늘 화면과 같은 관측 보정으로(이 자리에서 받아 둔 관측이 있을 때만 — 지구본을 돌릴 때마다 새로 받지 않음).
+  const observedRing = useObservedPath(cloudRing, cRaw?.lat, cRaw?.lon, location?.coords?.altitude, false);
   return {
     overlayMinute,
     overlayDayKey,
     globeCelestialData,
     allTerminators,
     nightPolygonCoords,
-    cloudRing,
+    cloudRing: observedRing,
     cloudRingCenter,
     topView: null,
   };

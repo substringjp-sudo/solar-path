@@ -7,7 +7,7 @@ import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'r
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Circle, Line, Rect, Text as SvgText } from 'react-native-svg';
 import { Check } from '../ui/icons';
-import { getInterpolatedWeather, layerWindsFrom, type CloudPathData } from '../../utils/weather/weather';
+import { getForecastWeather, layerWindsFrom, type CloudPathData } from '../../utils/weather/weather';
 import type { CloudData } from '../../utils/weather/weatherTypes';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { mono, space, type, TOUCH } from '../../theme/tokens';
@@ -196,7 +196,7 @@ export const RawSamplesPanel: React.FC<Props> = ({ language, latitude, longitude
   const [selectedOrigIdx, setSelectedOrigIdx] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const points = useMemo(() => getInterpolatedWeather(path, at), [path, at]);
+  const points = useMemo(() => getForecastWeather(path, at), [path, at]);
   const { plotted, ringSpecs } = useMemo(() => buildPlottedRadar(points), [points]);
 
   const activePoint = useMemo(

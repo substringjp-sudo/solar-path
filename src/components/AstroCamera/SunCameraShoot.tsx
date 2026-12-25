@@ -22,7 +22,8 @@ import { getSunPosition } from '../../utils/astronomy/celestial';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { predictSunset } from '../../utils/weather/sunsetPhysics';
-import { getInterpolatedWeather, fetchDayWeatherRing } from '../../utils/weather/weather';
+import { getInterpolatedWeather, fetchDayWeatherRing, type CloudPathData } from '../../utils/weather/weather';
+import { observedPath } from '../../utils/weather/observedWeather';
 import { t, L3 } from '../../utils/ui/i18n';
 import { type SkyRenderState } from '../SkyScene3D';
 import { getPrimarySky } from '../SkyScene3D/primarySky';
@@ -268,16 +269,21 @@ export function useSunShoot(c: C6) {
         }
       }
 
+      // 저장하는 예보 원본(rawWeatherData)은 그대로, 값은 화면과 같은 관측 보정으로.
+      const shotPath = nearestWeather?.data?.length
+        ? observedPath(nearestWeather.data as CloudPathData[], { lat: latitude, lon: longitude, groundM: Number(cameraSimState.terrain?.observerElevation) || 0 })
+        : null;
+
       let prediction: any = null;
 
-      if (nearestWeather && nearestWeather.data && nearestWeather.data.length > 0) {
-        const interpolated = getInterpolatedWeather(nearestWeather.data, captureTime);
+      if (shotPath) {
+        const interpolated = getInterpolatedWeather(shotPath, captureTime);
         if (interpolated && interpolated.length > 0) {
           const obs = interpolated[0];
           humidity = obs.humidity != null ? Math.round(obs.humidity) : 50;
           
           prediction = predictSunset(
-            nearestWeather.data,
+            shotPath,
             captureTime,
             currentSunPos.altitude,
             obs.visibility,
@@ -310,8 +316,8 @@ export function useSunShoot(c: C6) {
       }
 
       // Skia GPU 광학 렌즈 · 전면 필터 · 필름 모드 적용
-      const obsForOptics = nearestWeather && nearestWeather.data
-        ? getInterpolatedWeather(nearestWeather.data, captureTime)[0]
+      const obsForOptics = shotPath
+        ? getInterpolatedWeather(shotPath, captureTime)[0]
         : undefined;
       const optWinds = resolveLayerWinds(obsForOptics).winds;
       const optWindLayers: WindLayerInput[] = [
@@ -448,7 +454,7 @@ export function useSunShoot(c: C6) {
         longitude,
         timestamp: captureTime.getTime(),
         rawWeatherData: nearestWeather ? nearestWeather.data : null,
-        interpolatedWeatherData: nearestWeather ? getInterpolatedWeather(nearestWeather.data, captureTime) : []
+        interpolatedWeatherData: shotPath ? getInterpolatedWeather(shotPath, captureTime) : []
       };
 
       const simulationSample = {
@@ -463,7 +469,7 @@ export function useSunShoot(c: C6) {
       // 3. 기상 정보 QR 페이로드 생성
       let qrPayload: string | null = null;
       try {
-        const obsData = nearestWeather && nearestWeather.data ? getInterpolatedWeather(nearestWeather.data, captureTime)[0] : undefined;
+        const obsData = shotPath ? getInterpolatedWeather(shotPath, captureTime)[0] : undefined;
         const windsInfo = resolveLayerWinds(obsData);
         qrPayload = encodeSimReportPayload(
           buildSimReportPayload({

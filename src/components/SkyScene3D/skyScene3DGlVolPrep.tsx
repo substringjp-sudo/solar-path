@@ -19,7 +19,7 @@ import { setSceneExportProvider } from '../../engine';
 import { CLOUD_DIFFUSE_3D_APP, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { buildDayPrewarmBuckets, isStartupPrewarmBoost, nextPrewarmBucket } from '../../utils/time/sliderSettle';
 import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
-import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
+import { getForecastWeather, type CloudPathData } from '../../utils/weather/weather';
 import { applyTuningUniforms, setSceneCityLight } from '../../utils/weather/atmosphere';
 import { DEFAULT_TUNING, getTuning } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -136,7 +136,7 @@ export function glStage2(k: GK2) {
         const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
         const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
         if (!volBucketWxRef.current || volBucketWxRef.current.ms !== vBucketMs || volBucketWxRef.current.path !== vPath || volBucketWxRef.current.live !== weatherRef.current) {
-          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getInterpolatedWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
+          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getForecastWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
         }
         const vWx = volBucketWxRef.current.wx;
         const vObs = vWx?.[0] ?? null;
@@ -249,7 +249,7 @@ export function glStage2(k: GK2) {
       };
       const focusBucketNow = () => Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000;
       const buildBucketInput = (bMs: number) => {
-        const bDate = new Date(bMs), bWx = getInterpolatedWeather(vPath, bDate);
+        const bDate = new Date(bMs), bWx = getForecastWeather(vPath, bDate);
         return live.buildLiveScene({
           lat: vLat, lon: vLon, heightM: vElev, date: bDate, pathData: vPath, obs: bWx[0] ?? null, interpolatedWeather: bWx,
           az: effectiveAz, el: effectiveElev, fov: camera.fov, altitudeM, metar: metarSnap, metars: metarsSnap,

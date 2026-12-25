@@ -9,6 +9,7 @@
 | volsky 하네스 `tools/genus-ruler/volsky/` | 앱의 `volumetricScene` 을 SwiftShader 크롬으로 그림 | `bash build.sh` 후 `node run.js jobs.json outDir W H` |
 | `tools/genus-ruler/*/RULER-*.md` | 동결한 자(지표 · 문턱). 렌더 보고 문턱 바꾸지 않음 | 회차별 문서 |
 | `tools/web-repro/` | 앱 SkyScene3D 를 웹으로 띄워 QR 장면 재현(§112). 지형 빛판 · 공기원근처럼 volsky 가 못 그리는 경로는 이것으로: `dev/shot-views.js`(시선 여러 개), 셰이더 항은 묶은 번들의 GLSL 문자열을 잠깐 바꿔 가림(2026-12-17 지평선 띠) | 가까운 땅이 검게 나옴(폰과 다름) |
+| `tools/web-repro/` 관측 전후 | 해시 `noobs:1` = 예보만. 공항 관측 고정 자료는 `METAR_FIXTURE`(`shot-views.js` 가 `/api/metar/` 도 가로챔). WebGPU 는 Chrome 인자 `--enable-unsafe-webgpu --enable-features=Vulkan,WebGPU` 가 필요하고, 셰이더 오류는 콘솔 경고로만 나오고 화면은 검게 남음 |
 | `tools/metrics/` | 이미지 → 지표(구름 비율 · 음영대비 · 점 격자 · 푸리에 규칙성 · 휘도/색). 하네스 PNG(알파 마스크) · 폰 스크린샷 · 사진에 같은 코드. 문턱 없음 | `node tools/metrics/measure.js out/*.png --job jobs.json` |
 | `tools/photo-ref/`, `tools/qr-report/`, `tools/weather-truth/` | 사진 대조 · QR 해독 · 예보 참값 | |
 

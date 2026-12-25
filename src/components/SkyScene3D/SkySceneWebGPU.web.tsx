@@ -31,7 +31,9 @@ import type { HeightSampler } from '../../utils/terrain/demPick';
 import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
-import { getInterpolatedWeather } from '../../utils/weather/weather';
+import { getForecastWeather } from '../../utils/weather/weather';
+import { nearestStationLatest, type MetarObs } from '../../utils/weather/metar';
+import { observationsFor } from '../../utils/weather/observationStore';
 import { subscribeScrubTime } from '../../utils/time/liveClock';
 import type { CloudData, CloudPathData } from '../../utils/weather/weatherTypes';
 import { setPrimarySky } from './primarySky';
@@ -71,7 +73,7 @@ function extractWeatherSnapshot(
 
   const aer = obs ? aerosolOpticsFromObs(obs, eyeHeightM, groundElevM) : null;
   const atm = makeAtmosphereParams({
-    visibilityM: obs?.visibility,
+    visibilityM: obs?.visibilityObs ?? obs?.visibility,
     humidityPct: obs?.humidity,
     pm25: obs?.pm25,
     aod550: aer?.aod ?? obs?.aod550,
@@ -616,8 +618,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     let cancelled = false;
     const timer = setTimeout(() => {
       const date = new Date(bucketMs);
-      const ring = pathData?.length ? getInterpolatedWeather(pathData, date) : (liveWeather ?? []);
+      const ring = pathData?.length ? getForecastWeather(pathData, date) : (liveWeather ?? []);
       if (!ring.length) return;
+      const metars = observationsFor(latDeg, lonDeg) as MetarObs[];
       loadWebGpuCloudWeather({
         lat: latDeg,
         lon: lonDeg,
@@ -626,6 +629,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         pathData,
         obs: ring[0],
         interpolatedWeather: ring,
+        metar: metars.length ? nearestStationLatest(metars) : null,
+        metars,
         az: camRef.current.az,
         el: camRef.current.el,
         fov: camRef.current.fov,
