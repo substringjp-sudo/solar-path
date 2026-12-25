@@ -165,6 +165,39 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
 #define CLOUD_NO_DEPTH vec4(250.0, 1.0, 0.0, 0.0)
 #endif
 
+#if !defined(CLOUD_STAGE_SUB) && !defined(CLOUD_STAGE_MARCH)
+// 먼 지평선 구름(2D)의 연직 평균 밀도 — evalCloudDensity 5)·9) 의 단면·가장자리·층 프로파일을 한 레인만 5점 적분(잔무늬 침식은 평균 보존이라 뺌).
+// 예전엔 단면 대신 상수 0.38 만 곱해 덮임 × 가장자리 몫이 빠졌고, 얇은 권운이 3D 에서 넘겨받는 거리(약 85~100 km)부터 짙은 흰 띠로 바뀌었음(2026-12-25).
+mediump float farColumnDens(mediump float cov0, mediump vec4 m, float ds) {
+  mediump float gBase = dot(uGenusBase, m), gTop = dot(uGenusTop, m), gEdge = dot(uGenusEdge, m), gMode = dot(uGenusMode, m);
+  mediump float gFloor = dot(uGenusFloor, m), gOn = dot(uGenusOn, m), gThin = dot(uThin, m), dp = dot(uDensPow, m);
+  mediump float iceW = smoothstep(0.45, 0.85, dot(uIceFrac, m));
+  mediump float sheetW = smoothstep(0.05, 0.25, gFloor);
+  mediump float floorMask = max(smoothstep(0.18, 0.68, cov0), smoothstep(0.004, 0.12, cov0) * sheetW);
+  mediump float coreH = clamp(gBase * 1.08 + (1.0 - cov0) * 0.28, 0.16, 0.72);
+  mediump float thinMul = mix(1.0, mix(1.0 - gThin, 1.0, smoothstep(0.08, 0.6, cov0)), step(1e-3, gThin));
+  float sum = 0.0;
+  for (int j = 0; j < 5; j++) {
+    mediump float h = (float(j) + 0.5) * 0.2;
+    mediump float cv = mix(cov0, mix(gFloor, 1.0, cov0), floorMask * mix(exp(-6.5 * (h - coreH) * (h - coreH)), 1.0, sheetW * 0.85) * gOn);
+    mediump float ramp = smoothstep(0.0, max(gBase, 1e-4), h);
+    mediump float dome = ramp * pow(1.0 - h, max(gTop, 0.05));
+    mediump float dist = clamp(abs(h - 0.5) / max(mix(0.20, 0.28, sheetW) + 0.30 * cv, 0.16), 0.0, 1.0);
+    mediump float lens = 1.0 - pow(max(dist, 1e-4), mix(0.80, 1.75, sheetW));
+    mediump float up = clamp((h - coreH) / max(1.0 - coreH, 1e-3), 0.0, 1.0);
+    mediump float dn = clamp((coreH - h) / max(coreH, 1e-3), 0.0, 1.0);
+    mediump float domeL = ramp * clamp(1.0 - max(pow(max(up, 1e-4), 0.78), pow(max(dn, 1e-4), 0.86) * 0.96), 0.0, 1.0);
+    mediump float hs = mix(mix(dome, lens, clamp(gMode, 0.0, 1.0)), domeL, clamp(gMode - 1.0, 0.0, 1.0));
+    mediump float sd = mix((cv - (1.0 - hs)) * max(gEdge, 1.0), cv * hs * clamp(gEdge, 0.35, 1.2), iceW);
+    mediump float covPow = pow(max(cv, 1e-4), dp);
+    mediump float gDens = clamp(sd, 0.0, 1.0) * covPow * smoothstep(0.0, 2.0 / 255.0, cv) * thinMul;
+    mediump float vBox = covPow * smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.68, 1.0, h));
+    sum += clamp(float(mix(vBox, gDens, gOn)) * ds * float(dot(getLayerDensity(vec4(h)), m)), 0.0, 1.0);
+  }
+  return sum * 0.2;
+}
+#endif
+
 void main() {
   vec2 uv = uUpscaleOn > 0.5
     ? clamp((floor(gl_FragCoord.xy) * 2.0 + uActiveCell + 0.5) / max(uFullSize, vec2(1.0)), vec2(0.0005), vec2(0.9995))
@@ -465,7 +498,7 @@ void main() {
             continue;
           }
         }
-        // 원거리 2D 지평선 셸(0.74~0.96)과의 연속 핸드오프: 3D는 0.84~1.0 구간에서 감쇠해 경계 틈새 제거
+        // 원거리 2D 지평선 셸과의 연속 핸드오프: 광학두께를 나눠 가짐(3D 1 → 0, 2D 0 → 1, 합 = 1)
         if (uFarHorizonOn > 0.5 && terM > 1e11 && t > uMaxRayM * 0.84) {
           density *= 1.0 - smoothstep(uMaxRayM * 0.84, uMaxRayM, t);
           if (density <= 1e-6) {

@@ -175,7 +175,8 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       vec2 fHit = intersectSphere(uCamPosEcef, rayDir, uEarthRadiusM + hMidM);
       float d = camH < hMidM ? fHit.y : (fHit.x > 0.0 ? fHit.x : fHit.y);
       if (d <= 0.0) continue;
-      float cutFade = smoothstep(uMaxRayM * 0.74, uMaxRayM * 0.96, d) * (1.0 - smoothstep(345000.0, 420000.0, d));
+      // 3D 행진이 광학두께에 곱하는 1 − smoothstep(0.84, 1.0) 과 짝(두 몫의 합 = 1) — 넘겨받는 구간에서 구름이 두 번 그려지거나 비지 않음.
+      float cutFade = smoothstep(uMaxRayM * 0.84, uMaxRayM, d) * (1.0 - smoothstep(345000.0, 420000.0, d));
       if (cutFade <= 0.005) continue;
 
       vec3 hitPos = uCamPosEcef + rayDir * d;
@@ -202,52 +203,56 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       } else {
         vec2 wDr = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
         vec2 kDr = k == 0 ? vec2(uDriftKmU.x, uDriftKmV.x) : k == 1 ? vec2(uDriftKmU.y, uDriftKmV.y) : k == 2 ? vec2(uDriftKmU.z, uDriftKmV.z) : vec2(uDriftKmU.w, uDriftKmV.w);
-        vec2 baseUv = planeM * invTileM;
-        vec2 wUv = baseUv + wDr;
         float fMip = mix(0.8, 2.2, smoothstep(uMaxRayM * 0.85, 260000.0, d));
         mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
-        mediump float fA = dot(textureLod(tWeather, wUv + uLife.xy, fMip), wMask);
-        mediump float fB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUv + uLife.zw, fMip), wMask) : fA;
-        dens = uLifeW > 0.002 ? mix(fA, fB, uLifeW) : fA;
-        if (uSheetOn > 0.5) {
-          vec2 wUvB = genusSheetB(baseUv + kDr * invTileKm);
-          mediump float fBA = dot(textureLod(tWeather, wUvB + uLife.xy, fMip), wMask);
-          mediump float fBB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUvB + uLife.zw, fMip), wMask) : fBA;
-          mediump float densB = uLifeW > 0.002 ? mix(fBA, fBB, uLifeW) : fBA;
-          dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(pKm + kDr))).x;
+        // 낮은 시선은 층을 수 ~ 수십 km 비스듬히 지나므로 통과 구간의 세 자리 평균을 씀(한 점만 보면 덮인 층에도 가로 틈이 비쳤음).
+        float fHalf = min(0.5 * (hi - lo) / max(abs(dot(rayDir, hitUp)), 0.02), 30000.0);
+        vec3 fDirT = rayDir - hitUp * dot(rayDir, hitUp);
+        vec2 fDirM = vec2(dot(fDirT, uEast), dot(fDirT, uNorth)) * fHalf;
+        float fDensSum = 0.0;
+        for (int c = 0; c < 3; c++) {
+          vec2 fPm = planeM + fDirM * ((float(c) - 1.0) * 0.6667);
+          vec2 fPk = fPm * 0.001;
+          vec2 baseUv = fPm * invTileM;
+          vec2 wUv = baseUv + wDr;
+          mediump float fA = dot(textureLod(tWeather, wUv + uLife.xy, fMip), wMask);
+          mediump float fB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUv + uLife.zw, fMip), wMask) : fA;
+          dens = uLifeW > 0.002 ? mix(fA, fB, uLifeW) : fA;
+          if (uSheetOn > 0.5) {
+            vec2 wUvB = genusSheetB(baseUv + kDr * invTileKm);
+            mediump float fBA = dot(textureLod(tWeather, wUvB + uLife.xy, fMip), wMask);
+            mediump float fBB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUvB + uLife.zw, fMip), wMask) : fBA;
+            mediump float densB = uLifeW > 0.002 ? mix(fBA, fBB, uLifeW) : fBA;
+            dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(fPk + kDr))).x;
+          }
+          if (uLsAmt > 0.001) {
+            mediump float densC = clamp(dens, 0.0, 1.0);
+            dens = pow(max(densC, 1e-4), exp(-uLsAmt * (1.0 - 0.65 * fFloor) * 0.75 * (2.0 * genusLsField(fPk + kDr) - 1.0))) * step(1e-4, densC);
+          }
+          float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
+          if (uMacroOn > 0.5 && mBand >= -0.5) {
+            vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
+            vec2 mUv = clamp((fPk + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
+            mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
+            mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
+            mediump float gMSRaw = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
+            mediump float gMS = breakCloudHole(fPk, kDr, length(kDr), gMSRaw, fWisp);
+            dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
+            mediump float fEdgePow = mix(1.35, 1.05, clamp(fWisp, 0.0, 1.0));
+            dens = pow(max(dens, 1e-4), mix(1.0, fEdgePow, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
+          }
+          if (dens <= 0.003) continue;
+          fDensSum += float(farColumnDens(dens, wMask, ds));
         }
-        if (uLsAmt > 0.001) {
-          mediump float densC = clamp(dens, 0.0, 1.0);
-          dens = pow(max(densC, 1e-4), exp(-uLsAmt * (1.0 - 0.65 * fFloor) * 0.75 * (2.0 * genusLsField(pKm + kDr) - 1.0))) * step(1e-4, densC);
-        }
-        float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
-        if (uMacroOn > 0.5 && mBand >= -0.5) {
-          vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-          vec2 mUv = clamp((pKm + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
-          mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
-          mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-          mediump float gMSRaw = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
-          mediump float gMS = breakCloudHole(pKm, kDr, length(kDr), gMSRaw, fWisp);
-          dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-          mediump float fEdgePow = mix(1.35, 1.05, clamp(fWisp, 0.0, 1.0));
-          dens = pow(max(dens, 1e-4), mix(1.0, fEdgePow, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
-        }
-        if (dens <= 0.003) continue;
-        // 3D 시트 바닥 밀도(uGenusFloor)와 1:1 정합해 고층운·층운이 지평선에서 갑자기 구멍 나지 않게 유지
-        mediump float fSheetW = smoothstep(0.05, 0.25, fFloor);
-        mediump float fFloorMask = max(smoothstep(0.18, 0.68, dens), smoothstep(0.004, 0.12, dens) * fSheetW);
-        dens = mix(dens, mix(fFloor, 1.0, dens), fFloorMask * (0.45 + 0.40 * fSheetW));
-        mediump float dp = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
-        dens = pow(max(dens, 1e-4), clamp(dp, 0.35, 2.2)) * smoothstep(0.0, 0.02, dens);
-        if (dens <= 0.003) continue;
+        dens = fDensSum / 3.0;
+        if (dens <= 1e-6) continue;
       }
 
-      // 3D 연직 단면 적분 계수(~0.38) 및 구면 경사 경로(1/sinEl)를 3D 레이마칭과 정합
-      mediump float tauV = min(10.0, uExtUnit * ds * (hi - lo) * 0.38);
-      mediump float fTauCol = max(0.0, tauV * dens);
+      // 연직 광학두께: 보통 층은 3D 밀도식의 연직 평균(farColumnDens), 파동 덱은 단면 적분 계수 0.38. 경사 경로는 구면(1/sinEl).
+      mediump float fTauCol = float(isFarWave ? min(10.0, uExtUnit * ds * (hi - lo) * 0.38) * dens : min(10.0, uExtUnit * (hi - lo) * dens));
       mediump float sinEl = max(abs(dot(rayDir, hitUp)), 0.075);
       mediump float tauRay = fTauCol / sinEl;
-      mediump float farA = (1.0 - exp(-tauRay)) * cutFade;
+      mediump float farA = 1.0 - exp(-tauRay * cutFade);
       if (farA <= 0.005) continue;
 
       // 3D 레이마칭과 동일한 다중산란(approxMS)·원거리 일사 차폐(tFarSun)·두-흐름 확산광·지표 반사광으로 경계 밝기/색온도 일치
