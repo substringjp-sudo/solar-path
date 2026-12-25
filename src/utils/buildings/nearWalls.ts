@@ -19,7 +19,7 @@ const ROOF_STEP_MIN_M = 3.0;
 const ROOF_MAX_DEPTH = 3;
 /** 카메라가 재분할 임계치(45m)만큼 이동하기 전에도 근경 품질을 유지하기 위한 안전 여유 거리(m). */
 const EYE_MARGIN_M = 35;
-const EXTRA_SKIRT_M = 16;   // 창 칸의 정수배(5층)라 창 자리는 그대로
+const EXTRA_SKIRT_M = 0;   // SKIRT_DEPTH_M 이 이미 19.2 m(6층)로 확장되어 중복 연장 생략
 
 export interface RefineNearWallsOpts {
   eyeEastM?: number;

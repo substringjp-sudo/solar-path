@@ -34,7 +34,8 @@ export const BUILDING_RADIUS_M = IS_WEB ? 1600 : 1000;
 const OVERPASS_URLS = getOverpassUrls();
 const CACHE_MAX = 12;
 const WALL_SUBDIV_M = 18;
-export const SKIRT_DEPTH_M = 5.0;
+/** 경사지·비탈에서 건물이 떠 보이지 않게 지면 아래로 연장하는 콘크리트 기단 스커트 깊이(m). 창 칸(3.2 m)의 정수배(6층). */
+export const SKIRT_DEPTH_M = 19.2;
 /** 외벽 창문 칸 간격 (층고·열 피치 3.2m; 내부 실제 유리창은 약 1.6m × 1.4m) */
 export const WINDOW_CELL_M = 3.2;
 

@@ -79,11 +79,13 @@ struct BuildingVsOut {
   @location(3) wallCoord: vec4<f32>,
   @location(4) style: f32,
   @location(5) baseElevM: f32,
+  @location(6) localY: f32,
 };
 
 @vertex
 fn vsMain(in: BuildingVsIn) -> BuildingVsOut {
-  let baseElevM = sampleDemElevM(in.groundPos);
+  // 해안·부두 매립지 DEM 오차로 해수면(0 m) 아래에 잠기지 않도록 최소 0.6 m 확보
+  let baseElevM = max(sampleDemElevM(in.groundPos), 0.6);
   let worldXZ = vec2<f32>(in.position.x, in.position.z);
   let curv = earthCurvatureDrop(worldXZ);
   let worldPos = vec3<f32>(in.position.x, baseElevM + in.position.y - curv, in.position.z);
@@ -96,6 +98,7 @@ fn vsMain(in: BuildingVsIn) -> BuildingVsOut {
   out.wallCoord = in.wallCoord;
   out.style = in.style;
   out.baseElevM = baseElevM;
+  out.localY = in.position.y;
   return out;
 }
 
@@ -220,8 +223,12 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   var glassTiltRad = 0.0;
   var revealDarken = 1.0;
 
-  // 근·중거리 창문 내부 + 유리 반사 디테일 (일반/고품질 모두 표시, 거리 페이드만 차등)
-  if (!isRoof && in.wallCoord.z > 0.5 && in.wallCoord.w > 0.5) {
+  // 근·중거리 창문 내부 + 유리 반사 디테일 (기단 y < 0 구간은 무지 콘크리트 벽으로 처리)
+  if (!isRoof && in.localY < 0.05) {
+    let plinthW = 1.0 - smoothstep(-0.25, 0.05, in.localY);
+    albedo = mix(albedo, vec3<f32>(0.16, 0.16, 0.165), plinthW);
+  }
+  if (!isRoof && in.localY >= 0.0 && in.wallCoord.z > 0.5 && in.wallCoord.w > 0.5) {
     let fadeEnd = select(1350.0, 1850.0, highQ);
     let distFade = 1.0 - smoothstep(fadeEnd * 0.48, fadeEnd, distM);
     if (distFade > 0.01) {
