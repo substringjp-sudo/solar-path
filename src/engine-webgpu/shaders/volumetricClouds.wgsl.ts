@@ -975,3 +975,32 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   return vec4<f32>(finalLight, finalTrans);
 }
 `;
+
+export const CLOUD_COMPOSITE_WGSL = /* wgsl */ `
+@group(0) @binding(0) var cloudHalfTex: texture_2d<f32>;
+@group(0) @binding(1) var linearSamp: sampler;
+
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid: u32) -> VsOut {
+  var corners = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0),
+  );
+  let p = corners[vid];
+  var out: VsOut;
+  out.pos = vec4<f32>(p, 0.0, 1.0);
+  out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return out;
+}
+
+@fragment
+fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
+  return textureSampleLevel(cloudHalfTex, linearSamp, in.uv, 0.0);
+}
+`;

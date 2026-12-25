@@ -8,7 +8,7 @@
 import { LONG_EXPOSURE_ACCUM_WGSL, POST_PROCESS_WGSL } from './shaders/postProcess.wgsl';
 import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
 import { macroThresholdTable } from '../engine/volumetric/macroShader';
-import { VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
+import { CLOUD_COMPOSITE_WGSL, VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
 import { cloudNoiseTileData, WEBGPU_CLOUD_LANES } from './WebGpuCloudWeather.web';
 import { uploadRgba8Mipped } from './webgpuUpload.web';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
@@ -112,6 +112,7 @@ export class WebGpuAtmosphereEffects {
   private readonly atmLut: WebGpuAtmosphereLut;
 
   private readonly cloudPipeline: { getBindGroupLayout: (index: number) => unknown };
+  private readonly cloudCompositePipeline: { getBindGroupLayout: (index: number) => unknown };
   private readonly cloudUniformBuffer: MinimalGPUBuffer;
   private readonly cloudNoiseTex: MinimalGPUTexture;
   private readonly cloudRepeatSampler: unknown;
@@ -120,6 +121,11 @@ export class WebGpuAtmosphereEffects {
   private cloudWeatherSinceSec = -1;
   private cloudMacroLuts: (Float32Array | null)[] = [null, null, null, null];
   private cloudBindGroup: unknown;
+  private cloudHalfTex: MinimalGPUTexture | null = null;
+  private cloudHalfView: unknown = null;
+  private cloudCompositeBindGroup: unknown = null;
+  private cloudHalfWidth = 0;
+  private cloudHalfHeight = 0;
   private readonly cloudData = new Float32Array(CLOUD_UNIFORM_FLOATS);
 
   private readonly precipPipeline: unknown;
@@ -154,7 +160,7 @@ export class WebGpuAtmosphereEffects {
     this.device = device;
     this.atmLut = atmLut;
 
-    // 1) 3층 볼류메트릭 구름 파이프라인 (HDR rgba16float + 프리멀티플라이드 투과율 블렌드)
+    // 1) 3층 볼류메트릭 구름 반해상도 파이프라인 (HDR rgba16float, 깊이 없음)
     const cloudModule = device.createShaderModule({
       label: 'ForeScape.VolumetricCloudsWGSL',
       code: VOLUMETRIC_CLOUDS_WGSL,
@@ -170,6 +176,23 @@ export class WebGpuAtmosphereEffects {
       vertex: { module: cloudModule, entryPoint: 'vsMain' },
       fragment: {
         module: cloudModule,
+        entryPoint: 'fsMain',
+        targets: [{ format: 'rgba16float' }],
+      },
+      primitive: { topology: 'triangle-list' },
+    }) as { getBindGroupLayout: (index: number) => unknown };
+    this.cloudPipeline = cloudPipeline;
+
+    const cloudCompositeModule = device.createShaderModule({
+      label: 'ForeScape.CloudCompositeWGSL',
+      code: CLOUD_COMPOSITE_WGSL,
+    });
+    this.cloudCompositePipeline = device.createRenderPipeline({
+      label: 'ForeScape.CloudCompositePipeline',
+      layout: 'auto',
+      vertex: { module: cloudCompositeModule, entryPoint: 'vsMain' },
+      fragment: {
+        module: cloudCompositeModule,
         entryPoint: 'fsMain',
         targets: [
           {
@@ -188,7 +211,6 @@ export class WebGpuAtmosphereEffects {
         depthCompare: 'always',
       },
     }) as { getBindGroupLayout: (index: number) => unknown };
-    this.cloudPipeline = cloudPipeline;
     const noise = cloudNoiseTileData();
     this.cloudNoiseTex = uploadRgba8Mipped(device, noise.rgba, noise.size, 'ForeScape.CloudNoiseTile');
     this.cloudWeatherTex = uploadRgba8Mipped(device, new Uint8Array(4), 1, 'ForeScape.CloudWeatherPlaceholder');
@@ -411,7 +433,36 @@ export class WebGpuAtmosphereEffects {
     return { midHighCount, hasLowLane };
   }
 
+  private ensureCloudHalfTarget(width: number, height: number): void {
+    const halfW = Math.max(1, Math.floor(width * 0.5));
+    const halfH = Math.max(1, Math.floor(height * 0.5));
+    if (this.cloudHalfTex && halfW === this.cloudHalfWidth && halfH === this.cloudHalfHeight) {
+      return;
+    }
+    if (this.cloudHalfTex) {
+      try { this.cloudHalfTex.destroy(); } catch { /* ignore */ }
+    }
+    this.cloudHalfTex = this.device.createTexture({
+      label: 'ForeScape.CloudHalfRgba16F',
+      size: [halfW, halfH, 1],
+      format: 'rgba16float',
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
+    });
+    this.cloudHalfView = this.cloudHalfTex.createView();
+    this.cloudHalfWidth = halfW;
+    this.cloudHalfHeight = halfH;
+    this.cloudCompositeBindGroup = this.device.createBindGroup({
+      label: 'ForeScape.CloudCompositeBindGroup',
+      layout: this.cloudCompositePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: this.cloudHalfView },
+        { binding: 1, resource: this.atmLut.linearSampler },
+      ],
+    });
+  }
+
   ensureSceneHdrTarget(width: number, height: number): unknown {
+    this.ensureCloudHalfTarget(width, height);
     if (this.sceneHdrTex && width === this.hdrWidth && height === this.hdrHeight) {
       return this.sceneHdrView;
     }
@@ -465,14 +516,14 @@ export class WebGpuAtmosphereEffects {
     return { viewA: this.accumViewA, viewB: this.accumViewB };
   }
 
-  encodeClouds(pass: MinimalGPURenderPassEncoder, p: CloudFrameParams): void {
-    if (this.disposed) return;
+  encodeCloudHalfPass(encoder: MinimalGPUCommandEncoder, p: CloudFrameParams): boolean {
+    if (this.disposed || !this.cloudHalfView) return false;
     const d = this.cloudData;
     const absSec = Number.isFinite(p.dateMs) ? p.dateMs / 1000 : p.timeSec;
     const { midHighCount, hasLowLane } = p.showLanes
       ? this.writeCloudLanes(d, p.dateMs, absSec)
       : { midHighCount: 0, hasLowLane: false };
-    if (p.lowCover < 0.005 && !hasLowLane && midHighCount === 0) return;
+    if (p.lowCover < 0.005 && !hasLowLane && midHighCount === 0) return false;
     if ((midHighCount > 0 || hasLowLane) && this.cloudWeatherSinceSec < 0) this.cloudWeatherSinceSec = p.timeSec;
     const fade = this.cloudWeatherSinceSec >= 0
       ? Math.max(0, Math.min(1, (p.timeSec - this.cloudWeatherSinceSec) / CLOUD_FADE_IN_SEC))
@@ -490,13 +541,33 @@ export class WebGpuAtmosphereEffects {
     d[16] = p.moonDir[0]; d[17] = p.moonDir[1]; d[18] = p.moonDir[2]; d[19] = p.moonFraction;
     d[20] = p.lowCover; d[21] = 0; d[22] = 0; d[23] = p.highQuality ? 1 : 0;
     d[24] = p.lowAltKm; d[25] = fade; d[26] = this.cloudWeather?.tileKm ?? 24; d[27] = p.timeSec;
-    d[28] = p.windU; d[29] = p.windV; d[30] = midHighCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, p.viewportHeight);
+    d[28] = p.windU; d[29] = p.windV; d[30] = midHighCount; d[31] = (2 * p.tanHalfFovY) / Math.max(1, this.cloudHalfHeight);
     d[32] = lifeHash(lifeN, 1); d[33] = lifeHash(lifeN, 2); d[34] = lifeHash(lifeN + 1, 1); d[35] = lifeHash(lifeN + 1, 2);
     d[36] = lifeW; d[37] = hasLowLane ? 1 : 0; d[38] = 0; d[39] = 0;
 
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
+    const pass = encoder.beginRenderPass({
+      label: 'ForeScape.CloudHalfPass',
+      colorAttachments: [
+        {
+          view: this.cloudHalfView,
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        },
+      ],
+    });
     pass.setPipeline(this.cloudPipeline);
     pass.setBindGroup(0, this.cloudBindGroup);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    return true;
+  }
+
+  encodeCloudComposite(pass: MinimalGPURenderPassEncoder): void {
+    if (this.disposed || !this.cloudCompositeBindGroup) return;
+    pass.setPipeline(this.cloudCompositePipeline);
+    pass.setBindGroup(0, this.cloudCompositeBindGroup);
     pass.draw(3, 1, 0, 0);
   }
 
@@ -619,6 +690,14 @@ export class WebGpuAtmosphereEffects {
     this.disposed = true;
     this.destroyAccumTargets();
     if (this.sceneHdrTex) { try { this.sceneHdrTex.destroy(); } catch { /* ignore */ } this.sceneHdrTex = null; }
+    if (this.cloudHalfTex) {
+      try { this.cloudHalfTex.destroy(); } catch { /* ignore */ }
+      this.cloudHalfTex = null;
+      this.cloudHalfView = null;
+      this.cloudCompositeBindGroup = null;
+      this.cloudHalfWidth = 0;
+      this.cloudHalfHeight = 0;
+    }
     try { this.cloudWeatherTex.destroy(); } catch { /* ignore */ }
     try { this.cloudNoiseTex.destroy(); } catch { /* ignore */ }
     try { this.cloudUniformBuffer.destroy(); } catch { /* ignore */ }

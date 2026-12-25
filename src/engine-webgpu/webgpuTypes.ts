@@ -79,6 +79,7 @@ export interface WebGpuSkyFrameInput {
   fogExtKm: number;
   hazeTopKm: number;
   shadowLift?: number;
+  interacting?: boolean;
   timeSec: number;
 }
 

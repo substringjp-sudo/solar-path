@@ -286,6 +286,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const targetTimeMsRef = useRef<number>(dateMs);
   const lastSyncedPropTimeMsRef = useRef<number | null>(null);
   const isScrubbingRef = useRef<boolean>(false);
+  const isDraggingRef = useRef<boolean>(false);
   const scrubSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scrubBucketMs, setScrubBucketMs] = useState<number | null>(null);
 
@@ -407,6 +408,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       fogExtKm: L.wx.fogExtKm,
       hazeTopKm: L.wx.hazeTopKm,
       shadowLift: overrides?.shadowLift ?? 0,
+      interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };
   }, []);
@@ -654,6 +656,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       dragging = true;
+      isDraggingRef.current = true;
       lastX = e.clientX;
       lastY = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -673,6 +676,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const onPointerUp = (e: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
+      isDraggingRef.current = false;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     };
 
@@ -689,6 +693,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     canvas.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
+      isDraggingRef.current = false;
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

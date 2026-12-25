@@ -396,7 +396,32 @@ export class WebGpuSkyEngine {
       dpr: input.dpr,
     });
 
-    // 3) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)
+    // 3) 반해상도 볼류메트릭 구름 패스 (HDR 씬 패스 이전)
+    const hasClouds = input.showClouds && lowCov + midCov + highCov >= 0.005
+      ? this.effects.encodeCloudHalfPass(encoder, {
+          camRight: [rightX, rightY, rightZ],
+          camUp: [upX, upY, upZ],
+          camFwd: [fwdX, fwdY, fwdZ],
+          aspect,
+          tanHalfFovY,
+          eyeAltitudeKm,
+          sunDir: [sunX, sunY, sunZ],
+          sunAltRad,
+          moonDir: [moonX, moonY, moonZ],
+          moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
+          lowCover: lowCov,
+          showLanes: input.showClouds,
+          highQuality: input.highQuality && !input.interacting,
+          lowAltKm: input.cloudAltLowKm,
+          timeSec: input.timeSec,
+          dateMs: input.cloudDateMs,
+          viewportHeight: pixelH,
+          windU: input.windU,
+          windV: input.windV,
+        })
+      : false;
+
+    // 4) 선형 HDR 씬 패스: 물리 하늘 → 3층 볼류메트릭 구름 합성 → DEM 지형/해수면 → 3D 건물 → 강수(비/눈)
     const pass = encoder.beginRenderPass({
       label: 'ForeScape.HdrScenePass',
       colorAttachments: [
@@ -419,28 +444,8 @@ export class WebGpuSkyEngine {
     pass.setBindGroup(0, this.skyBindGroup);
     pass.draw(3, 1, 0, 0);
 
-    if (input.showClouds && lowCov + midCov + highCov >= 0.005) {
-      this.effects.encodeClouds(pass, {
-        camRight: [rightX, rightY, rightZ],
-        camUp: [upX, upY, upZ],
-        camFwd: [fwdX, fwdY, fwdZ],
-        aspect,
-        tanHalfFovY,
-        eyeAltitudeKm,
-        sunDir: [sunX, sunY, sunZ],
-        sunAltRad,
-        moonDir: [moonX, moonY, moonZ],
-        moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
-        lowCover: lowCov,
-        showLanes: input.showClouds,
-        highQuality: input.highQuality,
-        lowAltKm: input.cloudAltLowKm,
-        timeSec: input.timeSec,
-        dateMs: input.cloudDateMs,
-        viewportHeight: pixelH,
-        windU: input.windU,
-        windV: input.windV,
-      });
+    if (hasClouds) {
+      this.effects.encodeCloudComposite(pass);
     }
 
     this.world.encodeIntoPass(pass, input.showBuildings);
