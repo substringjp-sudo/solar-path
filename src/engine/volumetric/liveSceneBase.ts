@@ -160,6 +160,12 @@ export function closedBandCoverOf(
   return c0 * (1 - closeW) + 1.0 * closeW;
 }
 
+/** 강수로 관측점 머리 위 기둥이 닫히는 정도(0~1). 1 − e^(−P/P0), P0 = 0.25 mm/h(닫힌 층 운량 함수의 강수 척도와 같음): 0.1 mm → 0.33, 0.5 → 0.86, 1 → 0.98. */
+export const RAIN_CLOSE_MM = 0.25;
+export function rainColumnClosure(precipMm: number | undefined): number {
+  return precipMm != null && Number.isFinite(precipMm) ? 1 - Math.exp(-Math.max(0, precipMm) / RAIN_CLOSE_MM) : 0;
+}
+
 /** 기압면 단면에서 높이별 운량(0~1)을 뽑습니다. 조건이 안 맞으면 null. */
 export function fillProfileOf(obs: CloudData): { zM: number; cover: number }[] | null {
   const hs = obs.profileHeightM, cs = obs.profileCoverPct;
@@ -179,11 +185,16 @@ export function fillProfileOf(obs: CloudData): { zM: number; cover: number }[] |
   const peak = Math.max(...lv.map(q => q.c)), wet = lv.filter(q => q.c >= FILL_RULE.wetPct).length;
   if (peak < minPeak || wet < minWet) return null;
   // 대기 습윤 포화도(wetSatW)와 기압면 운량(c)의 연속 결합으로 주요 습윤 고도가 빈틈없이 포화 시트로 수렴합니다.
-  return lv.map(q => {
-    const c = Math.round(Math.min(100, Math.max(0, q.c))) / 100;
-    const liftW = wetSatW * smooth01(c, 0.38, 0.50);
-    return { zM: Math.round(q.zM), cover: Math.round((c + (1 - c) * liftW) * 100) / 100 };
+  const sheet = lv.map(q => {
+    const c = Math.min(100, Math.max(0, q.c)) / 100;
+    return { zM: Math.round(q.zM), c: c + (1 - c) * wetSatW * smooth01(c, 0.38, 0.50) };
   });
+  // 비가 내리는 자리의 하늘은 비를 내리는 구름이 덮고 있음(2026-12-25): 가장 짙은 높이가 강수량만큼 1 로 수렴하고, 나머지 높이는 같은 비율로
+  // 따라 올라 단면 꼴을 지킴. 하층 운량과 무관 — 하층 64 % · 비 4.9 mm 에서 모든 높이의 같은 자리가 비어 하늘이 뚫렸음. 비 0 이면 예보 그대로.
+  const rainClose = rainColumnClosure(obs.precipitation);
+  const top = Math.max(...sheet.map(q => q.c));
+  const gain = 1 + rainClose * (1 / Math.max(top, 1e-3) - 1);
+  return sheet.map(q => ({ zM: q.zM, cover: Math.round(Math.min(1, q.c * gain) * 100) / 100 }));
 }
 
 export interface LiveScene {
