@@ -23,6 +23,8 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **구름 0.5× 반해상도 패스 · 조작 중 LOD(12-25, `ec981ed2`)**: `cloudHalfTex`(`rgba16float` 0.5×, 깊이 다운샘플링 불필요) + `CLOUD_COMPOSITE_WGSL`(`one`, `src-alpha` 프리멀티플라이드 합성) 및 `interacting` 플래그 연동 `highQ` 스텝 LOD.
 - **건물 캐스트 섀도(12-25, `ddbab1e0`)**: `512×512 r16float bldHeightTex`(±1200 m, CPU 삼각형 max-height 래스터, 로컬 높이 저장 + 셰이더 `sampleDemElevM + bldH` → DEM 순서 무관)를 `terrain`/`buildings` `@group(1)` 에 바인드해 도로 · 지형 · 이웃 건물에 8스텝 그림자 적용.
 - **수면 구름 반사 · 젖은 아스팔트 반사(12-25, `299e2c5b`)**: `cloudHalfTex` 를 `terrain` `@group(1) @binding(4)`(`13/16`, `bldHeightMeta.w` 플래그)에 붙여 반사 벡터 `R` 클립 공간 투영 1샘플로 수면 구름 반사를 합성하고, 흐림/안개 조건(`roadWetness`)에서 젖은 아스팔트 프레넬 · 가로등 반사를 증폭.
+- **야간 도심 광공해 돔 · 구름 도시광 바운스(12-25, `dd25b3aa`)**: 기존 미사용 슬롯(`frame.obs.y`, `cloud.lifeParams.zw`)으로 `urbanGlow` · `hazeExt` 를 넘겨(새 버퍼/바인딩 0) 야간 노출 `48.0` 정합 난색 스카이글로우 돔(`0.0016`) · 저고도 별 감쇠 · 저층 구름 밑면 바운스(`0.0018`) 추가.
+- **근경 도로 표식 · 건물 접지 AO(12-25, `5b40842b`)**: `computeRoadMarks`(동적 `paveTex` 4-tap 차분, 부호 대칭 6 m 대시 위상)로 백색 가장자리 실선 · 황색 중앙 점선, `sampleBuildingContactAo`(`bldHeightTex` 이중선형 2링 4방향, `skyVis` 에만 곱함) 추가.
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
 ## 핵심 수치

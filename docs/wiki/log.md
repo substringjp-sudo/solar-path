@@ -1,3 +1,5 @@
+- 2026-12-25 · feat(webgpu) — 근경 도로 표식(`computeRoadMarks` 백색 가장자리·황색 중앙 점선) 및 건물 접지 AO(`sampleBuildingContactAo`, `bldHeightTex` 2링 4방향) 추가(`5b40842b`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — 야간 도심 광공해 돔(`skyGlow 0.0016`) 및 저층 구름 도시광 바운스(`cityBounce 0.0018`) 추가(`dd25b3aa`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — `cloudHalfTex` 기반 수면 구름 반사(`sampleReflectedCloud`) 및 흐림/안개 조건 젖은 아스팔트 프레넬·가로등 반사 추가(`299e2c5b`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — `512×512 r16float bldHeightTex`(CPU 삼각형 max-height 래스터, 로컬 높이 저장) 기반 건물→도로/지형/이웃 건물 8스텝 그림자 추가(`ddbab1e0`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · perf(webgpu) — 구름 0.5× 반해상도 패스(`cloudHalfTex` `rgba16float` + `CLOUD_COMPOSITE_WGSL` 바이리니어 합성) 및 `interacting` 조작 중 스텝 LOD 추가(`ec981ed2`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
