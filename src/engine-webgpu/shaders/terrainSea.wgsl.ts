@@ -727,10 +727,16 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo *= mix(1.0, 0.62, wetShoreW);
 
     let ndotl = max(dot(N, sunDir), 0.0);
+    let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
+    var terrainShadow: f32 = 1.0;
+    if (ndotl > 0.001 && sunUpGate > 0.001) {
+      terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
+    }
+    let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny);
     // 수관은 하늘빛 내부 포획, 설원은 높은 되반사 적용
     let skyTrap = mix(1.0, 0.78, surf.forestW * (1.0 - urbanMask) * (1.0 - paveAny));
-    let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW);
-    let directSun = light.sunIrr * cloudShadow * ndotl * smoothstep(-0.03, 0.05, sunDir.y);
+    let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc;
+    let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
     if (wetShoreW > 0.01) {
@@ -741,7 +747,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
       let wetFresnel = (0.02 + 0.98 * pow(1.0 - ndotvWet, 5.0)) * mix(0.45, 0.25, overcastW);
       let wetSkyRefl = (light.skyIrr * mix(0.18, 0.10, overcastW) + light.sunIrr * (cloudSunTrans * 0.04)) * (1.0 / PI);
       let Hwet = normalize(sunDir + Vwet);
-      let wetSpec = pow(max(dot(N, Hwet), 0.0), 42.0) * 0.14 * smoothstep(-0.02, 0.06, sunDir.y) * cloudShadow;
+      let wetSpec = pow(max(dot(N, Hwet), 0.0), 42.0) * 0.14 * smoothstep(-0.02, 0.06, sunDir.y) * cloudShadow * terrainShadow;
       let wetReflMix = wetFresnel * wetShoreW * 0.38;
       landRad = mix(landRad, wetSkyRefl, wetReflMix) + light.sunIrr * (wetSpec * wetShoreW);
     }

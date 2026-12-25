@@ -269,12 +269,16 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   }
 
   // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
+  let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
   let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
-  let directSun = localSunIrr * ndotl * sunUpGate;
-  let directFlat = mix(globalSunIrr, localSunIrr, 0.65) * max(sunDir.y, 0.0) * sunUpGate;
+  var terrainShadow: f32 = 1.0;
+  if (sunUpGate > 0.001 && (ndotl > 0.001 || glassMask > 0.01)) {
+    terrainShadow = sampleTerrainSunShadow(in.worldPos.xz, max(in.baseElevM + localH, 0.0), sunDir, distM);
+  }
+  let directSun = localSunIrr * terrainShadow * ndotl * sunUpGate;
+  let directFlat = mix(globalSunIrr, localSunIrr * terrainShadow, 0.65) * max(sunDir.y, 0.0) * sunUpGate;
 
-  let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
   var diffuseIrr: vec3<f32>;
   if (isRoof) {
     let roofAo = 0.92 + 0.08 * smoothstep(0.0, 10.0, localH);
@@ -342,7 +346,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     // 태양 원반 반사 번쩍임 (맑은 날 창문별 기울기 차이에 따라 맞는 창만 절제된 반짝임)
     let cosSunR = dot(R, sunDir);
     let ang2 = 2.0 * max(0.0, 1.0 - cosSunR);
-    let sunGlint = localSunIrr * (exp(-ang2 / 0.0022) * 0.20 + exp(-ang2 / 0.035) * 0.012)
+    let sunGlint = localSunIrr * terrainShadow * (exp(-ang2 / 0.0022) * 0.20 + exp(-ang2 / 0.035) * 0.012)
       * smoothstep(-0.02, 0.06, sunDir.y) * smoothstep(0.0, 0.08, dot(gN, sunDir))
       * clearSkyW * fogReflDamp;
 

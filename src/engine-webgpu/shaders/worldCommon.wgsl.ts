@@ -268,6 +268,63 @@ fn sampleCloudShadow(worldPos: vec3<f32>, sunDir: vec3<f32>, cloudSunTrans: f32,
   return mix(cTrans, localShadow, distFade);
 }
 
+// 지형 능선→지표/건물 태양 직달광 차폐 (8단계 지수 스텝, 지구 곡률 및 태양 시직경 반그림자 반영)
+fn sampleTerrainSunShadow(groundXZ: vec2<f32>, elevM: f32, sunDir: vec3<f32>, distM: f32) -> f32 {
+  if (sunDir.y <= -0.02) {
+    return 0.0;
+  }
+  if (sunDir.y > 0.6 || distM > 8000.0) {
+    return 1.0;
+  }
+  let horizLen = length(sunDir.xz);
+  if (horizLen < 1e-4) {
+    return 1.0;
+  }
+  let dirXZ = sunDir.xz / horizLen;
+  var vis: f32 = 1.0;
+  var t: f32 = 25.0;
+  for (var i: i32 = 0; i < 8; i = i + 1) {
+    let p = groundXZ + dirXZ * t;
+    let hDiff = sampleDemElevM(p) - (t * t) / (2.0 * EARTH_RADIUS_M) - elevM;
+    let sinAlpha = hDiff / sqrt(max(hDiff * hDiff + t * t, 1.0));
+    let delta = 0.0093 * (1.0 + t / 2000.0);
+    let occ = smoothstep(sunDir.y - delta, sunDir.y + delta, sinAlpha);
+    vis = min(vis, 1.0 - occ);
+    if (vis <= 0.001) {
+      break;
+    }
+    t = t * 2.0;
+  }
+  let distFade = 1.0 - smoothstep(6500.0, 8000.0, distM);
+  let sunHighFade = 1.0 - smoothstep(0.50, 0.60, sunDir.y);
+  return mix(1.0, vis, distFade * sunHighFade);
+}
+
+// 8방위 지평선 천공 차폐 (단일 600m 링, 지구 곡률 차감 + 매크로 법선 코사인 가중)
+fn sampleSkyHorizonOcc(groundXZ: vec2<f32>, elevM: f32, nMacro: vec3<f32>, distM: f32, paveAny: f32) -> f32 {
+  if (distM > 6000.0 || paveAny >= 0.50) {
+    return 1.0;
+  }
+  let r: f32 = 600.0;
+  let curvDrop = (r * r) / (2.0 * EARTH_RADIUS_M);
+  var occSum: f32 = 0.0;
+  var wSum: f32 = 0.0;
+  for (var k: i32 = 0; k < 8; k = k + 1) {
+    let phi = f32(k) * 0.78539816;
+    let dir = vec2<f32>(cos(phi), sin(phi));
+    let hDiff = sampleDemElevM(groundXZ + dir * r) - curvDrop - elevM;
+    let posH = max(hDiff, 0.0);
+    let sinAlpha = posH / sqrt(max(posH * posH + r * r, 1.0));
+    let w = max(0.0, dot(nMacro.xz, dir)) * 0.5 + 0.5;
+    occSum = occSum + sinAlpha * w;
+    wSum = wSum + w;
+  }
+  let rawOcc = clamp(1.0 - occSum / max(wSum, 1e-4), 0.38, 1.0);
+  let distFade = 1.0 - smoothstep(4500.0, 6000.0, distM);
+  let paveFade = 1.0 - smoothstep(0.25, 0.50, paveAny);
+  return mix(1.0, rawOcc, distFade * paveFade);
+}
+
 fn computeBrunetonLightingBase(elevM: f32) -> LightingPair {
   let botR = atm.radiiAndMieG.x;
   let elevKm = max(elevM * 0.001, 0.002);
