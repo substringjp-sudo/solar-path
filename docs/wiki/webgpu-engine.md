@@ -21,6 +21,8 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **수평선 공기원근 안정화 · `toneChroma`(12-25, `7893cfbe`)**: `computeHorizonStableAerial`(50 m 리프트, 8구간 중점 적분, `rSpec`, `L_hor` 클램프) 및 이중 곱셈 `(1 - totalTrans)` 제거. `postProcess.wgsl` 에 `toneChromaMap`(강도 `0.4`, 해 15°→35° 페이드) 추가.
 - **DEM 능선 그림자 · 8방위 하늘 차폐(12-25, `1d89cf72`)**: 새 텍스처 · 패스 없이 `sampleTerrainSunShadow`(8스텝 지수 25~3200 m, 지구 곡률 · 소프트 페넘브라) + `sampleSkyHorizonOcc`(8방위 600 m 링, 코사인 가중, 하한 0.38)를 지형 · 건물에 연결.
 - **구름 0.5× 반해상도 패스 · 조작 중 LOD(12-25, `ec981ed2`)**: `cloudHalfTex`(`rgba16float` 0.5×, 깊이 다운샘플링 불필요) + `CLOUD_COMPOSITE_WGSL`(`one`, `src-alpha` 프리멀티플라이드 합성) 및 `interacting` 플래그 연동 `highQ` 스텝 LOD.
+- **건물 캐스트 섀도(12-25, `ddbab1e0`)**: `512×512 r16float bldHeightTex`(±1200 m, CPU 삼각형 max-height 래스터, 로컬 높이 저장 + 셰이더 `sampleDemElevM + bldH` → DEM 순서 무관)를 `terrain`/`buildings` `@group(1)` 에 바인드해 도로 · 지형 · 이웃 건물에 8스텝 그림자 적용.
+- **수면 구름 반사 · 젖은 아스팔트 반사(12-25, `299e2c5b`)**: `cloudHalfTex` 를 `terrain` `@group(1) @binding(4)`(`13/16`, `bldHeightMeta.w` 플래그)에 붙여 반사 벡터 `R` 클립 공간 투영 1샘플로 수면 구름 반사를 합성하고, 흐림/안개 조건(`roadWetness`)에서 젖은 아스팔트 프레넬 · 가로등 반사를 증폭.
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
 ## 핵심 수치

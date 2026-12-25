@@ -1,3 +1,5 @@
+- 2026-12-25 · feat(webgpu) — `cloudHalfTex` 기반 수면 구름 반사(`sampleReflectedCloud`) 및 흐림/안개 조건 젖은 아스팔트 프레넬·가로등 반사 추가(`299e2c5b`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
+- 2026-12-25 · feat(webgpu) — `512×512 r16float bldHeightTex`(CPU 삼각형 max-height 래스터, 로컬 높이 저장) 기반 건물→도로/지형/이웃 건물 8스텝 그림자 추가(`ddbab1e0`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · perf(webgpu) — 구름 0.5× 반해상도 패스(`cloudHalfTex` `rgba16float` + `CLOUD_COMPOSITE_WGSL` 바이리니어 합성) 및 `interacting` 조작 중 스텝 LOD 추가(`ec981ed2`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — DEM 능선 자체 그림자(`sampleTerrainSunShadow`, 8스텝 지수 25~3200 m) 및 8방위 지평선 하늘 차폐(`sampleSkyHorizonOcc`, 600 m 링) 지형·건물 연결(`1d89cf72`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 수평선 공기원근 8구간 안정화(`computeHorizonStableAerial` + `(1 - totalTrans)` 이중 곱셈 버그 제거) 및 `toneChromaMap`(강도 0.4, 15°→35° 페이드) 이식(`7893cfbe`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
