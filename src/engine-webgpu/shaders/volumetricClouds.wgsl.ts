@@ -30,7 +30,8 @@ struct CloudLane {
   // x: 세포 세기, y: 세포 파장 km, z: erode, w: carve
   cell: vec4<f32>,
   // x: sMid (목표 운량 문턱), y: sLo (소멸 위상 문턱), z: sHi (형성 위상 문턱), w: cycleClock
-  macro: vec4<f32>,
+  // 문턱이 음수면 자르지 않고 빈 곳을 채움(비 내리는 판구름): cov' = (cov − s)/(1 − s), s = −c/(1−c) 이면 mix(cov, 1, c)
+  macroCover: vec4<f32>,
 };
 
 struct CloudUniforms {
@@ -295,7 +296,7 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
   let w0 = sheetWeight(pd);
   let w = clamp(mix(w0, clamp(w0 * 0.44 + 0.56 * hf + 0.14 * diff, 0.0, 1.0), 0.74), 0.0, 1.0);
   var cov = sheetMix(a, b, w);
-  if (cov <= 1e-4) { return 0.0; }
+  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
 
   // 장파장 비주기 변조 (24 km 타일 주기성 완화)
   let ls = genusLsField(pd);
@@ -303,14 +304,14 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
   cov = pow(max(cov, 1e-4), lsExp);
 
   // 층별 운량 문턱 + 덩어리 생애 (고정 타일을 예보 운량에 맞춰 자르며 자리별 형성/소멸)
-  let sMid = L.macro.x;
-  let sLo = L.macro.y;
-  let sHi = L.macro.z;
+  let sMid = L.macroCover.x;
+  let sLo = L.macroCover.y;
+  let sHi = L.macroCover.z;
   let lamCyc = max(L.cell.y, 1.5);
   let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
   var sCut = sMid;
-  if (cycFade > 0.01 && L.macro.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macro.w) * cycFade;
+  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
+    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
     sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
     if (sCut <= 0.001 && abs(cyc) > 0.01) {
       cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
@@ -321,6 +322,8 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
     if (lin <= 1e-4) { return 0.0; }
     let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
     cov = pow(lin, edgePow);
+  } else if (sCut < -0.001) {
+    cov = (cov - sCut) / (1.0 - sCut);
   }
   if (cov <= 1e-4) { return 0.0; }
 
@@ -464,14 +467,14 @@ fn sampleLowWeatherDensity(
   let a = weatherLife(uv + L.drift.xy, lod, ch);
   let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
   let b = weatherLife(uvB, lod, ch);
-  if (a <= 1e-4 && b <= 1e-4) { return 0.0; }
+  if (a <= 1e-4 && b <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
 
   let pd = pKm + L.wind.zw;
   let diff = a - b;
   let w0 = sheetWeight(pd);
   let w = clamp(mix(w0, clamp(w0 * 0.44 + 0.56 * hf + 0.14 * diff, 0.0, 1.0), 0.74), 0.0, 1.0);
   var cov = sheetMix(a, b, w);
-  if (cov <= 1e-4) { return 0.0; }
+  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
 
   // 장파장 비주기 변조 (24 km 타일 주기성 완화)
   let ls = genusLsField(pd);
@@ -479,14 +482,14 @@ fn sampleLowWeatherDensity(
   cov = pow(max(cov, 1e-4), lsExp);
 
   // 층별 운량 문턱 + 덩어리 생애 (고정 타일을 예보 운량에 맞춰 자르며 자리별 형성/소멸)
-  let sMid = L.macro.x;
-  let sLo = L.macro.y;
-  let sHi = L.macro.z;
+  let sMid = L.macroCover.x;
+  let sLo = L.macroCover.y;
+  let sHi = L.macroCover.z;
   let lamCyc = max(L.cell.y, 1.5);
   let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
   var sCut = sMid;
-  if (cycFade > 0.01 && L.macro.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macro.w) * cycFade;
+  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
+    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
     sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
     if (sCut <= 0.001 && abs(cyc) > 0.01) {
       cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
@@ -497,6 +500,8 @@ fn sampleLowWeatherDensity(
     if (lin <= 1e-4) { return 0.0; }
     let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
     cov = pow(lin, edgePow);
+  } else if (sCut < -0.001) {
+    cov = (cov - sCut) / (1.0 - sCut);
   }
   if (cov <= 1e-4) { return 0.0; }
 
@@ -723,20 +728,20 @@ fn evalFarShellLane(
   let b = weatherLife(uvB, lod, ch);
   let pd = pKm + L.wind.zw;
   var cov = sheetMix(a, b, sheetWeight(pd));
-  if (cov <= 1e-4) { return clear; }
+  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return clear; }
 
   let ls = genusLsField(pd);
   let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
   cov = pow(max(cov, 1e-4), lsExp);
 
-  let sMid = L.macro.x;
-  let sLo = L.macro.y;
-  let sHi = L.macro.z;
+  let sMid = L.macroCover.x;
+  let sLo = L.macroCover.y;
+  let sHi = L.macroCover.z;
   let lamCyc = max(L.cell.y, 1.5);
   let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
   var sCut = sMid;
-  if (cycFade > 0.01 && L.macro.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macro.w) * cycFade;
+  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
+    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
     sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
     if (sCut <= 0.001 && abs(cyc) > 0.01) {
       cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
@@ -747,6 +752,8 @@ fn evalFarShellLane(
     if (lin <= 1e-4) { return clear; }
     let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
     cov = pow(lin, edgePow);
+  } else if (sCut < -0.001) {
+    cov = (cov - sCut) / (1.0 - sCut);
   }
   if (cov <= 1e-4) { return clear; }
 
@@ -802,7 +809,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   let lowCov = clamp(cloud.cover.x, 0.0, 1.0);
   let lowLaneOn = cloud.lifeParams.y > 0.5;
-  let lowActive = select(lowCov > 0.01, lowCov > 0.005 || cloud.lowLane.macro.x < 0.995, lowLaneOn);
+  let lowActive = select(lowCov > 0.01, lowCov > 0.005 || cloud.lowLane.macroCover.x < 0.995, lowLaneOn);
   let laneN = i32(cloud.wind.z);
   if (!lowActive && laneN == 0) {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);

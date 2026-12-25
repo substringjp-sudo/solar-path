@@ -5,6 +5,7 @@
  * - 후처리 패스(`postProcessPipeline`)에서 5-tap 블룸, 자동 노출, 섀도우 리프트, ACES 필름 톤매핑, sRGB 감마를 일괄 수행합니다.
  * - 장노출 누적 패스(`accumPipeline`)는 `accumTexA ↔ accumTexB` 핑퐁으로 평균 노출 및 별 궤적(Lighten)을 GPU에서 직접 합성합니다.
  */
+import { deckWeight } from '../engine/volumetric/cloudGenusShaders';
 import { LONG_EXPOSURE_ACCUM_WGSL, POST_PROCESS_WGSL } from './shaders/postProcess.wgsl';
 import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
 import { macroThresholdTable } from '../engine/volumetric/macroShader';
@@ -394,11 +395,17 @@ export class WebGpuAtmosphereEffects {
 
     const lut = L.channel >= 0 && L.channel < 4 ? this.cloudMacroLuts[L.channel] : null;
     const cycAmp = LANE_CYCLE_AMP[L.genus] ?? 0.45;
-    const cMid = Math.max(0, Math.min(1, L.cover));
+    // 비 내리는 판구름: 목표 운량을 강수량만큼 1 쪽으로 올리고, 거의 닫힌 층(deckWeight)에서만 타일에 남은 틈을 채움
+    // (음수 문턱 — 셰이더 CloudLane.macroCover 주석). 비가 없으면 0 이라 그대로.
+    const rainClose = Math.max(0, Math.min(1, L.rainClose ?? 0));
+    const c0 = Math.max(0, Math.min(1, L.cover));
+    const cMid = c0 + (1 - c0) * rainClose;
+    const fill = Math.min(0.98, rainClose * deckWeight(cMid));
+    const closed = (s: number) => s * (1 - fill) - fill / (1 - fill);
     const delta = cycAmp * cMid * (1 - 0.85 * cMid);
-    const sMid = sampleMacroThreshold(lut, cMid);
-    const sLo = sampleMacroThreshold(lut, Math.max(0, cMid - delta));
-    const sHi = sampleMacroThreshold(lut, Math.min(1, cMid + delta));
+    const sMid = closed(sampleMacroThreshold(lut, cMid));
+    const sLo = closed(sampleMacroThreshold(lut, Math.max(0, cMid - delta)));
+    const sHi = closed(sampleMacroThreshold(lut, Math.min(1, cMid + delta)));
     const laneLifeSec = L.genus === 'ci'
       ? 2400
       : (L.genus === 'cs' || L.genus === 'as' || L.genus === 'st' || L.genus === 'ns')

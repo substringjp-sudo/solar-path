@@ -11,7 +11,7 @@ import { GENUS, type GenusLayer } from '../engine/volumetric/cloudGenusParams';
 import { genusEnvelope, genusLayerShape } from '../engine/volumetric/cloudGenusShaders';
 import { layerPhysics } from '../engine/volumetric/cloudPhysics';
 import { buildLiveScene } from '../engine/volumetric/liveScene';
-import type { LiveSceneArgs } from '../engine/volumetric/liveSceneBase';
+import { rainColumnClosure, type LiveSceneArgs } from '../engine/volumetric/liveSceneBase';
 import {
   DEFAULT_VOLUMETRIC_OPTIONS,
   GENUS_TILE_KM,
@@ -30,13 +30,17 @@ const OPTIONS: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, genus: true,
 /** 빙정 비율 — 매끈한 밀도식(문턱 없음)과 위상함수를 고르는 값. */
 const ICE_FRAC: Record<string, number> = { ci: 1, cs: 1, cc: 0.8 };
 
+/** 비를 내리는 판구름(소나기구름 cu · cb 는 틈이 있는 것이 맞아 뺌). */
+const SHEET_GENERA = new Set<string>(['ns', 'st', 'sc', 'as']);
+
 /** 구름 분포를 계산(필요하면 굽기)합니다. 취소되거나 굽기가 실패하면 null. */
 export async function loadWebGpuCloudWeather(
   args: LiveSceneArgs,
   cancelled: () => boolean,
 ): Promise<WebGpuCloudWeatherData | null> {
   // fill: 흐린 날 저·중층을 파동 장 한 층으로 합치는 WebGL2 전용 경로 — 여기서는 층을 나눠 받습니다.
-  const input = buildLiveScene({ ...args, fill: false }).input;
+  const scene = buildLiveScene({ ...args, fill: false });
+  const input = scene.input;
   let planInput = input;
   if (!input.macro) {
     const env: Partial<Record<'low' | 'mid' | 'high', number>> = { ...input.tileCoverEnvelope };
@@ -101,6 +105,11 @@ export async function loadWebGpuCloudWeather(
       cellLamKm: cells.lam[i] ?? 1,
     });
   }
+
+  // 비가 내리는 자리의 하늘은 비를 내리는 판구름이 덮고 있음 — WebGL2 의 채우기(fillProfileOf)와 같은 식을 가장 짙은 판구름 한 층에.
+  const rainClose = rainColumnClosure(scene.obs?.precipitation);
+  const sheet = rainClose > 0 ? lanes.filter((l) => SHEET_GENERA.has(l.genus)).sort((x, y) => y.cover - x.cover)[0] : undefined;
+  if (sheet) sheet.rainClose = rainClose;
 
   const base = { tileKm: GENUS_TILE_KM, sceneMs: args.date.getTime(), lanes };
   if (lanes.length === 0) return { ...base, key: 'clear', size: 1, rgba: new Uint8Array(4) };

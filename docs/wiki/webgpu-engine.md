@@ -5,6 +5,7 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 갱신: 2026-12-24
 
 ## 지금 상태
+- **비구름 닫기 · 예약어(2026-12-25)**: 비 내리는 판구름(ns · st · sc · as 중 가장 짙은 한 층)은 목표 운량을 강수량만큼 1 로 올리고, 거의 닫힌 층에서만 남은 틈을 채움(`CloudLane.macroCover` 음수 문턱). WGSL 예약어(`macro` 등)는 이름으로 쓰지 말 것 — tsc 로 안 잡히고 실행 때 WebGL2 로 되돌아감.
 - 고르는 법: `?renderer=webgpu` / `?renderer=webgl`. 실패하면 WebGL2 로 자동 전환.
 - **중 · 상층 구름(12-24)**: WebGL2 와 같은 층 목록(`buildLiveScene`)과 같은 방식으로 구운 24 km 날씨 타일을 읽어 얇은 층을 행진. 물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결. 소광 · 단면은 `layerPhysics`.
   - **12-25 패리티 보정(`0c355c9a`)**: `advanceCloudClock` 으로 첫 프레임부터 연속 1× 드리프트 + `subscribeScrubTime` 구독. `macro: 1` + `tileCoverEnvelope` 폴백(0.96) 으로 베이스 타일 운량 고정(시간 변화 시 같은 자리에서 크기만 커졌다 작아지던 것 해소), `macroThresholdTable` 캐싱 · 2상 `uLife` 교차 샘플링 · `genusLsField` · `cycleField` 추가.
