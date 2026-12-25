@@ -297,6 +297,87 @@ fn computeBrunetonLighting(elevM: f32) -> LightingPair {
   return out;
 }
 
+struct AerialAtmResult {
+  trans: vec3<f32>,
+  inScat: vec3<f32>,
+};
+
+fn computeHorizonStableAerial(eyeAltKm: f32, rd: vec3<f32>, sunDir: vec3<f32>, dKm: f32) -> AerialAtmResult {
+  let botR = atm.radiiAndMieG.x;
+  let liftKm = max(0.0, 0.05 - eyeAltKm);
+  let r0 = clampRadius(atm, botR + eyeAltKm + liftKm);
+  let mu = clampCosine(rd.y);
+  let muS0 = clampCosine(sunDir.y);
+  let nu = clampCosine(dot(rd, sunDir));
+  let hitsGround = rayIntersectsGround(atm, r0, mu);
+  let ratio = botR / max(r0, botR);
+  let muHoriz = -sqrt(max(1.0 - ratio * ratio, 0.0));
+  let w = smoothstep(0.06, 0.12, abs(mu - muHoriz));
+
+  let pR = rayleighPhase(nu);
+  let pM = miePhase(atm.radiiAndMieG.z, nu);
+
+  var tLut = vec3<f32>(1.0);
+  var lLut = vec3<f32>(0.0);
+  if (w > 0.0) {
+    tLut = getTransmittanceSegment(atm, transmittanceTex, linearSamp, r0, mu, dKm, hitsGround);
+    let rP = clampRadius(atm, sqrt(dKm * dKm + 2.0 * r0 * mu * dKm + r0 * r0));
+    let muP = clampCosine((r0 * mu + dKm) / max(rP, botR));
+    let muSP = clampCosine((r0 * muS0 + dKm * nu) / max(rP, botR));
+    let scat0 = sampleScattering3D(atm, scatteringTex, linearSamp, r0, mu, muS0, nu, hitsGround);
+    let mie0 = sampleScattering3D(atm, singleMieTex, linearSamp, r0, mu, muS0, nu, hitsGround);
+    let scatP = sampleScattering3D(atm, scatteringTex, linearSamp, rP, muP, muSP, nu, hitsGround);
+    let mieP = sampleScattering3D(atm, singleMieTex, linearSamp, rP, muP, muSP, nu, hitsGround);
+    let dScat = max(scat0 - tLut * scatP, vec3<f32>(0.0));
+    let dMie = max(mie0 - tLut * mieP, vec3<f32>(0.0)) * smoothstep(0.0, 0.01, muS0);
+    lLut = (dScat * pR + dMie * pM) * atm.skyRadToLum.xyz;
+  }
+
+  var out: AerialAtmResult;
+  if (w >= 1.0 || dKm < 1e-4) {
+    out.trans = tLut;
+    out.inScat = clampSpectralRadiance(lLut, muS0);
+    return out;
+  }
+
+  let dt = dKm * 0.125;
+  var T = vec3<f32>(1.0);
+  var L = vec3<f32>(0.0);
+  let diffK = (vec3<f32>(1.0) + atm.groundAlbedo.xyz) * 0.07957747;
+  let rSpec = select(vec3<f32>(1.0), vec3<f32>(1.65, 0.965, 0.875), atm.skyRadToLum.x < 0.01);
+  let sunScale = atm.solarAndRadius.xyz * atm.sunRadToLum.xyz;
+
+  for (var i: i32 = 0; i < 8; i++) {
+    let t = (f32(i) + 0.5) * dt;
+    let rRaw = sqrt(t * t + 2.0 * r0 * mu * t + r0 * r0);
+    let r = clampRadius(atm, rRaw);
+    let h = max(rRaw - botR - liftKm, 0.0);
+    let dR = getRayleighDensity(atm, h);
+    let dM = getMieDensity(atm, h);
+    let dO = getOzoneDensity(atm, h);
+    let sR = atm.rayleigh.xyz * rSpec * dR;
+    let sM = atm.mieScat.xyz * dM;
+    let ext = sR + atm.mieExt.xyz * dM + atm.absorptionExt.xyz * dO;
+    let tSeg = exp(-ext * dt);
+    let muS = clampCosine((r0 * muS0 + t * nu) / max(rRaw, botR));
+    let tSun = getTransmittanceToSun(atm, transmittanceTex, linearSamp, r, muS);
+    let eIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, r, muS) * atm.skyRadToLum.xyz;
+    let J = sunScale * tSun * (sR * pR + sM * pM) + (sR + sM) * eIrr * diffK;
+    L += T * J * (vec3<f32>(1.0) - tSeg) / max(ext, vec3<f32>(1e-7));
+    T *= tSeg;
+  }
+
+  let muHor = max(mu, max(muHoriz + 0.003, 0.008));
+  let scatHor = sampleScattering3D(atm, scatteringTex, linearSamp, r0, muHor, muS0, nu, false);
+  let mieHor = sampleScattering3D(atm, singleMieTex, linearSamp, r0, muHor, muS0, nu, false);
+  let lHor = (scatHor * pR + mieHor * pM) * atm.skyRadToLum.xyz;
+  L = min(L, lHor * (vec3<f32>(1.0) - T));
+
+  out.trans = mix(T, tLut, w);
+  out.inScat = clampSpectralRadiance(mix(L, lLut, w), muS0);
+  return out;
+}
+
 fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f32> {
   let toSurf = worldPos - world.eye.xyz;
   let distM = length(toSurf);
@@ -308,13 +389,14 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let rd = toSurf / max(distM, 1e-4);
   let sunDir = normalize(world.sun.xyz);
   let botR = atm.radiiAndMieG.x;
-  let r0 = clampRadius(atm, botR + max(world.eye.w, 0.002));
-  let mu = clampCosine(rd.y);
+  let eyeAltKm = max(world.eye.w, 0.002);
+  let r0 = clampRadius(atm, botR + eyeAltKm);
   let muS = clampCosine(sunDir.y);
   let nu = clampCosine(dot(rd, sunDir));
-  let hitsGround = rayIntersectsGround(atm, r0, mu);
 
-  let trans = getTransmittanceSegment(atm, transmittanceTex, linearSamp, r0, mu, dKm, hitsGround);
+  let aerial = computeHorizonStableAerial(eyeAltKm, rd, sunDir, dKm);
+  let trans = aerial.trans;
+  let atmInScat = aerial.inScat;
 
   // 시정·미세먼지(파장 의존)와 물방울 안개(파장 중립)를 분리해 고도 감쇠 적분
   let betaMie = max(world.haze.x, 0.02);
@@ -338,12 +420,6 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
 
   let aeroTrans = exp(-vec3<f32>(0.88, 1.0, 1.18) * tauAero);
   let fogTrans = exp(-tauFog);
-  let totalTrans = clamp(trans * aeroTrans * fogTrans, vec3<f32>(0.0), vec3<f32>(1.0));
-
-  // 관측자 시선 방향의 Bruneton 대기 산란광
-  let scat = sampleScattering3D(atm, scatteringTex, linearSamp, r0, max(mu, 0.002), muS, nu, false);
-  let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r0, max(mu, 0.002), muS, nu, false);
-  var inScat = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
   // 경계층 연무·안개 산란: 태양광 경로 감쇠 + 지형/건물 전방 피크 억제(WebGL hDirScaleBg=0 정합)
   let sunTrans = getTransmittanceToSun(atm, transmittanceTex, linearSamp, r0, muS);
@@ -362,15 +438,18 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let excessAeroTau = max(0.0, betaMie - 0.04) * 1.35 * dKm * aeroHeightAvg;
   let aeroBlend = clamp(1.0 - exp(-excessAeroTau * 0.95), 0.0, 0.78);
   let fogBlend = clamp(1.0 - exp(-tauFog * 1.25), 0.0, 0.98);
-  inScat = mix(inScat, hazeScatCol, max(aeroBlend, fogBlend));
 
   // 야간 안개/공중원근 바닥광
   let nightW = 1.0 - smoothstep(-0.18, 0.02, world.sun.w);
   let nightFog = vec3<f32>(0.00022, 0.00032, 0.00052) * (1.0 + min(fogExtKm, 5.0) * 0.85) * nightW;
-  inScat += nightFog;
 
-  let mixW = clamp(vec3<f32>(1.0) - totalTrans, vec3<f32>(0.0), vec3<f32>(0.98));
-  return surfaceRad * totalTrans + inScat * mixW;
+  let hazeTrans = clamp(aeroTrans * fogTrans, vec3<f32>(0.0), vec3<f32>(1.0));
+  let totalTrans = clamp(trans * hazeTrans, vec3<f32>(0.0), vec3<f32>(1.0));
+  let atmUnit = atmInScat / max(vec3<f32>(1.0) - trans, vec3<f32>(1e-3));
+  let hazeColW = max(aeroBlend, fogBlend);
+  let hazeCol = mix(atmUnit, hazeScatCol, hazeColW);
+  let nightTerm = nightFog * clamp(vec3<f32>(1.0) - totalTrans, vec3<f32>(0.0), vec3<f32>(0.98));
+  return surfaceRad * totalTrans + atmInScat * hazeTrans + hazeCol * (vec3<f32>(1.0) - hazeTrans) + nightTerm;
 }
 
 fn acesToneMapWorld(x: vec3<f32>) -> vec3<f32> {

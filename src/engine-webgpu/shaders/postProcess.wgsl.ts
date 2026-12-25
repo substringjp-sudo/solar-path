@@ -44,6 +44,19 @@ fn acesFilmic(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn toneChromaMap(hdr: vec3<f32>, sunAltRad: f32) -> vec3<f32> {
+  let t = acesFilmic(hdr);
+  let w = 0.4 * (1.0 - smoothstep(0.2618, 0.6109, sunAltRad));
+  if (w <= 0.0) {
+    return t;
+  }
+  let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
+  let h = max(hdr, vec3<f32>(0.0));
+  var cP = h * (dot(t, lw) / max(dot(h, lw), 1e-6));
+  cP /= max(1.0, max(cP.r, max(cP.g, cP.b)));
+  return mix(t, cP, min(w, 1.0));
+}
+
 fn computeBaseExposure(sunAltRad: f32) -> f32 {
   let dayExp = mix(5.2, 2.2, smoothstep(0.0, 0.28, sunAltRad));
   return mix(48.0, dayExp, smoothstep(-0.18, -0.02, sunAltRad));
@@ -105,7 +118,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     bloom = (b0 + b1 + b2 + b3 + b4 + b5) * (1.0 / 6.0) * bloomW;
   }
 
-  var mapped = acesFilmic(baseHdr + bloom);
+  var mapped = toneChromaMap(baseHdr + bloom, post.params.x);
 
   // 장노출 암부 리프트(shadowLift)
   let lift = clamp(post.params.z, 0.0, 0.8);
