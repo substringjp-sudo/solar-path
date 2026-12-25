@@ -159,11 +159,11 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   var skyRad = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
   let nightW = 1.0 - smoothstep(-0.18, 0.02, sunAlt);
-  let airglow = vec3<f32>(0.00018, 0.00028, 0.00048) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
+  let airglow = vec3<f32>(0.00045, 0.00068, 0.00115) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
   let moonAlt = asin(clamp(moonDir.y, -1.0, 1.0));
   let moonUp = smoothstep(-0.02, 0.08, moonAlt) * frame.moon.w;
   let moonMu = max(dot(rd, moonDir), 0.0);
-  let moonSky = vec3<f32>(0.00045, 0.00062, 0.00095) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
+  let moonSky = vec3<f32>(0.00095, 0.00130, 0.00200) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
   skyRad += airglow + moonSky;
 
   // 경계층 연무·안개 기반 지평선 베일 (태양 직달 경로 감쇠 + 두터운 안개 등방성 전환)

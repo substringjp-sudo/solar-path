@@ -337,10 +337,14 @@ fn computeBrunetonLightingBase(elevM: f32) -> LightingPair {
   let sunIrr = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz;
   let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, r, muS) * atm.skyRadToLum.xyz;
 
-  // 야간 달빛 + 대기광 바닥 조도 (해가 진 뒤 산·숲·바다 실루엣이 완전 검정으로 죽지 않도록 보정)
+  // 야간 달빛 + 별빛/대기광 + 도심 광공해 바운스 (ACES + 노출 48.0 기준 실루엣·도심 가시성 확보)
   let nightW = 1.0 - smoothstep(-0.18, 0.04, world.sun.w);
   let moonUp = smoothstep(-0.02, 0.12, world.moon.y) * world.moon.w;
-  let nightAmbient = (vec3<f32>(0.0042, 0.0058, 0.0092) * moonUp + vec3<f32>(0.0020, 0.0028, 0.0046)) * nightW;
+  let cityGlowW = clamp(world.building.y, 0.0, 1.0);
+  let starAmb = vec3<f32>(0.0065, 0.0090, 0.0145);
+  let moonAmb = vec3<f32>(0.0095, 0.0130, 0.0205) * moonUp;
+  let cityAmb = vec3<f32>(0.0120, 0.0090, 0.0062) * cityGlowW;
+  let nightAmbient = (starAmb + moonAmb + cityAmb) * nightW;
 
   var out: LightingPair;
   out.sunIrr = sunIrr;

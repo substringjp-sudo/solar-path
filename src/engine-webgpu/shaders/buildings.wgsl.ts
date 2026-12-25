@@ -318,7 +318,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
               litCol = mix(litCol, coolCol, smoothstep(0.62, 1.0, tempRnd));
               let interiorGrad = 0.80 + 0.28 * clamp((fp.y - rect.z) / max(0.05, rect.w - rect.z), 0.0, 1.0);
               let brightVar = mix(0.48, 1.32, winRnd * 0.65 + roomRnd * 0.35);
-              emission = litCol * glow * brightVar * interiorGrad * room.y * 0.022 * distFade;
+              emission = litCol * glow * brightVar * interiorGrad * room.y * 0.014 * distFade;
             }
           }
         }
