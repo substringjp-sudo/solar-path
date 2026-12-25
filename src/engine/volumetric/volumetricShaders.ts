@@ -253,12 +253,15 @@ export function patchAerialAtmosphereEffect(
       '  float k = 1e9;',
       '  if (terrainDistOn > 0.5) k = terrainDistDecodeKm(textureLod(terrainDist, uv, 0.0));',
       '  if (k < 1e8) return effShade * min(k, 350.0);',
-      // 광역 두꺼운 구름 덮개가 사방을 닫을 때(effShade > 0.72 이고 투과율 cloudSkyT < 0.45)만 구름 꼭대기 아래 대류권 하부 공기 기둥도 그늘에 들어갑니다.
+      // 광역 두꺼운 구름 덮개가 사방을 닫을 때(effShade > 0.72 이고 투과율 cloudSkyT < 0.45)만 구름 밑면 아래 공기 기둥도 그늘에 들어갑니다.
       // 기존 sinT > 0.02(EL 1.15°) 계단 조건은 지평선(0°~1.15°)에만 그림자 길이 0km 를 주고 1.15° 위부터 갑자기 80km 그림자를 걸어 지평선 위 암흑 띠를 만들었습니다.
       '  float canopy = smoothstep(0.72, 0.95, effShade) * smoothstep(0.52, 0.22, cloudSkyT);',
       '  if (canopy <= 0.001) return 0.0;',
       '  float horEase = smoothstep(-0.005, 0.08, sinT);',
-      '  return canopy * canopy * effShade * horEase * min(max(cloudAirTopKm, 1.5) / max(sinT, 0.08), 65.0);',
+      // 2026-12-25 그늘 구간은 눈 → 구름 밑면(껍질)까지만. 옛 식은 가장 높은 구름 꼭대기(최대 65 km)까지라 틈 너머 햇빛 받는 하늘까지 어두워졌음.
+      '  float airBaseKm = clamp(cloudAirBaseRelKm, 0.0, 20.0);',
+      '  float airKm = (sqrt(sinT * sinT + 2.0 * airBaseKm / 6360.0) - sinT) * 6360.0;',
+      '  return canopy * canopy * effShade * horEase * min(airKm, 65.0);',
       '}',
       // §129 해 쪽 능선 그림자 속 공기의 길이(km) — 눈에서 시작하는 그늘 구간(Bruneton shadow_length 의 뜻과 같음).
       // 능선 하나(눈 위 높이 z, 해 방위로 거리 D)가 해 방향과 직각으로 길게 놓였다고 보고(지형 셰이더 hazeLitWeight 와 같은 모형),
@@ -879,18 +882,8 @@ export function patchAerialAtmosphereEffect(
       '    float rCam = length(vCameraPosition);',
       '    vec4 fOv = mOvShared;',
       '    float fTer = mTerFlag;',
-      // 광역 두꺼운 구름 덮개(비구름·전천 흐림) 아래에서는 구름이 실제로 덮인 픽셀(fOv.a) 주변과 짙은 전천 흐림(cloudSkyT < 0.45)에서만 배경 대기를 상층 확산 투과광으로 중성화합니다.
-      // 얇은 박무나 구름이 비어 있는 지평선 하늘까지 일괄 탈채도·감쇠시키면 지평선 위 하늘이 탁한 회갈색/먹색으로 죽는 현상이 생깁니다.
-      '    float ovFull = smoothstep(0.88, 0.97, max(cloudAirShade, farAirShade)) * smoothstep(0.38, 0.18, cloudSkyT);',
-      '    float skyCanopy = smoothstep(0.75, 0.96, max(cloudAirShade, farAirShade)) * smoothstep(0.48, 0.18, cloudSkyT) * mix(mix(0.25, 0.95, ovFull), 1.0, smoothstep(0.05, 0.65, fOv.a));',
-      '    if (skyCanopy > 0.005 && fTer < 0.5 && fOv.a < 0.999) {',
-      '      vec3 bgOnly = max(outputColor.rgb - fOv.rgb, vec3(0.0));',
-      '      float bgL = dot(bgOnly, vec3(0.2126, 0.7152, 0.0722));',
-      '      float bgBlue = clamp((bgOnly.b - bgOnly.r) / max(bgL, 1e-5), 0.0, 1.0);',
-      '      vec3 greyBg = mix(bgOnly, vec3(bgL) * vec3(0.96, 0.98, 1.02), clamp(skyCanopy * (0.50 + 0.50 * bgBlue), 0.0, 1.0));',
-      '      greyBg *= mix(1.0, clamp(cloudSkyT, 0.08, 1.0), skyCanopy);',
-      '      outputColor.rgb = fOv.rgb + greyBg;',
-      '    }',
+      // 2026-12-25 흐린 날 하늘(구름 뒤 배경)을 어둡게 · 회색으로 낮추던 규칙(skyCanopy) 삭제: 흐림은 구름의 투과율(fOv.a)만으로 나타냄.
+      //   옛 규칙은 구름이 없는 틈에도 최대 95 % 걸려, 낮에도 틈의 하늘이 먹색이 됐음. 파란빛이 새면 구름 불투명도 쪽을 고칠 것.
       ...(IS_WEB ? [] : [
         '    #ifdef VOL_FAR_HORIZON',
         '    float maxFarSin = (farBaseKm.x + farThickKm.x + 1.0) / max(42.0, max(50.0, farCutKm) - 8.0) + 0.02;',
@@ -953,7 +946,7 @@ export function patchAerialAtmosphereEffect(
       '      float twAzWide = 0.24 + 0.76 * pow(max(0.0, 0.5 + 0.5 * twCosAz), 1.25);',
       '      vec3 twWarm = (twSunE * 0.035 + twSkyE * 0.24) * (twElBand * twAzCore * vec3(1.08, 0.98, 0.84) + twMidBand * twAzWide * vec3(0.58, 0.56, 0.54));',
       '      float twOvercast = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
-      '      float twClear = (1.0 - fOv.a) * (1.0 - fCloudAlpha) * (1.0 - skyCanopy) * smoothstep(0.85, 0.25, twOvercast) * clamp(cloudSkyT, 0.0, 1.0);',
+      '      float twClear = (1.0 - fOv.a) * (1.0 - fCloudAlpha) * smoothstep(0.85, 0.25, twOvercast) * clamp(cloudSkyT, 0.0, 1.0);',
       '      outputColor.rgb += twWarm * (twWindow * twClear * hdrBufGain);',
       '    }',
       '  }',

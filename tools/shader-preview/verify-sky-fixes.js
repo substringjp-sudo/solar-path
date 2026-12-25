@@ -203,8 +203,8 @@ const balancedBraces = (s) => {
   console.log('\n[7] 비구름·만운 연속 과포화 바닥(genusFloor) · 포화 보존 혼합 · 액체 강수 수막 · 구름 아래 대기 차폐');
   ok(cloudFrag.includes('uniform vec4 genusFloor;') && cloudFrag.includes('uCdf') && cloudFrag.includes('bothSat'),
     'cloudFlowShader: 포화 보존 Irwin-Hall 혼합(uCdf/bothSat) 및 과포화 바닥(genusFloor) 패치 적용');
-  ok(mergedFrag.includes('skyCanopy') && /genusSheetMix/i.test(mergedFrag),
-    'aerialPass: 원거리 포화 보존 생애 혼합 및 만운 덮개 아래 하늘 청색 감쇠(skyCanopy) 적용');
+  ok(!mergedFrag.includes('skyCanopy') && /genusSheetMix/i.test(mergedFrag),
+    'aerialPass: 원거리 포화 보존 생애 혼합 및 구름 뒤 하늘을 어둡게 하던 규칙(skyCanopy) 없음');
   const warmRainHaze = M.hazeFromObs({ visibility: 18000, humidity: 93, precipitation: 1.8, t2mC: 16, td2mC: 15.2 });
   ok(warmRainHaze != null && warmRainHaze.aod > 0.25 && warmRainHaze.alpha < 0.65 && warmRainHaze.g > 0.72 && warmRainHaze.g < 0.85,
     `액체 강수(16°C, 1.8mm/h, RH 93%) 수막 Mie 소광 활성 (AOD=${warmRainHaze?.aod.toFixed(3)}, alpha=${warmRainHaze?.alpha.toFixed(3)}, g=${warmRainHaze?.g.toFixed(3)})`);

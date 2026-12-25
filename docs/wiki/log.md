@@ -1,3 +1,4 @@
+- 2026-12-25 · fix(sky) — 흐린 날 구름 틈의 하늘이 낮에도 먹색이고 구름은 하얗게 타던 것: 구름 뒤 하늘을 낮추던 규칙(`skyCanopy`, 12-19 `e217dbad` 에서 틈 몫 25 → 95 %) 삭제, 구름 아래 공기 그늘(`volCloudAirKm`)은 구름 꼭대기 대신 밑면까지만. 폰 확인 대기 — [하늘](sky-atmosphere.md)
 - 2026-12-25 · fix(webgpu) — 야간 칠흑 재교정(ACES+노출 48.0 실측: 기존 `forest [7,11,10]`·`urban [13,16,22]` → `starAmb`/`moonAmb`/`cityAmb` 추가로 `new+rural [13,22,20]`·`full+city [75,82,101]`, 하늘 `airglow`/`moonSky` 정합, 창문 발광 `0.022→0.014`) — [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · fix(buildings) — 경사지 부유 방지용 전 건물 콘크리트 기단 스커트 확장(`SKIRT_DEPTH_M 5.0→19.2 m`, `nearWalls EXTRA_SKIRT_M 16→0`), WebGPU 해안 건물 해수면 하한 클램프(`max(baseElevM, 0.6)`) 및 지하 기단 무지 콘크리트 처리 — [지형](terrain-ground.md) · [WebGPU 엔진](webgpu-engine.md)
 - 2026-12-25 · feat(webgpu) — 근경 도로 표식(`computeRoadMarks` 백색 가장자리·황색 중앙 점선) 및 건물 접지 AO(`sampleBuildingContactAo`, `bldHeightTex` 2링 4방향) 추가(`5b40842b`, Opus→Neon→Helium) — [WebGPU 엔진](webgpu-engine.md)
