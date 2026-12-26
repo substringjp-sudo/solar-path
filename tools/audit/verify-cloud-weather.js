@@ -20,7 +20,8 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     `export * from '${ROOT}/src/engine/volumetric/groundBounce';`,
     `export * from '${ROOT}/src/utils/terrain/groundAlbedo';`,
     `export { REGION_WX_VARS, REGION_RINGS_KM } from '${ROOT}/src/utils/weather/regionalAir';`,
-    `export { satelliteDateRange, fetchSatelliteIrradiance } from '${ROOT}/src/utils/weather/satelliteIrradiance';`,
+    `export { satelliteDateRange, fetchSatelliteIrradiance, missingInGk2aBox, fillFromGk2a } from '${ROOT}/src/utils/weather/satelliteIrradiance';`,
+    `export * from '${ROOT}/src/utils/weather/gk2aIrradiance';`,
     `export { webGpuLayersOf } from '${ROOT}/src/engine-webgpu/WebGpuCloudWeather.web';`,
   ].join('\n'));
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${stub}`, `--alias:expo-file-system/legacy=${stub}`, '--loader:.png=dataurl', '--log-level=error', `--outfile=${out}`], { cwd: ROOT });
@@ -65,6 +66,56 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     assert.equal(M.satelliteDateRange(t, 1, Date.UTC(2026, 11, 26, 22)), '&past_days=1&forecast_days=1&timezone=auto');
     assert.equal(M.satelliteDateRange(t, 1, Date.UTC(2026, 11, 27, 3)), '&start_date=2026-12-26&end_date=2026-12-27&timezone=auto');
   });
+  const G = require(path.join(ROOT, 'functions/gk2a.js')), KST = 9 * 3600e3, day = Date.parse('2026-12-24T00:00:00Z') - KST;
+  const stamp = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 12);
+  check('천리안 서버: 인자 확인과 응답 읽기', () => {
+    const now = Date.parse('2026-12-24T03:07:00Z'), q = G.gk2aQuery({ lat: '37.5665', lon: '126.978', day: '20261224' }, now);
+    assert.deepEqual([q.lat, q.lon, stamp(q.from), stamp(q.to)], ['37.55', '127.00', '202612232000', '202612240300']);
+    for (const b of [{ lat: '35.6', lon: '139.7', day: '20261224' }, { lat: '', lon: '127', day: '20261224' }, { lat: '37', lon: '127', day: '20260231' }, { lat: '37', lon: '127', day: '20261226' }, { lat: '37&x=1', lon: '127', day: '20261224' }]) assert.equal(G.gk2aQuery(b, now), null, JSON.stringify(b));
+    const want = [[Date.UTC(2026, 11, 24, 3), 412.3], [Date.UTC(2026, 11, 24, 3, 10), null], [Date.UTC(2026, 11, 24, 3, 20), 0]];
+    const wide = '#START7777\n# TMFC VAR LON LAT 202612240300 202612240310 202612240320\n 202612240330 DSR 127.00 37.55 412.3 -999.0 0\n#7777END';
+    const long = '# TMFC, VAR, LON, LAT, VALUE\n202612240300,DSR,127.0,37.55,412.3\n202612240310,DSR,127.0,37.55,-999\n202612240320,DSR,127.0,37.55,0\n';
+    for (const t of [wide, wide.replace(/ +/g, ','), long]) assert.deepEqual(G.parseGk2aPoint(t), want);
+    for (const t of ['', '{"result":{"status":403,"message":"활용신청이 필요한 API입니다."}}', '<html>error</html>', '# TMFC VAR LON LAT\n']) assert.equal(G.parseGk2aPoint(t).length, 0);
+  });
+  check('천리안 → 앱이 쓰는 한 시간 평균 · 직달', () => {
+    const la = 37.55, lo = 127, clear = [], half = [];
+    for (let ms = day + 5 * 3600e3; ms <= day + 20 * 3600e3; ms += 600e3) { const g = 1000 * M.sunHeightMean(ms + 1800e3, la, lo); clear.push([ms, g]); half.push([ms, ms % 1800e3 ? g : null]); }
+    const a = M.hourlyFromGk2a(clear, '2026-12-24', la, lo), b = M.hourlyFromGk2a(half, '2026-12-24', la, lo);
+    assert.equal(a.time[12], '2026-12-24T12:00'); near(a.ghi[12], 1000 * M.sunHeightMean(day + 12 * 3600e3, la, lo), 12); assert(a.ghi[3] === null && a.ghi[23] === null);
+    near(b.ghi[10], a.ghi[10], 6);   // 셋에 하나 빠져도 같음
+    let prev = 0; for (let g = 0; g <= 600; g += 5) { const d = M.directFromGlobal(g, 0.5, day); assert(d >= prev - 1e-9 && d * 0.5 <= g + 1e-9, `${g} → ${d}`); prev = d; }
+    // 히마와리는 그대로, 빈 시각만 채움
+    const sat = { time: a.time, ghi: a.ghi.map((v, i) => (i < 10 ? v && 111 : null)), dni: a.dni.map((v, i) => (i < 10 ? v && 222 : null)), observedUntilMs: day + 9 * 3600e3 };
+    const noon = day + 16 * 3600e3, f = M.fillFromGk2a(sat, a);
+    assert(M.missingInGk2aBox(sat, '2026-12-24', la, lo, noon) && M.missingInGk2aBox(null, '2026-12-24', la, lo, noon) && !M.missingInGk2aBox(f, '2026-12-24', la, lo, noon));
+    assert(!M.missingInGk2aBox(null, '2026-12-24', 35.68, 139.7, noon) && !M.missingInGk2aBox(null, '2026-12-24', la, lo, day + 3600e3), '일본 · 밤');
+    assert(f.ghi[9] === 111 && f.dni[9] === 222 && f.ghi[12] === a.ghi[12] && f.observedUntilMs >= day + 17 * 3600e3);
+    return `맑은 겨울 정오 전천 ${a.ghi[12].toFixed(0)} → 직달 ${a.dni[12].toFixed(0)} W/m²`;
+  });
+  {
+    // 처음부터 끝까지: 가짜 기상청 → 서버 함수 → 앱 요청
+    const real = globalThis.fetch, calls = []; let offset = 32400, key = 'k';
+    globalThis.fetch = async (u) => {
+      u = String(u); calls.push(u);
+      if (u.includes('open-meteo')) return new Response(JSON.stringify({ utc_offset_seconds: offset, hourly: { time: ['2026-12-24T12:00'], shortwave_radiation: [null], direct_normal_irradiance: [null] } }));
+      const p = new URL(u, 'http://x').searchParams, r = { code: 0, set() {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; } };
+      await G.handleGk2a({ query: Object.fromEntries(p) }, r, async (up) => { calls.push(up); const s = []; for (let ms = day + 5 * 3600e3; ms <= day + 20 * 3600e3; ms += 600e3) s.push(`${stamp(ms)} DSR 127 37.55 300`); return new Response(s.join('\n')); }, key);
+      return new Response(JSON.stringify(r.body), { status: r.code });
+    };
+    let seoul, china, noKey;
+    const at = new Date(2026, 11, 24, 12);
+    try {
+      seoul = await M.fetchSatelliteIrradiance(37.5665, 126.978, at);
+      const n = calls.length; offset = 28800; china = await M.fetchSatelliteIrradiance(40.1, 124.4, at); var chinaCalls = calls.length - n;
+      offset = 32400; key = ''; noKey = await M.fetchSatelliteIrradiance(35.18, 129.07, at);
+    } finally { globalThis.fetch = real; }
+    check('히마와리가 비면 천리안으로, 키가 없으면 예보로', () => {
+      near(seoul.ghi[seoul.time.indexOf('2026-12-24T12:00')], 300, 6);
+      assert(china === null && chinaCalls === 1, '시간대가 다른 곳은 묻지 않음'); assert(noKey === null);
+      assert(calls.filter((c) => c.includes('authKey')).every((c) => c.startsWith('https://apihub.kma.go.kr/')), '키는 기상청에만');
+    });
+  }
   check('관측점 층 = 둘레 고리 = WebGPU 층 운량', () => {
     let n = 0, rings = 0;
     for (const low of [20, 60, 80, 95]) for (const precipitation of [0, 0.2, 2]) {

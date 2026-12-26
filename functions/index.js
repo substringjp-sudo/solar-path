@@ -12,8 +12,14 @@
  * - GET /api/himawari/targetTimes_fd.json
  * - GET /api/himawari/<basetime>/fd/<validtime>/B13/TBB/<z>/<x>/<y>.jpg
  * - GET /api/overpass?data=...
+ * - GET /api/gk2a?lat=37.55&lon=127.00&day=20261227 (천리안 2A 일사, 한국 날짜)
  */
 const { onRequest } = require('firebase-functions/v2/https');
+const { defineSecret } = require('firebase-functions/params');
+const { handleGk2a } = require('./gk2a');
+
+/** 기상청 API허브 인증키. 넣는 법: firebase functions:secrets:set KMA_API_KEY --project p-plan */
+const KMA_API_KEY = defineSecret('KMA_API_KEY');
 
 const REGION = 'asia-northeast3';
 const USER_AGENT = 'ForeScape-WebProxy/1.0';
@@ -141,6 +147,7 @@ exports.apiProxy = onRequest(
     memory: '256MiB',
     timeoutSeconds: 30,
     maxInstances: 20,
+    secrets: [KMA_API_KEY],
   },
   async (req, res) => {
     setCorsHeaders(res);
@@ -167,6 +174,11 @@ exports.apiProxy = onRequest(
       if (reqPath.startsWith('/api/himawari/')) {
         const subpath = reqPath.slice('/api/himawari/'.length);
         await handleHimawari(req, res, subpath);
+        return;
+      }
+
+      if (reqPath === '/api/gk2a') {
+        await handleGk2a(req, res, fetchWithTimeout, KMA_API_KEY.value());
         return;
       }
 

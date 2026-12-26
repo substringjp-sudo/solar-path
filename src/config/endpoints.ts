@@ -47,6 +47,13 @@ export function getHimawariBaseUrl(): string {
   return DIRECT_HIMAWARI_BASE;
 }
 
+/** 천리안 2A 일사(중계 서버 전용 — 기상청 인증키가 서버에만 있어 앱도 서버에 물음). 0.05° 칸으로 맞춰 같은 동네는 저장된 답을 나눠 씀 */
+export function buildGk2aUrl(lat: number, lon: number, dateStr: string): string {
+  const base = isWebBrowserRuntime() ? getWebApiBase() : getWebApiBase() || 'https://forescape-web.web.app';
+  const g = (v: number) => (Math.round(v * 20) / 20).toFixed(2);
+  return `${base}/api/gk2a?lat=${g(lat)}&lon=${g(lon)}&day=${dateStr.replace(/-/g, '')}`;
+}
+
 /** Overpass API 후보 목록 (웹은 `/api/overpass` 프록시를 1순위로 시도 후 직접 미러 폴백) */
 export function getOverpassUrls(): readonly string[] {
   if (isWebBrowserRuntime()) {

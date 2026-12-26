@@ -8,12 +8,14 @@
  *
  * 요청: 관측점 1 점 · 변수 2 개(GHI·DNI) · 어제~오늘(timezone=auto). `fetchSatelliteBias`(§70) 와 같은 끝점이지만 그것은 8 일치 GHI 로
  * 운량 편향을 재고, 이것은 시각별 DNI 를 그대로 나릅니다. 실패하면 null — 예보 그대로 갑니다.
+ * 한국에서 히마와리가 비면(2026-11-20~ JAXA 서버 중단) 천리안 2A 로 빈 시각을 채움(gk2aIrradiance.ts).
  *
  * ⚠ `timezone=auto` 시각 문자열에는 시간대 표시가 없습니다. 예보 시각 축도 같은 자리의 `timezone=auto` 라 **문자열로** 맞춥니다
  * (`attachAirQuality` 와 같은 방식). 기기 시간대와 무관합니다.
  */
 import { gridBucket } from './weatherCacheKey';
 import { localDateString } from '../localDate';
+import { fetchGk2aHourly, inGk2aBox, sunHeightMean, type Gk2aHourly } from './gk2aIrradiance';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 
 export interface SatelliteIrradianceHourly {
@@ -89,38 +91,63 @@ export const fetchSatelliteIrradiance = async (
 
   const url = `https://satellite-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
     `&hourly=shortwave_radiation,direct_normal_irradiance&models=satellite_radiation_seamless${satelliteDateRange(targetDate, 1)}`;
+  let out: SatelliteIrradianceHourly | null = null, failed: unknown = null;
+  // 조회 범위에는 시간대가 다른 중국 땅도 들어감 → 한국 시각을 쓰는 자리만. 응답을 못 받았으면 남한 위도로 판단
+  let korean = lat < 38.7;
   try {
     const res = await fetchWithTimeout(url, signal, 8000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (data?.error) throw new Error(data.reason || 'unknown');
+    if (Number.isFinite(data?.utc_offset_seconds)) korean = data.utc_offset_seconds === 9 * 3600;
     const time: string[] = Array.isArray(data?.hourly?.time) ? data.hourly.time : [];
     const col = (a: unknown): (number | null)[] => time.map((_, i) => {
       const v = Array.isArray(a) ? a[i] : null;
       return typeof v === 'number' && Number.isFinite(v) ? v : null;
     });
-    const dni = col(data?.hourly?.direct_normal_irradiance);
     const ghi = col(data?.hourly?.shortwave_radiation);
-    const offsetMs = (data?.utc_offset_seconds ?? 0) * 1000;
-    let observedUntilMs = 0;
-    for (let i = time.length - 1; i >= 0; i--) {
-      if (ghi[i] != null) { observedUntilMs = Date.parse(time[i] + 'Z') - offsetMs; break; }
-    }
-    if (!time.length || observedUntilMs === 0) {
-      if (!forceRefresh || !cache.has(key)) setCache(key, null);
-      return null;
-    }
-    const out: SatelliteIrradianceHourly = { time, dni, ghi, observedUntilMs };
-    setCache(key, out);
-    writeJsonDiskCache(`sati_v1_${key}`, out, CACHE_SLOT_MS);
-    return out;
+    const observedUntilMs = lastObservedMs(time, ghi, (data?.utc_offset_seconds ?? 0) * 1000);
+    if (observedUntilMs) out = { time, dni: col(data?.hourly?.direct_normal_irradiance), ghi, observedUntilMs };
   } catch (error) {
-    if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('위성 일사를 받지 못했습니다. 예보 DNI 로 진행합니다:', error);
-    if (forceRefresh && cache.has(key)) return cache.get(key) ?? null;
-    setCache(key, null);
-    return null;
+    failed = error;
+    if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('위성 일사를 받지 못했습니다:', error);
   }
+  if (korean && !signal?.aborted && missingInGk2aBox(out, dateStr, lat, lon, Date.now())) {
+    out = fillFromGk2a(out, await fetchGk2aHourly(lat, lon, dateStr, (u) => fetchWithTimeout(u, signal, 6000)));
+  }
+  if (!out && failed && forceRefresh && cache.has(key)) return cache.get(key) ?? null;
+  setCache(key, out);
+  if (out) writeJsonDiskCache(`sati_v1_${key}`, out, CACHE_SLOT_MS);
+  return out;
 };
+
+/** 마지막으로 값이 있는 시각(참 시각 ms). 없으면 0 */
+function lastObservedMs(time: readonly string[], ghi: readonly (number | null)[], offsetMs: number): number {
+  for (let i = time.length - 1; i >= 0; i--) if (ghi[i] != null) return Date.parse(time[i] + 'Z') - offsetMs;
+  return 0;
+}
+
+/** 천리안을 물을 만큼 비었는지: 한국에서, 대상 날짜의 이미 지난 낮 시각이 통째로 비었거나 둘 넘게 빔(히마와리는 하루 두 번 쉬어 하나쯤은 늘 빔). */
+export function missingInGk2aBox(sat: SatelliteIrradianceHourly | null, dateStr: string, lat: number, lon: number, nowMs: number): boolean {
+  if (!inGk2aBox(lat, lon)) return false;
+  const have = new Map(sat?.time.map((t, i) => [t, sat.ghi[i]]) ?? []);
+  let day = 0, miss = 0;
+  for (let h = 0; h < 24; h++) {
+    const t = `${dateStr}T${String(h).padStart(2, '0')}:00`, ms = Date.parse(`${t}:00+09:00`);
+    if (ms > nowMs - 1800_000 || sunHeightMean(ms, lat, lon) < 0.1) continue;
+    day++; if (have.get(t) == null) miss++;
+  }
+  return miss > 0 && (miss === day || miss > 2);
+}
+
+/** 빈 시각만 천리안 값으로 채움(시각 문자열로 맞춤, 히마와리 값은 그대로). */
+export function fillFromGk2a(sat: SatelliteIrradianceHourly | null, gk: Gk2aHourly | null): SatelliteIrradianceHourly | null {
+  if (!gk) return sat;
+  const at = new Map((sat?.time ?? []).map((t, i): [string, [number | null, number | null]] => [t, [sat!.ghi[i], sat!.dni[i]]]));
+  gk.time.forEach((t, i) => { if (at.get(t)?.[0] == null) at.set(t, [gk.ghi[i], gk.dni[i]]); });
+  const time = [...at.keys()].sort(), ghi = time.map((t) => at.get(t)![0]);
+  return { time, ghi, dni: time.map((t) => at.get(t)![1]), observedUntilMs: lastObservedMs(time, ghi, 9 * 3600_000) };
+}
 
 /**
  * 관측점 시각 축에 붙입니다 — 시각 문자열로 맞추고 짝이 없는 시각은 null(지어내지 않음).

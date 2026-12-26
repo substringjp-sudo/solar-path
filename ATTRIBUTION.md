@@ -13,6 +13,10 @@
 * **제공 데이터**: Open-Meteo 경유 대기질(에어로졸·미세먼지) 데이터
 * **출처**: Contains modified Copernicus Atmosphere Monitoring Service information ([atmosphere.copernicus.eu](https://atmosphere.copernicus.eu))
 
+### 기상청 API허브 · 천리안위성 2A호
+* **제공 데이터**: 지면 하향 단파복사(한국 일사량)
+* **출처**: 기상청, 공공누리 제1유형 ([apihub.kma.go.kr](https://apihub.kma.go.kr))
+
 ### MODIS Land Surface Albedo (WRF static data)
 * **제공 데이터**: 땅 반사율 · 적설 반사율 · 녹지 비율(가공해 `assets/ground/albedo_v1.bin` 으로 포함)
 * **출처**: NASA MODIS, NCAR/UCAR WRF Preprocessing System ([www2.mmm.ucar.edu](https://www2.mmm.ucar.edu/wrf/users/download/get_sources_wps_geog.html))

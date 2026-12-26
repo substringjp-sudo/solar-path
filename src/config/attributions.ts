@@ -66,6 +66,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://visibleearth.nasa.gov',
   },
   {
+    name: '기상청 API허브 · 천리안위성 2A호',
+    meta: 'GEO-KOMPSAT-2A Surface Solar Radiation (Korea)',
+    license: '출처: 기상청 (공공누리 제1유형)',
+    url: 'https://apihub.kma.go.kr',
+  },
+  {
     name: '気象庁 (Japan Meteorological Agency) Himawari',
     meta: 'Himawari-9 Band 13 IR Brightness Temperature (Cloud Map, experimental)',
     license: '出典: 気象庁ホームページ (政府標準利用規約 準拠)',
