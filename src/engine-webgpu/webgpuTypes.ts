@@ -50,6 +50,7 @@ export interface WebGpuSkyFrameInput {
   moonAzDeg: number;
   moonAltDeg: number;
   moonFraction: number;
+  moonDistKm: number;
   eyeHeightM: number;
   observerGroundElevM: number;
   latitudeDeg: number;
@@ -82,6 +83,8 @@ export interface WebGpuSkyFrameInput {
   fogExtKm: number;
   hazeTopKm: number;
   shadowLift?: number;
+  /** 설정 "톤 색 유지" */
+  toneChroma: boolean;
   interacting?: boolean;
   timeSec: number;
 }
@@ -157,6 +160,7 @@ export interface MinimalGPUComputePassEncoder {
 export interface MinimalGPUCommandEncoder {
   beginRenderPass: (descriptor: Record<string, unknown>) => MinimalGPURenderPassEncoder;
   beginComputePass: (descriptor?: Record<string, unknown>) => MinimalGPUComputePassEncoder;
+  copyBufferToBuffer: (source: MinimalGPUBuffer, sourceOffset: number, destination: MinimalGPUBuffer, destinationOffset: number, size: number) => void;
   copyTextureToTexture: (
     source: Record<string, unknown>,
     destination: Record<string, unknown>,
@@ -197,6 +201,7 @@ export interface MinimalNavigatorGPU {
 }
 
 export const GPU_BUFFER_USAGE = {
+  MAP_READ: 0x0001,
   COPY_SRC: 0x0004,
   COPY_DST: 0x0008,
   INDEX: 0x0010,
@@ -247,10 +252,17 @@ export interface WebGpuCloudLane {
   driftKm: readonly [number, number];
   cellAmp: number;
   cellLamKm: number;
+  /** 하늘빛 가림 세기 */
+  ao: number;
+  /** 위층을 지난 직사광 몫 */
+  beamT: number;
 }
 
 /** 흐린 날 채우기 덱(저 · 중층을 합친 한 층) — WebGL2 의 파동 장(cloudWave.ts)과 같은 무늬 · 같은 밀도식. */
 export interface WebGpuWaveDeck {
+  /** 하늘빛 가림 세기 · 위층을 지난 직사광 몫 */
+  ao: number;
+  beamT: number;
   key: string;
   genus: string;
   cover: number;
@@ -272,6 +284,17 @@ export interface WebGpuWaveDeck {
   driftKm: readonly [number, number];
 }
 
+/** 구름층이 하늘을 가리는 정도 — 앱의 skyLight 함수 값 */
+export interface WebGpuCloudSky {
+  /** 구름층을 지난 확산빛 비율(노출) */
+  deckT: number;
+  /** 구름 아래 공기 그늘 비율과 구름 꼭대기 · 밑면(해발 km) */
+  shade: number;
+  topKm: number;
+  baseKm: number;
+  repBaseKm: number;
+}
+
 export interface WebGpuCloudWeatherData {
   /** 분포를 계산한 장면 시각 — 그 뒤로는 바람으로 밀림 */
   sceneMs: number;
@@ -283,4 +306,7 @@ export interface WebGpuCloudWeatherData {
   /** 넓은 운량 장(예보 고리가 없으면 null) */
   macro: CloudDistMacro | null;
   dist: CloudDistLayers;
+  sky: WebGpuCloudSky;
+  /** 채우기 덱의 기둥 광학두께(없으면 undefined) */
+  waveTau?: number;
 }

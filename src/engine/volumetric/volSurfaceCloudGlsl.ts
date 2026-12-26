@@ -51,9 +51,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
       '    }',
       '  }',
       '  if (dens <= 0.005) return 1.0;',
-      '  float iceMul = mix(1.35, 0.24, step(0.5, isIce));',
-      '  float tr = exp(-min(tauV * growTauMul * pow(dens, clamp(dp, 0.4, 2.0)) * iceMul, 6.0));',
-      '  return isIce > 0.5 ? max(tr, 0.72) : tr;',
+      '  return cloudGroundTrans(dens, tauV * growTauMul, dp, isIce);',
       '}',
       // 지표·수면 구름 그림자 소프트 페넘브라(중심 1 full + 120° 대칭 3 fast): 텍스처 비용을 줄이면서 부드러운 반음영을 유지합니다.
       'float volEvalSurfaceCloudTransSoft(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',

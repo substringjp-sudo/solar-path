@@ -49,7 +49,7 @@ export interface CloudDistMacro {
 type U = { value: unknown };
 const V4 = [
   'genusOn', 'genusMode', 'genusBase', 'genusTop', 'genusEdge', 'genusAO', 'genusThru', 'genusBeamTransmittance', 'genusBeamTop',
-  'genusFloor', 'genusWisp', 'genusThin', 'genusTauVar', 'genusDriftU', 'genusDriftV', 'genusDriftKmU', 'genusDriftKmV',
+  'genusFloor', 'genusWisp', 'genusThin', 'genusTauVar', 'genusErode', 'genusCarve', 'genusDriftU', 'genusDriftV', 'genusDriftKmU', 'genusDriftKmV',
   'genusLife', 'genusCycle', 'genusCycleAmp', 'cellAmp', 'cellLamKm', 'cellDir',
 ] as const;
 
@@ -63,7 +63,7 @@ export function createCloudDistValues() {
   const u: Record<string, U> = {
     ...createDistBakeUniforms(null as unknown as Texture),
     uGenusOn: g.genusOn, uGenusMode: g.genusMode, uGenusBase: g.genusBase, uGenusTop: g.genusTop, uGenusEdge: g.genusEdge,
-    uGenusFloor: g.genusFloor, uWisp: g.genusWisp, uThin: g.genusThin, uTauVar: g.genusTauVar,
+    uGenusFloor: g.genusFloor, uWisp: g.genusWisp, uThin: g.genusThin, uTauVar: g.genusTauVar, uErode: g.genusErode, uCarve: g.genusCarve,
     uDriftU: g.genusDriftU, uDriftV: g.genusDriftV, uDriftKmU: g.genusDriftKmU, uDriftKmV: g.genusDriftKmV,
     uLife: g.genusLife, uLifeW: g.genusLifeW, uCycle: g.genusCycle, uCycleAmp: g.genusCycleAmp,
     uCellAmp: g.cellAmp, uCellLamKm: g.cellLamKm, uCellDir: g.cellDir,

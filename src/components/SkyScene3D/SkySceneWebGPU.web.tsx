@@ -213,6 +213,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     eyeHeightM,
     exposureScale,
     starBrightness: skySettings.starBrightness ?? 1.0,
+    toneChroma: !!skySettings.toneChroma,
     showSun: layers.sun !== false,
     showMoon: layers.moon !== false,
     showStars: layers.stars !== false,
@@ -234,6 +235,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     eyeHeightM,
     exposureScale,
     starBrightness: skySettings.starBrightness ?? 1.0,
+    toneChroma: !!skySettings.toneChroma,
     showSun: layers.sun !== false,
     showMoon: layers.moon !== false,
     showStars: layers.stars !== false,
@@ -278,11 +280,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     };
   }, []);
 
-  const moonCacheRef = useRef<{ key: string; azDeg: number; altDeg: number; fraction: number }>({
+  const moonCacheRef = useRef<{ key: string; azDeg: number; altDeg: number; fraction: number; distKm: number }>({
     key: '',
     azDeg: 0,
     altDeg: -30,
-    fraction: 0.5,
+    fraction: 0.5, distKm: 384400,
   });
 
   const cloudClockRef = useRef<SmoothClock>({ ms: NaN, at: 0 });
@@ -358,6 +360,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         azDeg: (((mp.azimuth * RAD2DEG) + 180) % 360 + 360) % 360,
         altDeg: mp.altitude * RAD2DEG,
         fraction: mi.fraction,
+        distKm: mp.distance,
       };
     }
 
@@ -382,6 +385,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       moonAzDeg: moonCacheRef.current.azDeg,
       moonAltDeg: moonCacheRef.current.altDeg,
       moonFraction: moonCacheRef.current.fraction,
+      moonDistKm: moonCacheRef.current.distKm,
       eyeHeightM: L.eyeHeightM,
       observerGroundElevM: groundElevRef.current,
       latitudeDeg: L.latDeg,
@@ -411,6 +415,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       fogExtKm: L.wx.fogExtKm,
       hazeTopKm: L.wx.hazeTopKm,
       shadowLift: overrides?.shadowLift ?? 0,
+      toneChroma: L.toneChroma,
       interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };

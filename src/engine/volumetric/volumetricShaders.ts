@@ -2,6 +2,7 @@
  * volumetricShaders.ts — 볼륨 구름(CloudsEffect) 및 대기 원근(AerialPerspectiveEffect) 인라인 GLSL 패치 모음.
  * volumetricScene.ts에서 GPU 셰이더 문자열과 패치 로직을 분리한 모듈입니다.
  */
+import { CLOUD_GROUND_GLSL } from './customCloudLight';
 import { HAZE_REGION_GLSL } from './hazeRegion'; import { HAZE_EVAL_GLSL, HAZE_LAYER_GLSL, VOL_SUN_HAZE_GLSL } from './hazeLayer'; import { GROUND_FOG_APPLY_GLSL, GROUND_FOG_GLSL } from './groundFog';
 import { getDefaultEngineProfile } from './engineProfile';
 const PROFILE = getDefaultEngineProfile();
@@ -84,7 +85,7 @@ export function patchAerialAtmosphereEffect(
       'float volTerrainLitHit = 0.0;',
       'float volSurfaceT = 1.0;',
       'float volTerrainCloudT = 1.0;',
-      GROUND_GRAIN_GLSL,
+      GROUND_GRAIN_GLSL, CLOUD_GROUND_GLSL,
       TERRAIN_DIST_GLSL, SUN_RIDGE_DECODE_GLSL,
       // 구름 아래 공기 그늘 길이(km): 지형·지평선 시선만 — 지형까지(앱 지형 거리 텍스처) 또는 100 km 상한 × 그늘 비율.
       'uniform float cloudAirShade;', 'uniform float cloudAirTopKm;', 'uniform float farAirShade;', 'uniform float farSoftShadow;', 'uniform float cloudSkyT;',
@@ -231,16 +232,8 @@ export function patchAerialAtmosphereEffect(
       // 2026-12-03: 그늘만큼 그대로 뺌(옛 1 − 0.85·shade 는 τ90 흐린 판 아래에서도 해빛 15 % 를 남겨, 짙은 연무(AOD 1.5)가 해 쪽으로 번졌음 — 기기 12-03 08:48 강남).
       //   구름 틈 · 능선 너머 빛줄기는 아래 빛커튼(hCurtainLit · hAvgUnshade)이 되살림. shade 는 층마다 운량 × 불투명도(applyCloudAir)라 조각구름은 원래 작음.
       '  outSunE *= 1.0 - shade;',
-      // 2026-12-03 구름 아래 확산광: 덱은 꼭대기에 닿은 해빛(수평면 조도 sunUpE)과 하늘빛을 모두 받아 여러 번 산란한 뒤 사방으로 고르게 내보냄 →
-      //   덱 아래 공기의 광원 = T · (해 + 하늘) 수평 조도(등방). 구름 물방울은 색을 가리지 않아 색은 해+하늘 그대로(거의 흰색).
-      //   옛 식은 하늘빛(파랑) × T 만 남겨 해 몫이 빠졌고 → 연무가 덱 앞을 파란 회색으로 덮었음(하네스: 연무 끄면 덱 [158,150,149], 켜면 [118,131,161]).
-      //   조각구름: cloudSkyT = 1 − 그늘 · (1 − T_구름) 는 틈(직달, 위 outSunE 가 셈)까지 포함하므로 구름 자체 투과 T_구름 = 1 − (1 − cloudSkyT)/그늘 만 확산 광원으로.
-      '  float tdCloud = clamp(1.0 - (1.0 - cloudSkyT) / max(shade, 1e-3), 0.0, 1.0);',
-      // Lee & Hernández-Andrés (Applied Optics, 2005): 구름 광학두께(-ln tdCloud)가 깊어질수록 다중산란 경로의 물방울이
-      // 가시광 장파장(적색·주황)을 비어-람베르트 법칙으로 연속 흡수해 투과 확산광이 자연스럽게 차가운 청회색으로 이동합니다.
-      '  float cloudOptPath = -log(max(tdCloud, 0.05));',
-      '  vec3 cloudWaterSpecT = exp(-vec3(0.085, 0.032, 0.0) * cloudOptPath);',
-      '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT; if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += ((1.0 - shade) * mSkyE + shade * tdCloud * (mSunUp + mSkyE) * cloudWaterSpecT) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
+      // 2026-12-03 구름 아래 확산광은 cloudUnderSky(customCloudLight).
+      '  outSkyE = cloudUnderSky(sunUpE, outSkyE, shade, cloudSkyT); if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += cloudUnderSky(mSunUp, mSkyE, shade, cloudSkyT) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); } outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
       '}',
       HAZE_EVAL_GLSL,
       'float volCloudAirKm(vec3 rayDir, vec2 uv) {',
@@ -351,10 +344,7 @@ export function patchAerialAtmosphereEffect(
         '    }',
         '  }',
         '  if (dens <= 0.005) return 1.0;',
-        '  dens = pow(dens, clamp(dp, 0.4, 2.0));',
-        '  float iceMul = mix(1.35, 0.24, step(0.5, isIce));',
-        '  float tr = exp(-min(tauV * growTauMul * dens * iceMul, 6.0));',
-        '  return isIce > 0.5 ? max(tr, 0.72) : tr;',
+        '  return cloudGroundTrans(dens, tauV * growTauMul, dp, isIce);',
         '}',
         'float volSampleCurtainSlot(vec2 planeKm, int slot) { return volSampleCurtainSlotLod(planeKm, slot, 0.0); }',
       ]),
@@ -577,7 +567,7 @@ export function patchAerialAtmosphereEffect(
       '          volTerrainCloudT = vtCloudT;',
       '          float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
       '          float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
-      '          if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }', '          vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));', // 2026-12-18 방위별 하늘 색(terrainSkyDir.ts): 지형 · 먼 지형(B<0.25)은 거리 판 A 의 색 위치로 하늘 조도 색을 기울임 — 평지 · 막힘 없음 = 1, 밝기는 그대로(휘도 1 로 맞춘 색 비).
+      '          if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }', '          vtSky = cloudGroundSky(vtSky, vtLocalCloudy, cloudAirShade);', // 2026-12-18 방위별 하늘 색(terrainSkyDir.ts): 지형 · 먼 지형(B<0.25)은 거리 판 A 의 색 위치로 하늘 조도 색을 기울임 — 평지 · 막힘 없음 = 1, 밝기는 그대로(휘도 1 로 맞춘 색 비).
       '          vec3 vtRad;',
       '          if (vtDistRaw.b > 0.5) {',
       // 바다·강·호수(B=1): 바람 연동 다중 옥타브 파도 법선(nWave)·프레넬·하늘/구름 반사·윤슬·강풍 포말
@@ -712,7 +702,7 @@ export function patchAerialAtmosphereEffect(
       '                float hSpatialCity = mix(1.0, hFill, hNight);',
       '                float hAmbCurve = 0.08 + 0.92 * pow(clamp(hAmb, 0.0, 1.5), 1.25);',
       '                float hSunH = max(0.0, sunElevSin);',
-      '                vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * mix(0.74, 1.0, vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
+      '                vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * cloudGroundSkyMul(vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
       '                hitRad += (hAlb * albedoScale * mix(0.24, 1.65, hSpatialCity) + vec3(0.052, 0.038, 0.020) * pow(hSpatialCity, 1.25) * hNight * (1.0 - hIsBld)) * cityTerrainIrr * hAmbCurve;',
       '                hitRad += hAlb * albedoScale * nightAmbientIrr * hAmbCurve;',
       ...VOL_WATER_SSR_BLD_LIGHT_GLSL,
@@ -758,8 +748,8 @@ export function patchAerialAtmosphereEffect(
       '            float spatialCity = mix(1.0, vtFill, nightMask);',
       '            float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
       '            float contactAo = mix(1.0, mix(0.70, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
-      '            float vtSkyCloudMod = mix(0.74, 1.0, vtCloudEffT);',
-      '            float vtFillCloudMod = mix(0.45, 1.0, vtCloudEffT);',
+      '            float vtSkyCloudMod = cloudGroundSkyMul(vtCloudEffT);',
+      '            float vtFillCloudMod = cloudGroundFillMul(vtCloudEffT);',
       '            vec3 groundBounce = (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
       '            vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * vtAmb + groundBounce) * contactAo);',
       // 야간 스카이글로우 간접광과 자연 야간광(별빛·달·박명 전환)을 중복 없이 적용

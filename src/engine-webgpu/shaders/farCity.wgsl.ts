@@ -67,7 +67,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   if (distM < 880.0 || distM > 30500.0 || abs(in.sideSign) > 0.92) {
     discard;
   }
-  let light = computeBrunetonLighting(max(in.baseElevM, 0.0));
+  let light = computeBrunetonLighting(in.worldPos, max(in.baseElevM, 0.0));
   let sunDir = normalize(world.sun.xyz);
 
   // 시선 반대 법선 + 좌우 곡면 각도로 태양 직달광·그늘 입체감 부여
@@ -190,7 +190,7 @@ fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
     discard;
   }
 
-  let light = computeBrunetonLighting(max(in.elevM, 0.0));
+  let light = computeBrunetonLighting(in.worldPos, max(in.elevM, 0.0));
   let sunDir = normalize(world.sun.xyz);
   let curbBand = smoothstep(0.64, 0.78, absS);
   let roadAlb = mix(vec3<f32>(0.036, 0.038, 0.044), vec3<f32>(0.22, 0.225, 0.235), curbBand);

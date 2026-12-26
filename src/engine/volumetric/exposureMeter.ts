@@ -128,7 +128,8 @@ const FRAG = [
   '}',
 ].join('\n');
 
-const FRAG_HDR = [
+/** 화면 → 16×16 로그 휘도. WebGPU 엔진도 이 원문을 옮겨 씀(tools/webgpu/gen-cloud-wgsl.js). */
+export const FRAG_HDR = [
   'precision highp float;',
   'varying vec2 vUv;',
   'uniform sampler2D tSrc;',
@@ -188,7 +189,7 @@ const GPU_CONSTS = [
   `const float SCOTOPIC_GAMMA = ${HDR_SCOTOPIC_GAMMA};`,
   `const float N = ${METER_N}.0;`,
 ].join('\n');
-const GPU_STEP_FRAG = [
+export const GPU_STEP_FRAG = [
   'precision highp float;',
   'varying vec2 vUv;',
   'uniform sampler2D tCodes;   // 16×16 로그 휘도 코드(8비트, 빨강)',

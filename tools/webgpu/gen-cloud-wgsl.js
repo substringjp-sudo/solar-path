@@ -5,7 +5,7 @@
  *   node tools/webgpu/gen-cloud-wgsl.js           # 다시 만들기(변환기 naga-wasm 을 .harness/naga 에 받음)
  *   node tools/webgpu/gen-cloud-wgsl.js --check   # GLSL 이 바뀌었는데 다시 만들지 않았으면 실패(npm run verify 가 부름, 변환기 불필요)
  *
- * 옮기는 것: 날씨 타일(gpuWeatherTile) · 넓은 운량 장(gpuWeatherSim) · 분포 지도(customCloudDistBake).
+ * 옮기는 것: 날씨 타일(gpuWeatherTile) · 넓은 운량 장(gpuWeatherSim) · 분포 지도(customCloudDistBake) · 구름 한 표본의 빛(customCloudLight) · 측광과 톤 곡선(exposureMeter · volWebComposer).
  * 균일변수는 vec4 배열 하나로 모으고(이름 → 칸 번호 표를 함께 내보냄), 쓰지 않는 함수 · 균일변수는 뺌.
  */
 const fs = require('fs');
@@ -164,6 +164,8 @@ vec4 gOut;
 /**
  * 지도 읽기(구름 행진 셰이더에 끼워 넣음) — 앱의 cloudDistMap · cloudCells · farColumnDens 그대로.
  *   cloudLane     x: 운량(세포까지) · y: 두 무늬판 차 · z: 얇은 층의 투명도 배율
+ *   cloudShadeDens 위층이 해를 가리는 평균 밀도(1/m)
+ *   cloudSunCarve  해 쪽 표본의 깎기(잡음 평균)
  *   cloudFarDens  층 가운데 운량의 연직 평균 밀도(1/m) — 먼 지평선 구름
  */
 const READ_LIB = `
@@ -173,25 +175,58 @@ vec3 cloudLane(vec2 planeM, float h, int k, float footM, float wantThin) {
   cloudDistMap(planeM, vec4(h), m, cov, sd);
   float thin = dot(uThin, m);
   float mul = 1.0;
-  if (wantThin > 0.5 && thin > 0.001) mul = mix(1.0 - thin, 1.0, dot(cloudThinKMap(planeM), m));
-  return vec3(dot(cloudCells(planeM * 0.001, cov, m, footM), m), dot(sd, m), mul);
+  if (wantThin > 0.5) mul = mix(1.0 - thin, 1.0, dot(cloudThinKMap(planeM), m));
+  // 해 쪽 표본: 투명도 무늬 · 두께 출렁임의 평균(앱 evalSunDensity 와 같음)
+  else mul = (1.0 - thin * (1.0 - smoothstep(0.08, 0.6, dot(cov, m)))) * exp(-0.35 * dot(uTauVar, m));
+  return vec3(dot(footM > 0.0 ? cloudCells(planeM * 0.001, cov, m, footM) : cov, m), dot(sd, m), mul);
 }
 float cloudFarDens(vec2 planeM, int k, float footM) {
   vec4 m = laneMask(k);
   float cov = cloudCovLane(planeM, m, footM);
   return cov <= 0.003 ? 0.0 : farColumnDens(cov, m, dot(uDensityScales, m));
 }
-void main() { fragColor = vec4(cloudLane(gl_FragCoord.xy, 0.5, 0, 1.0, 1.0), cloudFarDens(gl_FragCoord.xy, 0, 1.0)); }
+float cloudCov(vec2 planeM, int k, float footM) { return cloudCovLane(planeM, laneMask(k), footM); }
+float cloudShadeDens(vec2 planeM, int k, float footM) {
+  vec4 m = laneMask(k);
+  float cov = cloudCovLane(planeM, m, footM);
+  return cov <= 0.02 ? 0.0 : cloudUpperShade(cov, dot(uDensPow, m), dot(uIceFrac, m)) * dot(uDensityScales, m);
+}
+float cloudSunCarve(float dens, float h, float heightM, int k) {
+  vec4 m = laneMask(k);
+  vec4 lo = cloudCarveLo(m, dens, smoothstep(0.45, 0.85, dot(uIceFrac, m)), smoothstep(5200.0, 8200.0, heightM), vec4(h), 1.0);
+  return dot(cloudCarveMean(m * dens, lo), m);
+}
+float cloudViewCarve(float dens, float h, float heightM, float footM, float shapeN, int k) {
+  vec4 m = laneMask(k);
+  return dot(cloudErodeCarve(m * dens, m, dens, smoothstep(0.45, 0.85, dot(uIceFrac, m)), smoothstep(5200.0, 8200.0, heightM), vec4(h), footM, vec4(shapeN)), m);
+}
+void main() { fragColor = vec4(cloudLane(gl_FragCoord.xy, 0.5, 0, 1.0, 1.0), cloudFarDens(gl_FragCoord.xy, 0, 1.0) + cloudCov(gl_FragCoord.xy, 0, 1.0) + cloudShadeDens(gl_FragCoord.xy, 0, 1.0) + cloudSunCarve(gl_FragCoord.x, 0.5, 1.0, 0) + cloudViewCarve(gl_FragCoord.x, 0.5, 1.0, 1.0, 0.5, 0)); }
 `;
-const READ_FNS = ['cloudLane', 'cloudFarDens'];
+const READ_FNS = ['cloudCov', 'cloudLane', 'cloudFarDens', 'cloudShadeDens', 'cloudSunCarve', 'cloudViewCarve'];
 
-/** 끼워 넣을 조각으로: 진입점을 떼고, 다른 셰이더와 겹치지 않게 전역 이름에 dm_ 를 붙임(READ_FNS 는 그대로). */
-function asLibrary(wgsl) {
+/** 구름 한 표본의 빛(customCloudLight) — 함수만 옮기면 되므로 진입점은 가지치기를 피하는 몫. */
+const LIGHT_LIB = `
+void main() {
+  vec4 p = vec4(cloudPhase(gl_FragCoord.x, 1.0, 0.0));
+  vec3 a = cloudSampleLit(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5, 0.5, 0.5, p, p, 1.0, 1.0, 1.0, 1.0, 0.5, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, vec3(1.0));
+  fragColor = vec4(a + cloudFarLit(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5, 0.5, p, p, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, vec3(1.0)), 1.0);
+}
+`;
+const LIGHT_FNS = ['cloudPhase', 'cloudSampleLit', 'cloudFarLit'];
+
+/** 구름 아래 땅 · 연무가 받는 빛(customCloudLight 의 CLOUD_GROUND_GLSL) */
+const GROUND_LIB = `
+void main() { fragColor = vec4(cloudGroundSky(gl_FragCoord.xyz, 0.5, 0.5) + cloudUnderSky(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5), cloudGroundTrans(0.5, 1.0, 1.0, 0.0) + cloudGroundSkyMul(0.5) + cloudGroundFillMul(0.5)); }
+`;
+const GROUND_FNS = ['cloudGroundTrans', 'cloudGroundSky', 'cloudGroundSkyMul', 'cloudGroundFillMul', 'cloudUnderSky'];
+
+/** 끼워 넣을 조각으로: 진입점을 떼고, 다른 셰이더와 겹치지 않게 전역 이름에 머리말(dm_ 등)을 붙임(keep 은 그대로). */
+function asLibrary(wgsl, { prefix, keep }) {
   let s = wgsl.replace(/@fragment[\s\S]*$/, '').replace(/fn (?:main_1|bodyMain)\([\s\S]*?\n}\n/g, '').replace(/struct FragmentOutput[\s\S]*?\n}\n/, '')
     .replace(/var<private>[^\n]*\n/g, '');
   const names = new Set([...s.matchAll(/^(?:fn|struct|const|var(?:<[^>]*>)?)\s+(\w+)/gm)].map((m) => m[1]));
   if (/gl_FragCoord/.test(s)) throw new Error('지도 읽기 조각에 진입점이 남음');
-  for (const n of names) if (!READ_FNS.includes(n)) s = s.replace(new RegExp(`\\b${n}\\b`, 'g'), `dm_${n}`);
+  for (const n of names) if (!keep.includes(n)) s = s.replace(new RegExp(`\\b${n}\\b`, 'g'), `${prefix}${n}`);
   return s;
 }
 
@@ -235,7 +270,12 @@ vec4 gTile;
     WEATHER_CDF_COL: toGlsl450(src.WEATHER_CDF_COL_FRAG, {}),
     MACRO_SIM: toGlsl450(src.PDE_STEP_FRAG, {}),
     CLOUD_DIST: hoist(dist, ['vec4 gTile;']),
-    CLOUD_DIST_READ: { ...toGlsl450(preprocessedNoMain(src.CLOUD_RAYMARCH_FRAG), { extra: READ_LIB, binding: 7 }), library: true },
+    CLOUD_DIST_READ: { ...toGlsl450(preprocessedNoMain(src.CLOUD_RAYMARCH_FRAG), { extra: READ_LIB, binding: 7 }), library: { prefix: 'dm_', keep: READ_FNS } },
+    CLOUD_LIGHT: { ...toGlsl450(`${src.CLOUD_LIGHT_CONST_GLSL}\n${src.CLOUD_LIGHT_GLSL}${LIGHT_LIB}`, { binding: 13 }), library: { prefix: 'cl_', keep: LIGHT_FNS } },
+    CLOUD_GROUND: { ...toGlsl450(src.CLOUD_GROUND_GLSL + GROUND_LIB, { binding: 13 }), library: { prefix: 'cg_', keep: GROUND_FNS } },
+    METER_CODES: toGlsl450(src.METER_CODES_FRAG, {}),
+    METER_STEP: toGlsl450(src.METER_STEP_FRAG, {}),
+    TONE_MAP: { ...toGlsl450(src.TONE_COMMON_GLSL + '\nvoid main() { gl_FragColor = vec4(volLinearToSrgb(volToneChromaMap(gl_FragCoord.xyz)), 1.0); }', { binding: 3 }), library: { prefix: 'tm_', keep: ['volToneChromaMap', 'volLinearToSrgb'] } },
   };
 }
 
@@ -273,7 +313,7 @@ export interface GeneratedPass {
       process.exitCode = 1;
       continue;
     }
-    if (r.library) wgsl = asLibrary(wgsl);
+    if (r.library) wgsl = asLibrary(wgsl, r.library);
     ts += `\nexport const ${name}: GeneratedPass = {\n  uniforms: ${JSON.stringify(r.slots)},\n  count: ${r.count},\n  stride: ${r.stride},\n  textures: ${JSON.stringify(r.tex)},\n  wgsl: ${'/* wgsl */'} \`${wgsl.replace(/[`\\$]/g, '\\$&')}\`,\n};\n`;
     console.log(`✓ ${name} ${(wgsl.length / 1024).toFixed(1)} KB, 균일변수 ${r.count}칸, 텍스처 ${Object.keys(r.tex).join(' ') || '-'}`);
   }

@@ -37,7 +37,7 @@ struct AtmosphereParams {
   groundAlbedo: vec4<f32>,
   // xyz: sun_radiance_to_relative_luminance, w: unused
   sunRadToLum: vec4<f32>,
-  // xyz: sky_radiance_to_relative_luminance, w: unused
+  // xyz: sky_radiance_to_relative_luminance, w: 1 = 15파장 분광 표
   skyRadToLum: vec4<f32>,
 };
 
@@ -350,8 +350,8 @@ fn sampleScattering3D(
   let s1 = textureSampleLevel(tex, samp, uvw1, 0.0).rgb;
   let fade = smoothstep(atm.radiiAndMieG.w - 0.06, atm.radiiAndMieG.w, muS);
   let val = mix(s0, s1, frac) * fade;
-  // 15파장 분광 LUT 런타임 조회 시(skyRadToLum.x < 0.01) sRGB 색역 클램프 및 박명 마젠타 보정
-  if (atm.skyRadToLum.x < 0.01) {
+  // 15파장 분광 LUT 런타임 조회 시(skyRadToLum.w = 1) sRGB 색역 클램프 및 박명 마젠타 보정
+  if (atm.skyRadToLum.w > 0.5) {
     return clampSpectralRadiance(val, muS);
   }
   return val;

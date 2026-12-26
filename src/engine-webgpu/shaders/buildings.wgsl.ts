@@ -175,8 +175,8 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let N = normalize(in.normal);
   let sunDir = normalize(world.sun.xyz);
   let highQ = world.render.w > 0.5;
-  let light = computeBrunetonLightingBase(max(in.baseElevM, 0.0));
-  let cloudShadow = sampleCloudShadow(in.worldPos, sunDir, world.building.z, world.render.z);
+  let light = computeBrunetonLightingBase(in.worldPos, max(in.baseElevM, 0.0));
+  let cloudShadow = light.cloudT;
   let globalCloudTrans = clamp(world.building.z, 0.12, 1.0);
   let localSunIrr = light.sunIrr * cloudShadow;
   let globalSunIrr = light.sunIrr * globalCloudTrans;

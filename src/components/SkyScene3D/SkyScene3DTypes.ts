@@ -35,7 +35,7 @@ export function layerOpticsNote(
 }
 // §126.7 볼륨 하늘 — 메인 시뮬레이션 기본 경로로 활성화
 
-export const CLOUD_DIFFUSE_3D_APP = 0.4;
+export { CLOUD_DIFFUSE_3D_APP } from '../../engine/volumetric/customCloudLight';
 export const VOL_REFINE_FRAMES = 6;
 /** 다듬기 시간 상한(ms) — 체커보드 수렴 직후 짧게만 다듬고 빠르게 정지합니다. */
 export const VOL_REFINE_MAX_MS = 220;

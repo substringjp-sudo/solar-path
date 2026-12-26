@@ -782,8 +782,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let rd = toSurf / max(distM, 1e-4);
   let sunDir = normalize(world.sun.xyz);
   let highQ = world.render.w > 0.5;
-  let light = computeBrunetonLightingBase(max(in.elevM, 0.0));
-  let cloudShadow = sampleCloudShadow(in.worldPos, sunDir, world.building.z, world.render.z);
+  let light = computeBrunetonLightingBase(in.worldPos, max(in.elevM, 0.0));
+  let cloudShadow = light.cloudT;
 
   let urban = sampleUrbanMask(in.groundXZ);
   let pave = samplePaveMask(in.groundXZ);

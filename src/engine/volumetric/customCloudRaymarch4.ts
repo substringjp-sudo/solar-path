@@ -2,16 +2,12 @@ import { LEGACY_FAR_COV, LEGACY_GODRAY_COV } from './customCloudLegacySunGlsl';
 
 /** customCloudPass 레이마치 GLSL 조각 4/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 export const RAYMARCH_PART_4 = /* glsl */ `
-        // 지표면 반사 상향광 (구름 밑면은 지표에서 직접 조사되므로 위쪽 tauAbove가 아닌 아래쪽 gTbS로만 감쇠, 파동 덱에도 반영)
-        mediump float gTbS = tauAbove * (hClamped / max(1.0 - hClamped, 0.12));
-        mediump float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, tauTotal), 2.0) + exp(-0.35 * gTbS)) * 0.5;
-        mediump vec3 gGndIrr = 0.14 * (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * cBeamT) + skyIrr * 0.22) * 0.159155;
-        mediump vec3 groundBounce = gGndIrr * (gGndTrans * mix(1.0, 0.65, isWaveDeck) * uSkyLightScale * uGroundBounceScale);
         mediump vec3 cityTerm = vec3(0.0);
         if (dot(uCityUp, vec3(1.0)) > 1e-6) {
           vec3 cRel = pos - uOriginM;
           mediump float cMap = sampleCityLight(vec2(dot(cRel, uEast), dot(cRel, uNorth)));
           mediump float cAltFade = exp(-max(h - 1000.0, 0.0) / 4500.0);
+          mediump float gTbS = tauAbove * (hClamped / max(1.0 - hClamped, 0.12));
           mediump float cBaseFade = exp(-min(0.12 * gTbS, 3.5)) * (1.0 - 0.55 * hClamped);
           cityTerm = uCityUp * (cMap * cAltFade * cBaseFade);
         }
@@ -21,9 +17,9 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         if (uMoonIrrRatio > 1e-9 && muMoon > -0.08) {
           mediump float mTau = tauAbove / max(muMoon, 0.14);
           mediump float mAtten = exp(-min(mTau * 0.45, 6.0));
-          moonTerm = moonIrrBase * (moonPhaseW * mAtten * powder * effBeamT) + moonSkyIrr * (0.025330 * gVertAmb * uSkyLightScale);
+          moonTerm = moonIrrBase * (moonPhaseW * mAtten * cloudPowder(density, cosTheta, sunTau, viewTau, iceF) * effBeamT) + moonSkyIrr * (0.025330 * cloudVertAmb(iceF, hClamped, cAO, cDepth) * uSkyLightScale);
         }
-        mediump vec3 sampleLit = sunIrrDirect * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce + cityTerm + nightAmbTerm + moonTerm;
+        sampleLit = sampleLit + cityTerm + nightAmbTerm + moonTerm;
 
         // 구름 내부 번개 3D 볼륨 점광원 산란 (In-Cloud Lightning)
         if (uLightningColor.w > 0.001) {
@@ -240,43 +236,14 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         fFarT = mix(1.0, clamp(fChan, 0.04, 1.0), uFarSunWeight);
       }
       mediump float fSunTau = clamp(fTauCol * 0.55 / max(muHit, 0.16), 0.0, 32.0);
-      mediump float fDirFrac = exp(-mix(0.18, 0.34, fwdW) * (fSunTau + 0.45 * tauRay));
-      mediump vec4 fPh0 = mix(vec4(RECIPROCAL_PI4), mix(phW0, phI0, isIce), fDirFrac);
-      mediump vec4 fPh1 = mix(vec4(RECIPROCAL_PI4), mix(phW1, phI1, isIce), fDirFrac);
-      mediump float fMs = approxMS(fSunTau, cosTheta, fPh0, fPh1);
-      mediump float fFrontS = 1.0 / (1.0 + 0.14 * fSunTau + 0.010 * fSunTau * fSunTau);
-      mediump float fBackS = max(0.28, 1.0 / (1.0 + 0.24 * fSunTau + 0.12 * tauRay));
-      mediump float fPowderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * fSunTau) * exp(-0.8 * tauRay);
-      mediump float fPowder = mix(1.0, 1.0 - 0.65 * fPowderMask * exp(-fTauCol * 0.8), 1.0 - isIce);
-      mediump vec3 fSunTerm = fSunIrr * (fMs * fPowder * fFarT * fBeamT * mix(fFrontS, fBackS, fwdW));
-
-      mediump vec3 fDiffTerm = vec3(0.0);
-      if (isFarWave) {
-        mediump float fMuPos = max(0.0, muHit);
-        mediump float fMu0 = sqrt(fMuPos * fMuPos + 0.0625 * smoothstep(-0.015, 0.14, muHit)) * smoothstep(-0.018, 0.035, muHit);
-        mediump float fDsun = genusDiffuseField(fTauCol * 0.5, fTauCol, 1.0 / max(fMu0, 0.03));
-        mediump float fDsky = genusDiffuseField(fTauCol * 0.5, fTauCol, 2.0);
-        mediump float fSunW = 0.428571 * (1.0 + 2.0 * max(0.05, fMu0));
-        mediump float fDiffBack = mix(1.0, 0.58 + 0.42 * exp(-0.18 * max(0.0, fTauCol - 1.5)), smoothstep(0.15, 0.88, cosTheta));
-        fDiffTerm = (fSunIrr * (fFarT * fBeamT * fDiffBack * fMu0 * fSunW * fDsun) + fSkyE * (0.159155 * fDsky)) * 0.159155;
-      } else if (uDiff3D > 0.0) {
-        mediump float fT3 = 1.0 / (1.0 + 0.1125 * fSunTau);
-        mediump float fMu3D = smoothstep(-0.015, 0.20, muHit);
-        mediump float fDiff3DBack = mix(1.0, 0.52 + 0.48 * exp(-0.28 * fSunTau), smoothstep(0.10, 0.85, cosTheta));
-        fDiffTerm = fSunIrr * (uDiff3D * 0.159155 * fFarT * fBeamT * fMu3D * fDiff3DBack * fT3 * (1.0 - exp(-fSunTau)));
-      }
-
-      mediump float fAntiSolar = mix(0.62, 1.0, exp(-0.18 * fSunTau));
-      mediump float fSkyW = mix(0.025330 * mix(0.65, 1.0, fBeamT), 0.025330 * exp(-0.24 * fTauCol * 0.5), isFarWave ? 1.0 : 0.0) * fAntiSolar;
-      mediump vec3 fSkyTerm = fSkyE * (fSkyW * uSkyLightScale);
-      mediump float fGndTrans = (genusDiffuseField(fTauCol * 0.45, max(fTauCol, 0.01), 2.0) + exp(-0.35 * fTauCol * 0.45)) * 0.5;
-      mediump vec3 fGroundBounce = 0.14 * (fSunIrr * max(0.0, muHit) * (0.25 + 0.55 * fBeamT) + fSkyE * 0.22) * (0.159155 * fGndTrans * mix(1.0, 0.65, isFarWave ? 1.0 : 0.0) * uSkyLightScale * uGroundBounceScale);
+      mediump vec3 fLit = cloudFarLit(fSunIrr, fSkyE, muHit, cosTheta, fwdW, mix(phW0, phI0, isIce), mix(phW1, phI1, isIce),
+        fSunTau, fTauCol, tauRay, isIce, fBeamT, fFarT, isFarWave ? 1.0 : 0.0, vec3(uDiff3D, uSkyLightScale, uGroundBounceScale));
       mediump vec3 fMoonTerm = uMoonIrrRatio > 1e-9 && muMoon > -0.08
         ? (moonIrrBase * (moonPhaseW * exp(-min(fTauCol * 0.5 / max(muMoon, 0.14) * 0.45, 6.0)) * fBeamT) + moonSkyIrr * (0.025330 * 0.82 * uSkyLightScale))
         : vec3(0.0);
       mediump float fCityW = dot(uCityUp, vec3(1.0)) > 1e-6 ? sampleCityLight(planeM) : 0.0;
       mediump float fCityFade = exp(-max(hHitKm - 1.0, 0.0) / 4.5);
-      mediump vec3 cloudLit = fSunTerm + fDiffTerm + fSkyTerm + fGroundBounce + fMoonTerm + uCityUp * (fCityW * 0.45 * fCityFade) + uNightCloudAmb * 0.80;
+      mediump vec3 cloudLit = fLit + fMoonTerm + uCityUp * (fCityW * 0.45 * fCityFade) + uNightCloudAmb * 0.80;
       farRgb = mix(farRgb, cloudLit, farA);
       farAccA = 1.0 - (1.0 - farAccA) * (1.0 - farA);
       if (farFirstHit <= 0.0 || d < farFirstHit) {

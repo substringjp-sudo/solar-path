@@ -141,8 +141,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
         mediump float dpU = k == 0 ? uDensPow.x : k == 1 ? uDensPow.y : k == 2 ? uDensPow.z : uDensPow.w;
         mediump float iceU = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
         float uThickPath = (hi - lo) / max(muSun, 0.22);
-        float iceSoft = mix(0.42, 0.16, float(iceU));
-        float uAdd = pow(max(float(uCov), 1e-4), float(dpU)) * float(ds) * float(uExtUnit) * uThickPath * iceSoft * float(uGrowMul);
+        float uAdd = cloudUpperShade(float(uCov), float(dpU), float(iceU)) * float(ds) * float(uExtUnit) * uThickPath * float(uGrowMul);
         if (!volBadF(uAdd)) tau += max(0.0, uAdd);
       }
     }
@@ -546,9 +545,6 @@ void main() {
           farT = mix(1.0, clamp(fChan, 0.04, 1.0), uFarSunWeight);
         }
 
-        // Bruneton 15파장 유효 투과 LUT 자체가 단파장 선소광을 물리적으로 반영하므로 인위적 적색 보정 제거
-        mediump vec3 sunIrrDirect = sunIrr;
-
         // 수직 기둥 광학두께 추정 (조각구름 vs 파동장 덱)
         mediump float isWaveDeck = (uWaveOn > 0.5 && h <= uMaxHeightsM.x + 20.0) ? 1.0 : 0.0;
         mediump float hClamped = clamp(hFrac, 0.0, 0.96);
@@ -557,64 +553,7 @@ void main() {
           : max(0.0, cDepth * uExtUnit * 4.0);
         mediump float tauTotal = tauAbove / max(1.0 - hClamped, 0.12);
 
-        // 복사전달 확산 극한(Diffusion Limit): 광학두께가 두꺼워질수록 다중산란 위상함수가 연속적으로 등방(1/4π)화되어 두꺼운 구름 중심의 역광 핫스팟을 막고 얇은 가장자리 은테(silver lining)만 살림
         mediump float viewTau = -log(max(transmittance, 1e-4));
-        mediump float tauPath = sunTau + viewTau + 0.35 * tauTotal;
-        mediump float dirFrac = exp(-mix(0.18, 0.34, fwdW) * tauPath);
-        mediump vec4 effPh0 = mix(vec4(RECIPROCAL_PI4), mix(phW0, phI0, iceF), dirFrac);
-        mediump vec4 effPh1 = mix(vec4(RECIPROCAL_PI4), mix(phW1, phI1, iceF), dirFrac);
-
-        // Oz Volumes 8옥타브 다중산란(gSimT 클램프) + 역광/자기 그늘 대비(THRU_BLOCK 1:1) + Legacy 파우더
-        mediump float ms = approxMS(sunTau, cosTheta, effPh0, effPh1);
-        mediump float thinRim = exp(-0.55 * sunTau) * exp(-0.45 * viewTau);
-        mediump float frontShadow = 1.0 / (1.0 + 0.14 * sunTau + 0.010 * sunTau * sunTau);
-        // approxMS 내부 gSimT가 이미 2차 감쇠를 수행하므로 역광 자기음영은 과도한 이중 제곱 감쇠를 피해 밑면 흑화를 방지
-        mediump float backShadow = mix(
-          max(0.24, 1.0 / (1.0 + 0.24 * sunTau + 0.14 * viewTau)),
-          1.0 / (1.0 + 0.12 * sunTau),
-          thinRim
-        );
-        mediump float sunSelfAtten = mix(frontShadow, backShadow, fwdW) * mix(1.0, max(0.48, exp(-0.05 * max(0.0, tauTotal - 2.0))), fwdW * (1.0 - dirFrac));
-        mediump float powderMask = 1.0 - smoothstep(0.90, 0.99, cosTheta) * exp(-1.2 * sunTau) * exp(-0.8 * viewTau);
-        mediump float powder = mix(1.0, 1.0 - 0.80 * powderMask * exp(-density * 150.0), 1.0 - iceF);
-
-        // ForeScape DIFF3D (두-흐름 다중산란 투과광은 구름 내부에서 등방화되므로 역광 시에도 밑면 확산광 바닥을 유지; 얇은 고층 빙정은 단일산란 위주로 감쇠)
-        mediump vec3 diff3DTerm = vec3(0.0);
-        if (uDiff3D > 0.0 && isWaveDeck < 0.5) {
-          mediump float gT3 = 1.0 / (1.0 + 0.1125 * sunTau);
-          mediump float gMu3D = smoothstep(-0.015, 0.20, muLocal);
-          mediump float gDiff3DBack = mix(1.0, 0.52 + 0.48 * exp(-0.28 * sunTau), smoothstep(0.10, 0.85, cosTheta));
-          mediump float thinIceDiffFade = mix(1.0, smoothstep(0.25, 1.4, tauTotal), smoothstep(0.5, 0.85, iceF));
-          diff3DTerm = sunIrrDirect * (uDiff3D * 0.159155 * farT * effBeamT * gMu3D * gDiff3DBack * gT3 * (1.0 - exp(-sunTau)) * thinIceDiffFade);
-        }
-
-        // 파동장 덱(rain_wave_deck) 전용 두-흐름 확산장 gJ (경사 광학두께 보정으로 저고도 태양 밑면 과암화 방지)
-        mediump vec3 deckDiffTerm = vec3(0.0);
-        if (isWaveDeck > 0.5 && tauTotal > 0.01) {
-          mediump float muPos = max(0.0, muLocal);
-          mediump float gMu0 = sqrt(muPos * muPos + 0.0625 * smoothstep(-0.015, 0.14, muLocal)) * smoothstep(-0.018, 0.035, muLocal);
-          mediump float gDsun = genusDiffuseField(tauAbove, tauTotal, 1.0 / max(gMu0, 0.03));
-          mediump float gDsky = genusDiffuseField(tauAbove, tauTotal, 2.0);
-          mediump float gSunW = 0.428571 * (1.0 + 2.0 * max(0.05, gMu0));
-          // sunTau는 경사 경로이므로 수직 tauAbove를 경사 보정(1/mu)한 값과 비교해 외부 구름 그림자만 분리
-          mediump float selfSlantTau = tauAbove / max(gMu0, 0.22);
-          mediump float gExtShadow = max(0.32, exp(-min(max(0.0, sunTau - selfSlantTau * 0.95) * 0.25, 6.0)));
-          mediump float gDiffBacklit = mix(1.0, 0.58 + 0.42 * exp(-0.18 * max(0.0, tauTotal - 1.5)), smoothstep(0.15, 0.88, cosTheta));
-          mediump vec3 gJ = (sunIrrDirect * (effBeamT * gExtShadow * gDiffBacklit * gMu0 * gSunW * gDsun) + skyIrr * (0.159155 * gDsky)) * 0.159155;
-          mediump float gTn = 1.0 / (1.0 + 0.1125 * tauTotal);
-          mediump float gDir = max(0.0, 1.0 + clamp(gTn / max(gDsun, 1e-3), 0.0, 1.0) * dot(rayDir, camUp));
-          deckDiffTerm = gJ * gDir;
-        }
-
-        // 하늘 확산광 (skyIrr 가 이미 2π 를 포함하므로 1/(4π²) = 0.025330 기준으로 스케일 일치; 얇은 고층 빙정은 밑면 암화 제거)
-        mediump float iceThinW = smoothstep(0.45, 0.85, iceF);
-        mediump float gAoTerm = max(0.48, exp(-0.34 * cAO * cDepth));
-        mediump float gVertAmb = mix(mix(0.58, 0.94, iceThinW), 1.08, smoothstep(0.04, 0.82, hClamped)) * mix(mix(0.65, 0.94, iceThinW), 1.0, gAoTerm);
-        mediump float gAntiSolarAmb = mix(mix(0.62, 0.88, iceThinW), 1.0, exp(-0.18 * sunTau));
-        mediump float gSkyPhys = (genusDiffuseField(tauAbove, tauTotal, 2.0) + exp(-0.3 * tauAbove)) * 0.025330 * gVertAmb * gAntiSolarAmb;
-        mediump float skyGrad = mix(0.58 + 0.42 * hClamped, 0.94 + 0.08 * hClamped, iceThinW) * max(mix(0.50, 0.88, iceThinW), exp(-0.75 * cAO * cDepth));
-        mediump float gSkyOld = mix(0.025330, 0.025330 * exp(-0.24 * tauAbove), isWaveDeck) * skyGrad * gAntiSolarAmb;
-        mediump float gOverSkyT = mix(0.48, 1.0, cBeamT);
-        mediump float gSkyBr = max(gSkyPhys, gSkyOld * gOverSkyT);
-        mediump vec3 skyTerm = skyIrr * mix(gSkyBr, gSkyOld, isWaveDeck) * uSkyLightScale;
+        mediump vec3 sampleLit = cloudSampleLit(sunIrr, skyIrr, muLocal, dot(rayDir, camUp), cosTheta, fwdW, mix(phW0, phI0, iceF), mix(phW1, phI1, iceF),
+          sunTau, viewTau, tauAbove, tauTotal, hClamped, density, iceF, cAO, cDepth, cBeamT, effBeamT, farT, isWaveDeck, vec3(uDiff3D, uSkyLightScale, uGroundBounceScale));
 `;

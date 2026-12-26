@@ -175,6 +175,8 @@ export class WebGpuAtmosphereLut {
 
   readonly linearSampler: unknown;
   readonly atmParamsBuffer: MinimalGPUBuffer;
+  private readonly device: MinimalGPUDevice;
+  private readonly lumBase: Float32Array;
   readonly bakeMs: number;
 
   private disposed = false;
@@ -186,6 +188,8 @@ export class WebGpuAtmosphereLut {
     irradianceTex: MinimalGPUTexture;
     linearSampler: unknown;
     atmParamsBuffer: MinimalGPUBuffer;
+    device: MinimalGPUDevice;
+    lumBase: Float32Array;
     bakeMs: number;
   }) {
     this.transmittanceTex = args.transmittanceTex;
@@ -198,6 +202,8 @@ export class WebGpuAtmosphereLut {
     this.irradianceView = args.irradianceTex.createView();
     this.linearSampler = args.linearSampler;
     this.atmParamsBuffer = args.atmParamsBuffer;
+    this.device = args.device;
+    this.lumBase = args.lumBase;
     this.bakeMs = args.bakeMs;
   }
 
@@ -217,6 +223,7 @@ export class WebGpuAtmosphereLut {
     }
 
     const packed = packAtmosphereParams(renderParams);
+    packed[39] = spectral ? 1 : 0;
     const atmParamsBuffer = device.createBuffer({
       label: 'ForeScape.AtmParams',
       size: packed.byteLength,
@@ -545,8 +552,18 @@ export class WebGpuAtmosphereLut {
       irradianceTex: irradianceCur,
       linearSampler,
       atmParamsBuffer,
+      device,
+      lumBase: packed.slice(32, 40),
       bakeMs,
     });
+  }
+
+  /** 햇빛 · 하늘빛의 HDR 단위 배율(노출 기준, WebGpuSkyLight). */
+  setLightScale(k: number): void {
+    if (this.disposed) return;
+    const v = new Float32Array(this.lumBase);
+    for (const i of [0, 1, 2, 4, 5, 6]) v[i] *= k;
+    this.device.queue.writeBuffer(this.atmParamsBuffer, 32 * 4, v);
   }
 
   dispose(): void {

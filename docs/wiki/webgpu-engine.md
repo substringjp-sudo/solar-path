@@ -6,7 +6,12 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 
 ## 지금 상태
 - **구름 분포 통일(2026-12-26)**: 구름을 자르고 채우는 식을 앱 GLSL 에서 자동으로 옮긴 WGSL(`tools/webgpu/gen-cloud-wgsl.js` → `shaders/cloudWeather.generated.ts`)로 바꿈. 날씨 채널 → 24 km 타일 → 거시 운량 고리(768 km) + 성장 계산 → 분포 지도(방위 2048 × 거리 512, 0~420 km) 순서와 갱신 주기까지 앱과 같은 코드(`macroInput` · `weatherTileChannels` · `createWeatherSimClock` · `createDistBakeSchedule`)를 쓰고, 구름 셰이더는 지도를 읽기만 함. 같은 값을 넣으면 지도 차이는 평균 0.06/255 이하 · 최대 7(여러 층 · 저층 · 상층 · 비 4장면). **앱 식을 고치면 생성기를 다시 돌릴 것** — 검사 `cloud-wgsl` 이 어긋나면 실패함. 그림 [전 · 후 · 앱](../evidence/webgpu-dist-unify-1226.jpg).
-- 아직 다른 것: 구름 **빛 · 깎기 · 행진**은 WebGPU 전용 식(앱보다 가장자리가 거칠고 밝음), 0.5× 해상도, 땅의 구름 그림자는 따로 만든 잡음(`sampleCloudShadow`), 가까운 곳 성장 계산 없음.
+- **빛 · 그림자 · 노출 통일(2026-12-26)**: 세 가지를 앱과 같은 식 · 같은 값으로 바꿈. 식은 앱 GLSL 한 곳에 있고 WGSL 은 자동 생성(`npm run verify` 의 `cloud-wgsl` 이 어긋남을 잡음).
+  - 노출: 해 높이로 정하는 노출 + 화면 측광(16×16 → 1×1)을 앱과 같은 식으로(`skyLight.ts` · `exposureMeter.ts` → `WebGpuSkyLight.web.ts`). 구름 그늘(`shade`) · 투과(`deckT`)도 같은 값.
+  - 구름 빛: `customCloudLight.ts` 의 `CLOUD_LIGHT_GLSL`(위상 · 여러 번 산란 · 하늘빛). 침식 · 깎기도 앱 식(`cloudErodeCarve`), 3D 잡음만 WebGPU 것이고 크기는 앱 무늬에 맞춤(`SHAPE_KM` 0.833 km — 예전 값은 너무 잘아 머리 위 작은 구름이 통째로 깎여 사라졌음).
+  - 땅 그림자: 구름 분포에서 구운 그림자 지도(`fsShadow`, 1024², 눈에서 65 km, 가운데 한 칸 약 23 m, 0.5초마다 · 해나 날씨가 바뀌면 바로) → 땅 · 물 · 건물 · 다리 · 가로등이 읽음(group 0 binding 12). 그늘의 하늘빛 · 확산광, 구름 아래 공기빛은 `CLOUD_GROUND_GLSL`. 잡음으로 만들던 옛 그림자는 삭제.
+  - 비교 그림(전 / 후 / 앱): [낮](../evidence/webgpu-light-day-1226.jpg) · [해질녘 · 밤](../evidence/webgpu-light-dusk-1226.jpg)
+- 아직 다른 것: 땅 재질 색이 앱보다 약 1.8배 밝음(햇빛 · 그늘 모두 같은 비율이라 빛 식 문제가 아님), 0.5× 해상도라 구름 가장자리가 무딤, 가까운 곳 성장 계산 없음, 밤하늘 상수는 WebGPU 전용(밤이 더 푸르고 어두움), 낮은 구름보다 높은 산꼭대기에도 그 구름 그림자가 짐.
 - **층 목록 통일(2026-12-25)**: 합치기까지 끝난 층 목록(`buildLiveScene().input.layers`)을 앱과 같은 인자로 만들어 **그대로** 그림(`webGpuLayersOf`, 예전엔 `fill: false` 로 따로 받아 비 오는 날 종류가 달랐음). ① 흐린 날 채우기 덱은 앱과 같은 파동 장(96×96×24, `getOrBakeWaveCpu`) · 같은 밀도 · 덱 빛 식(`marchWave`), 두께는 일사로 잰 τ ② 층 값을 매 분 갱신(`advanceWebGpuCloudLayers` = 앱 `updateContinuousScene`, 예전엔 1시간에 한 번) ③ 목록에 없는 저층을 운량만으로 그리던 임시 잡음 구름은 목록이 도착하기 전에만. 검사 `cloud-layers`: 합성 192장면 · 실제 예보 96시각에서 종류 · 운량 차이 0. [비교](../evidence/2026-12-25-cloud-layers-shared.jpg)
 - **지평선 보라 띠(2026-12-25, 고침)**: 투과율 표가 지평선 근처에서 파란 성분이 0 으로 잘려 두 값을 나눈 구간 투과율이 틀렸음 → 연직 광학두께 차 × 비스듬한 비율(`airToCloud`). 덱 아래 공기빛은 맑은 하늘빛 대신 덱 밑면 빛.
 - **비구름 닫기 · 예약어(2026-12-25)**: 비 내리는 판구름(ns · st · sc · as 중 가장 짙은 한 층)은 목표 운량을 강수량만큼 1 로 올리고, 거의 닫힌 층에서만 남은 틈을 채움(`CloudLane.macroCover` 음수 문턱). WGSL 예약어(`macro` 등)는 이름으로 쓰지 말 것 — tsc 로 안 잡히고 실행 때 WebGL2 로 되돌아감.
@@ -21,7 +26,6 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **수면 · 해안선(12-25, `bdf52499`)**: 5-tap/4-tap 스무딩 + sub-pixel AA 로 모래사장 톱니를 완화하고 조간대 젖은 모래 Fresnel sheen 추가. 해안 근접도/외해 마스크로 바다↔강 물빛을 자연스럽게 잇고 `cloudSunTrans` 기반 흐린 날 하늘 반사 완화 · 마이크로 글리터 감쇠.
 - **건물 · 원거리 도시 · 박명 하늘(12-25, `cb1508fd`)**: 유리 반사(`F0`/`reflMix`) 흐린 날·저고도 해 완화, 실내 깊이/색온도 변이, 지붕/벽면 AO 및 난색/한색 바운스. 원거리 실루엣 밝기 정합 + 불빛 태양 고도 연속 페이드. 맑은 박명 한정 여명 아치 · 비너스의 띠 · 지구 그림자(안개 적화 억제 유지).
 - **원거리 2D 구름 셸(12-25, `20d7e45f`)**: `evalFarShellLane` 으로 레인별 중간 고도 구면 셸 교차, 지구 곡률·근/원거리 페이드, `weatherLife`·`macro` 임계 샘플링, Bruneton 공기원근 합성(3D 행진 뒤 `rd.y 0..0.35`).
-- **공간 구름 투영 그림자(12-25, `c4b7b880`)**: `sampleCloudShadow`(2.4 km 덱 투영, 최대 18 km, 2옥타브 fBm, 평균 투과율 = `cloudSunTrans` 보정)를 지형 · 젖은 모래 · 수면 윤슬/포말 · 건물 직달광에 적용(바인드그룹/RT 추가 0).
 - **15파장 분광 Bruneton LUT(12-25, `33833a43`)**: `spectralAtmosphere.ts` 의 360~830 nm 15파장 5×3 배치 · fp16 안전 스케일(`DELTA_GAIN 4096`, `TABLE_GAIN 128`)을 `WebGpuAtmosphereLut` · `brunetonCompute.wgsl` 에 이식하고 `clampSpectralRadiance` 로 박명 색역/마젠타 보정.
 - **수평선 공기원근 안정화 · `toneChroma`(12-25, `7893cfbe`)**: `computeHorizonStableAerial`(50 m 리프트, 8구간 중점 적분, `rSpec`, `L_hor` 클램프) 및 이중 곱셈 `(1 - totalTrans)` 제거. `postProcess.wgsl` 에 `toneChromaMap`(강도 `0.4`, 해 15°→35° 페이드) 추가.
 - **DEM 능선 그림자 · 8방위 하늘 차폐(12-25, `1d89cf72`)**: 새 텍스처 · 패스 없이 `sampleTerrainSunShadow`(8스텝 지수 25~3200 m, 지구 곡률 · 소프트 페넘브라) + `sampleSkyHorizonOcc`(8방위 600 m 링, 코사인 가중, 하한 0.38)를 지형 · 건물에 연결.
@@ -33,12 +37,14 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - 비교 그림: `docs/evidence/webgpu-clouds-1224.jpg`, `docs/evidence/webgpu-lamps-1224.jpg`(맥북 크롬).
 
 ## 핵심 수치
+- 빛 통일 전 → 후(맥북 크롬, 1000×620, 초당 장수): 여러 층 234 → 176 · 저층 309 → 252 · 상층 383 → 296 · 비 221 → 159 · 흐림 223 → 150 · 해질녘 207 → 129 · 맑음 711 → 654 · 밤 277 → 220.
 - 분포 통일 전 → 후(맥북 크롬, 1000×620, 프레임 제한 끔, 초당 장수): 여러 층 229 → 238 · 저층 338 → 297 · 상층 311 → 398 · 비 336 → 215 · 흐림 321 → 207 · 해질녘 216 → 208. 비 · 흐림이 느려진 것은 구름 결을 놓치지 않으려고 걸음 수를 늘렸기 때문.
 - 비구름 장면(하네다 12-25 13:00, 1280×1600, 맥북) 제출→완료 중앙값 12.8 → 9.0 ms(판구름 여러 층 대신 덱 하나).
 - 맥북, 2560×1440, 건물 없음, 프레임 제한 끔: 맑음 558 fps · 저층 60 % 133 · 중층 50 + 고층 60 % 63 · 중층 95 % 78. 1000×620 에서는 54~60 fps(제한 켬).
 - 분포 굽기 약 50 ms(WASM). 처음 도착하면 1.5초에 걸쳐 나타남.
 
 ## 코드
+- 빛: `src/engine/volumetric/customCloudLight.ts` · `skyLight.ts`(앱 · WebGPU 공용 식) → `src/engine-webgpu/WebGpuSkyLight.web.ts`, 그림자 지도 `WebGpuAtmosphereEffects.encodeCloudShadow` · `worldCommon.wgsl.ts` `sampleCloudShadow`
 - `src/engine-webgpu/WebGpuCloudDist.web.ts` · `WebGpuCloudDistValues.web.ts`(타일 · 성장 · 분포 지도 굽기), `WebGpuCloudWeather.web.ts`(층 값 · 날씨 채널), `shaders/volumetricClouds.wgsl.ts`(`marchLane` · `laneDensity` · `marchWave`), `WebGpuAtmosphereEffects.web.ts`(`setCloudWeather`)
 - `src/engine-webgpu/WebGpuStreetLamps.web.ts`, `shaders/streetLamps.wgsl.ts`
 - `src/engine-webgpu/WebGpuBridgeDecks.web.ts`, `shaders/bridgeDecks.wgsl.ts`
@@ -46,7 +52,7 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - 시험: 웹 재현 페이지 `tools/web-repro` 에 `"gpu":1`
 
 ## 결정과 이유
-- 층 목록과 채우기 덱은 앱과 같음. 거시 운량 고리와 자르고 채우는 식도 같음(12-26) — 덩어리 자리가 WebGL2 와 같음. 흐린 날 노출 보정(`overcastGain`)도 없어 앱보다 어두움.
+- 층 목록과 채우기 덱은 앱과 같음. 거시 운량 고리와 자르고 채우는 식도 같음(12-26) — 덩어리 자리가 WebGL2 와 같음. 노출 · 구름 빛 · 땅 그림자도 앱 식(12-26).
 - 캔버스 크기는 스왑체인 텍스처를 얻기 **전에** 바꿈. 반대 순서면 창 크기를 바꿀 때마다 GPU 오류가 나고 3번이면 WebGL2 로 떨어졌음.
 - 먼 도시 캐시에 가로등 없이 저장하던 것을 고침(같은 캐시를 쓰는 WebGL2 의 먼 가로등도 사라질 수 있었음).
 

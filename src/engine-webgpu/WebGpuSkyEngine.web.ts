@@ -11,6 +11,7 @@ import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
 import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
 import {
   GPU_BUFFER_USAGE,
@@ -37,16 +38,6 @@ function computeLstRad(dateMs: number, lonDeg: number): number {
   const gmstDeg = (280.46061837 + 360.98564736629 * d) % 360;
   const lstDeg = ((gmstDeg + lonDeg) % 360 + 360) % 360;
   return lstDeg * DEG2RAD;
-}
-
-/**
- * 구름층별 직사 태양광 투과율 계산.
- * - 저층운(적운/층적운)은 뚜렷한 그림자를 만들고, 중층운은 완만히 감쇠하며,
- *   고층 얇은 권운(high)은 햇빛을 거의 가리지 않도록(최대 8% 감쇠) 유지합니다.
- */
-function computeCloudSunTrans(low: number, mid: number, high: number): number {
-  const atten = low * 0.72 + mid * 0.35 + high * 0.08;
-  return Math.max(0.16, Math.min(1.0, 1.0 - atten));
 }
 
 export interface WebGpuSkyEngineOptions {
@@ -76,6 +67,7 @@ export class WebGpuSkyEngine {
   private readonly atmLut: WebGpuAtmosphereLut;
   private readonly world: WebGpuSceneWorld;
   private readonly effects: WebGpuAtmosphereEffects;
+  private readonly light: WebGpuSkyLight;
   private readonly skyPipeline: unknown;
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
@@ -158,8 +150,9 @@ export class WebGpuSkyEngine {
       ],
     });
 
-    this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut);
     this.effects = new WebGpuAtmosphereEffects(this.device, this.format, this.atmLut);
+    this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut, this.effects.cloudShadowView);
+    this.light = new WebGpuSkyLight(this.device, this.atmLut);
 
     if (typeof this.device.addEventListener === 'function') {
       this.uncapturedErrorHandler = (ev) => {
@@ -252,6 +245,7 @@ export class WebGpuSkyEngine {
   setCloudWeather(weather: WebGpuCloudWeatherData | null): void {
     if (this.disposed) return;
     this.effects.setCloudWeather(weather);
+    this.light.setCloudSky(weather?.sky ?? null);
   }
 
   getBuildingCount(): number {
@@ -296,7 +290,8 @@ export class WebGpuSkyEngine {
     pixelH: number,
     depthTex: MinimalGPUTexture,
     hdrView: unknown,
-  ): { sunAltRad: number } {
+    hold?: SkyLightFrame,
+  ): { sunAltRad: number; light: SkyLightFrame } {
     const camAzRad = input.cameraAzDeg * DEG2RAD;
     const camElRad = Math.max(-89, Math.min(89, input.cameraElDeg)) * DEG2RAD;
     const tanHalfFovY = Math.tan(Math.max(1, Math.min(140, input.fovDeg)) * 0.5 * DEG2RAD);
@@ -330,6 +325,9 @@ export class WebGpuSkyEngine {
     const moonY = Math.sin(moonAltRad);
     const moonZ = -Math.cos(moonAzRad) * cosMoonAlt;
 
+    const light = this.light.frame(input, [sunX, sunY, sunZ], [moonX, moonY, moonZ], [fwdX, fwdY, fwdZ], hold);
+    const cloudSunTrans = 1 - light.sky.shade;
+
     const eyeY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
     const eyeAltitudeKm = Math.max(0.002, eyeY * 0.001);
     const lstRad = computeLstRad(input.dateMs, input.longitudeDeg);
@@ -340,9 +338,6 @@ export class WebGpuSkyEngine {
       (input.showMilkyWay ? 8 : 0);
 
     const lowCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudLow)) : 0;
-    const midCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudMid)) : 0;
-    const highCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudHigh)) : 0;
-    const cloudSunTrans = computeCloudSunTrans(lowCov, midCov, highCov);
 
     // 1) 하늘 유니폼 갱신
     const horizonHazeExt = Math.max(0, input.fogExtKm + Math.max(0, input.betaMie - 0.015) * 1.15);
@@ -390,13 +385,13 @@ export class WebGpuSkyEngine {
       sunAltRad,
       moonDir: [moonX, moonY, moonZ],
       moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
-      exposureScale: input.exposureScale,
       timeSec: input.timeSec,
       highQuality: input.highQuality,
       showBuildings: input.showBuildings,
       nightWindowRate: input.nightWindowRate,
       nightWindowGlow: input.nightWindowGlow,
       cloudSunTrans,
+      cloudSkyT: Math.max(0.05, light.sky.deckT),
       betaMie: input.betaMie,
       fogExtKm: input.fogExtKm,
       hazeTopKm: input.hazeTopKm,
@@ -429,6 +424,8 @@ export class WebGpuSkyEngine {
           windV: input.windV,
           urbanGlow,
           hazeExt: horizonHazeExt,
+          airShade: light.sky.shade,
+          cloudSkyT: Math.max(0.05, light.sky.deckT),
         })
       : false;
 
@@ -483,7 +480,7 @@ export class WebGpuSkyEngine {
     }
 
     pass.end();
-    return { sunAltRad };
+    return { sunAltRad, light };
   }
 
   render(input: WebGpuSkyFrameInput): void {
@@ -500,11 +497,14 @@ export class WebGpuSkyEngine {
     }
 
     const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
-    const { sunAltRad } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
+    const { sunAltRad, light } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
+    this.light.encodeMeter(encoder, hdrView, light, input.exposureScale);
 
     this.effects.encodePostProcess(encoder, swapView, {
       sunAltRad,
-      exposureScale: input.exposureScale,
+      exposure: light.exposure,
+      gainView: this.light.gainView,
+      toneChroma: input.toneChroma,
       shadowLift: input.shadowLift ?? 0,
       bloomStrength: input.highQuality ? 0.24 : 0.12,
       width: pixelW,
@@ -526,6 +526,7 @@ export class WebGpuSkyEngine {
 
     let lastSunAltRad = firstInput.sunAltDeg * DEG2RAD;
     let finalAccumView: unknown = viewA;
+    let held: SkyLightFrame | undefined;
 
     for (let step = 0; step < totalSteps; step++) {
       if (this.disposed || req.signal?.aborted) return null;
@@ -534,7 +535,8 @@ export class WebGpuSkyEngine {
       const dstView = step % 2 === 0 ? viewA : viewB;
 
       const encoder = this.device.createCommandEncoder({ label: `ForeScape.LongExpStep${step}` });
-      const { sunAltRad } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthTex, hdrView);
+      const { sunAltRad, light } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthTex, hdrView, held);
+      held ??= light;
       lastSunAltRad = sunAltRad;
       this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0);
       this.device.queue.submit([encoder.finish()]);
@@ -556,7 +558,9 @@ export class WebGpuSkyEngine {
       swapView,
       {
         sunAltRad: lastSunAltRad,
-        exposureScale: firstInput.exposureScale * Math.max(0.1, req.exposureGain),
+        exposure: held!.exposure * Math.max(0.1, req.exposureGain),
+        gainView: this.light.gainView,
+        toneChroma: firstInput.toneChroma,
         shadowLift: req.shadowLift,
         bloomStrength: 0.28,
         width: pixelW,
@@ -588,6 +592,7 @@ export class WebGpuSkyEngine {
       try { this.device.removeEventListener('uncapturederror', this.uncapturedErrorHandler); } catch { /* ignore */ }
     }
     this.effects.dispose();
+    this.light.dispose();
     this.world.dispose();
     this.atmLut.dispose();
     if (this.depthTexture) {

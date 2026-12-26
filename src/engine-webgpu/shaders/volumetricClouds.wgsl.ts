@@ -5,17 +5,37 @@
  * - 어디에 구름이 있는지(운량)는 앱과 같은 식으로 구운 **분포 지도**만 읽음(`cloudLane` · `cloudFarDens`, 앱 GLSL 을 자동으로 옮긴 CLOUD_DIST_READ). 여기에 분포 식을 따로 쓰지 말 것.
  * - 중·상층(고적운·고층운·권운·권층운): 얇은 층 행진(`marchLane`).
  *   물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결(가장자리가 부드럽게 풀림)
+ * - 표본 하나의 빛(해 · 확산 · 하늘 · 땅)은 앱과 같은 식(`cloudSampleLit` · `cloudFarLit`, customCloudLight.ts 를 자동으로 옮긴 CLOUD_LIGHT). 여기에 빛 식을 따로 쓰지 말 것.
  * - 선형 HDR 복사휘도(`rgb`)와 투과율(`a = T`)을 출력해 `L_out = L_cloud + T * L_sky`로 물리 합성
  */
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
-import { CLOUD_DIST_READ } from './cloudWeather.generated';
+import { CLOUD_DIST_READ, CLOUD_GROUND, CLOUD_LIGHT } from './cloudWeather.generated';
+
+/** 구름 그림자 지도의 자리 ↔ 땅 거리(m). 가까운 곳은 촘촘히(가운데 한 칸 약 23 m), 멀수록 성기게. 굽는 쪽과 읽는 쪽(worldCommon)이 함께 씀. */
+export const CLOUD_SHADOW_N = 1024;
+export const CLOUD_SHADOW_WARP_WGSL = /* wgsl */ `
+const SHADOW_NEAR_M: f32 = 12000.0;
+const SHADOW_BEND: f32 = 0.8154;   // 1 − 12 km / 65 km
+fn shadowUvOf(xz: vec2<f32>) -> vec2<f32> { return xz / (SHADOW_NEAR_M + SHADOW_BEND * abs(xz)) * 0.5 + 0.5; }
+fn shadowXzOf(uv: vec2<f32>) -> vec2<f32> { let u = uv * 2.0 - 1.0; return SHADOW_NEAR_M * u / (1.0 - SHADOW_BEND * abs(u)); }
+// 높이가 다른 땅은 같은 햇빛 길을 따라 눈높이 평면으로 옮겨 읽음
+fn shadowSunLean(sunDir: vec3<f32>) -> vec2<f32> { return sunDir.xz / max(sunDir.y, 0.045); }
+`;
 
 export const VOLUMETRIC_CLOUDS_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
 
 ${CLOUD_DIST_READ.wgsl}
 
+${CLOUD_LIGHT.wgsl}
+
+${CLOUD_GROUND.wgsl}
+
+${CLOUD_SHADOW_WARP_WGSL}
+
 const LANES: i32 = 3;
+// 앱의 3D 무늬(3.3 km 마다 반복, 한 변에 큰 덩이 4개, cloudData.ts)의 덩이 크기 km
+const SHAPE_KM: f32 = 0.833;
 
 // 중 · 상층 구름 한 층 (WebGpuCloudWeather.web.ts 의 WebGpuCloudLane)
 struct CloudLane {
@@ -31,6 +51,8 @@ struct CloudLane {
   wind: vec4<f32>,
   // x: 세포 세기, y: 세포 파장 km, z: erode, w: carve
   cell: vec4<f32>,
+  // x: 하늘빛 가림 세기, y: 위층을 지난 직사광 몫, z: 땅 그림자용 기둥 두께(앱 farTauV)
+  light: vec4<f32>,
 };
 
 struct CloudUniforms {
@@ -44,13 +66,13 @@ struct CloudUniforms {
   sun: vec4<f32>,
   // xyz: moonDir, w: moonFraction
   moon: vec4<f32>,
-  // x: lowCover (0..1), y: midCover (0..1), z: highCover (0..1), w: highQuality (0/1)
+  // x: lowCover (0..1), y: 구름 밑 공기에 남는 하늘빛 몫, z: 0 (0..1), w: highQuality (0/1)
   cover: vec4<f32>,
-  // x: lowAltKm, y: 중·상층 나타남 비율(0..1), z: 0, w: timeSec
+  // x: lowAltKm, y: 중·상층 나타남 비율(0..1), z: 구름 밑 공기 그늘(0..1), w: timeSec
   altTime: vec4<f32>,
   // x: windU (m/s East), y: windV (m/s North), z: 중·상층 층 수, w: 한 화소의 각(rad)
   wind: vec4<f32>,
-  // x: 0, y: lowLane 활성(0/1), z: urbanGlow (0..1), w: hazeExt
+  // x: 조각구름 3차원 확산광 배율, y: lowLane 활성(0/1), z: urbanGlow (0..1), w: hazeExt
   lifeParams: vec4<f32>,
   lowLane: CloudLane,
   lanes: array<CloudLane, 3>,
@@ -62,6 +84,8 @@ struct CloudUniforms {
   waveP: vec4<f32>,
   // xy: 이동(동, 북 m), zw: 이동 방향
   waveDrift: vec4<f32>,
+  // x: 하늘빛 가림 세기, y: 위층을 지난 직사광 몫, z: 땅 그림자용 기둥 두께
+  waveLight: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -187,11 +211,11 @@ fn tileNoise(uv: vec2<f32>, lod: f32) -> f32 {
   return clamp((textureSampleLevel(dm_tNoiseTile, dm_tNoiseTile_s, uv, lod).a - 0.5) / 0.30, -1.0, 1.0);
 }
 
-// 정규화 밀도(0..1 × 연직 단면). pKm = (동, 북), hf = 층 안 높이 0..1, detail = 결 · 깎기까지
-fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) -> f32 {
+// x: 정규화 밀도(0..1 × 연직 단면), y: 그 기둥의 평균 밀도(위쪽 두께를 어림할 때). pKm = (동, 북), hf = 층 안 높이 0..1, detail = 결 · 깎기까지
+fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) -> vec2<f32> {
   let m = cloudLane(pKm * 1000.0, hf, i32(L.geom.w), footM, select(0.0, 1.0, detail));
   var cov = m.x;
-  if (cov <= 1e-4) { return 0.0; }
+  if (cov <= 1e-4) { return vec2<f32>(0.0); }
   let diff = m.y;
   let ice = L.shape.x;
   let soft = smoothstep(0.45, 0.85, ice);
@@ -221,12 +245,14 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
   let domeL = ramp * wedge;
   let hs = mix(mix(dome, lens, clamp(L.shape.y, 0.0, 1.0)), domeL, clamp(L.shape.y - 1.0, 0.0, 1.0));
 
+  let col = clamp(cov * max(L.shape.z, 1.0), 0.0, 1.0) * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov);
   let sdWater = (cov - (1.0 - hs)) * max(L.shape.z, 1.0);
   let sdIce = cov * hs * clamp(L.shape.z, 0.35, 1.2);
   var dens = clamp(mix(sdWater, sdIce, soft), 0.0, 1.0)
            * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov) * m.z;
-  if (dens <= 1e-3) { return 0.0; }
+  if (dens <= 1e-3) { return vec2<f32>(0.0); }
 
+  if (!detail) { dens = cloudSunCarve(dens, hf, mix(L.geom.x, L.geom.y, hf) * 1000.0, i32(L.geom.w)); }
   if (detail) {
     // 층 두께 방향으로 자리를 밀어 읽어 2D 타일을 입체 잡음처럼 씀
     let hKm = hf * (L.geom.y - L.geom.x);
@@ -262,47 +288,12 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
     let rim = smoothstep(0.01, 0.14, raw) * (1.0 - smoothstep(0.32, 0.78, raw));
     let carve = max(L.cell.w, 0.34 * rim) * (1.0 - smoothstep(4500.0, 22000.0, footM)) * (1.0 - ice);
     if (carve > 0.01) {
-      let vertEdge = smoothstep(0.38, 0.0, hf) * 0.98 + smoothstep(0.34, 0.98, hf) * 1.15;
+      let vertEdge = (1.0 - smoothstep(0.0, 0.38, hf)) * 0.98 + smoothstep(0.34, 0.98, hf) * 1.15;
       let lo = carve * (0.82 + 0.48 * vertEdge) * pow(max(1.0 - shapeN, 1e-4), 1.12);
       dens *= smoothstep(lo * 0.28, lo * 0.94 + 1e-3, dens);
     }
   }
-  return dens * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w);
-}
-
-fn lanePhase(nu: f32, atten: f32, ice: f32) -> f32 {
-  return mix(
-    hgPhase(nu, mix(0.85, 0.78, ice) * atten),
-    hgPhase(nu, mix(-0.32, -0.24, ice) * atten),
-    mix(0.28, 0.32, ice),
-  );
-}
-
-// 다중 산란 8옥타브 근사(approxMS)
-fn multiScatter(tauIn: f32, nu: f32, ph0: vec4<f32>, ph1: vec4<f32>) -> f32 {
-  let tau = clamp(tauIn, 0.0, 64.0);
-  let fw = smoothstep(-0.45, 0.75, nu);
-  let sim = 1.0 / (1.0 + mix(1.25, 2.15, fw) * tau + mix(0.28, 0.62, fw) * tau * tau);
-  let e0 = exp(-tau * vec4<f32>(1.0, 0.5, 0.25, 0.125));
-  let e1 = exp(-tau * vec4<f32>(0.0625, 0.03125, 0.015625, 0.0078125));
-  let b0 = vec4<f32>(e0.x, min(e0.yzw, vec3<f32>(sim)));
-  let b1 = min(e1, vec4<f32>(sim));
-  return dot(b0 * vec4<f32>(1.0, 0.5, 0.25, 0.125), ph0)
-       + dot(b1 * vec4<f32>(0.0625, 0.03125, 0.015625, 0.0078125), ph1);
-}
-
-// 두꺼운 층을 뚫고 내려온 확산빛(두-흐름, genusDiffuseField)
-fn diffuseField(tauAbove: f32, tauTotal: f32) -> f32 {
-  return diffuseFieldK(tauAbove, tauTotal, 2.0);
-}
-
-fn diffuseFieldK(tauAbove: f32, tauTotal: f32, k: f32) -> f32 {
-  let ta = max(0.0, tauAbove) * 0.15;
-  let tt = max(ta, max(0.0, tauTotal) * 0.15);
-  if (tt <= 1e-4) { return 0.0; }
-  let T = 1.0 / (1.0 + 0.75 * tt);
-  let x = clamp(ta / tt, 0.0, 1.0);
-  return max(0.0, (2.0 - T) * (1.0 - x) + T * x - exp(-ta * k));
+  return vec2<f32>(dens * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w), col);
 }
 
 // 고정 화면 잡음(IGN) — 프레임마다 바뀌지 않아 지글거리지 않음
@@ -318,15 +309,15 @@ fn sampleLowWeatherDensity(
   topKm: f32,
   footM: f32,
   detail: bool,
-) -> f32 {
+) -> vec2<f32> {
   let thick = max(topKm - baseKm, 0.1);
   let hf = clamp((p.y - baseKm) / thick, 0.0, 1.0);
-  if (hf <= 0.001 || hf >= 0.999) { return 0.0; }
+  if (hf <= 0.001 || hf >= 0.999) { return vec2<f32>(0.0); }
 
   let pKm = vec2<f32>(p.x, -p.z);
   let m = cloudLane(pKm * 1000.0, hf, i32(L.geom.w), footM, select(0.0, 1.0, detail));
   var cov = m.x;
-  if (cov <= 1e-4) { return 0.0; }
+  if (cov <= 1e-4) { return vec2<f32>(0.0); }
   let diff = m.y;
   let pd = pKm + L.wind.zw;
 
@@ -349,33 +340,22 @@ fn sampleLowWeatherDensity(
   let domeL = ramp * wedge;
   let hs = mix(mix(dome, lens, clamp(L.shape.y, 0.0, 1.0)), domeL, clamp(L.shape.y - 1.0, 0.0, 1.0));
 
+  let col = clamp(cov * max(L.shape.z, 1.0), 0.0, 1.0) * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov);
   let sd = (cov - (1.0 - hs)) * max(L.shape.z, 1.0);
   var dens = clamp(sd, 0.0, 1.0) * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov) * m.z;
-  if (dens <= 1e-3) { return 0.0; }
+  if (dens <= 1e-3) { return vec2<f32>(0.0); }
 
-  // 날씨 마스크 내부에 3D fbm3 입체 덩어리 · 가장자리 침식 보존 (바람 이동 동기화)
-  let samplePos = vec3<f32>(pd.x * 0.24, p.y * 0.55, -pd.y * 0.24);
-  let baseN = fbm3(samplePos);
-  var shaped = baseN;
-  if (detail) {
-    let detailN = noise3(samplePos * 3.1 + vec3<f32>(4.2, -2.1, 8.7));
-    shaped = baseN * 0.78 + detailN * 0.22;
+  // 해 쪽 표본은 잡음의 평균으로(앱 evalSunDensity 와 같음)
+  if (!detail) {
+    return vec2<f32>(cloudSunCarve(dens, hf, p.y * 1000.0, i32(L.geom.w)) * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w), col);
   }
-  let puffSigned = clamp((shaped - 0.48) / 0.22, -1.0, 1.0);
-  let detailFade = 1.0 - smoothstep(150.0, 900.0, footM);
-  let raw = dens;
-  let erodeAmt = clamp(max(L.cell.z, 0.55) * 0.38, 0.12, 0.48) * (1.0 - 0.45 * floorW);
-  dens *= clamp(1.0 + erodeAmt * detailFade * puffSigned, 0.0, 2.0);
-  let rim = smoothstep(0.01, 0.16, raw) * (1.0 - smoothstep(0.32, 0.78, raw));
-  let carve = max(L.cell.w, 0.34 * rim) * detailFade * (1.0 - 0.65 * floorW);
-  if (carve > 0.01) {
-    let vertEdge = smoothstep(0.38, 0.0, hf) * 0.98 + smoothstep(0.34, 0.98, hf) * 1.15;
-    let lo = carve * (0.82 + 0.48 * vertEdge) * pow(max(1.0 - (0.5 + 0.5 * puffSigned), 1e-4), 1.12);
-    dens *= smoothstep(lo * 0.28, lo * 0.94 + 1e-3, dens);
-  }
-  if (dens <= 1e-3) { return 0.0; }
+  // 가장자리 침식 · 깎기는 앱과 같은 식, 잡음만 이 셰이더의 것(앱 3D 무늬의 큰 결 SHAPE_KM 에 맞춤)
+  let samplePos = vec3<f32>(pd.x, p.y, -pd.y) / SHAPE_KM;
+  let shaped = fbm3(samplePos) * 0.78 + noise3(samplePos * 3.1 + vec3<f32>(4.2, -2.1, 8.7)) * 0.22;
+  dens = cloudViewCarve(dens, hf, p.y * 1000.0, footM, clamp(0.5 + (shaped - 0.48) * 2.2, 0.0, 1.0), i32(L.geom.w));
+  if (dens <= 1e-3) { return vec2<f32>(0.0); }
 
-  return dens * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w);
+  return vec2<f32>(dens * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w), col);
 }
 
 fn computeUrbanSkyGlow(rdY: f32, urbanW: f32, hazeExt: f32) -> vec3<f32> {
@@ -407,10 +387,99 @@ struct LaneRay {
   jitter: f32,
   highQ: bool,
   nightAmb: vec3<f32>,
-  skyRad: vec3<f32>,
+  // 눈 자리의 산란 표 값(레일리+다중 · 미) 과 밤 공기빛
+  scatR: vec3<f32>,
+  scatM: vec3<f32>,
+  nightAir: vec3<f32>,
   urbanW: f32,
   hazeExt: f32,
+  // 앞층들이 이미 가린 광학두께
+  viewTau: f32,
 };
+
+struct SunAt { irr: vec3<f32>, mu: f32, vis: f32 };
+
+fn sunIrrAt(r: f32, mu: f32) -> vec3<f32> {
+  return atm.solarAndRadius.xyz * getTransmittanceToTop(atm, transmittanceTex, linearSamp, clampRadius(atm, r), clampCosine(mu)) * atm.sunRadToLum.xyz;
+}
+
+// 그 자리에서 본 해: 구면이라 먼 구름일수록 해 높이가 다르고, 높은 구름은 지평선 아래의 해도 받음(앱과 같은 규칙)
+fn sunAt(R: LaneRay, t: f32, hKm: f32, base: vec3<f32>) -> SunAt {
+  var o: SunAt;
+  let botR = atm.radiiAndMieG.x;
+  o.mu = R.muS;
+  if (R.muS < 0.28) { o.mu = dot(normalize(vec3<f32>(R.rd.x * t, R.r0 + R.rd.y * t, R.rd.z * t)), R.sunDir); }
+  let hor = -sqrt(max(0.0, 2.0 * max(hKm, 0.0) / botR));
+  o.vis = smoothstep(hor - 0.009, hor + 0.009, o.mu);
+  o.irr = base * o.vis;
+  if (R.muS < 0.28 && o.vis > 0.001) { o.irr = sunIrrAt(botR + max(hKm, 0.0), o.mu) * o.vis; }
+  return o;
+}
+
+// 해 쪽 걸음 배치(앱 marchSunOpticalDepth): 첫 걸음 24 m 대에서 등비로 늘려 층 꼭대기까지. x: 첫 걸음 km, y: 비율
+fn sunSteps(topKm: f32, hKm: f32, muSun: f32, n: f32) -> vec2<f32> {
+  let dTop = clamp((topKm - hKm) / max(muSun, 0.16), 0.08, 4.2);
+  let ratio = max(1.85, pow(dTop / 0.024, 1.0 / (n - 1.0)));
+  return vec2<f32>(dTop * (ratio - 1.0) / max(pow(ratio, n) - 1.0, 1e-4), ratio);
+}
+
+// 위에 있는 층이 해를 가리는 두께. x: 광학두께, y: 위층이 있음(0/1)
+fn upperShade(R: LaneRay, pKm: vec2<f32>, hKm: f32, topKm: f32) -> vec2<f32> {
+  var o = vec2<f32>(0.0);
+  if (R.muS <= -0.05) { return o; }
+  for (var i = 0; i < i32(cloud.wind.z); i++) {
+    let U = cloud.lanes[i].geom;
+    if (U.x <= topKm + 0.03) { continue; }
+    o.y = 1.0;
+    let d = clamp((0.5 * (U.x + U.y) - hKm) / max(R.muS, 0.06), 0.06, 48.0);
+    let path = (U.y - U.x) * 1000.0 / max(R.muS, 0.22);
+    o.x += cloudShadeDens((pKm + vec2<f32>(R.sunDir.x, -R.sunDir.z) * d) * 1000.0, i32(U.w), path) * path;
+  }
+  return o;
+}
+
+struct Phases { a: vec4<f32>, b: vec4<f32> };
+fn phasesOf(nu: f32, ice: f32) -> Phases {
+  return Phases(
+    vec4<f32>(cloudPhase(nu, 1.0, ice), cloudPhase(nu, 0.5, ice), cloudPhase(nu, 0.25, ice), cloudPhase(nu, 0.125, ice)),
+    vec4<f32>(cloudPhase(nu, 0.0625, ice), cloudPhase(nu, 0.03125, ice), cloudPhase(nu, 0.015625, ice), cloudPhase(nu, 0.0078125, ice)),
+  );
+}
+
+fn lightScales() -> vec3<f32> { return vec3<f32>(cloud.lifeParams.x, 1.0, 1.0); }
+
+// 보통 층의 표본 하나. dens = 밀도 함수의 (밀도, 기둥 밀도), sunTau = 자기 층의 해 쪽 두께
+fn laneLit(L: CloudLane, R: LaneRay, sun: SunAt, sky2pi: vec3<f32>, ph: Phases, dens: vec2<f32>, hf: f32, pKm: vec2<f32>, hKm: f32, t: f32, sunTauOwn: f32, viewTau: f32) -> vec3<f32> {
+  let up = upperShade(R, pKm, hKm, L.geom.y);
+  let beam = L.light.y;
+  let hC = clamp(hf, 0.0, 0.96);
+  // 앱의 cDepth: 기둥 밀도 × 위로 남은 두께(하늘빛 가림 · 확산장의 위쪽 두께)
+  let cDepth = clamp(0.95 * dens.y * max((1.0 - hf) * 0.72, 0.0) * (L.geom.y - L.geom.x) * L.geom.z * 0.25, 0.0, 1.0);
+  let tauAbove = cDepth * 4.0;
+  let tauTotal = tauAbove / max(1.0 - hC, 0.12);
+  let lit = cloudSampleLit(sun.irr, sky2pi, sun.mu, R.rd.y, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
+    clamp(sunTauOwn + up.x, 0.0, 64.0), viewTau, tauAbove, tauTotal, hC, dens.x * L.geom.z * 0.001, L.shape.x, L.light.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 0.0, lightScales());
+  return lit + computeCityBounce(L.geom.x, t, hf, tauAbove * hC / max(1.0 - hC, 0.12), R.urbanW, R.hazeExt);
+}
+
+// 눈 ~ 구름 사이 공기가 더하는 빛(앱 computeBrunetonAerial): 두 자리 산란 표의 차이 × 구름 밑 공기 그늘
+struct Air { trans: vec3<f32>, light: vec3<f32> };
+fn airOf(R: LaneRay, altKm: f32, dKm: f32) -> Air {
+  var o: Air;
+  let d = min(dKm, 120.0);
+  let rH = clampRadius(atm, atm.radiiAndMieG.x + altKm);
+  let hit = vec3<f32>(R.rd.x * d, R.r0 + R.mu * d, R.rd.z * d);
+  let muH = clampCosine((R.r0 * R.mu + d) / length(hit));
+  let muSH = clampCosine(dot(normalize(hit), R.sunDir));
+  o.trans = airToCloud(R.r0, altKm, d);
+  let inR = max(vec3<f32>(0.0), R.scatR - o.trans * sampleScattering3D(atm, scatteringTex, linearSamp, rH, muH, muSH, R.nu, false));
+  let inM = max(vec3<f32>(0.0), R.scatM - o.trans * sampleScattering3D(atm, singleMieTex, linearSamp, rH, muH, muSH, R.nu, false));
+  let shade = clamp(cloud.altTime.z, 0.0, 1.0);
+  let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, R.r0, R.mu);
+  let inFrac = clamp((vec3<f32>(1.0) - o.trans) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+  o.light = (inR * rayleighPhase(R.nu) + inM * miePhase(0.8, R.nu)) * atm.skyRadToLum.xyz * mix(1.0, cloud.cover.y, shade) + R.nightAir * inFrac;
+  return o;
+}
 
 // 한 층을 걸어 (빛, 투과율) 을 돌려줌
 fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
@@ -438,11 +507,9 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
   let footM = max(pixM / sqrt(muLocal), dt * 1000.0 * sqrt(max(1.0 - muLocal * muLocal, 0.0)) * 0.22);
 
   let rMid = clampRadius(atm, botR + baseKm + thick * 0.5);
-  let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, rMid, R.muS) * atm.sunRadToLum.xyz;
-  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, R.muS) * atm.skyRadToLum.xyz + R.nightAmb;
-  let muSun = max(R.sunDir.y, 0.0);
-  let ph0 = vec4<f32>(lanePhase(R.nu, 1.0, ice), lanePhase(R.nu, 0.5, ice), lanePhase(R.nu, 0.25, ice), lanePhase(R.nu, 0.125, ice));
-  let ph1 = vec4<f32>(lanePhase(R.nu, 0.0625, ice), vec3<f32>(1.0 / (4.0 * PI)));
+  let sunBase = sunIrrAt(rMid, R.muS);
+  let sky2pi = (sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, R.muS) * atm.skyRadToLum.xyz + R.nightAmb) * (2.0 * PI);
+  let ph = phasesOf(R.nu, ice);
   let sigma = L.geom.z;
 
   var light = vec3<f32>(0.0);
@@ -454,50 +521,43 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
     let hf = clamp((h - baseKm) / thick, 0.0, 1.0);
     let pKm = vec2<f32>(R.rd.x, -R.rd.z) * t;
     let dens = laneDensity(L, pKm, hf, footM, true);
-    if (dens <= 1e-3) { continue; }
-    let ext = dens * sigma;
+    if (dens.x <= 1e-3) { continue; }
+    let ext = dens.x * sigma;
+    let sun = sunAt(R, t, h, sunBase);
 
-    // 해 쪽 광학두께: 빙정 층은 닫힌 식, 물방울 층은 두 점
-    let up = (1.0 - hf) * thick;
-    var sunTau = ext * up * 0.45 / max(muSun, 0.18);
-    if (ice < 0.5) {
-      let sLen = min(up / max(muSun, 0.16), 4.2);
-      let sHoriz = vec2<f32>(R.sunDir.x, -R.sunDir.z);
-      let sFoot = max(footM, sLen * 180.0);
-      let q1 = sLen * 0.16;
-      let q2 = sLen * 0.62;
-      let s1 = laneDensity(L, pKm + sHoriz * q1, clamp(hf + R.sunDir.y * q1 / thick, 0.0, 1.0), sFoot, false);
-      // 이미 가려진 뒤쪽 표본은 가까운 한 점으로 충분
-      var s2 = s1;
-      if (trans > 0.25) {
-        s2 = laneDensity(L, pKm + sHoriz * q2, clamp(hf + R.sunDir.y * q2 / thick, 0.0, 1.0), sFoot, false);
+    // 해 쪽 광학두께: 얇은 빙정이나 해가 진 자리는 닫힌 식
+    var sunTau = ext * (1.0 - hf) * thick * 0.45 / max(R.muS, 0.18);
+    if (sun.vis > 0.001 && (ice <= 0.7 || ext * dt >= 0.025)) {
+      let n = select(4, 2, ice > 0.7 && ext * dt < 0.06);
+      let sp = sunSteps(L.geom.y, h, R.muS, f32(n));
+      var len = sp.x;
+      var at = 0.0;
+      sunTau = 0.0;
+      for (var s = 0; s < n; s++) {
+        let q = at + len * (0.25 + 0.5 * R.jitter);
+        let shf = hf + R.sunDir.y * q / thick;
+        if (shf >= 0.0 && shf <= 1.0) {
+          sunTau += laneDensity(L, pKm + vec2<f32>(R.sunDir.x, -R.sunDir.z) * q, shf, select(max(footM, len * 1000.0), 0.0, s == 0), false).x * sigma * len;
+        }
+        if (sunTau > 32.0) { break; }
+        at += len;
+        len *= sp.y;
       }
-      sunTau = sigma * sLen * (0.34 * s1 + 0.66 * s2);
     }
-    let tauAbove = ext * up * 0.72;
-    let tauTotal = ext * thick * 0.72;
-    let tauBelow = ext * hf * thick * 0.72;
-
-    let direct = sunIrr * multiScatter(sunTau, R.nu, ph0, ph1);
-    let deck = sunIrr * (muSun * diffuseField(tauAbove, tauTotal) * (0.35 / PI));
-    let sky = skyIrr * (mix(0.34, 0.62, hf) * mix(1.0, 0.55, clamp(tauAbove * 0.12, 0.0, 1.0)) / PI);
-    let ground = (sunIrr * muSun * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.35 * tauBelow);
-    let cityBounce = computeCityBounce(baseKm, t, hf, tauBelow, R.urbanW, R.hazeExt);
+    let lit = laneLit(L, R, sun, sky2pi, ph, dens, hf, pKm, h, t, sunTau, R.viewTau - log(max(trans, 1e-4)));
 
     let st = exp(-ext * dt);
-    light += trans * (direct + deck + sky + ground + cityBounce) * (1.0 - st);
+    light += trans * lit * (1.0 - st);
     trans *= st;
   }
 
   let alpha = 1.0 - trans;
   if (alpha < 0.002) { return clear; }
   // 공중 원근: 구름까지의 투과율과, 그 구간에서 더해진 하늘빛(전체 하늘빛의 비율)
-  let segT = airToCloud(R.r0, baseKm, d0);
-  let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, R.r0, R.mu);
-  let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+  let air = airOf(R, baseKm, d0);
   let farFade = 1.0 - smoothstep(farKm * 0.6, farKm, d0);
   let k = farFade * cloud.altTime.y;
-  return vec4<f32>((light * segT + R.skyRad * inFrac * alpha) * k, 1.0 - alpha * k);
+  return vec4<f32>((light * air.trans + air.light * alpha) * k, 1.0 - alpha * k);
 }
 
 // 무늬 잡음(−1.5..1.5) — WebGL2 의 3차원 결 타일 자리
@@ -556,13 +616,11 @@ fn marchWave(R: LaneRay) -> vec4<f32> {
   let profThickKm = cloud.waveBox.z * 0.001;
 
   let rBase = clampRadius(atm, botR + baseKm + thick * 0.5);
-  let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, rBase, R.muS) * atm.sunRadToLum.xyz;
-  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, rBase, R.muS) * atm.skyRadToLum.xyz + R.nightAmb;
-  let muSun = max(R.sunDir.y, 0.0);
-  let ph0 = vec4<f32>(lanePhase(R.nu, 1.0, 0.0), lanePhase(R.nu, 0.5, 0.0), lanePhase(R.nu, 0.25, 0.0), lanePhase(R.nu, 0.125, 0.0));
-  let ph1 = vec4<f32>(lanePhase(R.nu, 0.0625, 0.0), vec3<f32>(1.0 / (4.0 * PI)));
+  let sunBase = sunIrrAt(rBase, R.muS);
+  let sky2pi = (sampleIrradiance2D(atm, irradianceTex, linearSamp, rBase, R.muS) * atm.skyRadToLum.xyz + R.nightAmb) * (2.0 * PI);
+  let ph = phasesOf(R.nu, 0.0);
   let sunH = vec2<f32>(R.sunDir.x, -R.sunDir.z);
-  let mu0 = sqrt(muSun * muSun + 0.0625 * smoothstep(-0.015, 0.14, R.sunDir.y)) * smoothstep(-0.018, 0.035, R.sunDir.y);
+  let beam = cloud.waveLight.y;
 
   var light = vec3<f32>(0.0);
   var trans = 1.0;
@@ -577,52 +635,43 @@ fn marchWave(R: LaneRay) -> vec4<f32> {
     let w = waveDensity(pM, h, 1.0 - smoothstep(0.15, 0.9, dt));
     if (w.x <= 1e-3) { continue; }
     let ext = w.x * sigma;
-    let up = max(topKm - h, 0.0);
-    let sLen = min(up / max(muSun, 0.16), 8.0);
-    var sunTau = 0.0;
-    if (muSun > 0.0) {
-      let q1 = sLen * 0.12;
-      let q2 = sLen * 0.55;
-      let s1 = waveDensity(pM + sunH * (q1 * 1000.0), h + R.sunDir.y * q1, -1.0).x;
-      let s2 = waveDensity(pM + sunH * (q2 * 1000.0), h + R.sunDir.y * q2, -1.0).x;
-      sunTau = sigma * sLen * (0.30 * s1 + 0.70 * s2);
+    let sun = sunAt(R, t, h, sunBase);
+    var sunTau = ext * max(topKm - h, 0.0) * 0.45 / max(R.muS, 0.18);
+    if (sun.vis > 0.001) {
+      let sp = sunSteps(topKm, h, R.muS, 4.0);
+      var len = sp.x;
+      var at = 0.0;
+      sunTau = 0.0;
+      for (var s = 0; s < 4; s++) {
+        let q = at + len * (0.25 + 0.5 * R.jitter);
+        sunTau += waveDensity(pM + sunH * (q * 1000.0), h + R.sunDir.y * q, -1.0).x * sigma * len;
+        if (sunTau > 32.0) { break; }
+        at += len;
+        len *= sp.y;
+      }
     }
-    let tauAbove = w.y * (1.0 - w.z) * profThickKm * sigma;
-    let tauTotal = tauAbove / max(1.0 - clamp(w.z, 0.0, 0.96), 0.12);
-    let direct = sunIrr * multiScatter(sunTau, R.nu, ph0, ph1);
-    // 덱 속 확산광 — WebGL2 의 파동 덱 식(customCloudRaymarch3 deckDiffTerm · gSkyOld)과 같음
-    let dSun = diffuseFieldK(tauAbove, tauTotal, 1.0 / max(mu0, 0.03));
-    let back = mix(1.0, 0.58 + 0.42 * exp(-0.18 * max(0.0, tauTotal - 1.5)), smoothstep(0.15, 0.88, R.nu));
-    let tCol = 1.0 / (1.0 + 0.1125 * tauTotal);
-    let slope = max(0.0, 1.0 + clamp(tCol / max(dSun, 1e-3), 0.0, 1.0) * R.rd.y);
-    let deck = (sunIrr * (back * mu0 * 0.428571 * (1.0 + 2.0 * max(0.05, mu0)) * dSun) + skyIrr * diffuseField(tauAbove, tauTotal)) * (0.159155 * slope);
-    let sky = skyIrr * (0.159155 * exp(-0.24 * tauAbove) * (0.58 + 0.42 * w.z) * mix(0.62, 1.0, exp(-0.18 * sunTau)));
-    // 땅 · 도시 빛이 올라오는 길의 두께 — 바로 아래(밑면까지의 가운데)를 한 번 읽음. 우묵하게 빈 자리는 얇게 셈.
-    let below = max(h - baseKm, 0.0);
-    let tauBelow = sigma * below * waveDensity(pM, h - 0.5 * below, -1.0).x;
-    let ground = (sunIrr * muSun * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.35 * tauBelow);
-    let city = computeCityBounce(cloud.waveBox.y * 0.001, t, w.z, tauBelow, R.urbanW, R.hazeExt);
+    let up = upperShade(R, pM * 0.001, h, topKm);
+    let hC = clamp(w.z, 0.0, 0.96);
+    let cDepth = w.y * (1.0 - w.z);
+    let tauAbove = cDepth * profThickKm * sigma;
+    let lit = cloudSampleLit(sun.irr, sky2pi, sun.mu, R.rd.y, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
+      clamp(sunTau + up.x, 0.0, 64.0), R.viewTau - log(max(trans, 1e-4)), tauAbove, tauAbove / max(1.0 - hC, 0.12), hC, ext * 0.001, 0.0, cloud.waveLight.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 1.0, lightScales())
+      + computeCityBounce(cloud.waveBox.y * 0.001, t, w.z, tauAbove * hC / max(1.0 - hC, 0.12), R.urbanW, R.hazeExt);
     let st = exp(-ext * dt);
-    light += trans * (direct + deck + sky + ground + city) * (1.0 - st);
+    light += trans * lit * (1.0 - st);
     trans *= st;
   }
   let alpha = 1.0 - trans;
   if (alpha < 0.002) { return clear; }
-  let segT = airToCloud(R.r0, baseKm, d0);
-  let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, R.r0, R.mu);
-  let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+  let air = airOf(R, baseKm, d0);
   let k = (1.0 - smoothstep(farKm * 0.75, farKm, d0)) * cloud.altTime.y;
-  // 덱과 눈 사이 공기빛: 덮인 만큼은 맑은 하늘빛이 아니라 덱 밑면(휘도 L)과 땅(반사율 0.14)이 비추는 빛 — 고른 빛 속의 산란은 그 평균 휘도로 수렴
-  let under = light * (0.57 * (1.0 - segT));
-  let air = mix(R.skyRad * inFrac * alpha, under, cloud.waveP.w);
-  return vec4<f32>((light * segT + air) * k, 1.0 - alpha * k);
+  return vec4<f32>((light * air.trans + air.light * alpha) * k, 1.0 - alpha * k);
 }
 
 // 저고도(지평선 부근) 원거리 2D 구름 껍질 — 3D 레이마치 경계 너머 지평선 띠를 가볍게 이어 줌
 fn evalFarShellLane(
   L: CloudLane,
   R: LaneRay,
-  topT: vec3<f32>,
   nearStartKm: f32,
   nearEndKm: f32,
   farStartKm: f32,
@@ -672,23 +721,16 @@ fn evalFarShellLane(
   let hitPos = vec3<f32>(R.rd.x * tShell, R.r0 + R.mu * tShell, R.rd.z * tShell);
   let hitUp = normalize(hitPos);
   let muSunHit = clampCosine(dot(hitUp, R.sunDir));
-  let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, rMid, muSunHit) * atm.sunRadToLum.xyz;
-  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, muSunHit) * atm.skyRadToLum.xyz + R.nightAmb;
+  let hor = -sqrt(2.0 * midAltKm / botR);
+  let sunIrr = sunIrrAt(rShell, muSunHit) * smoothstep(hor - 0.009, hor + 0.009, muSunHit);
+  let sky2pi = (sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, muSunHit) * atm.skyRadToLum.xyz + R.nightAmb) * (2.0 * PI);
+  let ph = phasesOf(R.nu, ice);
+  let cloudLit = cloudFarLit(sunIrr, sky2pi, muSunHit, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
+    clamp(tauCol * 0.55 / max(muSunHit, 0.16), 0.0, 32.0), tauCol, tauRay, ice, L.light.y, 1.0, 0.0, lightScales())
+    + computeCityBounce(baseKm, tShell, 0.12, tauCol * 0.25, R.urbanW, R.hazeExt);
 
-  let ph0 = vec4<f32>(lanePhase(R.nu, 1.0, ice), lanePhase(R.nu, 0.5, ice), lanePhase(R.nu, 0.25, ice), lanePhase(R.nu, 0.125, ice));
-  let ph1 = vec4<f32>(lanePhase(R.nu, 0.0625, ice), vec3<f32>(1.0 / (4.0 * PI)));
-  let muSunPos = max(muSunHit, 0.0);
-  let sunTau = clamp(tauCol * 0.50 / max(muSunPos, 0.16), 0.0, 24.0);
-  let direct = sunIrr * multiScatter(sunTau, R.nu, ph0, ph1);
-  let deck = sunIrr * (muSunPos * diffuseField(tauCol * 0.5, tauCol) * (0.35 / PI));
-  let sky = skyIrr * (0.48 * mix(1.0, 0.55, clamp(tauCol * 0.06, 0.0, 1.0)) / PI);
-  let ground = (sunIrr * muSunPos * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.18 * tauCol);
-  let cityBounce = computeCityBounce(baseKm, tShell, 0.12, tauCol * 0.25, R.urbanW, R.hazeExt);
-  let cloudLit = direct + deck + sky + ground + cityBounce;
-
-  let segT = airToCloud(R.r0, midAltKm, tShell);
-  let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
-  let outLight = (cloudLit * segT + R.skyRad * inFrac) * alpha;
+  let air = airOf(R, midAltKm, tShell);
+  let outLight = (cloudLit * air.trans + air.light) * alpha;
   return vec4<f32>(outLight, 1.0 - alpha);
 }
 
@@ -739,14 +781,31 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let nightAmb = (vec3<f32>(0.00055, 0.00072, 0.0011) * moonUp + vec3<f32>(0.00018, 0.00026, 0.00042)) * nightW;
 
   // 원거리 대기 산란광(구름에 공중 원근 합성용)
-  let horizonScat = (
-    sampleScattering3D(atm, scatteringTex, linearSamp, r0, mu, muS, nu, false) * rayleighPhase(nu) +
-    sampleScattering3D(atm, singleMieTex, linearSamp, r0, mu, muS, nu, false) * miePhase(atm.radiiAndMieG.z, nu)
-  ) * atm.skyRadToLum.xyz + vec3<f32>(0.00018, 0.00028, 0.00048) * nightW
-    + computeUrbanSkyGlow(rd.y, urbanW, hazeExt);
+  let scatR = sampleScattering3D(atm, scatteringTex, linearSamp, r0, mu, muS, nu, false);
+  let scatM = sampleScattering3D(atm, singleMieTex, linearSamp, r0, mu, muS, nu, false);
+  let nightAir = vec3<f32>(0.00018, 0.00028, 0.00048) * nightW + computeUrbanSkyGlow(rd.y, urbanW, hazeExt);
+  let horizonScat = (scatR * rayleighPhase(nu) + scatM * miePhase(0.8, nu)) * atm.skyRadToLum.xyz + nightAir;
 
   var totalLight = vec3<f32>(0.0);
   var totalTrans = 1.0;
+
+  var ray: LaneRay;
+  ray.rd = rd;
+  ray.sunDir = sunDir;
+  ray.eyeKm = eyeKm;
+  ray.r0 = r0;
+  ray.mu = mu;
+  ray.muS = muS;
+  ray.nu = nu;
+  ray.jitter = ign(in.pos.xy);
+  ray.highQ = highQ;
+  ray.nightAmb = nightAmb;
+  ray.scatR = scatR;
+  ray.scatM = scatM;
+  ray.nightAir = nightAir;
+  ray.urbanW = urbanW;
+  ray.hazeExt = hazeExt;
+  ray.viewTau = 0.0;
 
   // ── 1) 저층 볼류메트릭 구름 (적운 / 층적운) ──
   if (lowActive) {
@@ -773,9 +832,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, rCloud, muS)
                  * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.05, sunDir.y);
       let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, rCloud, muS) * atm.skyRadToLum.xyz + nightAmb;
-      let muSun = max(sunDir.y, 0.0);
-      let ph0 = vec4<f32>(lanePhase(nu, 1.0, 0.0), lanePhase(nu, 0.5, 0.0), lanePhase(nu, 0.25, 0.0), lanePhase(nu, 0.125, 0.0));
-      let ph1 = vec4<f32>(lanePhase(nu, 0.0625, 0.0), vec3<f32>(1.0 / (4.0 * PI)));
+      let sunBase = sunIrrAt(rCloud, muS);
+      let ph = phasesOf(nu, cloud.lowLane.shape.x);
 
       var lowLight = vec3<f32>(0.0);
       var lowTrans = 1.0;
@@ -784,44 +842,46 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       for (var i = 0; i < 56; i++) {
         if (i >= steps || lowTrans < 0.02) { break; }
         let dist = d0 + f32(i) * dt + jitter;
-        let p = vec3<f32>(rd.x * dist, eyeKm + rd.y * dist - (dist * dist) / (2.0 * botR), rd.z * dist);
-        var dens = 0.0;
+        let p = vec3<f32>(rd.x * dist, eyeKm + rd.y * dist + (dist * dist) * (1.0 - rd.y * rd.y) / (2.0 * botR), rd.z * dist);
         if (lowLaneOn) {
-          dens = sampleLowWeatherDensity(cloud.lowLane, p, lowBase, lowTop, footM, true);
-        } else {
-          dens = sampleLowDensity(p, lowBase, lowTop, lowCov, windVec);
+          let L = cloud.lowLane;
+          let dens = sampleLowWeatherDensity(L, p, lowBase, lowTop, footM, true);
+          if (dens.x <= 0.003) { continue; }
+          let ext = dens.x * sigmaE;
+          let sun = sunAt(ray, dist, p.y, sunBase);
+          var sunTau = ext * max(lowTop - p.y, 0.0) * 0.45 / max(muS, 0.18);
+          if (sun.vis > 0.001) {
+            let sp = sunSteps(lowTop, p.y, muS, 4.0);
+            var len = sp.x;
+            var at = 0.0;
+            sunTau = 0.0;
+            for (var s = 0; s < 4; s++) {
+              let q = at + len * (0.25 + 0.5 * ray.jitter);
+              sunTau += sampleLowWeatherDensity(L, p + sunDir * q, lowBase, lowTop, select(max(footM, len * 1000.0), 0.0, s == 0), false).x * sigmaE * len;
+              if (sunTau > 32.0) { break; }
+              at += len;
+              len *= sp.y;
+            }
+          }
+          let hNorm = clamp((p.y - lowBase) / max(lowThick, 0.1), 0.0, 1.0);
+          let lit = laneLit(L, ray, sun, skyIrr * (2.0 * PI), ph, dens, hNorm, vec2<f32>(p.x, -p.z), p.y, dist, sunTau, -log(max(lowTrans, 1e-4)));
+          let st = exp(-ext * dt);
+          lowLight += lowTrans * lit * (1.0 - st);
+          lowTrans *= st;
+          continue;
         }
+        let dens = sampleLowDensity(p, lowBase, lowTop, lowCov, windVec);
         if (dens > 0.003) {
-          // 태양 방향 3-tap 광학두께 샘플링 (구름 자체 음영)
+          // 층 목록이 오기 전 잠깐 쓰는 임시 저층
           var sunTau = 0.0;
           let sunStep = lowThick * 0.28;
-          let sFoot = max(footM, sunStep * 250.0);
           for (var s = 1; s <= 3; s++) {
-            let sp = p + sunDir * (f32(s) * sunStep);
-            var sdens = 0.0;
-            if (lowLaneOn) {
-              sdens = sampleLowWeatherDensity(cloud.lowLane, sp, lowBase, lowTop, sFoot, false);
-            } else {
-              sdens = sampleLowDensity(sp, lowBase, lowTop, lowCov, windVec);
-            }
-            sunTau += sdens * sunStep * sigmaE;
+            sunTau += sampleLowDensity(p + sunDir * (f32(s) * sunStep), lowBase, lowTop, lowCov, windVec) * sunStep * sigmaE;
           }
-
           let stepExt = dens * dt * sigmaE;
           let stepTrans = exp(-stepExt);
           let hNorm = clamp((p.y - lowBase) / max(lowThick, 0.1), 0.0, 1.0);
-          if (lowLaneOn) {
-            let up = (1.0 - hNorm) * lowThick;
-            let tauAbove = dens * sigmaE * up * 0.72;
-            let tauTotal = dens * sigmaE * lowThick * 0.72;
-            let tauBelow = dens * sigmaE * hNorm * lowThick * 0.72;
-            let direct = sunIrr * multiScatter(sunTau, nu, ph0, ph1);
-            let deck = sunIrr * (muSun * diffuseField(tauAbove, tauTotal) * (0.35 / PI));
-            let sky = skyIrr * (mix(0.30, 0.62, hNorm) * mix(1.0, 0.55, clamp(tauAbove * 0.12, 0.0, 1.0)) / PI);
-            let ground = (sunIrr * muSun * 0.55 + skyIrr * 0.22) * (0.14 / (2.0 * PI)) * exp(-0.35 * tauBelow);
-            let cityBounce = computeCityBounce(lowBase, dist, hNorm, tauBelow, urbanW, hazeExt);
-            lowLight += lowTrans * (direct + deck + sky + ground + cityBounce) * (1.0 - stepTrans);
-          } else {
+          {
             // Beer-Powder 이중 산란 근사 (구름 가장자리 은빛 테두리 + 내부 다중산란)
             let beer = exp(-sunTau * 1.15);
             let multiScat = exp(-sunTau * 0.28) * 0.45;
@@ -837,12 +897,10 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       }
 
       if (lowLaneOn) {
-        let segT = airToCloud(r0, lowBase, d0);
-        let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, r0, mu);
-        let inFrac = clamp((vec3<f32>(1.0) - segT) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let air = airOf(ray, lowBase, d0);
         let farFade = 1.0 - smoothstep(farLimitKm * 0.6, farLimitKm, d0);
         let lowAlpha = (1.0 - lowTrans) * farFade;
-        totalLight += totalTrans * (lowLight * segT * farFade + horizonScat * inFrac * lowAlpha);
+        totalLight += totalTrans * (lowLight * air.trans * farFade + air.light * lowAlpha);
         totalTrans *= (1.0 - lowAlpha);
       } else {
         // 지평선 근처 공중 원근 감쇠
@@ -857,24 +915,9 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   // ── 2) 중 · 상층 (아래층부터 차례로) ──
   let needFarShell = rd.y > 0.0 && rd.y < 0.35 && ((lowLaneOn && lowActive) || laneN > 0);
-  var ray: LaneRay;
-  if (laneN > 0 || needFarShell || waveOn) {
-    ray.rd = rd;
-    ray.sunDir = sunDir;
-    ray.eyeKm = eyeKm;
-    ray.r0 = r0;
-    ray.mu = mu;
-    ray.muS = muS;
-    ray.nu = nu;
-    ray.jitter = ign(in.pos.xy);
-    ray.highQ = highQ;
-    ray.nightAmb = nightAmb;
-    ray.skyRad = horizonScat;
-    ray.urbanW = urbanW;
-    ray.hazeExt = hazeExt;
-  }
   // 채우기 덱(저 · 중층 합친 층) — 편운(저층 칸) 위, 상층 아래
   if (waveOn && totalTrans > 0.02) {
+    ray.viewTau = -log(totalTrans);
     let c = marchWave(ray);
     totalLight += totalTrans * c.rgb;
     totalTrans *= c.a;
@@ -882,6 +925,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   if (laneN > 0) {
     for (var li = 0; li < LANES; li++) {
       if (li >= laneN || totalTrans < 0.02) { break; }
+      ray.viewTau = -log(totalTrans);
       let c = marchLane(cloud.lanes[li], ray);
       totalLight += totalTrans * c.rgb;
       totalTrans *= c.a;
@@ -892,9 +936,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   if (needFarShell && totalTrans > 0.02) {
     let elevFade = smoothstep(0.0, 0.008, rd.y) * smoothstep(0.35, 0.22, rd.y);
     if (elevFade > 0.002) {
-      let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, r0, mu);
       if (lowLaneOn && lowActive) {
-        let c = evalFarShellLane(cloud.lowLane, ray, topT, 18.0, 30.0, 155.0, 220.0, elevFade);
+        let c = evalFarShellLane(cloud.lowLane, ray, 18.0, 30.0, 155.0, 220.0, elevFade);
         totalLight += totalTrans * c.rgb;
         totalTrans *= c.a;
       }
@@ -905,7 +948,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
           let ice = cloud.lanes[li].shape.x;
           let farKm = mix(190.0, 300.0, ice);
           let maxFar = mix(235.0, 340.0, smoothstep(0.45, 0.85, ice));
-          let c = evalFarShellLane(cloud.lanes[li], ray, topT, farKm * 0.55, farKm * 0.85, farKm * 0.85, maxFar, laneFade);
+          let c = evalFarShellLane(cloud.lanes[li], ray, farKm * 0.55, farKm * 0.85, farKm * 0.85, maxFar, laneFade);
           totalLight += totalTrans * c.rgb;
           totalTrans *= c.a;
         }
@@ -920,6 +963,41 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let finalLight = totalLight * horizMask;
 
   return vec4<f32>(finalLight, finalTrans);
+}
+
+// ── 땅에 지는 구름 그림자(앱 volEvalSurfaceCloudTrans) ──
+// 눈높이 평면의 한 점에서 해 쪽으로 각 층의 밑에서 35 % 높이까지 가, 그 자리 운량으로 직사광 몫을 곱함. r: 직사광 몫, g: 값 있음
+fn groundLaneTrans(L: CloudLane, xzKm: vec2<f32>, lean: vec2<f32>, footM: f32) -> f32 {
+  let t = L.geom.x + 0.35 * max(L.geom.y - L.geom.x, 0.2) - cloud.camFwd.w;
+  if (t < 0.03 || L.light.z <= 1e-4) { return 1.0; }
+  let q = xzKm + lean * min(t, 65.0 * max(cloud.sun.y, 0.045));
+  let cov = cloudCov(vec2<f32>(q.x, -q.y) * 1000.0, i32(L.geom.w), footM);
+  return select(cloudGroundTrans(cov, L.light.z, L.shape.w, L.shape.x), 1.0, cov <= 0.005);
+}
+
+@fragment
+fn fsShadow(in: VsOut) -> @location(0) vec4<f32> {
+  let uv = vec2<f32>(in.ndc.x, -in.ndc.y) * 0.5 + 0.5;
+  let u = abs(uv * 2.0 - 1.0);
+  let xz = shadowXzOf(uv) * 0.001;
+  let lean = shadowSunLean(normalize(cloud.sun.xyz));
+  // 지도 한 칸의 크기보다 잔 무늬는 평균으로
+  let w = 1.0 - SHADOW_BEND * max(u.x, u.y);
+  let footM = 2.0 * SHADOW_NEAR_M / (${CLOUD_SHADOW_N}.0 * w * w);
+  var tr = 1.0;
+  if (cloud.lifeParams.y > 0.5) { tr *= groundLaneTrans(cloud.lowLane, xz, lean, footM); }
+  for (var i = 0; i < i32(cloud.wind.z); i++) { tr *= groundLaneTrans(cloud.lanes[i], xz, lean, footM); }
+  if (cloud.waveGeom.w > 0.5) {
+    // 채우기 덱: 세 높이에서 잰 덮임의 평균
+    var c = 0.0;
+    for (var k = 0; k < 3; k++) {
+      let h = mix(cloud.waveGeom.x, cloud.waveGeom.y, 0.25 + 0.2 * f32(k));
+      let q = xz + lean * max(h - cloud.camFwd.w, 0.0);
+      c += waveDensity(vec2<f32>(q.x, -q.y) * 1000.0, h, -1.0).y / 3.0;
+    }
+    tr *= cloudGroundTrans(c, cloud.waveLight.z, 1.0, 0.0);
+  }
+  return vec4<f32>(tr, 1.0, 0.0, 1.0);
 }
 `;
 

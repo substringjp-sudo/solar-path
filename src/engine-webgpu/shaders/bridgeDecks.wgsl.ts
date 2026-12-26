@@ -116,7 +116,7 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
     albedo *= 0.35;
   }
 
-  let light = computeBrunetonLighting(max(in.worldPos.y, 0.0));
+  let light = computeBrunetonLighting(in.worldPos, max(in.worldPos.y, 0.0));
   let sunDir = normalize(world.sun.xyz);
   let ndotl = max(dot(n, sunDir), 0.0);
   let skyVis = 0.55 + 0.45 * n.y;

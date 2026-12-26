@@ -237,16 +237,7 @@ export const RAYMARCH_PART_2 = /* glsl */ `
       shapeN = mix(shapeN, vec4(clamp(0.68 * wispTex + 0.32 * shapeZero, 0.0, 1.0)), clamp(uWisp, vec4(0.0), vec4(1.0)));
     }
 
-    // 평균 보존 침식 (cloudFlowShader.ts S7 일치 — 강제 최소값 없음)
-    mediump vec4 erodeFade = max(
-      mix(vec4(1.0 - smoothstep(400.0, 2200.0, footM)), vec4(1.0 - smoothstep(8000.0, 45000.0, footM)), clamp(uWisp, vec4(0.0), vec4(1.0))),
-      vec4(0.52 * (1.0 - smoothstep(12000.0, 65000.0, footM)))
-    );
-    mediump vec4 erodeAmt = uErode * erodeFade;
-    mediump vec4 carved = rawDens * clamp(vec4(1.0) + erodeAmt * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
-
-    mediump vec4 carveLo = cloudCarveLo(dw, rawSum, iceMix, highDeckW, hf, footM);
-    if (dot(carveLo, vec4(1.0)) > 0.0) carved = cloudCarve(carved, carveLo, shapeN);
+    mediump vec4 carved = cloudErodeCarve(rawDens, dw, rawSum, iceMix, highDeckW, hf, footM, shapeN);
 
     rawDens = lane0Wave ? vec4(rawDens.x, carved.yzw) : carved;
     rawSum = dot(rawDens, vec4(1.0));

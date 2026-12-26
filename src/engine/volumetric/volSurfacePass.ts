@@ -9,6 +9,7 @@
  * Pass 1(표면)과 Pass 2(하늘·구름·연무·빛커튼·톤매핑) 양쪽 모두 FXC 에서 빠르게 컴파일되도록 합니다.
  * aerial.uniforms 의 Uniform 객체를 참조로 공유하므로 기존 런타임 유니폼 갱신 경로를 전혀 수정하지 않습니다.
  */
+import { CLOUD_GROUND_GLSL } from './customCloudLight';
 import {
   GLSL3,
   LinearFilter,
@@ -208,7 +209,7 @@ function buildSurfaceFragmentBase(): string {
     'uniform float moonIrrRatio;',
     'uniform float hdrBufGain;',
     'uniform vec4 hazeP;',
-    GROUND_FOG_GLSL, HAZE_LAYER_GLSL,
+    GROUND_FOG_GLSL, HAZE_LAYER_GLSL, CLOUD_GROUND_GLSL,
     'uniform vec3 cityTerrainIrr;',
     'uniform vec3 cityUplightIrr;',
     'uniform vec3 nightAmbientIrr;',
@@ -268,9 +269,7 @@ function buildSurfaceFragmentBase(): string {
     '  }',
     '  float isIce = slot == 0 ? farIce.x : slot == 1 ? farIce.y : slot == 2 ? farIce.z : farIce.w;',
     '  if (dens <= 0.005) return 1.0;',
-    '  float iceMul = mix(1.35, 0.24, step(0.5, isIce));',
-    '  float tr = exp(-min(tauV * pow(dens, clamp(dp, 0.4, 2.0)) * iceMul, 6.0));',
-    '  return isIce > 0.5 ? max(tr, 0.72) : tr;',
+    '  return cloudGroundTrans(dens, tauV, dp, isIce);',
     '}',
     'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
     '  if (farWeatherOn < 0.5) return 1.0;',
@@ -395,7 +394,7 @@ function buildSurfaceFragmentBase(): string {
     '  float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
     '  float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
     '  if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }',
-    '  vtSky = mix(vtSky, vec3(dot(vtSky, vec3(0.2126, 0.7152, 0.0722))), 0.75 * max(vtLocalCloudy, cloudAirShade * 0.65));',
+    '  vtSky = cloudGroundSky(vtSky, vtLocalCloudy, cloudAirShade);',
     '  vec3 vtRad;',
     '  if (vtDistRaw.b > 0.5) {',
     '    float cosV = max(0.02, -dot(rayDirection, vtUp));',
@@ -531,7 +530,7 @@ function buildSurfaceFragmentBase(): string {
     '        float hSpatialCity = mix(1.0, hFill, hNight);',
     '        float hAmbCurve = 0.08 + 0.92 * pow(clamp(hAmb, 0.0, 1.5), 1.25);',
     '        float hSunH = max(0.0, sunElevSin);',
-    '        vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * mix(0.74, 1.0, vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
+    '        vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * cloudGroundSkyMul(vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
     '        hitRad += (hAlb * albedoScale * mix(0.24, 1.65, hSpatialCity) + vec3(0.052, 0.038, 0.020) * pow(hSpatialCity, 1.25) * hNight * (1.0 - hIsBld)) * cityTerrainIrr * hAmbCurve;',
     '        hitRad += hAlb * albedoScale * nightAmbientIrr * hAmbCurve;',
     ...VOL_WATER_SSR_BLD_LIGHT_GLSL,
@@ -575,8 +574,8 @@ function buildSurfaceFragmentBase(): string {
     '    float spatialCity = mix(1.0, vtFill, nightMask);',
     '    float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
     '    float contactAo = mix(1.0, mix(0.70, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
-    '    float vtSkyCloudMod = mix(0.74, 1.0, vtCloudEffT);',
-    '    float vtFillCloudMod = mix(0.45, 1.0, vtCloudEffT);',
+    '    float vtSkyCloudMod = cloudGroundSkyMul(vtCloudEffT);',
+    '    float vtFillCloudMod = cloudGroundFillMul(vtCloudEffT);',
     '    vec3 groundBounce = (vtSky * vtSkyCloudMod + vtSun * vtSunH * vtCloudEffT) * 0.12 * (1.0 - 0.50 * wallH) * isWall;',
     '    vtRad = vtAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * vtDirectLit + ((vtSky * vtSkyCloudMod + vtSun * vtSunH * vtFillLocal * vtFillCloudMod) * vtAmb + groundBounce) * contactAo);',
     '    vtRad += (vtAlb * albedoScale * mix(0.24, 1.65, spatialCity) + vec3(0.052, 0.038, 0.020) * pow(spatialCity, 1.25) * nightMask * (1.0 - isBld)) * cityTerrainIrr * ambCurve * contactAo * hdKeep(6.0);',

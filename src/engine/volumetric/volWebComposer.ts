@@ -57,7 +57,8 @@ void main() {
 }
 `;
 
-const TONE_COMMON_GLSL = /* glsl */ `
+/** 톤 곡선. WebGPU 엔진도 이 원문을 옮겨 씀(tools/webgpu/gen-cloud-wgsl.js). */
+export const TONE_COMMON_GLSL = /* glsl */ `
 uniform float uToneExposure;
 uniform float uToneChroma;
 uniform float uToneSunAlt;

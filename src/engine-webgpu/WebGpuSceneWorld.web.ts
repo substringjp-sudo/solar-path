@@ -268,13 +268,14 @@ export interface WorldFrameParams {
   sunAltRad: number;
   moonDir: readonly [number, number, number];
   moonFraction: number;
-  exposureScale: number;
   timeSec: number;
   highQuality: boolean;
   showBuildings: boolean;
   nightWindowRate: number;
   nightWindowGlow: number;
   cloudSunTrans: number;
+  /** 구름층을 지난 확산광 몫(앱 cloudSkyT) */
+  cloudSkyT: number;
   betaMie: number;
   fogExtKm: number;
   hazeTopKm: number;
@@ -338,7 +339,7 @@ export class WebGpuSceneWorld {
   private lampGlow = 0;
   private disposed = false;
 
-  constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut) {
+  constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut, private readonly cloudShadowView: unknown) {
     this.device = device;
     this.atmLut = atmLut;
 
@@ -387,7 +388,7 @@ export class WebGpuSceneWorld {
     });
     device.queue.writeBuffer(this.terrainIb, 0, mesh.indices);
 
-    // 명시적 공용 BindGroupLayout (지형/건물/원거리 도시 파이프라인 공용, binding 0..11)
+    // 명시적 공용 BindGroupLayout (지형/건물/원거리 도시 파이프라인 공용, binding 0..12)
     const vf = GPU_SHADER_STAGE.VERTEX | GPU_SHADER_STAGE.FRAGMENT;
     this.bindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.WorldBGL',
@@ -404,6 +405,7 @@ export class WebGpuSceneWorld {
         { binding: 9, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 10, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 11, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 12, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const pipelineLayout = device.createPipelineLayout({
@@ -607,6 +609,7 @@ export class WebGpuSceneWorld {
         { binding: 9, resource: this.seaMaskTex.createView() },
         { binding: 10, resource: this.urbanTex.createView() },
         { binding: 11, resource: this.paveTex.createView() },
+        { binding: 12, resource: this.cloudShadowView },
       ],
     });
   }
@@ -979,7 +982,7 @@ export class WebGpuSceneWorld {
     d[31] = this.farMeta.blockTiles;
     // render
     d[32] = this.seaMaskValid ? 1 : 0;
-    d[33] = params.exposureScale;
+    d[33] = params.cloudSkyT;
     d[34] = params.timeSec;
     d[35] = params.highQuality ? 1 : 0;
     // building

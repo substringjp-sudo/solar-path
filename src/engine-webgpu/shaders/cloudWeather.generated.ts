@@ -1,4 +1,4 @@
-/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 d03551d3cdead90b */
+/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 e9d182f120903110 */
 
 /** uniforms: 이름 → [vec4 칸, 성분 수]. stride: 레인마다 칸 수(레인 넷짜리만 count > stride). textures: 이름 → 바인딩(표본기는 +1). */
 export interface GeneratedPass {
@@ -4438,12 +4438,12 @@ fn main(@builtin(position) gl_FragCoord: vec4<f32>) -> FragmentOutput {
 };
 
 export const CLOUD_DIST_READ: GeneratedPass = {
-  uniforms: {"uDistBake":[0,4],"uDistBakeV":[1,4],"uDensityScales":[2,4],"uProfExpTerms":[3,4],"uProfExponents":[4,4],"uProfLinearTerms":[5,4],"uProfConstTerms":[6,4],"uDensPow":[7,4],"uThin":[8,4],"uIceFrac":[9,4],"uDriftKmU":[10,4],"uDriftKmV":[11,4],"uGenusOn":[12,4],"uGenusMode":[13,4],"uGenusBase":[14,4],"uGenusTop":[15,4],"uGenusEdge":[16,4],"uGenusFloor":[17,4],"uCellAmp":[18,4],"uCellLamKm":[19,4],"uCellDir":[20,4],"uTurbulence":[21,4],"uWaveOn":[22,1]},
-  count: 23,
-  stride: 23,
+  uniforms: {"uDistBake":[0,4],"uDistBakeV":[1,4],"uDensityScales":[2,4],"uProfExpTerms":[3,4],"uProfExponents":[4,4],"uProfLinearTerms":[5,4],"uProfConstTerms":[6,4],"uDensPow":[7,4],"uThin":[8,4],"uTauVar":[9,4],"uIceFrac":[10,4],"uDriftKmU":[11,4],"uDriftKmV":[12,4],"uGenusOn":[13,4],"uGenusMode":[14,4],"uGenusBase":[15,4],"uGenusTop":[16,4],"uGenusEdge":[17,4],"uGenusFloor":[18,4],"uErode":[19,4],"uCarve":[20,4],"uWisp":[21,4],"uCellAmp":[22,4],"uCellLamKm":[23,4],"uCellDir":[24,4],"uTurbulence":[25,4],"uWaveOn":[26,1]},
+  count: 27,
+  stride: 27,
   textures: {"tNoiseTile":8,"tDistBake":10},
   wgsl: /* wgsl */ `struct dm_UB {
-    u: array<vec4<f32>, 23>,
+    u: array<vec4<f32>, 27>,
 }
 
 
@@ -4486,6 +4486,20 @@ fn dm_getLayerDensity(hf: vec4<f32>) -> vec4<f32> {
     let _e29 = hf_1;
     let _e35 = dm_ub.u[6];
     return (((_e16 * exp((_e20 * _e21))) + (_e28 * _e29)) + _e35);
+}
+
+fn dm_cloudUpperShade(cov: f32, densPow: f32, iceF: f32) -> f32 {
+    var cov_1: f32;
+    var densPow_1: f32;
+    var iceF_1: f32;
+
+    cov_1 = cov;
+    densPow_1 = densPow;
+    iceF_1 = iceF;
+    let _e17 = cov_1;
+    let _e20 = densPow_1;
+    let _e24 = iceF_1;
+    return (pow(max(_e17, 0.0001f), _e20) * mix(0.42f, 0.16f, _e24));
 }
 
 fn dm_evalCellLane(pKm: vec2<f32>, lam: f32, dir: f32, lw: f32, footM: f32, turb: f32) -> f32 {
@@ -4593,7 +4607,7 @@ fn dm_cloudThinKMap(planeM_2: vec2<f32>) -> vec4<f32> {
     return _e16;
 }
 
-fn dm_cloudDistMap(planeM_4: vec2<f32>, hf_2: vec4<f32>, inLayer: vec4<f32>, cov: ptr<function, vec4<f32>>, gSheetDiff: ptr<function, vec4<f32>>) {
+fn dm_cloudDistMap(planeM_4: vec2<f32>, hf_2: vec4<f32>, inLayer: vec4<f32>, cov_2: ptr<function, vec4<f32>>, gSheetDiff: ptr<function, vec4<f32>>) {
     var planeM_5: vec2<f32>;
     var hf_3: vec4<f32>;
     var inLayer_1: vec4<f32>;
@@ -4615,7 +4629,7 @@ fn dm_cloudDistMap(planeM_4: vec2<f32>, hf_2: vec4<f32>, inLayer: vec4<f32>, cov
     let _e45 = dm_distBakeTile(_e43, 1f);
     let _e46 = wHi;
     let _e49 = inLayer_1;
-    (*cov) = (((_e37 * (vec4(1f) - _e40)) + (_e45 * _e46)) * _e49);
+    (*cov_2) = (((_e37 * (vec4(1f) - _e40)) + (_e45 * _e46)) * _e49);
     let _e51 = st_2;
     let _e53 = dm_distBakeTile(_e51, 2f);
     let _e59 = inLayer_1;
@@ -4623,112 +4637,255 @@ fn dm_cloudDistMap(planeM_4: vec2<f32>, hf_2: vec4<f32>, inLayer: vec4<f32>, cov
     return;
 }
 
-fn dm_cloudCells(pKm_2: vec2<f32>, cov_1: vec4<f32>, inLayer_2: vec4<f32>, footM_2: f32) -> vec4<f32> {
-    var pKm_3: vec2<f32>;
-    var cov_2: vec4<f32>;
-    var inLayer_3: vec4<f32>;
+fn dm_cloudCarveLo(dw: vec4<f32>, rawSum: f32, iceMix: f32, highDeckW: f32, hf_4: vec4<f32>, footM_2: f32) -> vec4<f32> {
+    var dw_1: vec4<f32>;
+    var rawSum_1: f32;
+    var iceMix_1: f32;
+    var highDeckW_1: f32;
+    var hf_5: vec4<f32>;
     var footM_3: f32;
+    var rimMask: f32;
+    var carveFade: f32;
+    var carveAmt: vec4<f32>;
+    var hfAct: f32;
+    var vertEdge: f32;
+
+    dw_1 = dw;
+    rawSum_1 = rawSum;
+    iceMix_1 = iceMix;
+    highDeckW_1 = highDeckW;
+    hf_5 = hf_4;
+    footM_3 = footM_2;
+    let _e25 = rawSum_1;
+    let _e30 = rawSum_1;
+    rimMask = (smoothstep(0.01f, 0.14f, _e25) * (1f - smoothstep(0.32f, 0.78f, _e30)));
+    let _e35 = highDeckW_1;
+    let _e39 = footM_3;
+    let _e43 = footM_3;
+    carveFade = max(_e35, max((1f - smoothstep(4500f, 22000f, _e39)), (0.44f * exp((-(max((_e43 - 2200f), 0f)) / 14000f)))));
+    let _e59 = dm_ub.u[20];
+    let _e61 = highDeckW_1;
+    let _e64 = rimMask;
+    let _e69 = carveFade;
+    let _e72 = iceMix_1;
+    carveAmt = ((max(_e59, vec4(max((0.32f * _e61), (0.34f * _e64)))) * _e69) * (1f - _e72));
+    let _e76 = carveAmt;
+    let _e77 = dw_1;
+    if (dot(_e76, _e77) <= 0.01f) {
+        return vec4(0f);
+    }
+    let _e83 = hf_5;
+    let _e84 = dw_1;
+    hfAct = dot(_e83, _e84);
+    let _e90 = hfAct;
+    let _e97 = hfAct;
+    vertEdge = (((1f - smoothstep(0f, 0.38f, _e90)) * 0.98f) + (smoothstep(0.34f, 0.98f, _e97) * 1.15f));
+    let _e103 = carveAmt;
+    let _e106 = vertEdge;
+    return (_e103 * (0.82f + (0.48f * _e106)));
+}
+
+fn dm_cloudCarve(dens: vec4<f32>, lo: vec4<f32>, shapeN: vec4<f32>) -> vec4<f32> {
+    var dens_1: vec4<f32>;
+    var lo_1: vec4<f32>;
+    var shapeN_1: vec4<f32>;
+    var invShape: vec4<f32>;
+    var gLo: vec4<f32>;
+
+    dens_1 = dens;
+    lo_1 = lo;
+    shapeN_1 = shapeN;
+    let _e19 = shapeN_1;
+    invShape = clamp((vec4(1f) - _e19), vec4(0f), vec4(1f));
+    let _e27 = lo_1;
+    let _e28 = invShape;
+    let _e38 = invShape;
+    gLo = ((_e27 * pow(max(_e28, vec4(0.0001f)), vec4(1.12f))) * step(vec4(0.0001f), _e38));
+    let _e42 = dens_1;
+    let _e43 = gLo;
+    let _e46 = gLo;
+    let _e52 = dens_1;
+    return (_e42 * smoothstep((_e43 * 0.28f), ((_e46 * 0.94f) + vec4(0.001f)), _e52));
+}
+
+fn dm_cloudErodeCarve(dens_2: vec4<f32>, dw_2: vec4<f32>, rawSum_2: f32, iceMix_2: f32, highDeckW_2: f32, hf_6: vec4<f32>, footM_4: f32, shapeN_2: vec4<f32>) -> vec4<f32> {
+    var dens_3: vec4<f32>;
+    var dw_3: vec4<f32>;
+    var rawSum_3: f32;
+    var iceMix_3: f32;
+    var highDeckW_3: f32;
+    var hf_7: vec4<f32>;
+    var footM_5: f32;
+    var shapeN_3: vec4<f32>;
+    var erodeFade: vec4<f32>;
+    var carved: vec4<f32>;
+    var carveLo: vec4<f32>;
+
+    dens_3 = dens_2;
+    dw_3 = dw_2;
+    rawSum_3 = rawSum_2;
+    iceMix_3 = iceMix_2;
+    highDeckW_3 = highDeckW_2;
+    hf_7 = hf_6;
+    footM_5 = footM_4;
+    shapeN_3 = shapeN_2;
+    let _e30 = footM_5;
+    let _e37 = footM_5;
+    let _e44 = dm_ub.u[21];
+    let _e55 = footM_5;
+    erodeFade = max(mix(vec4((1f - smoothstep(400f, 2200f, _e30))), vec4((1f - smoothstep(8000f, 45000f, _e37))), clamp(_e44, vec4(0f), vec4(1f))), vec4((0.52f * (1f - smoothstep(12000f, 65000f, _e55)))));
+    let _e62 = dens_3;
+    let _e68 = dm_ub.u[19];
+    let _e69 = erodeFade;
+    let _e72 = shapeN_3;
+    carved = (_e62 * clamp((vec4(1f) + ((_e68 * _e69) * ((2f * _e72) - vec4(1f)))), vec4(0f), vec4(2f)));
+    let _e86 = dw_3;
+    let _e87 = rawSum_3;
+    let _e88 = iceMix_3;
+    let _e89 = highDeckW_3;
+    let _e90 = hf_7;
+    let _e91 = footM_5;
+    let _e92 = dm_cloudCarveLo(_e86, _e87, _e88, _e89, _e90, _e91);
+    carveLo = _e92;
+    let _e94 = carveLo;
+    if (dot(_e94, vec4(1f)) > 0f) {
+        let _e100 = carved;
+        let _e101 = carveLo;
+        let _e102 = shapeN_3;
+        let _e103 = dm_cloudCarve(_e100, _e101, _e102);
+        carved = _e103;
+    }
+    let _e104 = carved;
+    return _e104;
+}
+
+fn dm_cloudCarveMean(dens_4: vec4<f32>, lo_2: vec4<f32>) -> vec4<f32> {
+    var dens_5: vec4<f32>;
+    var lo_3: vec4<f32>;
+    var g_1: vec4<f32>;
+    var er: vec4<f32>;
+
+    dens_5 = dens_4;
+    lo_3 = lo_2;
+    let _e15 = lo_3;
+    g_1 = (_e15 * 0.46f);
+    let _e22 = dm_ub.u[19];
+    er = clamp(_e22, vec4(0f), vec4(0.6f));
+    let _e29 = dens_5;
+    let _e30 = g_1;
+    let _e34 = er;
+    let _e39 = g_1;
+    let _e42 = er;
+    let _e50 = dens_5;
+    return (_e29 * smoothstep((-(_e30) * (vec4(0.16f) + (0.55f * _e34))), ((_e39 * (vec4(1.36f) + (0.3f * _e42))) + vec4(0.001f)), _e50));
+}
+
+fn dm_cloudCells(pKm_2: vec2<f32>, cov_3: vec4<f32>, inLayer_2: vec4<f32>, footM_6: f32) -> vec4<f32> {
+    var pKm_3: vec2<f32>;
+    var cov_4: vec4<f32>;
+    var inLayer_3: vec4<f32>;
+    var footM_7: f32;
 
     pKm_3 = pKm_2;
-    cov_2 = cov_1;
+    cov_4 = cov_3;
     inLayer_3 = inLayer_2;
-    footM_3 = footM_2;
-    let _e22 = dm_ub.u[18];
+    footM_7 = footM_6;
+    let _e22 = dm_ub.u[22];
     let _e23 = inLayer_3;
     if (dot(_e22, _e23) <= 0.001f) {
-        let _e27 = cov_2;
+        let _e27 = cov_4;
         return _e27;
     }
     let _e28 = inLayer_3;
-    let _e35 = dm_ub.u[22];
-    let _e43 = dm_ub.u[18];
-    let _e48 = cov_2;
+    let _e35 = dm_ub.u[26];
+    let _e43 = dm_ub.u[22];
+    let _e48 = cov_4;
     if ((((_e28.x > 0.5f) && (_e35.x < 0.5f)) && (_e43.x > 0.001f)) && (_e48.x > 0.0001f)) {
-        let _e54 = cov_2;
+        let _e54 = cov_4;
         let _e56 = pKm_3;
-        let _e60 = dm_ub.u[10];
-        let _e65 = dm_ub.u[11];
-        let _e72 = dm_ub.u[19];
-        let _e77 = dm_ub.u[20];
-        let _e79 = cov_2;
-        let _e81 = footM_3;
-        let _e85 = dm_ub.u[21];
+        let _e60 = dm_ub.u[11];
+        let _e65 = dm_ub.u[12];
+        let _e72 = dm_ub.u[23];
+        let _e77 = dm_ub.u[24];
+        let _e79 = cov_4;
+        let _e81 = footM_7;
+        let _e85 = dm_ub.u[25];
         let _e87 = dm_evalCellLane((_e56 + vec2<f32>(_e60.x, _e65.x)), _e72.x, _e77.x, _e79.x, _e81, _e85.x);
-        let _e91 = dm_ub.u[18];
-        cov_2.x = mix(_e54.x, _e87, _e91.x);
+        let _e91 = dm_ub.u[22];
+        cov_4.x = mix(_e54.x, _e87, _e91.x);
     }
     let _e94 = inLayer_3;
-    let _e101 = dm_ub.u[18];
-    let _e106 = cov_2;
+    let _e101 = dm_ub.u[22];
+    let _e106 = cov_4;
     if (((_e94.y > 0.5f) && (_e101.y > 0.001f)) && (_e106.y > 0.0001f)) {
-        let _e112 = cov_2;
+        let _e112 = cov_4;
         let _e114 = pKm_3;
-        let _e118 = dm_ub.u[10];
-        let _e123 = dm_ub.u[11];
-        let _e130 = dm_ub.u[19];
-        let _e135 = dm_ub.u[20];
-        let _e137 = cov_2;
-        let _e139 = footM_3;
-        let _e143 = dm_ub.u[21];
+        let _e118 = dm_ub.u[11];
+        let _e123 = dm_ub.u[12];
+        let _e130 = dm_ub.u[23];
+        let _e135 = dm_ub.u[24];
+        let _e137 = cov_4;
+        let _e139 = footM_7;
+        let _e143 = dm_ub.u[25];
         let _e145 = dm_evalCellLane((_e114 + vec2<f32>(_e118.y, _e123.y)), _e130.y, _e135.y, _e137.y, _e139, _e143.y);
-        let _e149 = dm_ub.u[18];
-        cov_2.y = mix(_e112.y, _e145, _e149.y);
+        let _e149 = dm_ub.u[22];
+        cov_4.y = mix(_e112.y, _e145, _e149.y);
     }
     let _e152 = inLayer_3;
-    let _e159 = dm_ub.u[18];
-    let _e164 = cov_2;
+    let _e159 = dm_ub.u[22];
+    let _e164 = cov_4;
     if (((_e152.z > 0.5f) && (_e159.z > 0.001f)) && (_e164.z > 0.0001f)) {
-        let _e170 = cov_2;
+        let _e170 = cov_4;
         let _e172 = pKm_3;
-        let _e176 = dm_ub.u[10];
-        let _e181 = dm_ub.u[11];
-        let _e188 = dm_ub.u[19];
-        let _e193 = dm_ub.u[20];
-        let _e195 = cov_2;
-        let _e197 = footM_3;
-        let _e201 = dm_ub.u[21];
+        let _e176 = dm_ub.u[11];
+        let _e181 = dm_ub.u[12];
+        let _e188 = dm_ub.u[23];
+        let _e193 = dm_ub.u[24];
+        let _e195 = cov_4;
+        let _e197 = footM_7;
+        let _e201 = dm_ub.u[25];
         let _e203 = dm_evalCellLane((_e172 + vec2<f32>(_e176.z, _e181.z)), _e188.z, _e193.z, _e195.z, _e197, _e201.z);
-        let _e207 = dm_ub.u[18];
-        cov_2.z = mix(_e170.z, _e203, _e207.z);
+        let _e207 = dm_ub.u[22];
+        cov_4.z = mix(_e170.z, _e203, _e207.z);
     }
     let _e210 = inLayer_3;
-    let _e217 = dm_ub.u[18];
-    let _e222 = cov_2;
+    let _e217 = dm_ub.u[22];
+    let _e222 = cov_4;
     if (((_e210.w > 0.5f) && (_e217.w > 0.001f)) && (_e222.w > 0.0001f)) {
-        let _e228 = cov_2;
+        let _e228 = cov_4;
         let _e230 = pKm_3;
-        let _e234 = dm_ub.u[10];
-        let _e239 = dm_ub.u[11];
-        let _e246 = dm_ub.u[19];
-        let _e251 = dm_ub.u[20];
-        let _e253 = cov_2;
-        let _e255 = footM_3;
-        let _e259 = dm_ub.u[21];
+        let _e234 = dm_ub.u[11];
+        let _e239 = dm_ub.u[12];
+        let _e246 = dm_ub.u[23];
+        let _e251 = dm_ub.u[24];
+        let _e253 = cov_4;
+        let _e255 = footM_7;
+        let _e259 = dm_ub.u[25];
         let _e261 = dm_evalCellLane((_e230 + vec2<f32>(_e234.w, _e239.w)), _e246.w, _e251.w, _e253.w, _e255, _e259.w);
-        let _e265 = dm_ub.u[18];
-        cov_2.w = mix(_e228.w, _e261, _e265.w);
+        let _e265 = dm_ub.u[22];
+        cov_4.w = mix(_e228.w, _e261, _e265.w);
     }
-    let _e268 = cov_2;
+    let _e268 = cov_4;
     return _e268;
 }
 
-fn dm_cloudCovLane(planeM_6: vec2<f32>, mask: vec4<f32>, footM_4: f32) -> f32 {
+fn dm_cloudCovLane(planeM_6: vec2<f32>, mask: vec4<f32>, footM_8: f32) -> f32 {
     var planeM_7: vec2<f32>;
     var mask_1: vec4<f32>;
-    var footM_5: f32;
-    var cov_3: vec4<f32>;
+    var footM_9: f32;
+    var cov_5: vec4<f32>;
     var sd: vec4<f32>;
 
     planeM_7 = planeM_6;
     mask_1 = mask;
-    footM_5 = footM_4;
+    footM_9 = footM_8;
     let _e19 = planeM_7;
     let _e22 = mask_1;
-    dm_cloudDistMap(_e19, vec4(0.5f), _e22, (&cov_3), (&sd));
+    dm_cloudDistMap(_e19, vec4(0.5f), _e22, (&cov_5), (&sd));
     let _e27 = planeM_7;
-    let _e30 = cov_3;
+    let _e30 = cov_5;
     let _e31 = mask_1;
-    let _e32 = footM_5;
+    let _e32 = footM_9;
     let _e33 = dm_cloudCells((_e27 * 0.001f), _e30, _e31, _e32);
     let _e34 = mask_1;
     return dot(_e33, _e34);
@@ -4771,22 +4928,22 @@ fn dm_farColumnDens(cov0_: f32, m: vec4<f32>, ds: f32) -> f32 {
     cov0_1 = cov0_;
     m_1 = m;
     ds_1 = ds;
-    let _e20 = dm_ub.u[14];
+    let _e20 = dm_ub.u[15];
     let _e21 = m_1;
     gBase = dot(_e20, _e21);
-    let _e27 = dm_ub.u[15];
+    let _e27 = dm_ub.u[16];
     let _e28 = m_1;
     gTop = dot(_e27, _e28);
-    let _e34 = dm_ub.u[16];
+    let _e34 = dm_ub.u[17];
     let _e35 = m_1;
     gEdge = dot(_e34, _e35);
-    let _e41 = dm_ub.u[13];
+    let _e41 = dm_ub.u[14];
     let _e42 = m_1;
     gMode = dot(_e41, _e42);
-    let _e48 = dm_ub.u[17];
+    let _e48 = dm_ub.u[18];
     let _e49 = m_1;
     gFloor = dot(_e48, _e49);
-    let _e55 = dm_ub.u[12];
+    let _e55 = dm_ub.u[13];
     let _e56 = m_1;
     gOn = dot(_e55, _e56);
     let _e62 = dm_ub.u[8];
@@ -4795,7 +4952,7 @@ fn dm_farColumnDens(cov0_: f32, m: vec4<f32>, ds: f32) -> f32 {
     let _e69 = dm_ub.u[7];
     let _e70 = m_1;
     dp = dot(_e69, _e70);
-    let _e78 = dm_ub.u[9];
+    let _e78 = dm_ub.u[10];
     let _e79 = m_1;
     iceW = smoothstep(0.45f, 0.85f, dot(_e78, _e79));
     let _e85 = gFloor;
@@ -4940,22 +5097,23 @@ fn dm_laneMask(k: i32) -> vec4<f32> {
     return vec4<f32>(_e19, _e26, _e33, _e40);
 }
 
-fn cloudLane(planeM_8: vec2<f32>, h_1: f32, k_2: i32, footM_6: f32, wantThin: f32) -> vec3<f32> {
+fn cloudLane(planeM_8: vec2<f32>, h_1: f32, k_2: i32, footM_10: f32, wantThin: f32) -> vec3<f32> {
     var planeM_9: vec2<f32>;
     var h_2: f32;
     var k_3: i32;
-    var footM_7: f32;
+    var footM_11: f32;
     var wantThin_1: f32;
     var m_2: vec4<f32>;
-    var cov_4: vec4<f32>;
+    var cov_6: vec4<f32>;
     var sd_2: vec4<f32>;
     var thin: f32;
     var mul: f32 = 1f;
+    var local_5: vec4<f32>;
 
     planeM_9 = planeM_8;
     h_2 = h_1;
     k_3 = k_2;
-    footM_7 = footM_6;
+    footM_11 = footM_10;
     wantThin_1 = wantThin;
     let _e21 = k_3;
     let _e22 = dm_laneMask(_e21);
@@ -4963,63 +5121,1341 @@ fn cloudLane(planeM_8: vec2<f32>, h_1: f32, k_2: i32, footM_6: f32, wantThin: f3
     let _e26 = planeM_9;
     let _e27 = h_2;
     let _e29 = m_2;
-    dm_cloudDistMap(_e26, vec4(_e27), _e29, (&cov_4), (&sd_2));
+    dm_cloudDistMap(_e26, vec4(_e27), _e29, (&cov_6), (&sd_2));
     let _e37 = dm_ub.u[8];
     let _e38 = m_2;
     thin = dot(_e37, _e38);
     let _e43 = wantThin_1;
-    let _e46 = thin;
-    if ((_e43 > 0.5f) && (_e46 > 0.001f)) {
-        let _e51 = thin;
-        let _e54 = planeM_9;
-        let _e55 = dm_cloudThinKMap(_e54);
-        let _e56 = m_2;
-        mul = mix((1f - _e51), 1f, dot(_e55, _e56));
+    if (_e43 > 0.5f) {
+        let _e47 = thin;
+        let _e50 = planeM_9;
+        let _e51 = dm_cloudThinKMap(_e50);
+        let _e52 = m_2;
+        mul = mix((1f - _e47), 1f, dot(_e51, _e52));
+    } else {
+        let _e56 = thin;
+        let _e60 = cov_6;
+        let _e61 = m_2;
+        let _e72 = dm_ub.u[9];
+        let _e73 = m_2;
+        mul = ((1f - (_e56 * (1f - smoothstep(0.08f, 0.6f, dot(_e60, _e61))))) * exp((-0.35f * dot(_e72, _e73))));
     }
-    let _e59 = planeM_9;
-    let _e62 = cov_4;
-    let _e63 = m_2;
-    let _e64 = footM_7;
-    let _e65 = dm_cloudCells((_e59 * 0.001f), _e62, _e63, _e64);
-    let _e66 = m_2;
-    let _e68 = sd_2;
-    let _e69 = m_2;
-    let _e71 = mul;
-    return vec3<f32>(dot(_e65, _e66), dot(_e68, _e69), _e71);
+    let _e78 = footM_11;
+    if (_e78 > 0f) {
+        let _e81 = planeM_9;
+        let _e84 = cov_6;
+        let _e85 = m_2;
+        let _e86 = footM_11;
+        let _e87 = dm_cloudCells((_e81 * 0.001f), _e84, _e85, _e86);
+        local_5 = _e87;
+    } else {
+        let _e88 = cov_6;
+        local_5 = _e88;
+    }
+    let _e90 = local_5;
+    let _e91 = m_2;
+    let _e93 = sd_2;
+    let _e94 = m_2;
+    let _e96 = mul;
+    return vec3<f32>(dot(_e90, _e91), dot(_e93, _e94), _e96);
 }
 
-fn cloudFarDens(planeM_10: vec2<f32>, k_4: i32, footM_8: f32) -> f32 {
+fn cloudFarDens(planeM_10: vec2<f32>, k_4: i32, footM_12: f32) -> f32 {
     var planeM_11: vec2<f32>;
     var k_5: i32;
-    var footM_9: f32;
+    var footM_13: f32;
     var m_3: vec4<f32>;
-    var cov_5: f32;
-    var local_5: f32;
+    var cov_7: f32;
+    var local_6: f32;
 
     planeM_11 = planeM_10;
     k_5 = k_4;
-    footM_9 = footM_8;
+    footM_13 = footM_12;
     let _e17 = k_5;
     let _e18 = dm_laneMask(_e17);
     m_3 = _e18;
     let _e20 = planeM_11;
     let _e21 = m_3;
-    let _e22 = footM_9;
+    let _e22 = footM_13;
     let _e23 = dm_cloudCovLane(_e20, _e21, _e22);
-    cov_5 = _e23;
-    let _e25 = cov_5;
+    cov_7 = _e23;
+    let _e25 = cov_7;
     if (_e25 <= 0.003f) {
-        local_5 = 0f;
+        local_6 = 0f;
     } else {
-        let _e29 = cov_5;
+        let _e29 = cov_7;
         let _e30 = m_3;
         let _e34 = dm_ub.u[2];
         let _e35 = m_3;
         let _e37 = dm_farColumnDens(_e29, _e30, dot(_e34, _e35));
-        local_5 = _e37;
+        local_6 = _e37;
     }
-    let _e39 = local_5;
+    let _e39 = local_6;
     return _e39;
+}
+
+fn cloudCov(planeM_12: vec2<f32>, k_6: i32, footM_14: f32) -> f32 {
+    var planeM_13: vec2<f32>;
+    var k_7: i32;
+    var footM_15: f32;
+
+    planeM_13 = planeM_12;
+    k_7 = k_6;
+    footM_15 = footM_14;
+    let _e17 = planeM_13;
+    let _e18 = k_7;
+    let _e19 = dm_laneMask(_e18);
+    let _e20 = footM_15;
+    let _e21 = dm_cloudCovLane(_e17, _e19, _e20);
+    return _e21;
+}
+
+fn cloudShadeDens(planeM_14: vec2<f32>, k_8: i32, footM_16: f32) -> f32 {
+    var planeM_15: vec2<f32>;
+    var k_9: i32;
+    var footM_17: f32;
+    var m_4: vec4<f32>;
+    var cov_8: f32;
+    var local_7: f32;
+
+    planeM_15 = planeM_14;
+    k_9 = k_8;
+    footM_17 = footM_16;
+    let _e17 = k_9;
+    let _e18 = dm_laneMask(_e17);
+    m_4 = _e18;
+    let _e20 = planeM_15;
+    let _e21 = m_4;
+    let _e22 = footM_17;
+    let _e23 = dm_cloudCovLane(_e20, _e21, _e22);
+    cov_8 = _e23;
+    let _e25 = cov_8;
+    if (_e25 <= 0.02f) {
+        local_7 = 0f;
+    } else {
+        let _e29 = cov_8;
+        let _e33 = dm_ub.u[7];
+        let _e34 = m_4;
+        let _e39 = dm_ub.u[10];
+        let _e40 = m_4;
+        let _e42 = dm_cloudUpperShade(_e29, dot(_e33, _e34), dot(_e39, _e40));
+        let _e46 = dm_ub.u[2];
+        let _e47 = m_4;
+        local_7 = (_e42 * dot(_e46, _e47));
+    }
+    let _e51 = local_7;
+    return _e51;
+}
+
+fn cloudSunCarve(dens_6: f32, h_3: f32, heightM: f32, k_10: i32) -> f32 {
+    var dens_7: f32;
+    var h_4: f32;
+    var heightM_1: f32;
+    var k_11: i32;
+    var m_5: vec4<f32>;
+    var lo_4: vec4<f32>;
+
+    dens_7 = dens_6;
+    h_4 = h_3;
+    heightM_1 = heightM;
+    k_11 = k_10;
+    let _e19 = k_11;
+    let _e20 = dm_laneMask(_e19);
+    m_5 = _e20;
+    let _e22 = m_5;
+    let _e23 = dens_7;
+    let _e29 = dm_ub.u[10];
+    let _e30 = m_5;
+    let _e35 = heightM_1;
+    let _e37 = h_4;
+    let _e40 = dm_cloudCarveLo(_e22, _e23, smoothstep(0.45f, 0.85f, dot(_e29, _e30)), smoothstep(5200f, 8200f, _e35), vec4(_e37), 1f);
+    lo_4 = _e40;
+    let _e42 = m_5;
+    let _e43 = dens_7;
+    let _e45 = lo_4;
+    let _e46 = dm_cloudCarveMean((_e42 * _e43), _e45);
+    let _e47 = m_5;
+    return dot(_e46, _e47);
+}
+
+fn cloudViewCarve(dens_8: f32, h_5: f32, heightM_2: f32, footM_18: f32, shapeN_4: f32, k_12: i32) -> f32 {
+    var dens_9: f32;
+    var h_6: f32;
+    var heightM_3: f32;
+    var footM_19: f32;
+    var shapeN_5: f32;
+    var k_13: i32;
+    var m_6: vec4<f32>;
+
+    dens_9 = dens_8;
+    h_6 = h_5;
+    heightM_3 = heightM_2;
+    footM_19 = footM_18;
+    shapeN_5 = shapeN_4;
+    k_13 = k_12;
+    let _e23 = k_13;
+    let _e24 = dm_laneMask(_e23);
+    m_6 = _e24;
+    let _e26 = m_6;
+    let _e27 = dens_9;
+    let _e29 = m_6;
+    let _e30 = dens_9;
+    let _e36 = dm_ub.u[10];
+    let _e37 = m_6;
+    let _e42 = heightM_3;
+    let _e44 = h_6;
+    let _e46 = footM_19;
+    let _e47 = shapeN_5;
+    let _e49 = dm_cloudErodeCarve((_e26 * _e27), _e29, _e30, smoothstep(0.45f, 0.85f, dot(_e36, _e37)), smoothstep(5200f, 8200f, _e42), vec4(_e44), _e46, vec4(_e47));
+    let _e50 = m_6;
+    return dot(_e49, _e50);
+}
+
+
+
+`,
+};
+
+export const CLOUD_LIGHT: GeneratedPass = {
+  uniforms: {},
+  count: 0,
+  stride: 0,
+  textures: {},
+  wgsl: /* wgsl */ `
+const cl_RECIPROCAL_PI4_: f32 = 0.07957747f;
+
+
+fn cl_hgPhase(cosTheta: f32, g: f32) -> f32 {
+    var cosTheta_1: f32;
+    var g_1: f32;
+    var g2_: f32;
+
+    cosTheta_1 = cosTheta;
+    g_1 = g;
+    let _e6 = g_1;
+    let _e7 = g_1;
+    g2_ = (_e6 * _e7);
+    let _e11 = g2_;
+    let _e15 = g2_;
+    let _e18 = g_1;
+    let _e20 = cosTheta_1;
+    return ((cl_RECIPROCAL_PI4_ * (1f - _e11)) / pow(max(((1f + _e15) - ((2f * _e18) * _e20)), 0.01f), 1.5f));
+}
+
+fn cloudPhase(cosTheta_2: f32, atten: f32, iceF: f32) -> f32 {
+    var cosTheta_3: f32;
+    var atten_1: f32;
+    var iceF_1: f32;
+    var g1_: f32;
+    var g2_1: f32;
+    var mixW: f32;
+
+    cosTheta_3 = cosTheta_2;
+    atten_1 = atten;
+    iceF_1 = iceF;
+    let _e10 = iceF_1;
+    let _e12 = atten_1;
+    g1_ = (mix(0.85f, 0.78f, _e10) * _e12);
+    let _e19 = iceF_1;
+    let _e21 = atten_1;
+    g2_1 = (mix(-0.32f, -0.24f, _e19) * _e21);
+    let _e26 = iceF_1;
+    mixW = mix(0.28f, 0.32f, _e26);
+    let _e29 = cosTheta_3;
+    let _e30 = g1_;
+    let _e31 = cl_hgPhase(_e29, _e30);
+    let _e32 = cosTheta_3;
+    let _e33 = g2_1;
+    let _e34 = cl_hgPhase(_e32, _e33);
+    let _e35 = mixW;
+    return mix(_e31, _e34, _e35);
+}
+
+fn cl_approxMS(tauIn: f32, cosTheta_4: f32, ph0_: vec4<f32>, ph1_: vec4<f32>) -> f32 {
+    var tauIn_1: f32;
+    var cosTheta_5: f32;
+    var ph0_1: vec4<f32>;
+    var ph1_1: vec4<f32>;
+    var tau: f32;
+    var gC1_: f32;
+    var gC2_: f32;
+    var gSimT: f32;
+    var e0_: f32;
+    var e1_: f32;
+    var e2_: f32;
+    var e3_: f32;
+    var e4_: f32;
+    var e5_: f32;
+    var e6_: f32;
+    var e7_: f32;
+    var b0_: vec4<f32>;
+    var b1_: vec4<f32>;
+
+    tauIn_1 = tauIn;
+    cosTheta_5 = cosTheta_4;
+    ph0_1 = ph0_;
+    ph1_1 = ph1_;
+    let _e10 = tauIn_1;
+    tau = clamp(_e10, 0f, 64f);
+    let _e20 = cosTheta_5;
+    gC1_ = mix(1.25f, 2.15f, smoothstep(-0.45f, 0.75f, _e20));
+    let _e29 = cosTheta_5;
+    gC2_ = mix(0.28f, 0.62f, smoothstep(-0.45f, 0.75f, _e29));
+    let _e35 = gC1_;
+    let _e36 = tau;
+    let _e39 = gC2_;
+    let _e40 = tau;
+    let _e42 = tau;
+    gSimT = (1f / ((1f + (_e35 * _e36)) + ((_e39 * _e40) * _e42)));
+    let _e47 = tau;
+    e0_ = exp(-(_e47));
+    let _e51 = e0_;
+    e1_ = sqrt(_e51);
+    let _e54 = e1_;
+    e2_ = sqrt(_e54);
+    let _e57 = e2_;
+    e3_ = sqrt(_e57);
+    let _e60 = e3_;
+    e4_ = sqrt(_e60);
+    let _e63 = e4_;
+    e5_ = sqrt(_e63);
+    let _e66 = e5_;
+    e6_ = sqrt(_e66);
+    let _e69 = e6_;
+    e7_ = sqrt(_e69);
+    let _e72 = e0_;
+    let _e73 = e1_;
+    let _e74 = gSimT;
+    let _e76 = e2_;
+    let _e77 = gSimT;
+    let _e79 = e3_;
+    let _e80 = gSimT;
+    b0_ = vec4<f32>(_e72, min(_e73, _e74), min(_e76, _e77), min(_e79, _e80));
+    let _e84 = e4_;
+    let _e85 = gSimT;
+    let _e87 = e5_;
+    let _e88 = gSimT;
+    let _e90 = e6_;
+    let _e91 = gSimT;
+    let _e93 = e7_;
+    let _e94 = gSimT;
+    b1_ = vec4<f32>(min(_e84, _e85), min(_e87, _e88), min(_e90, _e91), min(_e93, _e94));
+    let _e98 = b0_;
+    let _e105 = ph0_1;
+    let _e107 = b1_;
+    let _e114 = ph1_1;
+    return (dot((_e98 * vec4<f32>(1f, 0.5f, 0.25f, 0.125f)), _e105) + dot((_e107 * vec4<f32>(0.0625f, 0.03125f, 0.015625f, 0.0078125f)), _e114));
+}
+
+fn cl_genusDiffuseField(tauAbove: f32, tauTotal: f32, k: f32) -> f32 {
+    var tauAbove_1: f32;
+    var tauTotal_1: f32;
+    var k_1: f32;
+    var ta: f32;
+    var tt: f32;
+    var T: f32;
+    var x: f32;
+
+    tauAbove_1 = tauAbove;
+    tauTotal_1 = tauTotal;
+    k_1 = k;
+    let _e9 = tauAbove_1;
+    ta = (max(0f, _e9) * 0.15f);
+    let _e14 = ta;
+    let _e16 = tauTotal_1;
+    tt = max(_e14, (max(0f, _e16) * 0.15f));
+    let _e22 = tt;
+    if (_e22 <= 0.0001f) {
+        return 0f;
+    }
+    let _e29 = tt;
+    T = (1f / (1f + (0.75f * _e29)));
+    let _e34 = ta;
+    let _e35 = tt;
+    x = clamp((_e34 / _e35), 0f, 1f);
+    let _e43 = T;
+    let _e46 = x;
+    let _e49 = T;
+    let _e50 = x;
+    let _e53 = ta;
+    let _e55 = k_1;
+    return max(0f, ((((2f - _e43) * (1f - _e46)) + (_e49 * _e50)) - exp((-(_e53) * _e55))));
+}
+
+fn cl_cloudPowder(density: f32, cosTheta_6: f32, sunTau: f32, viewTau: f32, iceF_2: f32) -> f32 {
+    var density_1: f32;
+    var cosTheta_7: f32;
+    var sunTau_1: f32;
+    var viewTau_1: f32;
+    var iceF_3: f32;
+    var powderMask: f32;
+
+    density_1 = density;
+    cosTheta_7 = cosTheta_6;
+    sunTau_1 = sunTau;
+    viewTau_1 = viewTau;
+    iceF_3 = iceF_2;
+    let _e15 = cosTheta_7;
+    let _e19 = sunTau_1;
+    let _e25 = viewTau_1;
+    powderMask = (1f - ((smoothstep(0.9f, 0.99f, _e15) * exp((-1.2f * _e19))) * exp((-0.8f * _e25))));
+    let _e34 = powderMask;
+    let _e36 = density_1;
+    let _e44 = iceF_3;
+    return mix(1f, (1f - ((0.8f * _e34) * exp((-(_e36) * 150f)))), (1f - _e44));
+}
+
+fn cl_cloudVertAmb(iceF_4: f32, hClamped: f32, cAO: f32, cDepth: f32) -> f32 {
+    var iceF_5: f32;
+    var hClamped_1: f32;
+    var cAO_1: f32;
+    var cDepth_1: f32;
+    var iceThinW: f32;
+    var gAoTerm: f32;
+
+    iceF_5 = iceF_4;
+    hClamped_1 = hClamped;
+    cAO_1 = cAO;
+    cDepth_1 = cDepth;
+    let _e12 = iceF_5;
+    iceThinW = smoothstep(0.45f, 0.85f, _e12);
+    let _e18 = cAO_1;
+    let _e20 = cDepth_1;
+    gAoTerm = max(0.48f, exp(((-0.34f * _e18) * _e20)));
+    let _e27 = iceThinW;
+    let _e32 = hClamped_1;
+    let _e37 = iceThinW;
+    let _e40 = gAoTerm;
+    return (mix(mix(0.58f, 0.94f, _e27), 1.08f, smoothstep(0.04f, 0.82f, _e32)) * mix(mix(0.65f, 0.94f, _e37), 1f, _e40));
+}
+
+fn cloudSampleLit(sunIrr: vec3<f32>, skyIrr: vec3<f32>, muLocal: f32, upDot: f32, cosTheta_8: f32, fwdW: f32, ph0_2: vec4<f32>, ph1_2: vec4<f32>, sunTau_2: f32, viewTau_2: f32, tauAbove_2: f32, tauTotal_2: f32, hClamped_2: f32, density_2: f32, iceF_6: f32, cAO_2: f32, cDepth_2: f32, cBeamT: f32, effBeamT: f32, farT: f32, isWaveDeck: f32, k_2: vec3<f32>) -> vec3<f32> {
+    var sunIrr_1: vec3<f32>;
+    var skyIrr_1: vec3<f32>;
+    var muLocal_1: f32;
+    var upDot_1: f32;
+    var cosTheta_9: f32;
+    var fwdW_1: f32;
+    var ph0_3: vec4<f32>;
+    var ph1_3: vec4<f32>;
+    var sunTau_3: f32;
+    var viewTau_3: f32;
+    var tauAbove_3: f32;
+    var tauTotal_3: f32;
+    var hClamped_3: f32;
+    var density_3: f32;
+    var iceF_7: f32;
+    var cAO_3: f32;
+    var cDepth_3: f32;
+    var cBeamT_1: f32;
+    var effBeamT_1: f32;
+    var farT_1: f32;
+    var isWaveDeck_1: f32;
+    var k_3: vec3<f32>;
+    var tauPath: f32;
+    var dirFrac: f32;
+    var effPh0_: vec4<f32>;
+    var effPh1_: vec4<f32>;
+    var ms: f32;
+    var thinRim: f32;
+    var frontShadow: f32;
+    var backShadow: f32;
+    var sunSelfAtten: f32;
+    var powder: f32;
+    var diff3DTerm: vec3<f32> = vec3(0f);
+    var gT3_: f32;
+    var gMu3D: f32;
+    var gDiff3DBack: f32;
+    var thinIceDiffFade: f32;
+    var deckDiffTerm: vec3<f32> = vec3(0f);
+    var muPos: f32;
+    var gMu0_: f32;
+    var gDsun: f32;
+    var gDsky: f32;
+    var gSunW: f32;
+    var selfSlantTau: f32;
+    var gExtShadow: f32;
+    var gDiffBacklit: f32;
+    var gJ: vec3<f32>;
+    var gTn: f32;
+    var gDir: f32;
+    var iceThinW_1: f32;
+    var gVertAmb: f32;
+    var gAntiSolarAmb: f32;
+    var gSkyPhys: f32;
+    var skyGrad: f32;
+    var gSkyOld: f32;
+    var gOverSkyT: f32;
+    var gSkyBr: f32;
+    var skyTerm: vec3<f32>;
+    var gTbS: f32;
+    var gGndTrans: f32;
+    var gGndIrr: vec3<f32>;
+    var groundBounce: vec3<f32>;
+
+    sunIrr_1 = sunIrr;
+    skyIrr_1 = skyIrr;
+    muLocal_1 = muLocal;
+    upDot_1 = upDot;
+    cosTheta_9 = cosTheta_8;
+    fwdW_1 = fwdW;
+    ph0_3 = ph0_2;
+    ph1_3 = ph1_2;
+    sunTau_3 = sunTau_2;
+    viewTau_3 = viewTau_2;
+    tauAbove_3 = tauAbove_2;
+    tauTotal_3 = tauTotal_2;
+    hClamped_3 = hClamped_2;
+    density_3 = density_2;
+    iceF_7 = iceF_6;
+    cAO_3 = cAO_2;
+    cDepth_3 = cDepth_2;
+    cBeamT_1 = cBeamT;
+    effBeamT_1 = effBeamT;
+    farT_1 = farT;
+    isWaveDeck_1 = isWaveDeck;
+    k_3 = k_2;
+    let _e46 = sunTau_3;
+    let _e47 = viewTau_3;
+    let _e50 = tauTotal_3;
+    tauPath = ((_e46 + _e47) + (0.35f * _e50));
+    let _e56 = fwdW_1;
+    let _e59 = tauPath;
+    dirFrac = exp((-(mix(0.18f, 0.34f, _e56)) * _e59));
+    let _e65 = ph0_3;
+    let _e66 = dirFrac;
+    effPh0_ = mix(vec4(0.07957747f), _e65, vec4(_e66));
+    let _e72 = ph1_3;
+    let _e73 = dirFrac;
+    effPh1_ = mix(vec4(0.07957747f), _e72, vec4(_e73));
+    let _e77 = sunTau_3;
+    let _e78 = cosTheta_9;
+    let _e79 = effPh0_;
+    let _e80 = effPh1_;
+    let _e81 = cl_approxMS(_e77, _e78, _e79, _e80);
+    ms = _e81;
+    let _e85 = sunTau_3;
+    let _e90 = viewTau_3;
+    thinRim = (exp((-0.55f * _e85)) * exp((-0.45f * _e90)));
+    let _e98 = sunTau_3;
+    let _e102 = sunTau_3;
+    let _e104 = sunTau_3;
+    frontShadow = (1f / ((1f + (0.14f * _e98)) + ((0.01f * _e102) * _e104)));
+    let _e113 = sunTau_3;
+    let _e117 = viewTau_3;
+    let _e125 = sunTau_3;
+    let _e129 = thinRim;
+    backShadow = mix(max(0.24f, (1f / ((1f + (0.24f * _e113)) + (0.14f * _e117)))), (1f / (1f + (0.12f * _e125))), _e129);
+    let _e132 = frontShadow;
+    let _e133 = backShadow;
+    let _e134 = fwdW_1;
+    let _e141 = tauTotal_3;
+    let _e148 = fwdW_1;
+    let _e150 = dirFrac;
+    sunSelfAtten = (mix(_e132, _e133, _e134) * mix(1f, max(0.48f, exp((-0.05f * max(0f, (_e141 - 2f))))), (_e148 * (1f - _e150))));
+    let _e156 = density_3;
+    let _e157 = cosTheta_9;
+    let _e158 = sunTau_3;
+    let _e159 = viewTau_3;
+    let _e160 = iceF_7;
+    let _e161 = cl_cloudPowder(_e156, _e157, _e158, _e159, _e160);
+    powder = _e161;
+    let _e166 = k_3;
+    let _e170 = isWaveDeck_1;
+    if ((_e166.x > 0f) && (_e170 < 0.5f)) {
+        {
+            let _e177 = sunTau_3;
+            gT3_ = (1f / (1f + (0.1125f * _e177)));
+            let _e185 = muLocal_1;
+            gMu3D = smoothstep(-0.015f, 0.2f, _e185);
+            let _e193 = sunTau_3;
+            let _e200 = cosTheta_9;
+            gDiff3DBack = mix(1f, (0.52f + (0.48f * exp((-0.28f * _e193)))), smoothstep(0.1f, 0.85f, _e200));
+            let _e207 = tauTotal_3;
+            let _e211 = iceF_7;
+            thinIceDiffFade = mix(1f, smoothstep(0.25f, 1.4f, _e207), smoothstep(0.5f, 0.85f, _e211));
+            let _e215 = sunIrr_1;
+            let _e216 = k_3;
+            let _e220 = farT_1;
+            let _e222 = effBeamT_1;
+            let _e224 = gMu3D;
+            let _e226 = gDiff3DBack;
+            let _e228 = gT3_;
+            let _e231 = sunTau_3;
+            let _e236 = thinIceDiffFade;
+            diff3DTerm = (_e215 * ((((((((_e216.x * 0.159155f) * _e220) * _e222) * _e224) * _e226) * _e228) * (1f - exp(-(_e231)))) * _e236));
+        }
+    }
+    let _e242 = isWaveDeck_1;
+    let _e245 = tauTotal_3;
+    if ((_e242 > 0.5f) && (_e245 > 0.01f)) {
+        {
+            let _e250 = muLocal_1;
+            muPos = max(0f, _e250);
+            let _e253 = muPos;
+            let _e254 = muPos;
+            let _e260 = muLocal_1;
+            let _e268 = muLocal_1;
+            gMu0_ = (sqrt(((_e253 * _e254) + (0.0625f * smoothstep(-0.015f, 0.14f, _e260)))) * smoothstep(-0.018f, 0.035f, _e268));
+            let _e272 = tauAbove_3;
+            let _e273 = tauTotal_3;
+            let _e275 = gMu0_;
+            let _e279 = cl_genusDiffuseField(_e272, _e273, (1f / max(_e275, 0.03f)));
+            gDsun = _e279;
+            let _e281 = tauAbove_3;
+            let _e282 = tauTotal_3;
+            let _e284 = cl_genusDiffuseField(_e281, _e282, 2f);
+            gDsky = _e284;
+            let _e290 = gMu0_;
+            gSunW = (0.428571f * (1f + (2f * max(0.05f, _e290))));
+            let _e296 = tauAbove_3;
+            let _e297 = gMu0_;
+            selfSlantTau = (_e296 / max(_e297, 0.22f));
+            let _e304 = sunTau_3;
+            let _e305 = selfSlantTau;
+            gExtShadow = max(0.32f, exp(-(min((max(0f, (_e304 - (_e305 * 0.95f))) * 0.25f), 6f))));
+            let _e324 = tauTotal_3;
+            let _e334 = cosTheta_9;
+            gDiffBacklit = mix(1f, (0.58f + (0.42f * exp((-0.18f * max(0f, (_e324 - 1.5f)))))), smoothstep(0.15f, 0.88f, _e334));
+            let _e338 = sunIrr_1;
+            let _e339 = effBeamT_1;
+            let _e340 = gExtShadow;
+            let _e342 = gDiffBacklit;
+            let _e344 = gMu0_;
+            let _e346 = gSunW;
+            let _e348 = gDsun;
+            let _e351 = skyIrr_1;
+            let _e353 = gDsky;
+            gJ = (((_e338 * (((((_e339 * _e340) * _e342) * _e344) * _e346) * _e348)) + (_e351 * (0.159155f * _e353))) * 0.159155f);
+            let _e363 = tauTotal_3;
+            gTn = (1f / (1f + (0.1125f * _e363)));
+            let _e370 = gTn;
+            let _e371 = gDsun;
+            let _e378 = upDot_1;
+            gDir = max(0f, (1f + (clamp((_e370 / max(_e371, 0.001f)), 0f, 1f) * _e378)));
+            let _e383 = gJ;
+            let _e384 = gDir;
+            deckDiffTerm = (_e383 * _e384);
+        }
+    }
+    let _e388 = iceF_7;
+    iceThinW_1 = smoothstep(0.45f, 0.85f, _e388);
+    let _e391 = iceF_7;
+    let _e392 = hClamped_3;
+    let _e393 = cAO_3;
+    let _e394 = cDepth_3;
+    let _e395 = cl_cloudVertAmb(_e391, _e392, _e393, _e394);
+    gVertAmb = _e395;
+    let _e399 = iceThinW_1;
+    let _e404 = sunTau_3;
+    gAntiSolarAmb = mix(mix(0.62f, 0.88f, _e399), 1f, exp((-0.18f * _e404)));
+    let _e409 = tauAbove_3;
+    let _e410 = tauTotal_3;
+    let _e412 = cl_genusDiffuseField(_e409, _e410, 2f);
+    let _e415 = tauAbove_3;
+    let _e421 = gVertAmb;
+    let _e423 = gAntiSolarAmb;
+    gSkyPhys = ((((_e412 + exp((-0.3f * _e415))) * 0.02533f) * _e421) * _e423);
+    let _e428 = hClamped_3;
+    let _e433 = hClamped_3;
+    let _e436 = iceThinW_1;
+    let _e440 = iceThinW_1;
+    let _e444 = cAO_3;
+    let _e446 = cDepth_3;
+    skyGrad = (mix((0.58f + (0.42f * _e428)), (0.94f + (0.08f * _e433)), _e436) * max(mix(0.5f, 0.88f, _e440), exp(((-0.75f * _e444) * _e446))));
+    let _e456 = tauAbove_3;
+    let _e460 = isWaveDeck_1;
+    let _e462 = skyGrad;
+    let _e464 = gAntiSolarAmb;
+    gSkyOld = ((mix(0.02533f, (0.02533f * exp((-0.24f * _e456))), _e460) * _e462) * _e464);
+    let _e469 = cBeamT_1;
+    gOverSkyT = mix(0.48f, 1f, _e469);
+    let _e472 = gSkyPhys;
+    let _e473 = gSkyOld;
+    let _e474 = gOverSkyT;
+    gSkyBr = max(_e472, (_e473 * _e474));
+    let _e478 = skyIrr_1;
+    let _e479 = gSkyBr;
+    let _e480 = gSkyOld;
+    let _e481 = isWaveDeck_1;
+    let _e484 = k_3;
+    skyTerm = ((_e478 * mix(_e479, _e480, _e481)) * _e484.y);
+    let _e488 = tauAbove_3;
+    let _e489 = hClamped_3;
+    let _e491 = hClamped_3;
+    gTbS = (_e488 * (_e489 / max((1f - _e491), 0.12f)));
+    let _e498 = gTbS;
+    let _e499 = gTbS;
+    let _e500 = tauTotal_3;
+    let _e503 = cl_genusDiffuseField(_e498, max(_e499, _e500), 2f);
+    let _e506 = gTbS;
+    gGndTrans = ((_e503 + exp((-0.35f * _e506))) * 0.5f);
+    let _e514 = sunIrr_1;
+    let _e516 = muLocal_1;
+    let _e521 = cBeamT_1;
+    let _e525 = skyIrr_1;
+    gGndIrr = ((0.14f * (((_e514 * max(0f, _e516)) * (0.25f + (0.55f * _e521))) + (_e525 * 0.22f))) * 0.159155f);
+    let _e533 = gGndIrr;
+    let _e534 = gGndTrans;
+    let _e537 = isWaveDeck_1;
+    let _e540 = k_3;
+    let _e543 = k_3;
+    groundBounce = (_e533 * (((_e534 * mix(1f, 0.65f, _e537)) * _e540.y) * _e543.z));
+    let _e548 = sunIrr_1;
+    let _e549 = ms;
+    let _e550 = powder;
+    let _e552 = farT_1;
+    let _e554 = effBeamT_1;
+    let _e556 = sunSelfAtten;
+    let _e559 = diff3DTerm;
+    let _e561 = deckDiffTerm;
+    let _e563 = skyTerm;
+    let _e565 = groundBounce;
+    return (((((_e548 * ((((_e549 * _e550) * _e552) * _e554) * _e556)) + _e559) + _e561) + _e563) + _e565);
+}
+
+fn cloudFarLit(sunIrr_2: vec3<f32>, skyIrr_2: vec3<f32>, muLocal_2: f32, cosTheta_10: f32, fwdW_2: f32, ph0_4: vec4<f32>, ph1_4: vec4<f32>, sunTau_4: f32, tauCol: f32, tauRay: f32, iceF_8: f32, beamT: f32, farT_2: f32, isWaveDeck_2: f32, k_4: vec3<f32>) -> vec3<f32> {
+    var sunIrr_3: vec3<f32>;
+    var skyIrr_3: vec3<f32>;
+    var muLocal_3: f32;
+    var cosTheta_11: f32;
+    var fwdW_3: f32;
+    var ph0_5: vec4<f32>;
+    var ph1_5: vec4<f32>;
+    var sunTau_5: f32;
+    var tauCol_1: f32;
+    var tauRay_1: f32;
+    var iceF_9: f32;
+    var beamT_1: f32;
+    var farT_3: f32;
+    var isWaveDeck_3: f32;
+    var k_5: vec3<f32>;
+    var fDirFrac: f32;
+    var fPh0_: vec4<f32>;
+    var fPh1_: vec4<f32>;
+    var fMs: f32;
+    var fFrontS: f32;
+    var fBackS: f32;
+    var fPowderMask: f32;
+    var fPowder: f32;
+    var fSunTerm: vec3<f32>;
+    var fDiffTerm: vec3<f32> = vec3(0f);
+    var fMuPos: f32;
+    var fMu0_: f32;
+    var fDsun: f32;
+    var fDsky: f32;
+    var fSunW: f32;
+    var fDiffBack: f32;
+    var fT3_: f32;
+    var fMu3D: f32;
+    var fDiff3DBack: f32;
+    var fAntiSolar: f32;
+    var fSkyW: f32;
+    var fSkyTerm: vec3<f32>;
+    var fGndTrans: f32;
+    var fGroundBounce: vec3<f32>;
+
+    sunIrr_3 = sunIrr_2;
+    skyIrr_3 = skyIrr_2;
+    muLocal_3 = muLocal_2;
+    cosTheta_11 = cosTheta_10;
+    fwdW_3 = fwdW_2;
+    ph0_5 = ph0_4;
+    ph1_5 = ph1_4;
+    sunTau_5 = sunTau_4;
+    tauCol_1 = tauCol;
+    tauRay_1 = tauRay;
+    iceF_9 = iceF_8;
+    beamT_1 = beamT;
+    farT_3 = farT_2;
+    isWaveDeck_3 = isWaveDeck_2;
+    k_5 = k_4;
+    let _e34 = fwdW_3;
+    let _e37 = sunTau_5;
+    let _e39 = tauRay_1;
+    fDirFrac = exp((-(mix(0.18f, 0.34f, _e34)) * (_e37 + (0.45f * _e39))));
+    let _e47 = ph0_5;
+    let _e48 = fDirFrac;
+    fPh0_ = mix(vec4(0.07957747f), _e47, vec4(_e48));
+    let _e54 = ph1_5;
+    let _e55 = fDirFrac;
+    fPh1_ = mix(vec4(0.07957747f), _e54, vec4(_e55));
+    let _e59 = sunTau_5;
+    let _e60 = cosTheta_11;
+    let _e61 = fPh0_;
+    let _e62 = fPh1_;
+    let _e63 = cl_approxMS(_e59, _e60, _e61, _e62);
+    fMs = _e63;
+    let _e68 = sunTau_5;
+    let _e72 = sunTau_5;
+    let _e74 = sunTau_5;
+    fFrontS = (1f / ((1f + (0.14f * _e68)) + ((0.01f * _e72) * _e74)));
+    let _e83 = sunTau_5;
+    let _e87 = tauRay_1;
+    fBackS = max(0.28f, (1f / ((1f + (0.24f * _e83)) + (0.12f * _e87))));
+    let _e96 = cosTheta_11;
+    let _e100 = sunTau_5;
+    let _e106 = tauRay_1;
+    fPowderMask = (1f - ((smoothstep(0.9f, 0.99f, _e96) * exp((-1.2f * _e100))) * exp((-0.8f * _e106))));
+    let _e115 = fPowderMask;
+    let _e117 = tauCol_1;
+    let _e125 = iceF_9;
+    fPowder = mix(1f, (1f - ((0.65f * _e115) * exp((-(_e117) * 0.8f)))), (1f - _e125));
+    let _e129 = sunIrr_3;
+    let _e130 = fMs;
+    let _e131 = fPowder;
+    let _e133 = farT_3;
+    let _e135 = beamT_1;
+    let _e137 = fFrontS;
+    let _e138 = fBackS;
+    let _e139 = fwdW_3;
+    fSunTerm = (_e129 * ((((_e130 * _e131) * _e133) * _e135) * mix(_e137, _e138, _e139)));
+    let _e147 = isWaveDeck_3;
+    if (_e147 > 0.5f) {
+        {
+            let _e151 = muLocal_3;
+            fMuPos = max(0f, _e151);
+            let _e154 = fMuPos;
+            let _e155 = fMuPos;
+            let _e161 = muLocal_3;
+            let _e169 = muLocal_3;
+            fMu0_ = (sqrt(((_e154 * _e155) + (0.0625f * smoothstep(-0.015f, 0.14f, _e161)))) * smoothstep(-0.018f, 0.035f, _e169));
+            let _e173 = tauCol_1;
+            let _e176 = tauCol_1;
+            let _e178 = fMu0_;
+            let _e182 = cl_genusDiffuseField((_e173 * 0.5f), _e176, (1f / max(_e178, 0.03f)));
+            fDsun = _e182;
+            let _e184 = tauCol_1;
+            let _e187 = tauCol_1;
+            let _e189 = cl_genusDiffuseField((_e184 * 0.5f), _e187, 2f);
+            fDsky = _e189;
+            let _e195 = fMu0_;
+            fSunW = (0.428571f * (1f + (2f * max(0.05f, _e195))));
+            let _e207 = tauCol_1;
+            let _e217 = cosTheta_11;
+            fDiffBack = mix(1f, (0.58f + (0.42f * exp((-0.18f * max(0f, (_e207 - 1.5f)))))), smoothstep(0.15f, 0.88f, _e217));
+            let _e221 = sunIrr_3;
+            let _e222 = farT_3;
+            let _e223 = beamT_1;
+            let _e225 = fDiffBack;
+            let _e227 = fMu0_;
+            let _e229 = fSunW;
+            let _e231 = fDsun;
+            let _e234 = skyIrr_3;
+            let _e236 = fDsky;
+            fDiffTerm = (((_e221 * (((((_e222 * _e223) * _e225) * _e227) * _e229) * _e231)) + (_e234 * (0.159155f * _e236))) * 0.159155f);
+        }
+    } else {
+        let _e242 = k_5;
+        if (_e242.x > 0f) {
+            {
+                let _e249 = sunTau_5;
+                fT3_ = (1f / (1f + (0.1125f * _e249)));
+                let _e257 = muLocal_3;
+                fMu3D = smoothstep(-0.015f, 0.2f, _e257);
+                let _e265 = sunTau_5;
+                let _e272 = cosTheta_11;
+                fDiff3DBack = mix(1f, (0.52f + (0.48f * exp((-0.28f * _e265)))), smoothstep(0.1f, 0.85f, _e272));
+                let _e276 = sunIrr_3;
+                let _e277 = k_5;
+                let _e281 = farT_3;
+                let _e283 = beamT_1;
+                let _e285 = fMu3D;
+                let _e287 = fDiff3DBack;
+                let _e289 = fT3_;
+                let _e292 = sunTau_5;
+                fDiffTerm = (_e276 * (((((((_e277.x * 0.159155f) * _e281) * _e283) * _e285) * _e287) * _e289) * (1f - exp(-(_e292)))));
+            }
+        }
+    }
+    let _e302 = sunTau_5;
+    fAntiSolar = mix(0.62f, 1f, exp((-0.18f * _e302)));
+    let _e310 = beamT_1;
+    let _e316 = tauCol_1;
+    let _e322 = isWaveDeck_3;
+    let _e324 = fAntiSolar;
+    fSkyW = (mix((0.02533f * mix(0.65f, 1f, _e310)), (0.02533f * exp(((-0.24f * _e316) * 0.5f))), _e322) * _e324);
+    let _e327 = skyIrr_3;
+    let _e328 = fSkyW;
+    let _e329 = k_5;
+    fSkyTerm = (_e327 * (_e328 * _e329.y));
+    let _e334 = tauCol_1;
+    let _e337 = tauCol_1;
+    let _e341 = cl_genusDiffuseField((_e334 * 0.45f), max(_e337, 0.01f), 2f);
+    let _e344 = tauCol_1;
+    fGndTrans = ((_e341 + exp(((-0.35f * _e344) * 0.45f))) * 0.5f);
+    let _e354 = sunIrr_3;
+    let _e356 = muLocal_3;
+    let _e361 = beamT_1;
+    let _e365 = skyIrr_3;
+    let _e371 = fGndTrans;
+    let _e375 = isWaveDeck_3;
+    let _e378 = k_5;
+    let _e381 = k_5;
+    fGroundBounce = ((0.14f * (((_e354 * max(0f, _e356)) * (0.25f + (0.55f * _e361))) + (_e365 * 0.22f))) * ((((0.159155f * _e371) * mix(1f, 0.65f, _e375)) * _e378.y) * _e381.z));
+    let _e386 = fSunTerm;
+    let _e387 = fDiffTerm;
+    let _e389 = fSkyTerm;
+    let _e391 = fGroundBounce;
+    return (((_e386 + _e387) + _e389) + _e391);
+}
+
+
+
+`,
+};
+
+export const CLOUD_GROUND: GeneratedPass = {
+  uniforms: {},
+  count: 0,
+  stride: 0,
+  textures: {},
+  wgsl: /* wgsl */ `
+
+fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32) -> f32 {
+    var dens_1: f32;
+    var tauV_1: f32;
+    var densPow_1: f32;
+    var isIce_1: f32;
+    var tr: f32;
+    var local: f32;
+
+    dens_1 = dens;
+    tauV_1 = tauV;
+    densPow_1 = densPow;
+    isIce_1 = isIce;
+    let _e9 = tauV_1;
+    let _e10 = dens_1;
+    let _e11 = densPow_1;
+    let _e20 = isIce_1;
+    tr = exp(-(min(((_e9 * pow(_e10, clamp(_e11, 0.4f, 2f))) * mix(1.35f, 0.24f, step(0.5f, _e20))), 6f)));
+    let _e29 = isIce_1;
+    if (_e29 > 0.5f) {
+        let _e32 = tr;
+        local = max(_e32, 0.72f);
+    } else {
+        let _e35 = tr;
+        local = _e35;
+    }
+    let _e37 = local;
+    return _e37;
+}
+
+fn cloudGroundSky(skyE: vec3<f32>, cloudy: f32, airShade: f32) -> vec3<f32> {
+    var skyE_1: vec3<f32>;
+    var cloudy_1: f32;
+    var airShade_1: f32;
+
+    skyE_1 = skyE;
+    cloudy_1 = cloudy;
+    airShade_1 = airShade;
+    let _e7 = skyE_1;
+    let _e8 = skyE_1;
+    let _e16 = cloudy_1;
+    let _e17 = airShade_1;
+    return mix(_e7, vec3(dot(_e8, vec3<f32>(0.2126f, 0.7152f, 0.0722f))), vec3((0.75f * max(_e16, (_e17 * 0.65f)))));
+}
+
+fn cloudGroundSkyMul(cloudT: f32) -> f32 {
+    var cloudT_1: f32;
+
+    cloudT_1 = cloudT;
+    let _e5 = cloudT_1;
+    return mix(0.74f, 1f, _e5);
+}
+
+fn cloudGroundFillMul(cloudT_2: f32) -> f32 {
+    var cloudT_3: f32;
+
+    cloudT_3 = cloudT_2;
+    let _e5 = cloudT_3;
+    return mix(0.45f, 1f, _e5);
+}
+
+fn cloudUnderSky(sunUpE: vec3<f32>, skyE_2: vec3<f32>, shade: f32, skyT: f32) -> vec3<f32> {
+    var sunUpE_1: vec3<f32>;
+    var skyE_3: vec3<f32>;
+    var shade_1: f32;
+    var skyT_1: f32;
+    var tdCloud: f32;
+    var cloudWaterSpecT: vec3<f32>;
+
+    sunUpE_1 = sunUpE;
+    skyE_3 = skyE_2;
+    shade_1 = shade;
+    skyT_1 = skyT;
+    let _e11 = skyT_1;
+    let _e13 = shade_1;
+    tdCloud = clamp((1f - ((1f - _e11) / max(_e13, 0.001f))), 0f, 1f);
+    let _e31 = tdCloud;
+    cloudWaterSpecT = exp((vec3<f32>(-0.085f, -0.032f, -0f) * -(log(max(_e31, 0.05f)))));
+    let _e40 = shade_1;
+    let _e42 = skyE_3;
+    let _e44 = shade_1;
+    let _e45 = tdCloud;
+    let _e47 = sunUpE_1;
+    let _e48 = skyE_3;
+    let _e51 = cloudWaterSpecT;
+    return (((1f - _e40) * _e42) + (((_e44 * _e45) * (_e47 + _e48)) * _e51));
+}
+
+
+
+`,
+};
+
+export const METER_CODES: GeneratedPass = {
+  uniforms: {},
+  count: 0,
+  stride: 0,
+  textures: {"tSrc":1},
+  wgsl: /* wgsl */ `struct FragmentOutput {
+    @location(0) fragColor: vec4<f32>,
+}
+
+const N: f32 = 16f;
+const TAPS: f32 = 8f;
+const LOG2_MIN: f32 = -22f;
+const LOG2_SPAN: f32 = 28f;
+
+var<private> vUv_1: vec2<f32>;
+var<private> fragColor: vec4<f32>;
+@group(0) @binding(1)
+var tSrc: texture_2d<f32>;
+@group(0) @binding(2)
+var tSrc_s: sampler;
+
+fn bodyMain() {
+    var cell: vec2<f32>;
+    var acc: f32 = 0f;
+    var j: i32 = 0i;
+    var i: i32;
+    var uv: vec2<f32>;
+    var c: vec3<f32>;
+    var l: f32;
+    var v: f32;
+
+    let _e8 = vUv_1;
+    cell = floor((_e8 * N));
+    loop {
+        let _e16 = j;
+        if !((_e16 < 8i)) {
+            break;
+        }
+        {
+            i = 0i;
+            loop {
+                let _e25 = i;
+                if !((_e25 < 8i)) {
+                    break;
+                }
+                {
+                    let _e32 = cell;
+                    let _e33 = i;
+                    let _e35 = j;
+                    uv = ((_e32 + ((vec2<f32>(f32(_e33), f32(_e35)) + vec2(0.5f)) / vec2(8f))) / vec2(16f));
+                    let _e49 = uv;
+                    let _e51 = textureSampleLevel(tSrc, tSrc_s, _e49, 0f);
+                    c = max(_e51.xyz, vec3(0f));
+                    let _e57 = c;
+                    l = clamp(dot(_e57, vec3<f32>(0.2126f, 0.7152f, 0.0722f)), 0.0000001f, 64f);
+                    let _e67 = acc;
+                    let _e68 = l;
+                    acc = (_e67 + clamp(((log2(_e68) - LOG2_MIN) / LOG2_SPAN), 0f, 1f));
+                }
+                continuing {
+                    let _e29 = i;
+                    i = (_e29 + 1i);
+                }
+            }
+        }
+        continuing {
+            let _e20 = j;
+            j = (_e20 + 1i);
+        }
+    }
+    let _e76 = acc;
+    v = (_e76 / 64f);
+    let _e82 = v;
+    let _e83 = v;
+    let _e84 = v;
+    fragColor = vec4<f32>(_e82, _e83, _e84, 1f);
+    return;
+}
+
+fn main_1() {
+    bodyMain();
+    return;
+}
+
+@fragment
+fn main(@location(0) vUv: vec2<f32>) -> FragmentOutput {
+    vUv_1 = vUv;
+    main_1();
+    let _e19 = fragColor;
+    return FragmentOutput(_e19);
+}
+`,
+};
+
+export const METER_STEP: GeneratedPass = {
+  uniforms: {"uMode":[0,1],"uTable":[1,1],"uPhysScale":[2,1],"uW":[3,1],"uDt":[4,1],"uTau":[5,1],"uK":[6,1]},
+  count: 7,
+  stride: 7,
+  textures: {"tCodes":1,"tPrev":3},
+  wgsl: /* wgsl */ `struct UB {
+    u: array<vec4<f32>, 7>,
+}
+
+struct FragmentOutput {
+    @location(0) fragColor: vec4<f32>,
+}
+
+const LOG2_MIN: f32 = -22f;
+const LOG2_SPAN: f32 = 28f;
+const KEY_DAY: f32 = 0.175f;
+const KEY_SCOTOPIC: f32 = 0.036f;
+const KEY_DARK: f32 = 0.0018f;
+const ADAPT_LUM: f32 = 0.0012f;
+const ADAPT_GAMMA: f32 = 0.38f;
+const SCOTOPIC_LUM: f32 = 0.00000015f;
+const SCOTOPIC_GAMMA: f32 = 0.62f;
+const N: f32 = 16f;
+
+var<private> fragColor: vec4<f32>;
+@group(0) @binding(0)
+var<uniform> ub: UB;
+@group(0) @binding(1)
+var tCodes: texture_2d<f32>;
+@group(0) @binding(2)
+var tCodes_s: sampler;
+@group(0) @binding(3)
+var tPrev: texture_2d<f32>;
+@group(0) @binding(4)
+var tPrev_s: sampler;
+
+fn bodyMain() {
+    var prev: vec4<f32>;
+    var cur: f32;
+    var acc: f32 = 0f;
+    var wSum: f32 = 0f;
+    var j: i32 = 0i;
+    var wy: f32;
+    var i: i32;
+    var norm: f32;
+    var l: f32;
+    var lPhys: f32;
+    var scotopic: f32;
+    var photopic: f32;
+    var key: f32;
+    var phys: f32;
+    var ratio: f32;
+    var goal: f32;
+    var a: f32;
+    var g: f32;
+
+    let _e21 = textureSampleLevel(tPrev, tPrev_s, vec2(0.5f), 0f);
+    prev = _e21;
+    let _e23 = prev;
+    cur = max(_e23.x, 0.000001f);
+    let _e31 = ub.u[0];
+    if (_e31.x > 1.5f) {
+        {
+            let _e36 = prev;
+            fragColor = vec4<f32>(1f, _e36.y, 0f, 1f);
+            return;
+        }
+    }
+    let _e44 = ub.u[0];
+    if (_e44.x > 0.5f) {
+        {
+            let _e48 = cur;
+            let _e53 = ub.u[6];
+            let _e57 = prev;
+            fragColor = vec4<f32>(exp((log(_e48) * _e53.x)), _e57.y, 0f, 1f);
+            return;
+        }
+    }
+    loop {
+        let _e68 = j;
+        if !((_e68 < 16i)) {
+            break;
+        }
+        {
+            let _e77 = j;
+            wy = mix(0.55f, 1.45f, ((f32(_e77) + 0.5f) / N));
+            i = 0i;
+            loop {
+                let _e86 = i;
+                if !((_e86 < 16i)) {
+                    break;
+                }
+                {
+                    let _e93 = acc;
+                    let _e94 = i;
+                    let _e96 = j;
+                    let _e106 = textureSampleLevel(tCodes, tCodes_s, ((vec2<f32>(f32(_e94), f32(_e96)) + vec2(0.5f)) / vec2(16f)), 0f);
+                    let _e108 = wy;
+                    acc = (_e93 + (_e106.x * _e108));
+                    let _e111 = wSum;
+                    let _e112 = wy;
+                    wSum = (_e111 + _e112);
+                }
+                continuing {
+                    let _e90 = i;
+                    i = (_e90 + 1i);
+                }
+            }
+        }
+        continuing {
+            let _e72 = j;
+            j = (_e72 + 1i);
+        }
+    }
+    let _e114 = acc;
+    let _e115 = wSum;
+    norm = (_e114 / _e115);
+    let _e119 = norm;
+    l = max(0.0000001f, exp2((LOG2_MIN + (_e119 * LOG2_SPAN))));
+    let _e126 = l;
+    let _e130 = ub.u[2];
+    lPhys = max(0.000000000001f, (_e126 * max(_e130.x, 0.0000000001f)));
+    let _e140 = lPhys;
+    let _e141 = lPhys;
+    scotopic = (KEY_DARK + (0.034199998f * pow((_e140 / (_e141 + SCOTOPIC_LUM)), SCOTOPIC_GAMMA)));
+    let _e151 = lPhys;
+    let _e152 = lPhys;
+    photopic = (0.139f * pow((_e151 / (_e152 + ADAPT_LUM)), ADAPT_GAMMA));
+    let _e158 = scotopic;
+    let _e159 = photopic;
+    key = (_e158 + _e159);
+    let _e162 = key;
+    let _e163 = l;
+    phys = clamp((_e162 / _e163), 0.08f, 3500f);
+    let _e169 = phys;
+    let _e174 = ub.u[1];
+    ratio = clamp((_e169 / max(0.0001f, _e174.x)), 0.15f, 2f);
+    let _e182 = ratio;
+    let _e186 = ub.u[3];
+    goal = pow(_e182, _e186.x);
+    let _e195 = ub.u[4];
+    let _e203 = ub.u[5];
+    a = (1f - exp((-(max(0f, _e195.x)) / max(0.001f, _e203.x))));
+    let _e210 = cur;
+    let _e212 = goal;
+    let _e214 = cur;
+    let _e217 = a;
+    g = exp((log(_e210) + ((log(_e212) - log(_e214)) * _e217)));
+    let _e222 = g;
+    let _e223 = norm;
+    fragColor = vec4<f32>(_e222, _e223, 0f, 1f);
+    return;
+}
+
+fn main_1() {
+    bodyMain();
+    return;
+}
+
+@fragment
+fn main() -> FragmentOutput {
+    main_1();
+    let _e34 = fragColor;
+    return FragmentOutput(_e34);
+}
+`,
+};
+
+export const TONE_MAP: GeneratedPass = {
+  uniforms: {"uToneChroma":[0,1],"uToneSunAlt":[1,1]},
+  count: 2,
+  stride: 2,
+  textures: {},
+  wgsl: /* wgsl */ `struct tm_UB {
+    u: array<vec4<f32>, 2>,
+}
+
+
+@group(0) @binding(3)
+var<uniform> tm_ub: tm_UB;
+
+fn tm_volAcesFilmic(x: vec3<f32>) -> vec3<f32> {
+    var x_1: vec3<f32>;
+    var ACESInputMat: mat3x3<f32> = mat3x3<f32>(vec3<f32>(0.59719f, 0.076f, 0.0284f), vec3<f32>(0.35458f, 0.90834f, 0.13383f), vec3<f32>(0.04823f, 0.01566f, 0.83777f));
+    var ACESOutputMat: mat3x3<f32> = mat3x3<f32>(vec3<f32>(1.60475f, -0.10208f, -0.00327f), vec3<f32>(-0.53108f, 1.10813f, -0.07276f), vec3<f32>(-0.07367f, -0.00605f, 1.07602f));
+    var v: vec3<f32>;
+    var a: vec3<f32>;
+    var b: vec3<f32>;
+
+    x_1 = x;
+    let _e46 = ACESInputMat;
+    let _e47 = x_1;
+    v = (_e46 * (max(_e47, vec3(0f)) / vec3(0.6f)));
+    let _e56 = v;
+    let _e57 = v;
+    a = ((_e56 * (_e57 + vec3(0.0245786f))) - vec3(0.000090537f));
+    let _e66 = v;
+    let _e68 = v;
+    b = ((_e66 * ((0.983729f * _e68) + vec3(0.432951f))) + vec3(0.238081f));
+    let _e78 = ACESOutputMat;
+    let _e79 = a;
+    let _e80 = b;
+    return clamp((_e78 * (_e79 / _e80)), vec3(0f), vec3(1f));
+}
+
+fn volToneChromaMap(hdr: vec3<f32>) -> vec3<f32> {
+    var hdr_1: vec3<f32>;
+    var t: vec3<f32>;
+    var w: f32;
+    var LW: vec3<f32> = vec3<f32>(0.2126f, 0.7152f, 0.0722f);
+    var h: vec3<f32>;
+    var cP: vec3<f32>;
+
+    hdr_1 = hdr;
+    let _e6 = hdr_1;
+    let _e7 = tm_volAcesFilmic(_e6);
+    t = _e7;
+    let _e12 = tm_ub.u[0];
+    let _e20 = tm_ub.u[1];
+    w = (_e12.x * (1f - smoothstep(15f, 35f, _e20.x)));
+    let _e26 = w;
+    if (_e26 <= 0f) {
+        let _e29 = t;
+        return _e29;
+    }
+    let _e35 = hdr_1;
+    h = max(_e35, vec3(0f));
+    let _e40 = h;
+    let _e41 = t;
+    let _e42 = LW;
+    let _e44 = h;
+    let _e45 = LW;
+    cP = (_e40 * (dot(_e41, _e42) / max(dot(_e44, _e45), 0.000001f)));
+    let _e52 = cP;
+    let _e54 = cP;
+    let _e56 = cP;
+    let _e58 = cP;
+    cP = (_e52 / vec3(max(1f, max(_e54.x, max(_e56.y, _e58.z)))));
+    let _e65 = t;
+    let _e66 = cP;
+    let _e67 = w;
+    return mix(_e65, _e66, vec3(min(_e67, 1f)));
+}
+
+fn volLinearToSrgb(c: vec3<f32>) -> vec3<f32> {
+    var c_1: vec3<f32>;
+    var hi: vec3<f32>;
+    var lo: vec3<f32>;
+
+    c_1 = c;
+    let _e6 = c_1;
+    hi = ((pow(max(_e6, vec3(0f)), vec3(0.41666666f)) * 1.055f) - vec3(0.055f));
+    let _e21 = c_1;
+    lo = (_e21 * 12.92f);
+    let _e25 = lo;
+    let _e26 = hi;
+    let _e29 = c_1;
+    return mix(_e25, _e26, step(vec3(0.0031308f), _e29));
 }
 
 

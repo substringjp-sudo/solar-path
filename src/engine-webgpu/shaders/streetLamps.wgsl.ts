@@ -65,7 +65,7 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
 @fragment
 fn fsMain(in: LampVsOut) -> @location(0) vec4<f32> {
   let n = normalize(in.normal);
-  let light = computeBrunetonLighting(max(in.worldPos.y, 0.0));
+  let light = computeBrunetonLighting(in.worldPos, max(in.worldPos.y, 0.0));
   let glow = world.building.y;
   let nl = max(dot(n, normalize(world.sun.xyz)), 0.0);
   let irr = light.sunIrr * nl + light.skyIrr * (0.55 + 0.45 * n.y);

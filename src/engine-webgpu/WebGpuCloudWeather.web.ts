@@ -29,6 +29,7 @@ import type { DataTexture } from 'three';
 import { analyticalMacroThresholdTable, gpuTileDPowOf, weatherTileChannels } from '../engine/volumetric/gpuWeatherTile';
 import { buildMacroTexAsync, MACRO_EXTENT_KM, macroRingSamplesOf, macroSigOf, type MacroSamples } from '../engine/volumetric/macroInput';
 import { makeMacroLutTexture, updateMacroPairTexture } from '../engine/volumetric/macroShader';
+import { cloudSkyOf } from './WebGpuSkyLight.web';
 import type { CloudDistLayers, CloudDistMacro, Lane4 } from './WebGpuCloudDistValues.web';
 import type { WebGpuCloudLane, WebGpuCloudWeatherData, WebGpuWaveDeck } from './webgpuTypes';
 
@@ -39,6 +40,9 @@ const OPTIONS: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, genus: true,
 
 const NO_PROFILE = [0, 0, 0, 0] as const;
 const turbulenceOf = (g: GenusLayer | null | undefined): number => (g?.opts as { turbulence?: number } | undefined)?.turbulence ?? 0.45;
+
+/** 하늘빛 가림 · 위층을 지난 직사광(cloudGenusShaders.setGenusUniforms 의 genusAO · genusBeamTransmittance 와 같은 값). */
+const lightOf = (g: GenusLayer) => ({ ao: g.opts?.ao ?? GENUS[g.genus].ao, beamT: (g.opts as { beamTransmittance?: number } | undefined)?.beamTransmittance ?? 1 });
 
 type LiveScene = ReturnType<typeof buildLiveScene>;
 type WaveLayer = Omit<WebGpuWaveDeck, 'half16' | 'n' | 'nz' | 'halfM' | 'tau' | 'chi' | 'edge'> & { params: WaveParams; densityScale: number; thicknessM: number };
@@ -74,7 +78,7 @@ export function webGpuLayersOf(scene: LiveScene) {
       wave = {
         key: waveKey(wp), params: wp, genus: g.genus, cover: input.layers[i]?.cover ?? L.cover, baseKm: L.baseKm, topKm: L.baseKm + thicknessM / 1000, thicknessM,
         densityScale: L.opts?.densityScale ?? GENUS[g.genus].densityScale, sigmaPerKm: 0, profBaseM: wp.baseM, profThickM: wp.thickM,
-        windKmh: [flowParam(g, 'windU', 0), flowParam(g, 'windV', 0)], driftKm: [L.driftKm?.[0] ?? 0, L.driftKm?.[1] ?? 0],
+        windKmh: [flowParam(g, 'windU', 0), flowParam(g, 'windV', 0)], driftKm: [L.driftKm?.[0] ?? 0, L.driftKm?.[1] ?? 0], ...lightOf(g),
       };
       dist.waveOn = true;
       dist.density[0] = wave.densityScale;
@@ -121,6 +125,7 @@ export function webGpuLayersOf(scene: LiveScene) {
       driftKm: [L.driftKm?.[0] ?? 0, L.driftKm?.[1] ?? 0],
       cellAmp: cells.amp[i] ?? 0,
       cellLamKm: cells.lam[i] ?? 1,
+      ...lightOf(g),
     };
     lanes.push(lane);
     dist.density[i] = lane.sigmaPerKm / 1000;
@@ -186,14 +191,16 @@ export async function loadWebGpuCloudWeather(
     return null;
   }
   let wave: WebGpuWaveDeck | null = null;
+  let waveTau: number | undefined;
   if (waveLayer && field) {
     const { params, densityScale, thicknessM, ...rest } = waveLayer;
     // 관측 · 예보 일사로 잰 기둥 광학두께가 있으면 그것에 맞춤(volumetricSceneScene.applyScene 과 같은 식: τ = 밀도 배율 × 두께 × colMean).
     const tauModel = densityScale * thicknessM * field.colMean;
     const scale = params.tauTarget && params.tauTarget > 0 && tauModel > 0 ? params.tauTarget / tauModel : 1;
+    waveTau = tauModel * scale;
     wave = { ...rest, sigmaPerKm: 1000 * densityScale * scale, n: field.n, nz: field.nz, half16: field.half16, halfM: field.halfM, tau: field.tau, chi: field.chi, edge: field.edge };
   }
-  return { sceneMs: args.date.getTime(), lanes, wave, channels, tileKey: JSON.stringify(channels), macro, dist };
+  return { sceneMs: args.date.getTime(), lanes, wave, channels, tileKey: JSON.stringify(channels), macro, dist, sky: cloudSkyOf(scene.input.layers, waveTau), waveTau };
 }
 
 /**
@@ -201,14 +208,15 @@ export async function loadWebGpuCloudWeather(
  * 같은 자리에 둘 다 층이 있을 때만 바꾸고, 층이 생기거나 사라지는 것은 다음 시간 칸의 굽기가 맡음.
  */
 export function advanceWebGpuCloudLayers(data: WebGpuCloudWeatherData, args: LiveSceneArgs): WebGpuCloudWeatherData {
-  const now = webGpuLayersOf(buildLiveScene(args));
+  const scene = buildLiveScene(args);
+  const now = webGpuLayersOf(scene);
   const byChannel = new Map(now.lanes.map((l) => [l.channel, l]));
   const hours = (args.date.getTime() - data.sceneMs) / 3_600_000;
   const drifted = <T extends { windKmh: readonly [number, number]; driftKm: readonly [number, number] }>(l: T): T => ({
     ...l, driftKm: [l.driftKm[0] + l.windKmh[0] * hours, l.driftKm[1] + l.windKmh[1] * hours],
   });
   const wave = data.wave && now.wave
-    ? { ...data.wave, cover: now.wave.cover, baseKm: now.wave.baseKm, topKm: now.wave.topKm, windKmh: now.wave.windKmh, driftKm: now.wave.driftKm }
+    ? { ...data.wave, cover: now.wave.cover, baseKm: now.wave.baseKm, topKm: now.wave.topKm, windKmh: now.wave.windKmh, driftKm: now.wave.driftKm, ao: now.wave.ao, beamT: now.wave.beamT }
     : data.wave && drifted(data.wave);
 
   const A = data.dist, B = now.dist;
@@ -223,7 +231,7 @@ export function advanceWebGpuCloudLayers(data: WebGpuCloudWeatherData, args: Liv
       return g ? [x + flowParam(g, 'windU', 0) * hours, y + flowParam(g, 'windV', 0) * hours] : [x, y];
     }), B.driftKm),
   };
-  return { ...data, sceneMs: args.date.getTime(), wave, dist, lanes: data.lanes.map((l) => byChannel.get(l.channel) ?? drifted(l)) };
+  return { ...data, sceneMs: args.date.getTime(), wave, dist, sky: cloudSkyOf(scene.input.layers, data.waveTau), lanes: data.lanes.map((l) => byChannel.get(l.channel) ?? drifted(l)) };
 }
 
 /** 세포 무늬(RGB) + 가장자리 잡음(A) 256² 반복 타일 — WebGL2 와 같은 바이트. */

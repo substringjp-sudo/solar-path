@@ -1,6 +1,7 @@
 /** customCloudPass 레이마치 GLSL 조각 1/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 import { brunetonLutGlsl, CLOUD_PASS_LUT_NAMES } from '../atmosphere/brunetonLutGlsl';
 import { BILLOW_PER, BILLOW_OCT, BILLOW_DIR_COUNT } from './customCloudBillow';
+import { CLOUD_LIGHT_CONST_GLSL, CLOUD_LIGHT_GLSL } from './customCloudLight';
 import { CLOUD_SUN_HAZE_GLSL } from './hazeLayer';
 import { DIST_FUNCS } from './customCloudDistGlsl';
 export const RAYMARCH_PART_1 = /* glsl */ `
@@ -172,7 +173,7 @@ uniform float uConvectionPhase;   // 일중 대류 위상 (0..1, 0.5=중립)
 
 const float PI = 3.14159265359;
 const float RECIPROCAL_PI = 0.31830988618;
-const float RECIPROCAL_PI4 = 0.07957747155;
+` + CLOUD_LIGHT_CONST_GLSL + /* glsl */ `
 
 // FXC(D3D11) warning X3577 회피용 유한성 가드 (isnan/isinf 대신 범위 비교)
 bool volBadF(float x) { return !(x >= -1e20 && x <= 1e20); }
@@ -393,48 +394,7 @@ float ignJitter(vec2 fragXY) {
 }
 
 // Henyey-Greenstein 위상함수 + Oz Volumes 8옥타브 다중산란 (전역 배열 제거 + 1 exp + 7 sqrt 등가식)
-mediump float hgPhase(mediump float cosTheta, mediump float g) {
-  mediump float g2 = g * g;
-  return RECIPROCAL_PI4 * (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-2), 1.5);
-}
-
-mediump float cloudPhase(mediump float cosTheta, mediump float atten, mediump float iceF) {
-  // 물방울·빙정의 Mie 산란 위상함수는 광원(태양/달) 종류와 무관한 순수 매질 고유 특성
-  mediump float g1 = mix(0.85, 0.78, iceF) * atten;
-  mediump float g2 = mix(-0.32, -0.24, iceF) * atten;
-  mediump float mixW = mix(0.28, 0.32, iceF);
-  return mix(hgPhase(cosTheta, g1), hgPhase(cosTheta, g2), mixW);
-}
-
-mediump float approxMS(mediump float tauIn, mediump float cosTheta, mediump vec4 ph0, mediump vec4 ph1) {
-  // ForeScape MULTI_SCATTER_FAST: exp(-tau * 0.5^o) = sqrt 체인으로 exp 8회 → 1회 축소 (수치 완전 동일)
-  mediump float tau = clamp(tauIn, 0.0, 64.0);
-  mediump float gC1 = mix(1.25, 2.15, smoothstep(-0.45, 0.75, cosTheta));
-  mediump float gC2 = mix(0.28, 0.62, smoothstep(-0.45, 0.75, cosTheta));
-  mediump float gSimT = 1.0 / (1.0 + gC1 * tau + gC2 * tau * tau);
-  mediump float e0 = exp(-tau);
-  mediump float e1 = sqrt(e0);
-  mediump float e2 = sqrt(e1);
-  mediump float e3 = sqrt(e2);
-  mediump float e4 = sqrt(e3);
-  mediump float e5 = sqrt(e4);
-  mediump float e6 = sqrt(e5);
-  mediump float e7 = sqrt(e6);
-  mediump vec4 b0 = vec4(e0, min(e1, gSimT), min(e2, gSimT), min(e3, gSimT));
-  mediump vec4 b1 = vec4(min(e4, gSimT), min(e5, gSimT), min(e6, gSimT), min(e7, gSimT));
-  return dot(b0 * vec4(1.0, 0.5, 0.25, 0.125), ph0) + dot(b1 * vec4(0.0625, 0.03125, 0.015625, 0.0078125), ph1);
-}
-
-// ForeScape cloudDiffuse.ts 두-흐름 확산장 (g=0.85, K=0.75)
-mediump float genusDiffuseField(mediump float tauAbove, mediump float tauTotal, mediump float k) {
-  mediump float ta = max(0.0, tauAbove) * 0.15;
-  mediump float tt = max(ta, max(0.0, tauTotal) * 0.15);
-  if (tt <= 1e-4) return 0.0;
-  mediump float T = 1.0 / (1.0 + 0.75 * tt);
-  mediump float x = clamp(ta / tt, 0.0, 1.0);
-  return max(0.0, (2.0 - T) * (1.0 - x) + T * x - exp(-ta * k));
-}
-
+` + CLOUD_LIGHT_GLSL + /* glsl */ `
 // 고적운·층적운 Voronoi 세포 변조 (난류 강도에 따라 풍향 연신 완화 및 등방성 붕괴)
 mediump float evalCellLane(vec2 pKm, float lam, float dir, mediump float lw, float footM, float turb) {
   vec2 w = vec2(sin(dir), cos(dir));

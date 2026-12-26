@@ -190,6 +190,18 @@ mediump vec4 cloudCarve(mediump vec4 dens, mediump vec4 lo, mediump vec4 shapeN)
   mediump vec4 gLo = lo * pow(max(invShape, vec4(1e-4)), vec4(1.12)) * step(vec4(1e-4), invShape);
   return dens * smoothstep(gLo * 0.28, gLo * 0.94 + vec4(1e-3), dens);
 }
+// 보이는 구름의 3D 침식 + 카빙(앱 · 웹 공통). shapeN: 평균 0.5 · 표준편차 0.25 잡음
+mediump vec4 cloudErodeCarve(mediump vec4 dens, mediump vec4 dw, mediump float rawSum, mediump float iceMix, mediump float highDeckW, mediump vec4 hf, float footM, mediump vec4 shapeN) {
+  // 평균 보존 침식 (cloudFlowShader.ts S7 일치 — 강제 최소값 없음)
+  mediump vec4 erodeFade = max(
+    mix(vec4(1.0 - smoothstep(400.0, 2200.0, footM)), vec4(1.0 - smoothstep(8000.0, 45000.0, footM)), clamp(uWisp, vec4(0.0), vec4(1.0))),
+    vec4(0.52 * (1.0 - smoothstep(12000.0, 65000.0, footM)))
+  );
+  mediump vec4 carved = dens * clamp(vec4(1.0) + uErode * erodeFade * (2.0 * shapeN - 1.0), vec4(0.0), vec4(2.0));
+  mediump vec4 carveLo = cloudCarveLo(dw, rawSum, iceMix, highDeckW, hf, footM);
+  if (dot(carveLo, vec4(1.0)) > 0.0) carved = cloudCarve(carved, carveLo, shapeN);
+  return carved;
+}
 // 침식(1 + uErode·(2·잡음 − 1)) × 카빙의 잡음 평균 — 해 쪽이 씀. 두 식이 같은 잡음을 쓰므로 함께 평균 냄:
 // 잡음 분포(평균 0.5 · 표준편차 0.25 = 3D 셰이프 0.0785 / 0.314)로 적분한 곡선의 맞춤(uErode 0~0.6 에서 오차 0.02~0.05).
 // 잡음에 평균값을 넣는 것과 다름: 문턱이 있는 식이라 옅은 곳을 통째로 지워 햇빛이 너무 많이 들어왔음(2026-12-26).

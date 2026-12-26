@@ -7,10 +7,17 @@
  * 깊이 규약:
  *   Reverse-Z (near = 1.0, far → 0.0, depthCompare = 'greater') — 1.5m 근거리 건물부터 65km 원거리 산까지 Z-파이팅 방지.
  */
+import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+import { CLOUD_GROUND } from './cloudWeather.generated';
+import { CLOUD_SHADOW_WARP_WGSL } from './volumetricClouds.wgsl';
 
 export const WORLD_COMMON_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
+
+${CLOUD_GROUND.wgsl}
+
+${CLOUD_SHADOW_WARP_WGSL}
 
 struct WorldUniforms {
   // xyz: eyePosM (0, observerGroundElevM + eyeHeightM, 0), w: eyeAltitudeKm
@@ -29,9 +36,9 @@ struct WorldUniforms {
   nearDem: vec4<f32>,
   // x: obsU, y: obsV, z: tileSpanM, w: blockTiles (0 = 미로드)
   farDem: vec4<f32>,
-  // x: seaMaskValid (0/1), y: exposureScale, z: timeSec, w: highQuality (0/1)
+  // x: seaMaskValid (0/1), y: 구름층을 지난 확산광 몫(cloudSkyT), z: timeSec, w: highQuality (0/1)
   render: vec4<f32>,
-  // x: nightWindowRate, y: nightWindowGlow, z: cloudSunTrans (0.18..1.0), w: 화면 배율(dpr)
+  // x: nightWindowRate, y: nightWindowGlow, z: 1 − 구름 밑 공기 그늘(0..1), w: 화면 배율(dpr)
   building: vec4<f32>,
   // x: betaMie (에어로졸 혼탁도), y: fogExtKm (경계층 안개·연무 소멸계수 1/km), z: hazeTopKm (경계층 높이 km), w: 화면 높이(px)
   haze: vec4<f32>,
@@ -51,6 +58,8 @@ struct WorldUniforms {
 @group(0) @binding(9) var seaMaskTex: texture_2d<f32>;
 @group(0) @binding(10) var urbanTex: texture_2d<f32>;
 @group(0) @binding(11) var paveTex: texture_2d<f32>;
+// 땅에 지는 구름 그림자(volumetricClouds.wgsl 의 fsShadow). r: 직사광 몫, g: 값 있음
+@group(0) @binding(12) var cloudShadowTex: texture_2d<f32>;
 
 const EARTH_RADIUS_M: f32 = 6360000.0;
 
@@ -159,6 +168,8 @@ fn samplePaveMask(groundXZ: vec2<f32>) -> vec4<f32> {
 struct LightingPair {
   sunIrr: vec3<f32>,
   skyIrr: vec3<f32>,
+  // 그 자리에 닿는 직사광 몫(구름 그림자)
+  cloudT: f32,
 };
 
 fn hazeSoftplus(x: f32) -> f32 {
@@ -213,59 +224,15 @@ fn computeSolarHazeTrans(altKm: f32, sunY: f32) -> vec3<f32> {
   return exp(-min(tauAeroSun + vec3<f32>(tauFogSun), vec3<f32>(40.0)));
 }
 
-fn cloudShadowHash21(p: vec2<f32>) -> f32 {
-  var q = fract(p * vec2<f32>(123.34, 456.21));
-  q += dot(q, q + 45.32);
-  return fract(q.x * q.y);
-}
-
-fn cloudShadowNoise2(p: vec2<f32>) -> f32 {
-  let i = floor(p);
-  let f = fract(p);
-  let u = f * f * (3.0 - 2.0 * f);
-  let a = cloudShadowHash21(i);
-  let b = cloudShadowHash21(i + vec2<f32>(1.0, 0.0));
-  let c = cloudShadowHash21(i + vec2<f32>(0.0, 1.0));
-  let d = cloudShadowHash21(i + vec2<f32>(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// 월드 공간 구름→지표/수면/건물 투영 그림자 투과율 (공간 평균은 cloudSunTrans에 정합)
-fn sampleCloudShadow(worldPos: vec3<f32>, sunDir: vec3<f32>, cloudSunTrans: f32, timeSec: f32) -> f32 {
-  let cTrans = clamp(cloudSunTrans, 0.12, 1.0);
-  if (cTrans >= 0.98) {
-    return 1.0;
-  }
-  if (cTrans <= 0.12) {
-    return cTrans;
-  }
-
-  let cloudDeckM = 2400.0;
-  let dh = max(cloudDeckM - worldPos.y, 120.0);
-  let horizLen = length(sunDir.xz);
-  let sunHorizDir = select(vec2<f32>(1.0, 0.0), sunDir.xz / max(horizLen, 1e-4), horizLen > 1e-4);
-  let projM = min(dh * horizLen / max(sunDir.y, 0.04), 18000.0);
-  let cloudXZ = worldPos.xz + sunHorizDir * projM;
-
-  let driftXZ = vec2<f32>(timeSec * 14.0, timeSec * 5.5);
-  let p1 = (cloudXZ + driftXZ) * (1.0 / 1450.0);
-  let p2 = vec2<f32>(p1.x * 0.8 - p1.y * 0.6, p1.x * 0.6 + p1.y * 0.8) * 2.25 + vec2<f32>(11.7, 5.3);
-  let n = cloudShadowNoise2(p1) * 0.68 + cloudShadowNoise2(p2) * 0.32;
-
-  let u = smoothstep(0.18, 0.82, n);
-  let shadowFloor = mix(0.16, 0.78, smoothstep(0.86, 0.98, cTrans));
-  let pSun = clamp((cTrans - shadowFloor) / max(1.0 - shadowFloor, 1e-4), 0.0, 1.0);
-  let thresh = 1.0 - pSun;
-  let halfW = max(min(0.16, min(thresh, 1.0 - thresh)), 0.005);
-  let sunGap = smoothstep(thresh - halfW, thresh + halfW, u);
-  let rawShadow = mix(shadowFloor, 1.0, sunGap);
-
-  let contrastFade = smoothstep(0.14, 0.24, cTrans) * (1.0 - smoothstep(0.93, 0.98, cTrans));
-  let localShadow = mix(cTrans, rawShadow, contrastFade);
-
-  let camDistM = length(worldPos - world.eye.xyz);
-  let distFade = 1.0 - smoothstep(15000.0, 45000.0, camDistM);
-  return mix(cTrans, localShadow, distFade);
+// 그 자리에 닿는 직사광 몫 — 보이는 구름과 같은 분포로 구운 그림자 지도. 해가 지평선에 붙으면 층 전체의 평균(앱 volEvalSurfaceCloudTrans 와 같은 규칙)
+fn sampleCloudShadow(worldPos: vec3<f32>) -> f32 {
+  let mean = clamp(world.building.z, 0.0, 1.0);
+  let w = smoothstep(0.005, 0.045, world.sun.y);
+  if (w <= 0.001) { return mean; }
+  let alt = worldPos.y + earthCurvatureDrop(worldPos.xz);
+  let uv = shadowUvOf(worldPos.xz - shadowSunLean(normalize(world.sun.xyz)) * (alt - world.eye.y));
+  let m = textureSampleLevel(cloudShadowTex, linearSamp, uv, 0.0);
+  return mix(mean, m.r, w * step(0.5, m.g));
 }
 
 // 지형 능선→지표/건물 태양 직달광 차폐 (8단계 지수 스텝, 지구 곡률 및 태양 시직경 반그림자 반영)
@@ -325,7 +292,8 @@ fn sampleSkyHorizonOcc(groundXZ: vec2<f32>, elevM: f32, nMacro: vec3<f32>, distM
   return mix(1.0, rawOcc, distFade * paveFade);
 }
 
-fn computeBrunetonLightingBase(elevM: f32) -> LightingPair {
+// 그 자리의 해(구름 그림자 전) · 하늘빛(구름에 덮인 만큼 색이 빠지고 줄어듦) · 직사광 몫
+fn computeBrunetonLightingBase(worldPos: vec3<f32>, elevM: f32) -> LightingPair {
   let botR = atm.radiiAndMieG.x;
   let elevKm = max(elevM * 0.001, 0.002);
   let r = clampRadius(atm, botR + elevKm);
@@ -348,13 +316,17 @@ fn computeBrunetonLightingBase(elevM: f32) -> LightingPair {
 
   var out: LightingPair;
   out.sunIrr = sunIrr;
-  out.skyIrr = skyIrr + nightAmbient;
+  out.cloudT = sampleCloudShadow(worldPos);
+  out.skyIrr = cloudGroundSky(skyIrr, 1.0 - out.cloudT, 1.0 - clamp(world.building.z, 0.0, 1.0)) * cloudGroundSkyMul(out.cloudT) + nightAmbient
+    // 구름을 뚫고 퍼져 내려온 햇빛
+    + sunIrr * (max(muS, 0.0) * (1.0 - out.cloudT) * ${TERRAIN_LOOK.cloudFill.toFixed(3)} * cloudGroundFillMul(out.cloudT));
   return out;
 }
 
-fn computeBrunetonLighting(elevM: f32) -> LightingPair {
-  var out = computeBrunetonLightingBase(elevM);
-  out.sunIrr *= clamp(world.building.z, 0.12, 1.0);
+// 직사광에 구름 그림자까지 곱한 값
+fn computeBrunetonLighting(worldPos: vec3<f32>, elevM: f32) -> LightingPair {
+  var out = computeBrunetonLightingBase(worldPos, elevM);
+  out.sunIrr *= out.cloudT;
   return out;
 }
 
@@ -405,7 +377,7 @@ fn computeHorizonStableAerial(eyeAltKm: f32, rd: vec3<f32>, sunDir: vec3<f32>, d
   var T = vec3<f32>(1.0);
   var L = vec3<f32>(0.0);
   let diffK = (vec3<f32>(1.0) + atm.groundAlbedo.xyz) * 0.07957747;
-  let rSpec = select(vec3<f32>(1.0), vec3<f32>(1.65, 0.965, 0.875), atm.skyRadToLum.x < 0.01);
+  let rSpec = select(vec3<f32>(1.0), vec3<f32>(1.65, 0.965, 0.875), atm.skyRadToLum.w > 0.5);
   let sunScale = atm.solarAndRadius.xyz * atm.sunRadToLum.xyz;
 
   for (var i: i32 = 0; i < 8; i++) {
@@ -457,7 +429,9 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
 
   let aerial = computeHorizonStableAerial(eyeAltKm, rd, sunDir, dKm);
   let trans = aerial.trans;
-  let atmInScat = aerial.inScat;
+  // 구름 그늘 아래 공기는 층을 지난 확산광만 받음
+  let shade = 1.0 - clamp(world.building.z, 0.0, 1.0);
+  let atmInScat = aerial.inScat * mix(1.0, world.render.y, shade);
 
   // 시정·미세먼지(파장 의존)와 물방울 안개(파장 중립)를 분리해 고도 감쇠 적분
   let betaMie = max(world.haze.x, 0.02);
@@ -485,9 +459,9 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   // 경계층 연무·안개 산란: 태양광 경로 감쇠 + 지형/건물 전방 피크 억제(WebGL hDirScaleBg=0 정합)
   let sunTrans = getTransmittanceToSun(atm, transmittanceTex, linearSamp, r0, muS);
   let solarHazeTrans = computeSolarHazeTrans(h0, sunDir.y);
-  let cloudSunTrans = clamp(world.building.z, 0.18, 1.0);
-  let sunIrr = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz * cloudSunTrans * smoothstep(-0.04, 0.06, sunDir.y);
-  let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, r0, muS) * atm.skyRadToLum.xyz;
+  let sunTop = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.06, sunDir.y);
+  let sunIrr = sunTop * (1.0 - shade);
+  let skyIrr = cloudUnderSky(sunTop * max(sunDir.y, 0.0), sampleIrradiance2D(atm, irradianceTex, linearSamp, r0, muS) * atm.skyRadToLum.xyz, shade, world.render.y);
 
   let thickFogW = clamp(1.0 - exp(-tauFog * 0.85), 0.0, 1.0);
   let isoPhase = 1.0 / (4.0 * PI);
@@ -511,22 +485,5 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let hazeCol = mix(atmUnit, hazeScatCol, hazeColW);
   let nightTerm = nightFog * clamp(vec3<f32>(1.0) - totalTrans, vec3<f32>(0.0), vec3<f32>(0.98));
   return surfaceRad * totalTrans + atmInScat * hazeTrans + hazeCol * (vec3<f32>(1.0) - hazeTrans) + nightTerm;
-}
-
-fn acesToneMapWorld(x: vec3<f32>) -> vec3<f32> {
-  let a = 2.51;
-  let b = 0.03;
-  let c = 2.43;
-  let d = 0.59;
-  let e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-fn tonemapToSrgb(radiance: vec3<f32>) -> vec3<f32> {
-  let dayExp = mix(5.2, 2.2, smoothstep(0.0, 0.28, world.sun.w));
-  let baseExposure = mix(34.0, dayExp, smoothstep(-0.16, -0.02, world.sun.w));
-  let finalExposure = baseExposure * max(world.render.y, 0.05);
-  let mapped = acesToneMapWorld(radiance * finalExposure);
-  return pow(mapped, vec3<f32>(1.0 / 2.2));
 }
 `;
