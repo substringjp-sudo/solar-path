@@ -121,6 +121,7 @@ export function createSunBakeUniforms(fallback: Texture): Record<string, IUnifor
 const STRUCT_KEYS = [
   'uMinHeightsM', 'uMaxHeightsM', 'uDensityScales', 'uExtUnit', 'uDensPow', 'uIceFrac', 'uWisp',
   'uProfExpTerms', 'uProfExponents', 'uProfLinearTerms', 'uProfConstTerms',
+  'uThin', 'uTauVar', 'uCellAmp', 'uCellLamKm', 'uCellDir', 'uTurbulence', 'uCycleAmp', 'uLsAmt', 'uAnvilLanes', 'uCarve', 'uErode',
   'uGenusOn', 'uGenusMode', 'uGenusBase', 'uGenusTop', 'uGenusEdge', 'uGenusFloor',
   'uMacroOn', 'uMacroBandIdx', 'uMacroExtentM', 'uTileM', 'uSheetOn', 'uWaveOn', 'uWaveBox', 'uWaveP',
   'uGrowthOn', 'uGrowthExtentM', 'uGrowthStrength', 'uOrographicP', 'tWeather', 'tWave', 'tMacroLut',
@@ -128,7 +129,7 @@ const STRUCT_KEYS = [
 // [이름, 배율] — 값 × 배율을 반올림한 것이 바뀌면 다시 구움.
 const MOTION_KEYS: readonly [string, number][] = [
   ['uSunDir', 573],        // 약 0.1°
-  ['uDriftU', 500], ['uDriftV', 500], ['uLife', 500], ['uLifeW', 50],   // 날씨 타일 UV(24 km × 0.002 ≈ 50 m)
+  ['uDriftU', 500], ['uDriftV', 500], ['uLife', 500], ['uLifeW', 50], ['uCycle', 100], ['uConvectionPhase', 50],   // 날씨 타일 UV(24 km × 0.002 ≈ 50 m)
   ['uDriftKmU', 20], ['uDriftKmV', 20], ['uWaveDriftM', 0.02],
   ['uMacroDriftU', 10], ['uMacroDriftV', 10], ['uMacroMix', 50],
 ];
@@ -139,15 +140,16 @@ export interface CloudSunBake {
   /** 새 장면 — 다음 프레임부터 처음부터 다시 굽고, 다 구울 때까지는 정확 행진. */
   invalidate(): void;
   /** 행진 균일변수를 이번 프레임 값으로 채운 뒤, 행진 패스 전에 부릅니다. autoClear 는 호출 측이 끔. */
-  update(renderer: WebGLRenderer, enabled: boolean): void;
+  /** `distVersion`: 분포 지도를 다 구운 횟수(0 = 아직 없음 — 새로 굽지 않고 기다림). 지도를 안 쓰는 기기는 넘기지 않음. */
+  update(renderer: WebGLRenderer, enabled: boolean, distVersion?: number): void;
   dispose(): void;
 }
 
-/** `allowed`: 이 기기에서 굽기를 쓸 수 있는가 — 아니면 시작 분할 컴파일에도 넣지 않음. */
-export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: Camera, allowed: boolean): CloudSunBake {
+/** `allowed`: 이 기기에서 굽기를 쓸 수 있는가 — 아니면 시작 분할 컴파일에도 넣지 않음. `distMap`: 구름 분포를 분포 지도(customCloudDistBake)에서 읽음. */
+export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: Camera, allowed: boolean, distMap: boolean): CloudSunBake {
   const material = new RawShaderMaterial({
     glslVersion: GLSL3,
-    defines: { SUN_BAKE_PASS: 1 },
+    defines: distMap ? { SUN_BAKE_PASS: 1, DIST_BAKE: 1 } : { SUN_BAKE_PASS: 1 },
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: CLOUD_SUN_BAKE_FRAG,
     depthTest: false,
@@ -169,6 +171,7 @@ export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: C
   let structAt = 0;
   let fast = false;
   let refAt = 0;
+  let mapVersion = 0;
   const refSun = new Vector3(), bakeSun = new Vector3(), frontSun = new Vector3();
 
   const lazy = getDefaultEngineProfile().capabilities.useAsyncCompile;
@@ -219,7 +222,7 @@ export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: C
       refAt = 0;
     },
 
-    update(renderer, enabled) {
+    update(renderer, enabled, distVersion = 1) {
       const flag = uniforms.uSunBake.value as Vector4;
       const sun = uniforms.uSunDir.value as Vector3;
       const sunUp = sun.dot(uniforms.uCamPosEcef.value as Vector3) >
@@ -240,6 +243,8 @@ export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: C
       }
       if (ready && sun.dot(frontSun) < STALE_COS) { ready = false; unit = -1; }
       const sig = signature();
+      if (distVersion > 0) mapVersion = distVersion;
+      sig.m += '|' + mapVersion;
       if (sig.s !== structSig) {
         // 층 · 날씨 자체가 바뀜 — 옛 값을 쓰지 않음.
         structAt = structSig ? now : now - STRUCT_SETTLE_MS;
@@ -247,7 +252,7 @@ export function createCloudSunBake(uniforms: Record<string, IUniform>, camera: C
         ready = false;
         unit = -1;
       }
-      if (unit < 0 && (ready ? sig.m !== motionSig && now - lastStart >= REBAKE_MIN_MS : now - structAt >= STRUCT_SETTLE_MS)) {
+      if (unit < 0 && distVersion > 0 && (ready ? sig.m !== motionSig && now - lastStart >= REBAKE_MIN_MS : now - structAt >= STRUCT_SETTLE_MS)) {
         motionSig = sig.m;
         unit = 0;
       }

@@ -1,3 +1,5 @@
+import { LEGACY_FAR_COV, LEGACY_GODRAY_COV } from './customCloudLegacySunGlsl';
+
 /** customCloudPass 레이마치 GLSL 조각 4/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 export const RAYMARCH_PART_4 = /* glsl */ `
         // 지표면 반사 상향광 (구름 밑면은 지표에서 직접 조사되므로 위쪽 tauAbove가 아닌 아래쪽 gTbS로만 감쇠, 파동 덱에도 반영)
@@ -73,7 +75,6 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       int subN = doGodRay ? 8 : 6;
       float dsSub = tSubEnd / float(subN);
       float invTileSub = 1.0 / max(uTileM, 500.0);
-      float invExtKmSub = 1.0 / max(uMacroExtentM * 0.001, 1.0);
       mediump float shaftPhase = (min(hgPhase(cosTheta, 0.76), 1.65) * 0.86 + RECIPROCAL_PI4 * 0.14) * smoothstep(0.15, 0.72, cosTheta);
       mediump float rainPhase = hgPhase(cosTheta, 0.55) * 0.18 + 0.06;
       for (int s = 0; s < 8; s++) {
@@ -96,17 +97,11 @@ export const RAYMARCH_PART_4 = /* glsl */ `
             vec3 pC = pS + uSunDir * dToK;
             vec3 dRelC = pC - uOriginM;
             vec2 planeC = vec2(dot(dRelC, uEast), dot(dRelC, uNorth));
-            vec2 wDrK = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
             mediump vec4 wMaskK = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
-            mediump float covK = dot(textureLod(tWeather, planeC * invTileSub + wDrK + uLife.xy, 1.5), wMaskK);
-            float mBandK = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
-            if (uMacroOn > 0.5 && mBandK >= -0.5) {
-              vec2 mDrK = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-              mediump vec4 msK = sampleMacroPair(clamp((planeC * 0.001 + mDrK) * invExtKmSub + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
-              mediump float mCovK = mBandK < 0.5 ? msK.r : mBandK < 1.5 ? msK.g : msK.b;
-              mediump float gMSK = dot(textureLod(tMacroLut, vec2(clamp(mCovK, 0.0, 1.0), 0.5), 0.0), wMaskK);
-              covK = clamp((covK - gMSK) / max(1.0 - gMSK, 1e-3), 0.0, 1.0);
-            }
+#ifdef DIST_BAKE
+            mediump float covK = cloudCovLane(planeC, wMaskK, (hiK - loK) / max(muSun, 0.22));
+#else
+` + LEGACY_GODRAY_COV + /* glsl */ `#endif
             if (covK > 0.02) {
               mediump float iceK = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
               mediump float tauK = covK * covK * mix(3.4, 0.85, iceK) * min(2.2, (hiK - loK) / 1400.0 + 0.55);
@@ -161,9 +156,6 @@ export const RAYMARCH_PART_4 = /* glsl */ `
     mediump float farAccA = 0.0;
     float farFirstHit = 0.0;
     float farFirstH = minAlt;
-    float invTileM = 1.0 / max(uTileM, 500.0);
-    float invTileKm = 1000.0 * invTileM;
-    float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);
     for (int s = 0; s < 4; s++) {
       int k = int(s == 0 ? uFarOrder.x : s == 1 ? uFarOrder.y : s == 2 ? uFarOrder.z : uFarOrder.w);
       float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
@@ -201,9 +193,6 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         dens = wc * (0.65 + 0.20 * (1.0 - uWaveP.y) * tanh(clamp(wv, -4.0, 4.0)));
         if (dens <= 0.005) continue;
       } else {
-        vec2 wDr = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
-        vec2 kDr = k == 0 ? vec2(uDriftKmU.x, uDriftKmV.x) : k == 1 ? vec2(uDriftKmU.y, uDriftKmV.y) : k == 2 ? vec2(uDriftKmU.z, uDriftKmV.z) : vec2(uDriftKmU.w, uDriftKmV.w);
-        float fMip = mix(0.8, 2.2, smoothstep(uMaxRayM * 0.85, 260000.0, d));
         mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
         // 낮은 시선은 층을 수 ~ 수십 km 비스듬히 지나므로 통과 구간의 세 자리 평균을 씀(한 점만 보면 덮인 층에도 가로 틈이 비쳤음).
         float fHalf = min(0.5 * (hi - lo) / max(abs(dot(rayDir, hitUp)), 0.02), 30000.0);
@@ -212,35 +201,10 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         float fDensSum = 0.0;
         for (int c = 0; c < 3; c++) {
           vec2 fPm = planeM + fDirM * ((float(c) - 1.0) * 0.6667);
-          vec2 fPk = fPm * 0.001;
-          vec2 baseUv = fPm * invTileM;
-          vec2 wUv = baseUv + wDr;
-          mediump float fA = dot(textureLod(tWeather, wUv + uLife.xy, fMip), wMask);
-          mediump float fB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUv + uLife.zw, fMip), wMask) : fA;
-          dens = uLifeW > 0.002 ? mix(fA, fB, uLifeW) : fA;
-          if (uSheetOn > 0.5) {
-            vec2 wUvB = genusSheetB(baseUv + kDr * invTileKm);
-            mediump float fBA = dot(textureLod(tWeather, wUvB + uLife.xy, fMip), wMask);
-            mediump float fBB = uLifeW > 0.002 ? dot(textureLod(tWeather, wUvB + uLife.zw, fMip), wMask) : fBA;
-            mediump float densB = uLifeW > 0.002 ? mix(fBA, fBB, uLifeW) : fBA;
-            dens = genusSheetMix(vec4(dens), vec4(densB), vec4(genusSheetW(fPk + kDr))).x;
-          }
-          if (uLsAmt > 0.001) {
-            mediump float densC = clamp(dens, 0.0, 1.0);
-            dens = pow(max(densC, 1e-4), exp(-uLsAmt * (1.0 - 0.65 * fFloor) * 0.75 * (2.0 * genusLsField(fPk + kDr) - 1.0))) * step(1e-4, densC);
-          }
-          float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
-          if (uMacroOn > 0.5 && mBand >= -0.5) {
-            vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-            vec2 mUv = clamp((fPk + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0));
-            mediump vec4 ms = sampleMacroPair(mUv, uMacroMix);
-            mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-            mediump float gMSRaw = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
-            mediump float gMS = breakCloudHole(fPk, kDr, length(kDr), gMSRaw, fWisp);
-            dens = clamp((dens - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-            mediump float fEdgePow = mix(1.35, 1.05, clamp(fWisp, 0.0, 1.0));
-            dens = pow(max(dens, 1e-4), mix(1.0, fEdgePow, clamp(gMS * 1.25, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.96, mCov)))) * step(1e-4, dens);
-          }
+#ifdef DIST_BAKE
+          dens = cloudCovLane(fPm, wMask, max(d * uPixelAngle, fHalf * 0.6667));
+#else
+` + LEGACY_FAR_COV + /* glsl */ `#endif
           if (dens <= 0.003) continue;
           fDensSum += float(farColumnDens(dens, wMask, ds));
         }

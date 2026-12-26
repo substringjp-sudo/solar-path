@@ -1,26 +1,29 @@
 /**
- * customCloudDistGlsl.ts — 구름 분포(2D 운량) 계산 GLSL. 행진 셰이더(customCloudRaymarch2)와 분포 굽기(customCloudDistBake)가 같은 글을 씀.
+ * customCloudDistGlsl.ts — 구름 분포(2D 운량) 계산 GLSL. **분포 식은 이 파일의 DIST_EXACT 한 벌**이고, 결과를 쓰는 곳은 모두 여기 함수를 부름:
+ *   보이는 구름(evalCloudDensity) · 해 쪽 밀도(evalSunDensity) · 상층이 아래에 지우는 그늘 · 먼 지평선 구름 · 빛내림.
  *
- * 들어오는 변수: planeM · pKm · invTileM · baseUv · hf · inLayer · footM.  나가는 변수: cov(레인별 운량 무늬) · gSheetDiff · lane0Wave · mipW · k0..k3 · d0..d3.
- * DIST_PRELUDE 는 뒤에서도 쓰는 선언, DIST_BODY 는 계산. 그 사이의 DIST_READ_OPEN 은 DIST_BAKE 일 때만 '먼 표본은 구운 값 읽기' 분기를 엶.
+ *   DIST_EXACT      날씨 타일 A/B 시트 · 흐름 왜곡 · 장파장 · 덩어리 생애 · 거시 문턱 · 구멍 파쇄 · 뭉침 → 레인별 운량
+ *   cloudDistMap    위 결과를 구워 둔 지도 읽기(customCloudDistBake.ts). 지도를 쓰는 기기(DIST_BAKE)에서는 구름 셰이더가 **지도만** 읽음
+ *   (지도를 안 쓰는 기기는 보이는 구름만 DIST_EXACT 를 그 자리에서 계산하고, 햇빛 · 그늘 · 먼 구름은 옛 근사식 — customCloudLegacySunGlsl.ts)
+ *   cloudCells      세포 무늬(ac · sc). 지도 칸보다 잘아서 굽지 않고, 읽는 쪽의 폭(footM)에 맞춰 같은 식으로 흐려짐
+ *   cloudCovLane    한 레인의 운량(높이 가운데, 세포 포함) — 빛이 층 하나를 통째로 지날 때
  */
-export const DIST_PRELUDE = /* glsl */ `
-  // 1) 로컬 날씨 타일 A + 둘째 무늬판 B(37°·1.618×, 3D 높이 전이) + 차등 컬 난류 변형
+
+/**
+ * 들어오는 변수: planeM · pKm · invTileM · baseUv · hf · inLayer · footM · lane0Wave · k0 · d0.  채우는 변수: cov · gSheetDiff · gThinCut.
+ * 함수로 부르지 않고 글을 그 자리에 펼침 — 함수로 부르면 구름 행진이 13 % 느려짐(2026-12-26, 맥 M4).
+ */
+export const DIST_EXACT = /* glsl */ `  // 1) 로컬 날씨 타일 A + 둘째 무늬판 B(37°·1.618×, 3D 높이 전이) + 차등 컬 난류 변형
   mediump vec4 gLA = vec4(0.0);
-  mediump vec4 gSheetDiff = vec4(0.0);
-  bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
+  gSheetDiff = vec4(0.0);
   float mipW = max(0.0, log2(max(footM, 1.0) / max(uTileM / 512.0, 1.0)));
   float invTileKm = 1000.0 * invTileM;
-  vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
   vec2 k1 = vec2(uDriftKmU.y, uDriftKmV.y);
   vec2 k2 = vec2(uDriftKmU.z, uDriftKmV.z);
   vec2 k3 = vec2(uDriftKmU.w, uDriftKmV.w);
-  float d0 = length(k0), d1 = length(k1), d2 = length(k2), d3 = length(k3);
-  mediump vec4 cov = vec4(0.0);
-  mediump vec4 gThinCut = vec4(0.0);
-`;
-
-export const DIST_BODY = /* glsl */ `
+  float d1 = length(k1), d2 = length(k2), d3 = length(k3);
+  cov = vec4(0.0);
+  gThinCut = vec4(0.0);
   mediump vec4 iceWarpKeep = vec4(1.0) - 0.88 * smoothstep(vec4(0.45), vec4(0.85), uIceFrac);
   vec2 w0 = (inLayer.x > 0.5 && !lane0Wave && uGenusOn.x > 0.5) ? warpWeatherUv(pKm, k0, d0, invTileKm, footM) * iceWarpKeep.x : vec2(0.0);
   vec2 w1 = (inLayer.y > 0.5 && uGenusOn.y > 0.5) ? warpWeatherUv(pKm, k1, d1, invTileKm, footM) * iceWarpKeep.y : vec2(0.0);
@@ -145,25 +148,72 @@ export const DIST_BODY = /* glsl */ `
   if (inLayer.y > 0.5 && uGenusOn.y > 0.5) cov.y = mix(cov.y, clumpCloudCov(pKm, k1, d1, cov.y, uWisp.y, footM), clumpW.y);
   if (inLayer.z > 0.5 && uGenusOn.z > 0.5) cov.z = mix(cov.z, clumpCloudCov(pKm, k2, d2, cov.z, uWisp.z, footM), clumpW.z);
   if (inLayer.w > 0.5 && uGenusOn.w > 0.5) cov.w = mix(cov.w, clumpCloudCov(pKm, k3, d3, cov.w, uWisp.w, footM), clumpW.w);
-
 `;
 
-/** 먼 표본(관측점에서 수평 거리 uDistBake.y..z): 높이 0.2 · 0.8 두 장을 레인별 높이로 섞음 + 시트 차이 한 장. */
-export const DIST_READ_OPEN = /* glsl */ `
+export const DIST_FUNCS = /* glsl */ `
+// 얇은 층(uThin)의 투명도 자리: 거친 무늬를 운량과 같은 문턱(thinCut)으로 자른 값.
+mediump vec4 cloudThinK(vec2 planeM, float footM, mediump vec4 thinCut) {
+  float mipW = max(0.0, log2(max(footM, 1.0) / max(uTileM / 512.0, 1.0)));
+  mediump vec4 coarseCov = textureLod(tWeather, planeM / max(uTileM, 500.0), mipW + 3.0);
+  return smoothstep(vec4(0.08), vec4(0.6), clamp((coarseCov - thinCut) / max(vec4(1.0) - thinCut, vec4(1e-3)), vec4(0.0), vec4(1.0)));
+}
+
 #ifdef DIST_BAKE
-  float rPlane = length(planeM);
-  if (uDistBake.x > 0.5 && rPlane > uDistBake.y && rPlane < uDistBake.z) {
-    vec2 st = vec2(atan(planeM.x, planeM.y) * 0.15915494, log(rPlane / uDistBake.w) * uDistBakeV.x);
-    st.y = clamp(st.y, 0.5 / uDistBakeV.y, 1.0 - 0.5 / uDistBakeV.y);
-    mediump vec4 wHi = clamp((hf - vec4(0.2)) / 0.6, vec4(0.0), vec4(1.0));
-    cov = (distBakeTile(st, 0.0) * (vec4(1.0) - wHi) + distBakeTile(st, 1.0) * wHi) * inLayer;
-    gSheetDiff = (distBakeTile(st, 2.0) * 2.0 - 1.0) * inLayer;
-  } else {
+// 지도: 방위각 × log(1 + r/Rc) 격자 4장(높이 0.2 · 0.8 운량, 시트 차이, 투명도 자리). 표본 높이로 두 장을 섞음.
+vec2 cloudDistSt(vec2 planeM) {
+  float r = length(planeM);
+  float v = log(1.0 + r / uDistBake.w) * uDistBakeV.x;
+  return vec2(r > 1e-3 ? atan(planeM.x, planeM.y) * 0.15915494 : 0.0, clamp(v, 0.5 / uDistBakeV.y, 1.0 - 0.5 / uDistBakeV.y));
+}
+mediump vec4 cloudThinKMap(vec2 planeM) { return distBakeTile(cloudDistSt(planeM), 3.0); }
+void cloudDistMap(vec2 planeM, mediump vec4 hf, vec4 inLayer, out mediump vec4 cov, out mediump vec4 gSheetDiff) {
+  vec2 st = cloudDistSt(planeM);
+  mediump vec4 wHi = clamp((hf - vec4(0.2)) / 0.6, vec4(0.0), vec4(1.0));
+  cov = (distBakeTile(st, 0.0) * (vec4(1.0) - wHi) + distBakeTile(st, 1.0) * wHi) * inLayer;
+  gSheetDiff = (distBakeTile(st, 2.0) * 2.0 - 1.0) * inLayer;
+}
 #endif
-`;
 
-export const DIST_READ_CLOSE = /* glsl */ `
+// 조건부 카빙의 문턱: 고체 구름 내부(rawSum > 0.78)는 건드리지 않고, 구름·구멍 경계(rimMask)에만 3D 너덜 카빙 자동 적용 (고층 빙정은 반투명 실타래 유지를 위해 하드 컷아웃 카빙 제거)
+// 잡음(1 − shapeN)^1.12 을 곱하기 전의 값. 0 이면 깎지 않음.
+mediump vec4 cloudCarveLo(mediump vec4 dw, mediump float rawSum, mediump float iceMix, mediump float highDeckW, mediump vec4 hf, float footM) {
+  mediump float rimMask = smoothstep(0.01, 0.14, rawSum) * (1.0 - smoothstep(0.32, 0.78, rawSum));
+  mediump float carveFade = max(highDeckW, max(1.0 - smoothstep(4500.0, 22000.0, footM), 0.44 * exp(-max(footM - 2200.0, 0.0) / 14000.0)));
+  mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask))) * carveFade * (1.0 - iceMix);
+  if (dot(carveAmt, dw) <= 0.01) return vec4(0.0);
+  mediump float hfAct = dot(hf, dw);
+  mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
+  return carveAmt * (0.82 + 0.48 * vertEdge);
+}
+mediump vec4 cloudCarve(mediump vec4 dens, mediump vec4 lo, mediump vec4 shapeN) {
+  mediump vec4 invShape = clamp(vec4(1.0) - shapeN, vec4(0.0), vec4(1.0));
+  mediump vec4 gLo = lo * pow(max(invShape, vec4(1e-4)), vec4(1.12)) * step(vec4(1e-4), invShape);
+  return dens * smoothstep(gLo * 0.28, gLo * 0.94 + vec4(1e-3), dens);
+}
+// 침식(1 + uErode·(2·잡음 − 1)) × 카빙의 잡음 평균 — 해 쪽이 씀. 두 식이 같은 잡음을 쓰므로 함께 평균 냄:
+// 잡음 분포(평균 0.5 · 표준편차 0.25 = 3D 셰이프 0.0785 / 0.314)로 적분한 곡선의 맞춤(uErode 0~0.6 에서 오차 0.02~0.05).
+// 잡음에 평균값을 넣는 것과 다름: 문턱이 있는 식이라 옅은 곳을 통째로 지워 햇빛이 너무 많이 들어왔음(2026-12-26).
+mediump vec4 cloudCarveMean(mediump vec4 dens, mediump vec4 lo) {
+  mediump vec4 g = lo * 0.46;
+  mediump vec4 er = clamp(uErode, vec4(0.0), vec4(0.6));
+  return dens * smoothstep(-g * (0.16 + 0.55 * er), g * (1.36 + 0.3 * er) + vec4(1e-3), dens);
+}
+
+// 세포 무늬(ac · sc): 거시 문턱 뒤에 적용. footM 이 세포보다 크면 평균으로.
+mediump vec4 cloudCells(vec2 pKm, mediump vec4 cov, vec4 inLayer, float footM) {
+  if (dot(uCellAmp, inLayer) <= 0.001) return cov;
+  if (inLayer.x > 0.5 && uWaveOn < 0.5 && uCellAmp.x > 0.001 && cov.x > 1e-4) cov.x = mix(cov.x, evalCellLane(pKm + vec2(uDriftKmU.x, uDriftKmV.x), uCellLamKm.x, uCellDir.x, cov.x, footM, uTurbulence.x), uCellAmp.x);
+  if (inLayer.y > 0.5 && uCellAmp.y > 0.001 && cov.y > 1e-4) cov.y = mix(cov.y, evalCellLane(pKm + vec2(uDriftKmU.y, uDriftKmV.y), uCellLamKm.y, uCellDir.y, cov.y, footM, uTurbulence.y), uCellAmp.y);
+  if (inLayer.z > 0.5 && uCellAmp.z > 0.001 && cov.z > 1e-4) cov.z = mix(cov.z, evalCellLane(pKm + vec2(uDriftKmU.z, uDriftKmV.z), uCellLamKm.z, uCellDir.z, cov.z, footM, uTurbulence.z), uCellAmp.z);
+  if (inLayer.w > 0.5 && uCellAmp.w > 0.001 && cov.w > 1e-4) cov.w = mix(cov.w, evalCellLane(pKm + vec2(uDriftKmU.w, uDriftKmV.w), uCellLamKm.w, uCellDir.w, cov.w, footM, uTurbulence.w), uCellAmp.w);
+  return cov;
+}
+
 #ifdef DIST_BAKE
-  }
+mediump float cloudCovLane(vec2 planeM, vec4 mask, float footM) {
+  mediump vec4 cov, sd;
+  cloudDistMap(planeM, vec4(0.5), mask, cov, sd);
+  return dot(cloudCells(planeM * 0.001, cov, mask, footM), mask);
+}
 #endif
 `;

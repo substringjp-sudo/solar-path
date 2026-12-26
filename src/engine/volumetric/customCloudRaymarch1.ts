@@ -2,6 +2,7 @@
 import { brunetonLutGlsl, CLOUD_PASS_LUT_NAMES } from '../atmosphere/brunetonLutGlsl';
 import { BILLOW_PER, BILLOW_OCT, BILLOW_DIR_COUNT } from './customCloudBillow';
 import { CLOUD_SUN_HAZE_GLSL } from './hazeLayer';
+import { DIST_FUNCS } from './customCloudDistGlsl';
 export const RAYMARCH_PART_1 = /* glsl */ `
 precision highp float;
 precision mediump int;
@@ -38,12 +39,12 @@ uniform vec4 uSunBakeV;           // (높이 조각 S, 표본마다 정확히 �
 uniform sampler2D tSunBake;       // 15. RGBA = 레인 0..3 의 해 쪽 먼 광학두께 (√ 간격 접평면 × 높이 조각 아틀라스)
 #endif
 
-// ── 먼 표본의 구름 분포 미리 굽기 (customCloudDistBake.ts, 시험판 — 기본 끔) ──
+// ── 먼 표본의 구름 분포 미리 굽기 (customCloudDistBake.ts) ──
 #ifdef DIST_BAKE
-uniform vec4 uDistBake;           // (켬, 읽기 시작 m, 끝 m = R1, 격자 시작 R0 m)
-uniform vec4 uDistBakeV;          // (1 / ln(R1/R0), 반지름 텍셀 Nr, 0, 0)
-uniform sampler2D tDistBake;      // 16. 방위각 × 로그 거리 격자 3장(세로로 쌓음): 높이 0.2 · 0.8 의 운량, 시트 차이
-mediump vec4 distBakeTile(vec2 st, float tile) { return textureLod(tDistBake, vec2(st.x, (tile + st.y) / 3.0), 0.0); }
+uniform vec4 uDistBake;           // (고운 지도가 준비됨 — 0 이면 거친 지도, 0, 끝 m, 격자 간격 기준 Rc m)
+uniform vec4 uDistBakeV;          // (1 / ln(1 + R1/Rc), 반지름 텍셀 Nr, 0, 0)
+uniform sampler2D tDistBake;      // 16. 방위각 × 로그 거리 격자 4장(세로로 쌓음): 높이 0.2 · 0.8 의 운량, 시트 차이, 투명도 자리
+mediump vec4 distBakeTile(vec2 st, float tile) { return textureLod(tDistBake, vec2(st.x, (tile + st.y) / 4.0), 0.0); }
 #endif
 
 // ── 카메라 · 구면 지구 · 시간 업스케일 ──
@@ -98,6 +99,7 @@ uniform vec3 uShapeOffset;        // Legacy shapeOffset
 uniform vec4 uDensPow;            // 운종별 밀도 지수
 uniform vec4 uThin;               // 굵은 규모 투명도 다양화 (genusThin)
 uniform vec4 uTauVar;             // 로그정규 광학두께 분산 (genusTauVar)
+uniform vec4 uTauVarMean;         // exp(−0.35·uTauVar) — 잡음 평균 0 일 때의 배율(해 쪽 밀도가 씀)
 uniform vec4 uIceFrac;            // 빙정 비율 (0=물방울, 1=권운/빙정)
 uniform vec4 uDriftU;
 uniform vec4 uDriftV;
@@ -535,6 +537,7 @@ mediump float breakCloudHole(vec2 pKm, vec2 kKm, float distK, mediump float ms, 
   return clamp(ms + rimW * clump * 0.72, 0.0, 1.0);
 }
 
+` + DIST_FUNCS + /* glsl */ `
 // 4층 통합 밀도 평가 (ForeScape Legacy 패치 체인 순서 1:1 일치:
 //   2중 시트 A+B → 장파장 genusLsField → 매크로 LUT 컷 → 세포 cells → 운종 단면 gHs → billow/wave → 3D 침식/카빙 → densityProfile × extUnit)
 mediump float evalCloudDensity(

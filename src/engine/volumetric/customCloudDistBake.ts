@@ -1,14 +1,13 @@
 /**
- * customCloudDistBake.ts — **먼 표본**의 구름 분포(2D 운량) 미리 굽기(2026-12-23). 웹은 `distBake: 'auto'`(Adreno 아니면 켬), 네이티브는 끔.
+ * customCloudDistBake.ts — **구름 분포 지도**(2D 운량) 굽기. 보이는 구름 · 먼 지평선 구름 · 해 쪽 두께 · 상층 그늘 · 빛내림이 이 지도 하나를 읽음(2026-12-26).
+ * 식은 customCloudDistGlsl.ts 의 DIST_EXACT 한 벌. 웹은 `distBake: 'auto'`(Adreno 아니면 켬), 네이티브는 폰 측정 전까지 끔(그때는 같은 식을 그 자리에서 계산).
  *
- * 분포 계산(날씨 타일 · 흐름 왜곡 · 시트 · 거시 문턱 · 구멍 파쇄 · 뭉침)은 수평 위치의 함수라, 관측점에서 DIST_BAKE_SWITCH_M 보다 먼 표본은
- * 미리 구운 격자를 읽음. 가까운 표본은 지금처럼 정확히 계산.
- *   격자: 방위각 DIST_BAKE_NT × 로그 거리 DIST_BAKE_NR (관측점에서 본 화소 크기와 거리별로 거의 같은 비율). 3장을 세로로 쌓은 RGBA8(버퍼당 9 MB, 두 장):
- *   높이 비율 0.2 · 0.8 의 운량(레인 0..3, 표본 높이로 섞음), 시트 차이 gSheetDiff(×0.5+0.5).
- * 2026-12-23 하네스: 읽기 시작 12 → 8 → 4 → 3 km 순으로 빨라지고(−4 · −8 · −16 · −19 %), 2 km 까지의 차이가 표본 잡음(프레임 40 ↔ 48)보다 작음.
- * 다시 굽기: 새 장면 · 층 · 날씨 · 화소 각이 바뀌면 STRUCT_SETTLE_MS 동안 안정된 뒤 처음부터(그동안 정확 계산 — 줌 중에는 안 구움),
+ * 분포 계산은 수평 위치의 함수라 미리 구울 수 있음. 모든 계산이 지도만 읽음(가까운 구름도: 정확 계산과의 차 0.5/255, 2026-12-26).
+ *   격자: 방위각 DIST_BAKE_NT × log(1 + 거리/Rc) DIST_BAKE_NR, 관측점 바로 위 ~ 420 km. 4장을 세로로 쌓은 RGBA8(버퍼당 17 MB, 두 장):
+ *   높이 비율 0.2 · 0.8 의 운량(레인 0..3, 표본 높이로 섞음), 시트 차이 gSheetDiff(×0.5+0.5), 얇은 층의 투명도 자리 thinK.
+ * 다시 굽기: 새 장면 · 층 · 날씨 · 화소 각이 바뀌면 STRUCT_SETTLE_MS 동안 안정된 뒤 처음부터,
  * 이동만 바뀌면 조금씩 뒤 버퍼에 굽고 바꿔 끼움. 그리기가 뜸하면(정지 화면) 한 프레임에 다 구움 — 낡은 먼 구름과 새 가까운 구름이 어긋나지 않게.
- * 이동이 연달아 빠르게 바뀌면(시간 재생 · 스크럽) 굽지도 읽지도 않음.
+ * 고운 지도가 없는 동안(안정 전 · 줌 · 시간 재생 · 스크럽)은 1/4 크기의 거친 지도를 값이 바뀔 때마다 구워 읽음.
  */
 import {
   Camera,
@@ -31,18 +30,19 @@ import {
   type IUniform,
 } from 'three';
 import { FULLSCREEN_VERT } from './customCloudPassGlsl';
-import { compileSingleMaterialAsync, isMaterialCompiled, isMaterialCompiling } from '../../utils/perf/staggeredShaderCompiler';
-import { getDefaultEngineProfile } from './engineProfile';
+import { DIST_EXACT } from './customCloudDistGlsl';
 import { RAYMARCH_PART_1 } from './customCloudRaymarch1';
-import { DIST_BODY, DIST_PRELUDE } from './customCloudDistGlsl';
 
 export const DIST_BAKE_NT = 2048;
-export const DIST_BAKE_NR = 384;
-/** 이 수평 거리보다 먼 표본만 구운 값을 읽음. */
-export const DIST_BAKE_SWITCH_M = 4000;
-export const DIST_BAKE_MAX_M = 130000;
-const DIST_BAKE_MIN_M = DIST_BAKE_SWITCH_M * 0.9;
-const TILES = 3;
+export const DIST_BAKE_NR = 512;
+/** 먼 지평선 구름이 사라지는 거리(customCloudRaymarch4 의 420 km). */
+export const DIST_BAKE_MAX_M = 420000;
+/** 격자 간격 기준: 이보다 가까우면 거의 고른 간격, 멀면 거리에 비례(로그). */
+const DIST_BAKE_RC_M = 2000;
+const TILES = 4;
+/** 거친 지도(고운 지도가 아직 없거나 급히 바뀌는 동안): 고운 지도의 1/4 크기라 값이 바뀔 때마다 통째로 구움. */
+const COARSE_NT = DIST_BAKE_NT / 2;
+const COARSE_NR = DIST_BAKE_NR / 2;
 const STRIPS = 8;
 const REBAKE_MIN_MS = 350;
 const STRUCT_SETTLE_MS = 200;
@@ -61,46 +61,51 @@ export const CLOUD_DIST_BAKE_FRAG =
   RAYMARCH_PART_1.slice(0, before(RAYMARCH_PART_1, '// 4층 통합 밀도 평가')) +
   /* glsl */ `
 uniform vec4 uDistBakeTile; // (장 번호 0..3, 방위각 텍셀 Nθ, 반지름 텍셀 Nr, 이 장의 원점 y px)
-uniform vec4 uDistBakeGrid; // (R0 m, ln(R1/R0), 0, 0)
+uniform vec4 uDistBakeGrid; // (Rc m, ln(1 + R1/Rc), 0, 0)
 
 void main() {
   float theta = gl_FragCoord.x / uDistBakeTile.y * 6.28318531;
-  float r = uDistBakeGrid.x * exp((gl_FragCoord.y - uDistBakeTile.w) / uDistBakeTile.z * uDistBakeGrid.y);
+  float r = uDistBakeGrid.x * (exp((gl_FragCoord.y - uDistBakeTile.w) / uDistBakeTile.z * uDistBakeGrid.y) - 1.0);
   vec2 planeM = vec2(sin(theta), cos(theta)) * r;
-  vec2 pKm = planeM * 0.001;
-  float invTileM = 1.0 / max(uTileM, 500.0);
-  vec2 baseUv = planeM * invTileM;
   float footM = max(1.0, r * uPixelAngle);
   vec4 inLayer = step(vec4(1e-6), uDensityScales);
   mediump vec4 hf = vec4(uDistBakeTile.x < 0.5 ? 0.2 : uDistBakeTile.x < 1.5 ? 0.8 : 0.5);
-` + DIST_PRELUDE + DIST_BODY + /* glsl */ `
-  fragColor = uDistBakeTile.x < 1.5 ? cov * inLayer : gSheetDiff * 0.5 + 0.5;
+  vec2 pKm = planeM * 0.001;
+  float invTileM = 1.0 / max(uTileM, 500.0);
+  vec2 baseUv = planeM * invTileM;
+  bool lane0Wave = uWaveOn > 0.5 && inLayer.x > 0.5;
+  vec2 k0 = vec2(uDriftKmU.x, uDriftKmV.x);
+  float d0 = length(k0);
+  mediump vec4 cov, gSheetDiff, gThinCut;
+` + DIST_EXACT + /* glsl */ `  fragColor = uDistBakeTile.x < 1.5 ? cov * inLayer : uDistBakeTile.x < 2.5 ? gSheetDiff * 0.5 + 0.5 : cloudThinK(planeM, footM, gThinCut);
 }
 `;
 
 /** 행진 셰이더가 읽는 균일변수(행진 재질에 그대로 펼쳐 넣음). */
 export function createDistBakeUniforms(fallback: Texture): Record<string, IUniform> {
-  const span = Math.log(DIST_BAKE_MAX_M / DIST_BAKE_MIN_M);
+  const span = Math.log(1 + DIST_BAKE_MAX_M / DIST_BAKE_RC_M);
   return {
     tDistBake: { value: fallback },
-    uDistBake: { value: new Vector4(0, DIST_BAKE_SWITCH_M, DIST_BAKE_MAX_M, DIST_BAKE_MIN_M) },
+    uDistBake: { value: new Vector4(0, 0, DIST_BAKE_MAX_M, DIST_BAKE_RC_M) },
     uDistBakeV: { value: new Vector4(1 / span, DIST_BAKE_NR, 0, 0) },
     uDistBakeTile: { value: new Vector4() },
-    uDistBakeGrid: { value: new Vector4(DIST_BAKE_MIN_M, span, 0, 0) },
+    uDistBakeGrid: { value: new Vector4(DIST_BAKE_RC_M, span, 0, 0) },
   };
 }
 
 const STRUCT_KEYS = [
   'uMinHeightsM', 'uMaxHeightsM', 'uDensityScales', 'uIceFrac', 'uWisp', 'uGenusOn', 'uGenusFloor',
-  'uMacroOn', 'uMacroBandIdx', 'uMacroExtentM', 'uTileM', 'uSheetOn', 'uWaveOn', 'uLsAmt', 'uCycleAmp', 'uCellLamKm', 'tWeather', 'tMacroLut',
+  'uMacroOn', 'uMacroBandIdx', 'uMacroExtentM', 'uTileM', 'uSheetOn', 'uWaveOn', 'uLsAmt', 'uCycleAmp', 'uCellLamKm', 'uThin', 'tWeather', 'tMacroLut',
 ] as const;
 const MOTION_KEYS: readonly [string, number][] = [
   ['uDriftU', 500], ['uDriftV', 500], ['uLife', 500], ['uLifeW', 50], ['uCycle', 100],
-  ['uDriftKmU', 20], ['uDriftKmV', 20], ['uMacroDriftU', 10], ['uMacroDriftV', 10], ['uMacroMix', 50],
+  ['uDriftKmU', 100], ['uDriftKmV', 100], ['uMacroDriftU', 50], ['uMacroDriftV', 50], ['uMacroMix', 50],
 ];
 
 export interface CloudDistBake {
   getCompileTarget(): { label: string; scene: Scene; camera: Camera; material: RawShaderMaterial } | null;
+  /** 고운 지도를 다 구운 횟수(아직 거친 지도면 0) — 지도를 읽어 굽는 해 쪽 두께가 다시 구울 때를 아는 표식. */
+  version(): number;
   invalidate(): void;
   update(renderer: WebGLRenderer): void;
   dispose(): void;
@@ -118,9 +123,11 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
   const quad = new PlaneGeometry(2, 2);
   const scene = new Scene();
   scene.add(new Mesh(quad, material));
-  const fallback = uniforms.tDistBake.value as Texture;
   let rts: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
+  let coarse: WebGLRenderTarget | null = null;
+  let coarseSig = '';
   let front = 0;
+  let bakes = 0;
   let ready = false;
   let unit = -1;
   let structSig = '';
@@ -132,17 +139,8 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
   let lastUpdate = 0;
   let structAt = 0;
 
-  const lazy = getDefaultEngineProfile().capabilities.useAsyncCompile;
-  const programReady = (renderer: WebGLRenderer, rt: WebGLRenderTarget): boolean => {
-    if (!lazy) return true;
-    if (isMaterialCompiling(renderer, material)) return false;
-    if (isMaterialCompiled(renderer, material)) return true;
-    compileSingleMaterialAsync(renderer, scene, camera, scene, material, rt, 'vol:customCloudDistBake');
-    return false;
-  };
-
-  const makeRT = () => {
-    const rt = new WebGLRenderTarget(DIST_BAKE_NT, DIST_BAKE_NR * TILES, {
+  const makeRT = (nt: number, nr: number) => {
+    const rt = new WebGLRenderTarget(nt, nr * TILES, {
       format: RGBAFormat, type: UnsignedByteType, minFilter: LinearFilter, magFilter: LinearFilter,
       wrapS: RepeatWrapping, wrapT: ClampToEdgeWrapping, depthBuffer: false, stencilBuffer: false,
     });
@@ -160,12 +158,36 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
     return o.toArray ? o.toArray().map(n => Math.round(n * scale)).join(',') : '-';
   };
 
+  const bakeCoarse = (renderer: WebGLRenderer, sig: string) => {
+    if (sig !== coarseSig || !coarse) {
+      coarse ??= makeRT(COARSE_NT, COARSE_NR);
+      coarseSig = sig;
+      const prev = renderer.getRenderTarget();
+      const tile = uniforms.uDistBakeTile.value as Vector4;
+      for (let t = 0; t < TILES; t++) {
+        tile.set(t, COARSE_NT, COARSE_NR, t * COARSE_NR);
+        coarse.viewport.set(0, t * COARSE_NR, COARSE_NT, COARSE_NR);
+        coarse.scissor.set(0, t * COARSE_NR, COARSE_NT, COARSE_NR);
+        renderer.setRenderTarget(coarse);
+        renderer.render(scene, camera);
+      }
+      renderer.setRenderTarget(prev);
+    }
+    (uniforms.uDistBake.value as Vector4).x = 0;
+    (uniforms.uDistBakeV.value as Vector4).y = COARSE_NR;
+    uniforms.tDistBake.value = coarse.texture;
+  };
+
   return {
     getCompileTarget() {
-      return lazy || !allowed ? null : { label: 'vol:customCloudDistBake', scene, camera, material };
+      // 해 쪽이 지도만 읽으므로 구름 행진과 함께 시작 때 컴파일.
+      return !allowed ? null : { label: 'vol:customCloudDistBake', scene, camera, material };
     },
 
+    version: () => (ready ? bakes : 0),
+
     invalidate() {
+      coarseSig = '';
       ready = false;
       unit = -1;
       structSig = '';
@@ -192,9 +214,8 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
         fast = false;
       }
       if (fast) {
-        flag.x = 0;
-        uniforms.tDistBake.value = fallback;
         ready = false; unit = -1; structSig = '';
+        bakeCoarse(renderer, s + m);
         return;
       }
       const idle = now - lastUpdate > IDLE_GAP_MS;
@@ -204,8 +225,8 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
         bakedMotion = m;
         unit = 0;
       }
-      if (unit >= 0 && !rts) rts = [makeRT(), makeRT()];
-      if (unit >= 0 && rts && programReady(renderer, rts[0])) {
+      if (unit >= 0 && !rts) rts = [makeRT(DIST_BAKE_NT, DIST_BAKE_NR), makeRT(DIST_BAKE_NT, DIST_BAKE_NR)];
+      if (unit >= 0 && rts) {
         if (unit === 0) lastStart = now;
         const rt = rts[ready ? 1 - front : front];
         const tile = uniforms.uDistBakeTile.value as Vector4;
@@ -226,17 +247,22 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
         if (unit >= total) {
           if (ready) front = 1 - front;
           ready = true;
+          bakes++;
           unit = -1;
         }
       }
-      uniforms.tDistBake.value = ready && rts ? rts[front].texture : fallback;
-      flag.x = ready ? 1 : 0;
+      if (!ready || !rts) { bakeCoarse(renderer, s + m); return; }
+      uniforms.tDistBake.value = rts[front].texture;
+      (uniforms.uDistBakeV.value as Vector4).y = DIST_BAKE_NR;
+      flag.x = 1;
     },
 
     dispose() {
       rts?.[0].dispose();
       rts?.[1].dispose();
       rts = null;
+      coarse?.dispose();
+      coarse = null;
       quad.dispose();
       material.dispose();
     },

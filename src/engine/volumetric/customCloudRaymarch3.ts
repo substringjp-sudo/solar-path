@@ -1,3 +1,5 @@
+import { LEGACY_SHADE_COV } from './customCloudLegacySunGlsl';
+
 /** customCloudPass 레이마치 GLSL 조각 3/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 export const RAYMARCH_PART_3 = /* glsl */ `
   mediump vec4 ld = getLayerDensity(hf);
@@ -79,7 +81,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       vec3 p = startPos + uSunDir * dSample;
       float h = length(p) - uEarthRadiusM;
       if (h < 0.0 || h > 18000.0) break;
-      float sd = float(evalSunDensity(p, h));
+      float sd = float(evalSunDensity(p, h, i == 0 ? 0.0 : stepM));
       if (!volBadF(sd)) tau += max(0.0, sd) * stepM;
       if (tau > 32.0) break;
     }
@@ -104,8 +106,6 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   }
 #endif
   if (muSun > -0.05) {
-    float invTileM = 1.0 / max(uTileM, 500.0);
-    float invExtKm = 1.0 / max(uMacroExtentM * 0.001, 1.0);
     for (int k = 0; k < 4; k++) {
       float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
       if (ds <= 1e-6) continue;
@@ -119,22 +119,19 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
       vec3 pUp = startPos + uSunDir * dUpper;
       vec3 dRelU = pUp - uOriginM;
       vec2 planeU = vec2(dot(dRelU, uEast), dot(dRelU, uNorth));
-      vec2 pKmU = planeU * 0.001;
-      vec2 wDr = k == 0 ? vec2(uDriftU.x, uDriftV.x) : k == 1 ? vec2(uDriftU.y, uDriftV.y) : k == 2 ? vec2(uDriftU.z, uDriftV.z) : vec2(uDriftU.w, uDriftV.w);
       mediump vec4 wMask = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
-      mediump float uCov = dot(textureLod(tWeather, planeU * invTileM + wDr + uLife.xy, 2.0), wMask);
-      float mBand = k == 0 ? uMacroBandIdx.x : k == 1 ? uMacroBandIdx.y : k == 2 ? uMacroBandIdx.z : uMacroBandIdx.w;
-      if (uMacroOn > 0.5 && mBand >= -0.5) {
-        vec2 mDr = k == 0 ? vec2(uMacroDriftU.x, uMacroDriftV.x) : k == 1 ? vec2(uMacroDriftU.y, uMacroDriftV.y) : k == 2 ? vec2(uMacroDriftU.z, uMacroDriftV.z) : vec2(uMacroDriftU.w, uMacroDriftV.w);
-        mediump vec4 ms = sampleMacroPair(clamp((pKmU + mDr) * invExtKm + 0.5, vec2(0.0), vec2(1.0)), uMacroMix);
-        mediump float mCov = mBand < 0.5 ? ms.r : mBand < 1.5 ? ms.g : ms.b;
-        mediump float gMS = dot(textureLod(tMacroLut, vec2(clamp(mCov, 0.0, 1.0), 0.5), 0.0), wMask);
-        uCov = clamp((uCov - gMS) / max(1.0 - gMS, 1e-3), 0.0, 1.0);
-      }
+      // 빛이 층을 비스듬히 지나는 수평 폭으로 세포를 흐림
+#ifdef DIST_BAKE
+      mediump float uCov = cloudCovLane(planeU, wMask, (hi - lo) / max(muSun, 0.22));
+#else
+` + LEGACY_SHADE_COV + /* glsl */ `#endif
       mediump float uGrowMul = 1.0;
       if (uGrowthOn > 0.5 && uGrowthStrength > 0.001) {
         mediump float gEnvU = 1.0 - smoothstep(0.65 * uGrowthExtentM, 1.35 * uGrowthExtentM, length(planeU));
         mediump float gMixU = clamp(uGrowthStrength * gEnvU, 0.0, 0.85) * dot(growthIceW(), wMask);
+#ifdef DIST_BAKE
+        gMixU *= smoothstep(0.0, 0.08, uCov);   // 잘린 구멍에 구름을 되살리지 않음(보이는 구름과 같은 규칙)
+#endif
         if (gMixU > 0.001) {
           mediump vec4 grU = sampleGrowthLane(planeU, k);
           mediump float dryCutU = mix(0.84, 1.08, smoothstep(0.22, 0.78, grU.r));

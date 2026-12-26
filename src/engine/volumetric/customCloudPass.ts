@@ -306,6 +306,7 @@ export function createCustomCloudPass(
     uDensPow: { value: new Vector4(0.7, 0.7, 0.7, 0.7) },
     uThin: { value: new Vector4() },
     uTauVar: { value: new Vector4() },
+    uTauVarMean: { value: new Vector4(1, 1, 1, 1) },
     uIceFrac: { value: new Vector4() },
     uDriftU: { value: new Vector4() },
     uDriftV: { value: new Vector4() },
@@ -370,9 +371,9 @@ export function createCustomCloudPass(
     ...createDistBakeUniforms(fallbackZero),
   }, distBakeAllowed, splitStages ? 'MARCH' : undefined);
   // 나눠 그리기: 같은 uniforms 객체를 함께 씀(갱신은 한 번).
-  const farMat = splitStages ? makeMarchMaterial(marchMat.uniforms, false, 'FAR') : null;
-  const subMat = splitStages ? makeMarchMaterial(marchMat.uniforms, false, 'SUB') : null;
-  const sunBake = createCloudSunBake(marchMat.uniforms, orthoCam, sunBakeAllowed);
+  const farMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, 'FAR') : null;
+  const subMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, 'SUB') : null;
+  const sunBake = createCloudSunBake(marchMat.uniforms, orthoCam, sunBakeAllowed, distBakeAllowed);
   const distBake = createCloudDistBake(marchMat.uniforms, orthoCam, distBakeAllowed);
 
   const resolveMat = makeResolveMaterial(currentRT, historyRTs[0], fullW, fullH, curW, curH);
@@ -595,6 +596,7 @@ export function createCustomCloudPass(
       else (u.uThin.value as Vector4).set(0, 0, 0, 0);
       if (input.tauVar) (u.uTauVar.value as Vector4).copy(input.tauVar);
       else (u.uTauVar.value as Vector4).set(0, 0, 0, 0);
+      for (let i = 0; i < 4; i++) (u.uTauVarMean.value as Vector4).setComponent(i, Math.exp(-0.35 * (u.uTauVar.value as Vector4).getComponent(i)));
       (u.uIceFrac.value as Vector4).copy(input.iceFrac);
       (u.uDriftU.value as Vector4).copy(input.driftU);
       (u.uDriftV.value as Vector4).copy(input.driftV);
@@ -717,9 +719,9 @@ export function createCustomCloudPass(
       const prevAutoClear = renderer.autoClear;
       renderer.autoClear = false;
       try {
-        // Pass 0: 해 쪽 먼 광학두께 굽기(필요할 때만 — 정지 화면에서는 건너뜀)
-        sunBake.update(renderer, !!input.sunBake);
+        // Pass 0: 구름 분포 지도 → 그 지도를 읽는 해 쪽 먼 광학두께(필요할 때만 — 정지 화면에서는 건너뜀)
         distBake.update(renderer);
+        sunBake.update(renderer, !!input.sunBake, distBakeAllowed ? distBake.version() : undefined);
         // Pass 1: Raymarch (고수위 할당 버퍼의 활성 영역 뷰포트에만 렌더)
         currentRT.viewport.set(0, 0, curW, curH);
         renderer.setRenderTarget(currentRT);
