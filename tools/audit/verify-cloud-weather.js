@@ -20,6 +20,7 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     `export * from '${ROOT}/src/engine/volumetric/groundBounce';`,
     `export * from '${ROOT}/src/utils/terrain/groundAlbedo';`,
     `export { REGION_WX_VARS, REGION_RINGS_KM } from '${ROOT}/src/utils/weather/regionalAir';`,
+    `export { satelliteDateRange, fetchSatelliteIrradiance } from '${ROOT}/src/utils/weather/satelliteIrradiance';`,
     `export { webGpuLayersOf } from '${ROOT}/src/engine-webgpu/WebGpuCloudWeather.web';`,
   ].join('\n'));
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${stub}`, `--alias:expo-file-system/legacy=${stub}`, '--loader:.png=dataurl', '--log-level=error', `--outfile=${out}`], { cwd: ROOT });
@@ -58,6 +59,11 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     const busan = bounce(35.15, 129.12, '2026-02-01', 1).q; assert(busan[2] > 2 * busan[4 * 4 + 2], `북 ${busan[2]} 남 ${busan[18]}`);
     for (const [la, lo] of [[89.9, 0], [-89.9, 10], [0, 180], [0, -180], [65, 179.99]]) assert(bounce(la, lo, '2026-03-01', 0).q.every((v) => v > 0.01 && v <= 0.95), `${la},${lo}`);
     return `숲 ${forest.toFixed(3)} 도시 ${city.toFixed(3)} 사막 ${desert.toFixed(2)} 눈 덮인 삿포로 ${snow.a0.toFixed(2)} 바다 ${sea.a0.toFixed(3)}(낮은 해 ${low.a0.toFixed(2)})`;
+  });
+  check('위성 일사 요청이 UTC 의 오늘을 넘는 날짜를 청하지 않음', () => {
+    const t = new Date(2026, 11, 27, 7);
+    assert.equal(M.satelliteDateRange(t, 1, Date.UTC(2026, 11, 26, 22)), '&past_days=1&forecast_days=1&timezone=auto');
+    assert.equal(M.satelliteDateRange(t, 1, Date.UTC(2026, 11, 27, 3)), '&start_date=2026-12-26&end_date=2026-12-27&timezone=auto');
   });
   check('관측점 층 = 둘레 고리 = WebGPU 층 운량', () => {
     let n = 0, rings = 0;

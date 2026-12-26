@@ -10,7 +10,7 @@ import { reconcileEnsembleCloudConflict } from './ensembleConflict';
 import { FLATBUFFERS_FORMAT_PARAM, parseOpenMeteoResponse } from './openMeteoFlatBuffers';
 import { CANARY_VARIABLE, ringCacheKey } from '../cache/cachePolicy';
 import { localDateString } from '../localDate';
-import { fetchSatelliteIrradiance, attachSatelliteIrradiance } from './satelliteIrradiance';
+import { fetchSatelliteIrradiance, attachSatelliteIrradiance, satelliteDateRange } from './satelliteIrradiance';
 import { weatherSourceFor, archiveFallbackOf, isArchiveOrigin, isHistoricalForbidden, setHistoricalForbidden, ICON_ONLY_PARAM, type WeatherSource, type WeatherOrigin } from './weatherSource';
 import { extractProfile, layerAltitudes, lowDeck } from './cloudProfile';
 import { gridBucket } from './weatherCacheKey';
@@ -341,11 +341,9 @@ export const fetchSatelliteBias = async (
   const hit = satBiasCache.get(key);
   if (hit) return hit;
 
-  const start = new Date(targetDate.getTime() - SCALE_DAYS * 86400_000);
   const url = `https://satellite-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(5)}` +
     `&longitude=${lon.toFixed(5)}&hourly=shortwave_radiation` +
-    `&models=satellite_radiation_seamless&start_date=${localDateString(start)}` +
-    `&end_date=${dateStr}&timezone=auto`;
+    `&models=satellite_radiation_seamless${satelliteDateRange(targetDate, SCALE_DAYS)}`;
 
   try {
     const res = await fetchWithTimeout(url, {}, 8000);

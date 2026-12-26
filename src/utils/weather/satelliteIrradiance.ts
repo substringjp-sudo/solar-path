@@ -53,6 +53,17 @@ const fetchWithTimeout = async (url: string, signal: AbortSignal | undefined, ti
 };
 
 /**
+ * 위성 일사 요청의 날짜 범위(대상 날짜와 그 앞 backDays 일).
+ * 서버는 `end_date` 를 UTC 의 오늘까지만 받아, 한국 0~9시처럼 현지 날짜가 UTC 보다 앞선 때는 400 이 납니다.
+ * 그때는 관측지의 오늘을 기준으로 세는 past_days 로 청합니다(오늘 아침 값까지 옴).
+ */
+export function satelliteDateRange(targetDate: Date, backDays: number, nowMs: number = Date.now()): string {
+  const end = localDateString(targetDate);
+  if (end > new Date(nowMs).toISOString().slice(0, 10)) return `&past_days=${backDays}&forecast_days=1&timezone=auto`;
+  return `&start_date=${localDateString(new Date(targetDate.getTime() - backDays * 86400_000))}&end_date=${end}&timezone=auto`;
+}
+
+/**
  * 관측점의 어제~대상 날짜 위성 일사. 대상 날짜가 미래면 응답이 비어(null 만) 오고, 그때도 null 을 돌려줍니다.
  */
 export const fetchSatelliteIrradiance = async (
@@ -76,10 +87,8 @@ export const fetchSatelliteIrradiance = async (
     }
   }
 
-  const start = new Date(targetDate.getTime() - 86400_000);
   const url = `https://satellite-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(5)}&longitude=${lon.toFixed(5)}` +
-    `&hourly=shortwave_radiation,direct_normal_irradiance&models=satellite_radiation_seamless` +
-    `&start_date=${localDateString(start)}&end_date=${dateStr}&timezone=auto`;
+    `&hourly=shortwave_radiation,direct_normal_irradiance&models=satellite_radiation_seamless${satelliteDateRange(targetDate, 1)}`;
   try {
     const res = await fetchWithTimeout(url, signal, 8000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
