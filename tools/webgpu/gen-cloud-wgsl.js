@@ -209,10 +209,10 @@ const LIGHT_LIB = `
 void main() {
   vec4 p = vec4(cloudPhase(gl_FragCoord.x, 1.0, 0.0));
   vec3 a = cloudSampleLit(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5, 0.5, 0.5, p, p, 1.0, 1.0, 1.0, 1.0, 0.5, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, vec3(1.0));
-  fragColor = vec4(a + cloudFarLit(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5, 0.5, p, p, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, vec3(1.0)), 1.0);
+  fragColor = vec4(a + cloudFarLit(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5, 0.5, p, p, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, vec3(1.0)) * cloudGroundAlb(cloudGroundSteps(gl_FragCoord, 0.1), 0.1, 1.0), 1.0);
 }
 `;
-const LIGHT_FNS = ['cloudPhase', 'cloudSampleLit', 'cloudFarLit'];
+const LIGHT_FNS = ['cloudPhase', 'cloudSampleLit', 'cloudFarLit', 'cloudGroundSteps', 'cloudGroundAlb'];
 
 /** 구름 아래 땅 · 연무가 받는 빛(customCloudLight 의 CLOUD_GROUND_GLSL) */
 const GROUND_LIB = `

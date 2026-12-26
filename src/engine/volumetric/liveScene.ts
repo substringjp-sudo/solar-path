@@ -17,6 +17,7 @@ import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { correctObserver, observerAnchorWeight, observerCorrectionAt, satNightWeight } from '../../utils/weather/observedWeather';
 import { withHazeRegion } from './hazeRegion';
+import { groundInputOf } from './groundBounce';
 import { assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
 import type { VolumetricLayerInput, VolumetricSceneInput } from './volumetricScene';
 import { atmosphericStabilityState, effectiveCapeJkg, GENUS_MICRO, lclBaseKm, particleCloudState, thermoAt } from './cloudPhysics';
@@ -82,6 +83,7 @@ function observeScene(a: LiveSceneArgs) {
     az: a.az ?? sunAz, el: a.el ?? 15, fov: a.fov ?? 60,
     altitudeM: a.altitudeM,
     layers: [],
+    ground: groundInputOf(a, obs, a.metar),
   };
   return { sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base, sat };
 }

@@ -161,7 +161,10 @@ uniform vec4 uAirR[8];            // 둘레 구름 그늘(airRegion.ts)
 uniform float uAirRegOn;
 uniform float uDiff3D;
 uniform float uSkyLightScale;
-uniform float uGroundBounceScale;
+uniform vec4 uGroundR[8];         // 구름 아래 땅의 반사율(groundBounce.ts)
+uniform float uGround0;
+mediump vec4 gGroundSt;           // 이 시선 방위의 값(main 이 채움)
+float gGroundKmPerM;
 
 // ── 네이티브 +@ 볼륨 물리 확장 (샘플러 추가 0개) ──
 uniform vec4 uLightningPos;       // (ecefX, ecefY, ecefZ, radiusM)
@@ -406,7 +409,12 @@ float ignJitter(vec2 fragXY) {
 }
 
 // Henyey-Greenstein 위상함수 + Oz Volumes 8옥타브 다중산란 (전역 배열 제거 + 1 exp + 7 sqrt 등가식)
-` + CLOUD_LIGHT_GLSL + /* glsl */ `
+` + CLOUD_LIGHT_GLSL + /* glsl */ `void cloudGroundRay(vec3 rd) {
+  vec2 en = vec2(dot(rd, uEast), dot(rd, uNorth)), az = volRegAz(en);
+  gGroundSt = cloudGroundSteps(mix(uGroundR[int(az.x)], uGroundR[int(mod(az.x + 1.0, 8.0))], az.y), uGround0);
+  gGroundKmPerM = 0.001 * length(en);
+}
+
 // 고적운·층적운 Voronoi 세포 변조 (난류 강도에 따라 풍향 연신 완화 및 등방성 붕괴)
 mediump float evalCellLane(vec2 pKm, float lam, float dir, mediump float lw, float footM, float turb) {
   vec2 w = vec2(sin(dir), cos(dir));

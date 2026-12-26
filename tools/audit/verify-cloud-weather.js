@@ -17,6 +17,9 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     `export * from '${ROOT}/src/engine/volumetric/cloudWeather';`,
     `export { buildLiveScene } from '${ROOT}/src/engine/volumetric/liveScene';`,
     `export { toMacroRing } from '${ROOT}/src/engine/volumetric/liveSceneHaze';`,
+    `export * from '${ROOT}/src/engine/volumetric/groundBounce';`,
+    `export * from '${ROOT}/src/utils/terrain/groundAlbedo';`,
+    `export { REGION_WX_VARS, REGION_RINGS_KM } from '${ROOT}/src/utils/weather/regionalAir';`,
     `export { webGpuLayersOf } from '${ROOT}/src/engine-webgpu/WebGpuCloudWeather.web';`,
   ].join('\n'));
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${stub}`, `--alias:expo-file-system/legacy=${stub}`, '--loader:.png=dataurl', '--log-level=error', `--outfile=${out}`], { cwd: ROOT });
@@ -40,6 +43,21 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     }
     assert(maxStep < 0.06, `0.01 mm 에 ${maxStep}`);
     return `비 0.01 mm 당 최대 ${maxStep.toFixed(3)}`;
+  });
+  check('구름 아래 땅 반사율 = 그 자리의 땅', () => {
+    const bounce = (lat, lon, day, snow, alt = 40, shade = 0) => M.groundBounceOf({ lat, lon, dateMs: Date.parse(day), snow: new Array(17).fill(snow) }, (alt * Math.PI) / 180, shade, null, M.newGroundBounce());
+    near(bounce(37.75, 128.4, '2026-07-01', 0).a0, 0.1);   // 지도를 읽기 전에는 세계 평균
+    M.primeGroundAlbedo(new Uint8Array(fs.readFileSync(path.join(ROOT, 'assets/ground/albedo_v1.bin'))));
+    assert.deepEqual([...M.GROUND_RINGS_KM.slice(2)], [...M.REGION_RINGS_KM], '둘레 날씨와 같은 거리');
+    assert(M.REGION_WX_VARS.length === 10 && M.REGION_WX_VARS.includes('snow_depth'), '둘레 적설을 받고 변수는 10개');
+    const forest = bounce(37.75, 128.4, '2026-07-01', 0).a0, city = bounce(37.5665, 126.978, '2026-07-01', 0).a0, desert = bounce(24.7, 46.0, '2026-07-01', 0).a0;
+    const snow = bounce(43.06, 141.35, '2026-01-20', 1), sea = bounce(30, 150, '2026-07-01', 0), low = bounce(30, 150, '2026-07-01', 0, 5), lowGrey = bounce(30, 150, '2026-07-01', 0, 5, 1);
+    assert(forest > 0.03 && forest < 0.07 && city > forest && city < 0.13 && desert > 0.2 && desert < 0.45, `숲 ${forest} 도시 ${city} 사막 ${desert}`);
+    assert(snow.a0 > 0.3 && sea.a0 < 0.07 && low.a0 > 0.15, `눈 ${snow.a0} 바다 ${sea.a0} 낮은 해 바다 ${low.a0}`); near(lowGrey.a0, 0.06, 1e-3);
+    // 부산 앞바다: 남쪽은 바다, 북쪽은 땅. 날짜 변경선 · 극에서도 숫자가 나옴
+    const busan = bounce(35.15, 129.12, '2026-02-01', 1).q; assert(busan[2] > 2 * busan[4 * 4 + 2], `북 ${busan[2]} 남 ${busan[18]}`);
+    for (const [la, lo] of [[89.9, 0], [-89.9, 10], [0, 180], [0, -180], [65, 179.99]]) assert(bounce(la, lo, '2026-03-01', 0).q.every((v) => v > 0.01 && v <= 0.95), `${la},${lo}`);
+    return `숲 ${forest.toFixed(3)} 도시 ${city.toFixed(3)} 사막 ${desert.toFixed(2)} 눈 덮인 삿포로 ${snow.a0.toFixed(2)} 바다 ${sea.a0.toFixed(3)}(낮은 해 ${low.a0.toFixed(2)})`;
   });
   check('관측점 층 = 둘레 고리 = WebGPU 층 운량', () => {
     let n = 0, rings = 0;

@@ -77,8 +77,6 @@ export interface SkySettings {
   toneChroma?: boolean;
   /** 진단: 해질녘 지형·건물 위 해 번짐 원인 항 끄기(0 끔 · 1 연무 직사 · 2 Bruneton 지형 앞 산란 · 3 해 쪽 지평선 강조 · 4 구름 밑 안개·빛커튼 · 5 1~4 모두 · 6 밤 지면광 · 7 NaN 자홍 · 8 지형 초록) */
   hazeGlowDiag?: number;
-  /** 실험(기본 끔): 구름 밑면 지표 반사광을 지표 평균 알베도(적설 · 생물군계 · 젖음)로 */
-  groundBounceAlbedo?: boolean;
   /** 실험(기본 끔): 햇빛 받는 사면 가열 → 구름 성장 상승(오후 산 적운) */
   solarSlopeLift?: boolean;
   /** 실험(기본 끔): 지형 산악파(Smith 1980 푸리에) — 층 높이의 w=(U·∇)η 와 변위 η 로 렌즈 · 모자구름 · 풍하 틈 */

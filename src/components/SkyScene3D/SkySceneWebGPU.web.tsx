@@ -6,6 +6,7 @@
  * - Phase 3: 선형 HDR 버퍼 · 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
  * - Phase 4: ResizeObserver 무-리플로우 크기 추적 · 백그라운드 탭 절전 정지 · 롤링 FPS 진단 배지
  */
+import { loadGroundAlbedo } from '../../utils/terrain/groundAlbedoAsset';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import SunCalc from 'suncalc';
@@ -255,6 +256,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     if (typeof fovProp === 'number') camRef.current.fov = fovProp;
   }, [cameraAzimuthProp, cameraElevationProp, fovProp]);
 
+  useEffect(() => { void loadGroundAlbedo(); }, []);
   // 0) ResizeObserver로 캔버스 CSS 크기를 캐시 (매 프레임 getBoundingClientRect 리플로우 제거)
   useEffect(() => {
     const canvas = canvasRef.current;

@@ -90,6 +90,9 @@ struct CloudUniforms {
   // 구름 아래 공기 그늘의 지역 분포(airRegion.wgsl)
   airOn: vec4<f32>,
   air: array<vec4<f32>, 8>,
+  // 구름 아래 땅의 반사율(groundBounce.ts). ground0.x = 관측점, ground[k] = 방위 k × 45° 의 거리별 값
+  ground0: vec4<f32>,
+  ground: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -399,6 +402,8 @@ struct LaneRay {
   hazeExt: f32,
   // 앞층들이 이미 가린 광학두께
   viewTau: f32,
+  // 이 방위의 땅 반사율(cloudGroundSteps)
+  groundSt: vec4<f32>,
 };
 
 struct SunAt { irr: vec3<f32>, mu: f32, vis: f32 };
@@ -450,7 +455,7 @@ fn phasesOf(nu: f32, ice: f32) -> Phases {
   );
 }
 
-fn lightScales() -> vec3<f32> { return vec3<f32>(cloud.lifeParams.x, 1.0, 1.0); }
+fn lightScales(R: LaneRay, dKm: f32) -> vec3<f32> { return vec3<f32>(cloud.lifeParams.x, 1.0, cloudGroundAlb(R.groundSt, cloud.ground0.x, dKm * length(R.rd.xz))); }
 
 // 보통 층의 표본 하나. dens = 밀도 함수의 (밀도, 기둥 밀도), sunTau = 자기 층의 해 쪽 두께
 fn laneLit(L: CloudLane, R: LaneRay, sun: SunAt, sky2pi: vec3<f32>, ph: Phases, dens: vec2<f32>, hf: f32, pKm: vec2<f32>, hKm: f32, t: f32, sunTauOwn: f32, viewTau: f32) -> vec3<f32> {
@@ -462,7 +467,7 @@ fn laneLit(L: CloudLane, R: LaneRay, sun: SunAt, sky2pi: vec3<f32>, ph: Phases, 
   let tauAbove = cDepth * 4.0;
   let tauTotal = tauAbove / max(1.0 - hC, 0.12);
   let lit = cloudSampleLit(sun.irr, sky2pi, sun.mu, R.rd.y, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
-    clamp(sunTauOwn + up.x, 0.0, 64.0), viewTau, tauAbove, tauTotal, hC, dens.x * L.geom.z * 0.001, L.shape.x, L.light.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 0.0, lightScales());
+    clamp(sunTauOwn + up.x, 0.0, 64.0), viewTau, tauAbove, tauTotal, hC, dens.x * L.geom.z * 0.001, L.shape.x, L.light.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 0.0, lightScales(R, t));
   return lit + computeCityBounce(L.geom.x, t, hf, tauAbove * hC / max(1.0 - hC, 0.12), R.urbanW, R.hazeExt);
 }
 
@@ -660,7 +665,7 @@ fn marchWave(R: LaneRay) -> vec4<f32> {
     let cDepth = w.y * (1.0 - w.z);
     let tauAbove = cDepth * profThickKm * sigma;
     let lit = cloudSampleLit(sun.irr, sky2pi, sun.mu, R.rd.y, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
-      clamp(sunTau + up.x, 0.0, 64.0), R.viewTau - log(max(trans, 1e-4)), tauAbove, tauAbove / max(1.0 - hC, 0.12), hC, ext * 0.001, 0.0, cloud.waveLight.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 1.0, lightScales())
+      clamp(sunTau + up.x, 0.0, 64.0), R.viewTau - log(max(trans, 1e-4)), tauAbove, tauAbove / max(1.0 - hC, 0.12), hC, ext * 0.001, 0.0, cloud.waveLight.x, cDepth, beam, mix(beam, mix(beam, 1.0, 0.72), up.y), 1.0, 1.0, lightScales(R, t))
       + computeCityBounce(cloud.waveBox.y * 0.001, t, w.z, tauAbove * hC / max(1.0 - hC, 0.12), R.urbanW, R.hazeExt);
     let st = exp(-ext * dt);
     light += trans * lit * (1.0 - st);
@@ -731,7 +736,7 @@ fn evalFarShellLane(
   let sky2pi = (sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, muSunHit) * atm.skyRadToLum.xyz + R.nightAmb) * (2.0 * PI);
   let ph = phasesOf(R.nu, ice);
   let cloudLit = cloudFarLit(sunIrr, sky2pi, muSunHit, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
-    clamp(tauCol * 0.55 / max(muSunHit, 0.16), 0.0, 32.0), tauCol, tauRay, ice, L.light.y, 1.0, 0.0, lightScales())
+    clamp(tauCol * 0.55 / max(muSunHit, 0.16), 0.0, 32.0), tauCol, tauRay, ice, L.light.y, 1.0, 0.0, lightScales(R, tShell))
     + computeCityBounce(baseKm, tShell, 0.12, tauCol * 0.25, R.urbanW, R.hazeExt);
 
   let air = airOf(R, midAltKm, tShell);
@@ -811,6 +816,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   ray.urbanW = urbanW;
   ray.hazeExt = hazeExt;
   ray.viewTau = 0.0;
+  let gAz = volRegAz(vec2<f32>(rd.x, -rd.z));
+  ray.groundSt = cloudGroundSteps(mix(cloud.ground[i32(gAz.x)], cloud.ground[(i32(gAz.x) + 1) % 8], gAz.y), cloud.ground0.x);
 
   // ── 1) 저층 볼류메트릭 구름 (적운 / 층적운) ──
   if (lowActive) {

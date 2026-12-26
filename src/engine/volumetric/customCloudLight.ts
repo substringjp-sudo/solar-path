@@ -3,6 +3,10 @@
  * 균일변수 · 텍스처를 읽지 않고 인자로만 받으므로 어느 셰이더에도 끼울 수 있음. 여기를 고치면 두 엔진이 함께 바뀜(고친 뒤 생성기를 다시 돌릴 것).
  */
 import { REGION_RINGS_KM } from '../../utils/weather/regionRings';
+import { GROUND_RINGS_KM } from '../../utils/terrain/groundAlbedo';
+
+const gStart = [0, ...GROUND_RINGS_KM.slice(0, 3)], G0 = `vec4(${gStart.map((v) => v.toFixed(1)).join(', ')})`;
+const G1 = `vec4(${GROUND_RINGS_KM.map((v, i) => (1 / (v - gStart[i])).toFixed(6)).join(', ')})`;
 
 /** 조각구름 3차원 확산광 배율(앱 · 웹 공통, cloudSampleLit 의 k.x) */
 export const CLOUD_DIFFUSE_3D_APP = 0.4;
@@ -64,7 +68,13 @@ mediump float cloudVertAmb(mediump float iceF, mediump float hClamped, mediump f
   return mix(mix(0.58, 0.94, iceThinW), 1.08, smoothstep(0.04, 0.82, hClamped)) * mix(mix(0.65, 0.94, iceThinW), 1.0, gAoTerm);
 }
 
-// 걷는 표본 하나의 빛(해 + 구름 속 확산 + 하늘 + 땅에서 올라오는 빛). skyIrr 는 2π 를 곱한 스칼라 하늘 조도, k = (3차원 확산광 · 하늘빛 · 땅빛 배율).
+// 구름 아래 땅의 반사율(groundBounce.ts): q = 시선 방위의 ${GROUND_RINGS_KM.join(' · ')} km 값, a0 = 관측점 값. 표본마다 거리만 넣으면 되게 이웃 거리와의 차로 바꿔 둠
+mediump vec4 cloudGroundSteps(mediump vec4 q, mediump float a0) { return vec4(q.x - a0, q.yzw - q.xyz); }
+mediump float cloudGroundAlb(mediump vec4 st, mediump float a0, float dKm) {
+  return a0 + dot(clamp((vec4(dKm) - ${G0}) * ${G1}, vec4(0.0), vec4(1.0)), st);
+}
+
+// 걷는 표본 하나의 빛(해 + 구름 속 확산 + 하늘 + 땅에서 올라오는 빛). skyIrr 는 2π 를 곱한 스칼라 하늘 조도, k = (3차원 확산광 배율 · 하늘빛 배율 · 구름 아래 땅의 반사율).
 mediump vec3 cloudSampleLit(mediump vec3 sunIrr, mediump vec3 skyIrr, float muLocal, float upDot, mediump float cosTheta, mediump float fwdW, mediump vec4 ph0, mediump vec4 ph1,
     mediump float sunTau, mediump float viewTau, mediump float tauAbove, mediump float tauTotal, mediump float hClamped, mediump float density, mediump float iceF,
     mediump float cAO, mediump float cDepth, mediump float cBeamT, mediump float effBeamT, mediump float farT, mediump float isWaveDeck, vec3 k) {
@@ -124,7 +134,7 @@ mediump vec3 cloudSampleLit(mediump vec3 sunIrr, mediump vec3 skyIrr, float muLo
   // 지표면 반사 상향광 (구름 밑면은 지표에서 직접 조사되므로 위쪽 tauAbove가 아닌 아래쪽 gTbS로만 감쇠, 파동 덱에도 반영)
   mediump float gTbS = tauAbove * (hClamped / max(1.0 - hClamped, 0.12));
   mediump float gGndTrans = (genusDiffuseField(gTbS, max(gTbS, tauTotal), 2.0) + exp(-0.35 * gTbS)) * 0.5;
-  mediump vec3 gGndIrr = 0.14 * (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * cBeamT) + skyIrr * 0.22) * 0.159155;
+  mediump vec3 gGndIrr = (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * cBeamT) + skyIrr * 0.22) * 0.159155;
   mediump vec3 groundBounce = gGndIrr * (gGndTrans * mix(1.0, 0.65, isWaveDeck) * k.y * k.z);
   return sunIrr * (ms * powder * farT * effBeamT * sunSelfAtten) + diff3DTerm + deckDiffTerm + skyTerm + groundBounce;
 }
@@ -167,7 +177,7 @@ mediump vec3 cloudFarLit(mediump vec3 sunIrr, mediump vec3 skyIrr, float muLocal
   mediump float fSkyW = mix(0.025330 * mix(0.65, 1.0, beamT), 0.025330 * exp(-0.24 * tauCol * 0.5), isWaveDeck) * fAntiSolar;
   mediump vec3 fSkyTerm = skyIrr * (fSkyW * k.y);
   mediump float fGndTrans = (genusDiffuseField(tauCol * 0.45, max(tauCol, 0.01), 2.0) + exp(-0.35 * tauCol * 0.45)) * 0.5;
-  mediump vec3 fGroundBounce = 0.14 * (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * beamT) + skyIrr * 0.22) * (0.159155 * fGndTrans * mix(1.0, 0.65, isWaveDeck) * k.y * k.z);
+  mediump vec3 fGroundBounce = (sunIrr * max(0.0, muLocal) * (0.25 + 0.55 * beamT) + skyIrr * 0.22) * (0.159155 * fGndTrans * mix(1.0, 0.65, isWaveDeck) * k.y * k.z);
   return fSunTerm + fDiffTerm + fSkyTerm + fGroundBounce;
 }
 `;

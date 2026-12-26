@@ -815,7 +815,7 @@ const regionAirMiss = new Map<string, number>();
 export const fetchRegionalAir = async (
   lat: number, lon: number, targetDate: Date = new Date(), signal?: AbortSignal, nowMs?: number, forceRefresh = false,
 ): Promise<RegionalAirAnchorHourly[] | null> => {
-  const dateStr = localDateString(targetDate), key = `rair_v1_${gridBucket(lat, lon)}_${dateStr}`;
+  const dateStr = localDateString(targetDate), key = `rair_v2_${gridBucket(lat, lon)}_${dateStr}`;
   if (!forceRefresh) {
     const hit = regionAirCache.get(key) ?? await readJsonDiskCache<RegionalAirAnchorHourly[]>(key);
     if (hit?.length) { setCapped(regionAirCache, key, hit, MAX_AUX_WEATHER_CACHE); return hit; }

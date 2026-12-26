@@ -40,8 +40,8 @@ type Job = {
   alphaMin?: number;
   /** 표시 곡선 바꾸기(postprocessing ToneMappingMode 번호) — 진단용 */
   tone?: number;
-  /** §137 D1 진단: legacy 하늘빛·지면 반사 몫 배율(기본 1 = 손대지 않음). 잡마다 기본값으로 되돌립니다. */
-  fill?: { skyLightScale?: number; groundBounceScale?: number };
+  /** §137 D1 진단: legacy 하늘빛 몫 배율(기본 1 = 손대지 않음). 잡마다 기본값으로 되돌립니다. */
+  fill?: { skyLightScale?: number };
   /** §138 노출 배율 — 장면 노출(input.exposure 또는 해 고도의 autoExposure)에 곱합니다. 후보 모두에 같은 값(RULER-physics3 §3). 기본 1. */
   exposureScale?: number;
   /** §140 조명 진단: legacy CloudsEffect 속성 덮어쓰기(powderScale 등). 잡마다 이전 잡의 덮어쓰기를 원래 값으로 되돌린 뒤 적용. */
@@ -207,9 +207,8 @@ const show = (tex: Texture, mode: number) => {
       // reapply=false: 아래 setScene 이 장면을 걸므로 두 번 만들지 않습니다.
       vol.setOptions({ ...(job.grain ? grainBaseOptions(JOB_BASE_OPTIONS, Q.get('celestial') === '1') : JOB_BASE_OPTIONS), ...(job.options ?? {}) }, false);
       if (job.tone != null) vol.debug.toneMapping.mode = job.tone;
-      // §137 잡마다 하늘빛·지면 반사 배율을 기본값 1 로 되돌린 뒤 덮어씁니다(앞 잡의 진단 값을 물려받지 않게).
+      // §137 잡마다 하늘빛 배율을 기본값 1 로 되돌린 뒤 덮어씁니다(앞 잡의 진단 값을 물려받지 않게).
       vol.debug.clouds.skyLightScale = job.fill?.skyLightScale ?? 1;
-      vol.debug.clouds.groundBounceScale = job.fill?.groundBounceScale ?? 1;
       vol.setQuality(job.quality ?? 'low');
       // §140 품질 단계가 재질 균일변수(minStepSize·maxIterationCount…)를 덮어쓰므로 잡별 덮어쓰기는 setQuality **뒤**에 겁니다.
       {
@@ -257,7 +256,6 @@ const show = (tex: Texture, mode: number) => {
         vol.setTerrainDistance(d, l1, null, 0.03, l2);
       } else vol.setTerrainDistance(job.terrain ? terrainTex(job.terrain.km, job.terrain.frac) : null);
       vol.setToneChroma?.(job.toneChroma ?? 0);   // 채도 보존형 톤(display-path-design §20), 기본 0
-      vol.setGroundBounceScale?.(job.groundBounceScale ?? 1);   // 구름 밑면 지표 반사 배율(평균 알베도/0.14), 기본 1
       if (job.grain) return runGrain({ renderer, vol, W, H, show }, job as never);
       const frames = job.frames ?? 48;
       if (job.views) {

@@ -8,7 +8,9 @@
 | 뽑아 쓰는 값 통합(2026-12-25) 뒤 확인: 폰에서 별 · 카메라 프리셋 · 학습 화면의 구름 종류가 화면과 맞는지. 노을 점수의 AOD → β 맞춤(`verify-aerosol`)은 모형 AOD 로 맞춘 값이라 안개 낀 저녁 점수는 따로 검증 필요. 홈 위젯은 관측 보정 없음 | 확인 대기 | [기상 자료](weather-data.md) |
 | WebGPU 땅 재질 색이 앱보다 약 1.8배 밝음 · 밤하늘이 앱보다 푸르고 어두움(빛 · 노출 식은 12-26 통일) | 열림 | [WebGPU 엔진](webgpu-engine.md) |
 | 땅 구름 그늘을 그 자리 실제 구름으로 통일(2026-12-26) 뒤 확인: 폰에서 맑다가 흐려질 때 땅 · 건물 · 바다 밝기 | 확인 대기 | [구름 빛](cloud-lighting.md) |
-| 빛 점검 ② 고정값: 구름 밑면이 받는 땅 반사가 늘 0.14(눈 · 바다 · 도시 무관 — 실제값 실험 `groundBounceAlbedo` 는 기본 끔) · 자료 없는 먼 구름의 두께 · τ 고정(`applyFar2DState`) · 구름이 해를 가리는 정도를 세 식(`cloudShadeOf` · `deckTransOf` · `surfaceSunTransmittance`)이 따로 셈 · WebGPU 젖은 길이 강수가 아니라 그늘 × 연무에서 나옴 | 열림 | [구름 빛](cloud-lighting.md) |
+| 구름 밑면의 땅빛을 실제 땅 값으로(2026-12-26) 뒤 확인: 폰 · Windows, 눈 온 날. 남은 것: 건물 벽이 받는 땅빛은 아직 고정값(`volSurfacePass.ts` · `volumetricShaders.ts` 0.12, WebGPU 0.14~0.26), 대기 표의 땅 0.1, 눈밭과 구름 사이를 여러 번 오가는 빛 없음, 바다 얼음 없음 | 확인 대기 | [구름 빛](cloud-lighting.md) |
+| WebGPU 땅 그림이 눈 · 사막을 못 그림(삿포로 1월 · 리야드가 초록 들판) | 열림 | [WebGPU 엔진](webgpu-engine.md) |
+| 빛 점검 ② 고정값: 자료 없는 먼 구름의 두께 · τ 고정(`applyFar2DState`) · 구름이 해를 가리는 정도를 세 식(`cloudShadeOf` · `deckTransOf` · `surfaceSunTransmittance`)이 따로 셈 · WebGPU 젖은 길이 강수가 아니라 그늘 × 연무에서 나옴 | 열림 | [구름 빛](cloud-lighting.md) |
 | 구름 층 목록 통일(2026-12-25) 뒤 확인: Windows 실기 모양 · 속도. 맥 크롬에서만 확인 | 확인 대기 | [WebGPU 엔진](webgpu-engine.md) |
 | WebGPU 구름 예약어 · 비구름 닫기 고침(2026-12-25) 뒤 확인: Windows 에서 WebGPU 로 켜지는지 · 속도. 맥 크롬에서만 확인 | 확인 대기 | [WebGPU 엔진](webgpu-engine.md) |
 | 흐린 날 하늘 먹색 규칙 삭제(2026-12-25) 뒤 확인: 폰에서 틈의 하늘색 · 해 뜬 직후 구름 밝기, 꽉 찬 비구름에서 파란빛이 새는지 | 확인 대기 | [하늘](sky-atmosphere.md) |

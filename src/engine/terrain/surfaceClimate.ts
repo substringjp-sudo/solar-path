@@ -7,7 +7,8 @@
  * 계산(`computeSurfaceClimate`)과 쓰기(`applySurfaceClimate`)를 엔진으로 모았습니다.
  */
 import type * as THREE from 'three';
-import { computeSeasonalSnowState, computeSurfaceRainWetness } from '../scene/SkyScene3DHelpers';
+import { computeSurfaceRainWetness } from '../scene/SkyScene3DHelpers';
+import { computeSeasonalSnowState } from './seasonalSnow';
 import { metarTimeWeight } from '../../utils/weather/metarRing';
 import { computeBiomeProfile, type BiomeProfile } from './biomeProfile';
 
@@ -44,23 +45,4 @@ export function applySurfaceClimate(u: Record<string, { value: any }>, c: Surfac
   if (u.uSeasonPhase) u.uSeasonPhase.value = c.seasonPhase;
   if (u.uTemperateFactor) u.uTemperateFactor.value = c.temperateFactor;
   if (u.uBiomeParams?.value) (u.uBiomeParams.value as THREE.Vector4).set(c.biome.aridity, c.biome.volcanic, c.biome.tropical, c.biome.boreal);
-}
-
-/** 구름 패스 셰이더가 지표 반사광에 암묵적으로 쓰는 알베도(`customCloudPass` 의 0.14). `groundBounceScale = 평균 알베도 / 이 값`. */
-export const CLOUD_PASS_REF_ALBEDO = 0.14;
-
-/**
- * 관측점 둘레 지표의 평균 알베도(스칼라, 샘플러 0개). 생물군계 기본값에 적설(신설 ≈0.8) · 젖음(젖으면 어두워짐)을 섞습니다.
- * 실험(`skySettings.groundBounceAlbedo`, 기본 끔) — 켜면 눈 덮인 땅 위 구름 아랫면이 밝아지고 젖은 숲 위는 어두워집니다.
- */
-export function meanGroundAlbedo(c: SurfaceClimate): number {
-  const b = c.biome;
-  let a = 0.14;
-  a += (0.30 - a) * b.aridity * 0.8;      // 사막 · 건조
-  a += (0.08 - a) * b.volcanic * 0.6;     // 현무암
-  a += (0.11 - a) * b.tropical * 0.7;     // 우림
-  a += (0.10 - a) * b.boreal * 0.6;       // 타이가
-  a *= 1 - 0.25 * c.rainWetness;          // 젖으면 어두워짐
-  a += (0.80 - a) * Math.min(1, c.snow.snowCover / 0.6);
-  return Math.max(0.04, Math.min(0.85, a));
 }

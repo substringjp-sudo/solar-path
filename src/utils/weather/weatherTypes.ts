@@ -12,7 +12,7 @@ export type RegionKey =
   | 'pblM'
   | 't2mC'
   | 'td2mC'
-  | 'humidity'
+  | 'snowDepthCm'
   | 'precipitation'
   | 'rh1000'
   | 'rh975'

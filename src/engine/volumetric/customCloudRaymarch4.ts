@@ -237,7 +237,7 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       }
       mediump float fSunTau = clamp(fTauCol * 0.55 / max(muHit, 0.16), 0.0, 32.0);
       mediump vec3 fLit = cloudFarLit(fSunIrr, fSkyE, muHit, cosTheta, fwdW, mix(phW0, phI0, isIce), mix(phW1, phI1, isIce),
-        fSunTau, fTauCol, tauRay, isIce, fBeamT, fFarT, isFarWave ? 1.0 : 0.0, vec3(uDiff3D, uSkyLightScale, uGroundBounceScale));
+        fSunTau, fTauCol, tauRay, isIce, fBeamT, fFarT, isFarWave ? 1.0 : 0.0, vec3(uDiff3D, uSkyLightScale, cloudGroundAlb(gGroundSt, uGround0, d * gGroundKmPerM)));
       mediump vec3 fMoonTerm = uMoonIrrRatio > 1e-9 && muMoon > -0.08
         ? (moonIrrBase * (moonPhaseW * exp(-min(fTauCol * 0.5 / max(muMoon, 0.14) * 0.45, 6.0)) * fBeamT) + moonSkyIrr * (0.025330 * 0.82 * uSkyLightScale))
         : vec3(0.0);

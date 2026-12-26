@@ -24,6 +24,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://atmosphere.copernicus.eu',
   },
   {
+    name: 'MODIS Land Surface Albedo (WRF static data)',
+    meta: 'Ground reflectance map',
+    license: 'NASA MODIS · NCAR/UCAR WRF Preprocessing System (public data)',
+    url: 'https://www2.mmm.ucar.edu/wrf/users/download/get_sources_wps_geog.html',
+  },
+  {
     name: 'OpenStreetMap & Overpass API',
     meta: 'Buildings, Roads & Water Masks',
     license: '© OpenStreetMap contributors (ODbL 1.0)',

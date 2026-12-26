@@ -19,6 +19,7 @@
  *  5. **네이티브 2×2(1/4) 체커보드 시간 업스케일 + 시간 수렴 TAA**:
  *     정지 화면에서도 활성 셀을 히스토리와 시간 누적 블렌딩해 2×2 체커보드 격자 없이 16프레임 내 매끄럽게 수렴.
  */
+import type { GroundBounce } from './groundBounce';
 import {
   GLSL3,
   Color,
@@ -145,7 +146,8 @@ export interface CustomCloudRenderInput {
   moonLightW?: number;
   diff3D?: number;
   skyLightScale?: number;
-  groundBounceScale?: number;
+  /** 구름 아래 땅의 반사율(groundBounce.ts) */
+  ground?: GroundBounce;
   maxRayM: number;
   minStepM: number;
   maxSteps: number;
@@ -362,7 +364,8 @@ export function createCustomCloudPass(
     uAirRegOn: { value: 0 },
     uDiff3D: { value: 0 },
     uSkyLightScale: { value: 1 },
-    uGroundBounceScale: { value: 1 },
+    uGroundR: { value: Array.from({ length: 8 }, () => new Vector4(0.1, 0.1, 0.1, 0.1)) },
+    uGround0: { value: 0.1 },
     uLightningPos: { value: new Vector4(0, 0, 0, 1200) },
     uLightningColor: { value: new Vector4(0.82, 0.90, 1.0, 0) },
     uGodRayIntensity: { value: 0 },
@@ -679,7 +682,11 @@ export function createCustomCloudPass(
       if (input.airR) (u.uAirR.value as Vector4[]).forEach((v, k) => v.copy(input.airR![k]));
       u.uDiff3D.value = input.diff3D ?? 0;
       u.uSkyLightScale.value = input.skyLightScale ?? 1;
-      u.uGroundBounceScale.value = input.groundBounceScale ?? 1;
+      if (input.ground) {
+        const g = input.ground;
+        u.uGround0.value = g.a0;
+        (u.uGroundR.value as Vector4[]).forEach((v, k) => v.fromArray(g.q, 4 * k));
+      }
       if (input.lightningPos) (u.uLightningPos.value as Vector4).copy(input.lightningPos);
       else (u.uLightningPos.value as Vector4).set(0, 0, 0, 1200);
       if (input.lightningColor) (u.uLightningColor.value as Vector4).copy(input.lightningColor);

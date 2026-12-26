@@ -5,6 +5,7 @@
  * 실제 사용하는 WebGPU API 표면만 선언합니다.
  */
 
+import type { GroundInput } from '../engine/volumetric/groundBounce';
 import type { WeatherTileChannel } from '../engine/volumetric/gpuWeatherTile';
 import type { CloudDistLayers, CloudDistMacro } from './WebGpuCloudDistValues.web';
 
@@ -295,6 +296,8 @@ export interface WebGpuCloudSky {
   repBaseKm: number;
   /** 둘레 16곳의 그늘 · 확산광 몫(앱 airRegionOf 의 q). 자료가 없으면 null */
   region: readonly number[] | null;
+  /** 구름 아래 땅(자리 · 날짜 · 적설) */
+  ground: GroundInput | null;
 }
 
 export interface WebGpuCloudWeatherData {

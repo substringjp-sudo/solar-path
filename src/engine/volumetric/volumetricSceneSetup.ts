@@ -108,6 +108,8 @@ export async function runVolStage0(c: VolC0) {
   cityLight: number;
   cityTerrainExpScale: number;
   cityMap: NightLights | null;
+  /** 둘레 16곳의 구름 그늘 · 확산광 몫(airRegion) */
+  airRegionQ?: number[] | null;
   cityField: { key: string; f: CityLightField; tex: DataTexture } | null;
   cityState: { artCd: number; baseCd: number; adaptCd: number; timeF: number } | null;
   lastDeckT: number;
@@ -413,6 +415,7 @@ const ckpt = (label: string) => {
     const rg = opt.cloudAirShade ? airRegionOf(p, vst.lastWaveInfo?.tauUsed) : null;
     const eyeKm = ((p.heightM ?? 0) + (p.altitudeM ?? 0)) / 1000, obs = Number(au.get('cloudAirBaseRelKm')!.value);
     (au.get('airR0')!.value as Vector2).set(rg ? 1 : 0, rg && obs >= 50 && rg.baseKm < 50 ? rg.baseKm - eyeKm : obs);
+    vst.airRegionQ = rg?.q ?? null;
     if (rg) (au.get('airR')!.value as Vector4[]).forEach((v, k) => v.fromArray(rg.q, 4 * k));
   };
   const applyHaze = (h: HazeInput | undefined) => {

@@ -14,6 +14,7 @@ import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { cancelNativeBake } from '../../../modules/native-bake';
 import { buildPlanetPoints } from '../../engine';
+import { loadGroundAlbedo } from '../../utils/terrain/groundAlbedoAsset';
 import { ensureNightLightsForLocation, loadNightLights, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { setVolumetricStatus } from '../../engine';
 import { TELE_MAX, TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
@@ -131,6 +132,7 @@ export function useSky3D2(c: C2) {
       sceneDirtyRef.current = true;
       requestRender(6);
     });
+    loadGroundAlbedo().then((ok) => { if (alive && ok) requestRender(4); });
     ensureNightLightsForLocation(lat, lon).then(() => {
       if (!alive) return;
       nightLightsRef.current = getCachedNightLights();

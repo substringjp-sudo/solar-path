@@ -5,6 +5,7 @@
  * Phase 2: Reverse-Z `depth32float` 깊이 버퍼 + DEM 지형 · 해수면 · 3D 건물(건물별 랜덤 창문)
  * Phase 3: `rgba16float` 선형 HDR 버퍼 + 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
  */
+import { groundBounceOf, newGroundBounce } from '../engine/volumetric/groundBounce';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
@@ -58,6 +59,7 @@ export interface WebGpuLongExposureRequest {
 }
 
 export class WebGpuSkyEngine {
+  private readonly groundNow = newGroundBounce();
   readonly lutBakeMs: number;
 
   private readonly canvas: HTMLCanvasElement;
@@ -427,6 +429,7 @@ export class WebGpuSkyEngine {
           hazeExt: horizonHazeExt,
           airShade: light.sky.shade,
           airRegion: light.sky.region,
+          ground: groundBounceOf(light.sky.ground, sunAltRad, light.sky.shade, light.sky.region, this.groundNow),
           cloudSkyT: Math.max(0.05, light.sky.deckT),
         })
       : false;

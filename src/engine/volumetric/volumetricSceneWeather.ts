@@ -6,6 +6,7 @@
  */
 import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, NoColorSpace, RedFormat, RGBAFormat, Texture, Uniform, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import { packSpatialThermoRgba } from '../../utils/weather/spatialThermoField';
+import { groundBounceOf, newGroundBounce } from './groundBounce';
 import { cityLightField, CITY_REF_LOCAL, getPrehydratedCityLightField } from '../../utils/buildings/cityLightMap';
 import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
 import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
@@ -253,6 +254,7 @@ export function runVolStage2(c: VolC2) {
   const TWILIGHT_SKY_COLOR = new Vector3(0.0045, 0.0078, 0.0165);
   const TWILIGHT_TERRAIN_COLOR = new Vector3(0.0038, 0.0062, 0.0125);
   const TWILIGHT_CLOUD_COLOR = new Vector3(0.0060, 0.0090, 0.0160);
+  const groundNow = newGroundBounce();
   const sunAltAt = (date: Date) => {
     getSunDirectionECEF(date, sun);
     const sunAlt = altOf(sun);
@@ -1018,7 +1020,8 @@ export function runVolStage2(c: VolC2) {
     ci.moonIrrRatio = rawMoonGain;
     ci.diff3D = Number(cu.genusDiff3D?.value ?? 0);
     ci.skyLightScale = clouds.skyLightScale;
-    ci.groundBounceScale = clouds.groundBounceScale;
+    // 구름 아래 땅의 반사율(자리 · 계절 · 적설 · 해 고도)
+    ci.ground = groundBounceOf(vst.lastInput.ground, (vst.lastSunAltForLight * Math.PI) / 180, ci.cloudAirShade, vst.airRegionQ, groundNow);
     // ── 네이티브 +@ 볼륨 물리 파라미터 갱신 (Zero-GC, 기본 프리셋 호환) ──
     const fx = vst.customFx;
     const wCode = vst.lastInput.thermo?.weatherCode; const hasThunder = wCode === 95 || wCode === 96 || wCode === 99;

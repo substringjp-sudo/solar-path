@@ -407,7 +407,6 @@ export class NativeCloudState {
   resolutionScale = 0.5;
   temporalUpscale = true;
   skyLightScale = 1.0;
-  groundBounceScale = 1.0;
   coverage = 0.2;
   lightShafts = false;
   scatterAnisotropy1 = 0.85;

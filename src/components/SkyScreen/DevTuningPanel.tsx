@@ -177,7 +177,6 @@ const VolumetricPerfRow: React.FC = () => {
   const refine = useCelestialStore(s => s.skySettings.volumetricRefine ?? true);
   const solarSlopeLift = useCelestialStore(s => !!s.skySettings.solarSlopeLift);
   const terrainWaveLift = useCelestialStore(s => !!s.skySettings.terrainWaveLift);
-  const groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo);
   const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma);
   const cloudEnvTexture = useCelestialStore(s => !!s.skySettings.cloudEnvTexture);
   const satCloud = useCelestialStore(s => !!s.skySettings.volumetricSatCloud);
@@ -263,9 +262,6 @@ const VolumetricPerfRow: React.FC = () => {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ terrainWaveLift: !terrainWaveLift })} style={chip(terrainWaveLift)}>
           <Text style={styles.volChipText}>지형 산악파(산)</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ groundBounceAlbedo: !groundBounceAlbedo })} style={chip(groundBounceAlbedo)}>
-          <Text style={styles.volChipText}>지표 반사(설원·사막)</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ toneChroma: !toneChroma })} style={chip(toneChroma)}>
           <Text style={styles.volChipText}>채도 보존 톤(노을)</Text>

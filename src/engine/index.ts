@@ -34,7 +34,6 @@ export type { EyeState, FarBuildingsResult, LongExposureSimMode, LongExposureSim
 export { createToyboxField } from './scene/ToyboxField';
 export type { ToyboxFieldHandle } from './scene/ToyboxField';
 export { createTimewarpState, invalidateTimewarp, recordTimewarpReference, tryComputeTimewarp } from './scene/skyTimewarp';
-export { CLOUD_PASS_REF_ALBEDO } from './terrain/surfaceClimate';
 export { nativeStratiformSelfTest } from './volumetric/cloudGenus';
 export { lastGenusDeckW } from './volumetric/cloudGenusShaders';
 export { nativeWaveSelfTest } from './volumetric/cloudWave';
@@ -42,4 +41,3 @@ export { setExposureMeterAdaptive } from './volumetric/exposureMeter';
 export { HAZE_BACKGROUND_AOD } from './volumetric/liveScene';
 
 export type { VolumetricPhaseOf, VolumetricSceneState } from './scene/SkyScene3DHelpers';
-export { meanGroundAlbedo } from './terrain/surfaceClimate';

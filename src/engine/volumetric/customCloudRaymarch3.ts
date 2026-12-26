@@ -202,6 +202,7 @@ void main() {
 
   vec3 camUp = normalize(uCamPosEcef);
   float rayUp = abs(dot(rayDir, camUp));
+  cloudGroundRay(rayDir);
 
   // 활성 구름층 전체 수직 범위 및 실제 구름층 두께 합산 (+ 상층 순수 빙정 권운 여부 판별)
   float minAlt = 1e9;
@@ -555,5 +556,5 @@ void main() {
 
         mediump float viewTau = -log(max(transmittance, 1e-4));
         mediump vec3 sampleLit = cloudSampleLit(sunIrr, skyIrr, muLocal, dot(rayDir, camUp), cosTheta, fwdW, mix(phW0, phI0, iceF), mix(phW1, phI1, iceF),
-          sunTau, viewTau, tauAbove, tauTotal, hClamped, density, iceF, cAO, cDepth, cBeamT, effBeamT, farT, isWaveDeck, vec3(uDiff3D, uSkyLightScale, uGroundBounceScale));
+          sunTau, viewTau, tauAbove, tauTotal, hClamped, density, iceF, cAO, cDepth, cBeamT, effBeamT, farT, isWaveDeck, vec3(uDiff3D, uSkyLightScale, cloudGroundAlb(gGroundSt, uGround0, t * gGroundKmPerM)));
 `;

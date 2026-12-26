@@ -13,6 +13,7 @@
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
+import type { GroundInput } from './groundBounce';
 import {
   Camera,
   ClampToEdgeWrapping,
@@ -201,6 +202,8 @@ export interface VolumetricSceneInput {
   weatherOffsetKm?: [number, number];
   /** §136 열역학 입력(지상 기온·이슬점·기압면 단면). 없으면 물리는 표준대기로 물러납니다. */
   thermo?: ThermoInput;
+  /** 구름 아래 땅의 반사율을 정하는 자리 · 날짜 · 적설(groundBounce.ts). 없으면 세계 평균 */
+  ground?: GroundInput;
   /** §146 에어로졸(미세먼지·연무) 추가 흐림 — 대기 표에 없는 만큼(배경 AOD 초과분)만. 없으면 끔. */
   haze?: HazeInput;
   /**
@@ -707,7 +710,7 @@ export interface VolumetricScene {
   /** 볼륨 하늘이 현재 지형·3D 건물에 적용 중인 경계층 연무 + 저층 구름/비안개(ns·st·구름 속) 수평 소광 계수(km⁻¹). LAYER_MID 의 불빛·불빛건물에 그대로 동기화. */
   surfaceFogExtinctionKm?(): number;
   /** 채도 보존형 톤(기본 0): 컴포저 톤맵에 색도 복원을 섞는 강도 0~1(해 15→35° 에서 서서히 꺼짐). 지면 DISP_TONE_CHROMA 와 같은 식. */
-  setToneChroma?(strength: number): void; setHazeDiag?(mode: number): void; setGroundBounceScale?(scale: number): void; setSolarSlope?(strength: number, sunAltDeg: number, sunAzDeg: number): void; setTerrainWave?(on: boolean): void; // setHazeDiag: 해질녘 번짐 진단(0 끔, 1~6 항 끄기, 7 NaN 표시, 8 지형 판정 표시) · setGroundBounceScale: 구름 밑면 지표 반사광 배율(평균 알베도/0.14, 1=옛 동작)
+  setToneChroma?(strength: number): void; setHazeDiag?(mode: number): void; setSolarSlope?(strength: number, sunAltDeg: number, sunAzDeg: number): void; setTerrainWave?(on: boolean): void; // setHazeDiag: 해질녘 번짐 진단(0 끔, 1~6 항 끄기, 7 NaN 표시, 8 지형 판정 표시)
   /** 하늘·구름이 읽는 Bruneton 대기 LUT(지형 공기원근이 같은 표를 읽도록). 아직 안 만들어졌으면 null. */
   atmosphereLuts?(): { transmittance: Texture; irradiance: Texture; scattering: Texture; singleMie: Texture; earthRadiusM: number; atmosTopM: number } | null;
   /** 실제 볼륨 구름(광학두께 τ · 원거리 가림)과 안개(시정 소광)를 통과해 지표·건물에 닿는 연속 직달/구름/확산 투과율(0~1). */

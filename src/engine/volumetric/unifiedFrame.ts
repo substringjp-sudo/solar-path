@@ -219,7 +219,6 @@ export function createUnifiedFrameState(initialOverlayTex: Texture, sunDir: Vect
     moonLightW: 0,
     diff3D: 0,
     skyLightScale: 1,
-    groundBounceScale: 1,
     maxRayM: 200000,
     minStepM: 50,
     maxSteps: 96,
