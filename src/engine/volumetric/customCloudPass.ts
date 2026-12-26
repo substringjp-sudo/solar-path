@@ -140,6 +140,8 @@ export interface CustomCloudRenderInput {
   hazeG: Vector4;
   cloudAirShade: number;
   cloudSkyT: number;
+  /** 둘레 구름 그늘(airRegion.ts, 앱 합성의 airR 과 같은 값). 없으면 관측점 값만 */
+  airR?: readonly Vector4[];
   moonLightW?: number;
   diff3D?: number;
   skyLightScale?: number;
@@ -356,6 +358,8 @@ export function createCustomCloudPass(
     uHazeG: { value: new Vector4(1, 0, 0, 0) },
     uCloudAirShade: { value: 0 },
     uCloudSkyT: { value: 1 },
+    uAirR: { value: Array.from({ length: 8 }, () => new Vector4()) },
+    uAirRegOn: { value: 0 },
     uDiff3D: { value: 0 },
     uSkyLightScale: { value: 1 },
     uGroundBounceScale: { value: 1 },
@@ -671,6 +675,8 @@ export function createCustomCloudPass(
       (u.uHazeL.value as Vector4).copy(input.hazeL); (u.uHazeG.value as Vector4).copy(input.hazeG);
       u.uCloudAirShade.value = input.cloudAirShade;
       u.uCloudSkyT.value = input.cloudSkyT;
+      u.uAirRegOn.value = input.airR ? 1 : 0;
+      if (input.airR) (u.uAirR.value as Vector4[]).forEach((v, k) => v.copy(input.airR![k]));
       u.uDiff3D.value = input.diff3D ?? 0;
       u.uSkyLightScale.value = input.skyLightScale ?? 1;
       u.uGroundBounceScale.value = input.groundBounceScale ?? 1;

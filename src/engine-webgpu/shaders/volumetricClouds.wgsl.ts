@@ -9,6 +9,7 @@
  * - 선형 HDR 복사휘도(`rgb`)와 투과율(`a = T`)을 출력해 `L_out = L_cloud + T * L_sky`로 물리 합성
  */
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_DIST_READ, CLOUD_GROUND, CLOUD_LIGHT } from './cloudWeather.generated';
 
 /** 구름 그림자 지도의 자리 ↔ 땅 거리(m). 가까운 곳은 촘촘히(가운데 한 칸 약 23 m), 멀수록 성기게. 굽는 쪽과 읽는 쪽(worldCommon)이 함께 씀. */
@@ -86,6 +87,9 @@ struct CloudUniforms {
   waveDrift: vec4<f32>,
   // x: 하늘빛 가림 세기, y: 위층을 지난 직사광 몫, z: 땅 그림자용 기둥 두께
   waveLight: vec4<f32>,
+  // 구름 아래 공기 그늘의 지역 분포(airRegion.wgsl)
+  airOn: vec4<f32>,
+  air: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -463,6 +467,7 @@ fn laneLit(L: CloudLane, R: LaneRay, sun: SunAt, sky2pi: vec3<f32>, ph: Phases, 
 }
 
 // 눈 ~ 구름 사이 공기가 더하는 빛(앱 computeBrunetonAerial): 두 자리 산란 표의 차이 × 구름 밑 공기 그늘
+${airRegionWgsl('cloud', 'vec2<f32>(cloud.altTime.z, cloud.cover.y)')}
 struct Air { trans: vec3<f32>, light: vec3<f32> };
 fn airOf(R: LaneRay, altKm: f32, dKm: f32) -> Air {
   var o: Air;
@@ -474,10 +479,10 @@ fn airOf(R: LaneRay, altKm: f32, dKm: f32) -> Air {
   o.trans = airToCloud(R.r0, altKm, d);
   let inR = max(vec3<f32>(0.0), R.scatR - o.trans * sampleScattering3D(atm, scatteringTex, linearSamp, rH, muH, muSH, R.nu, false));
   let inM = max(vec3<f32>(0.0), R.scatM - o.trans * sampleScattering3D(atm, singleMieTex, linearSamp, rH, muH, muSH, R.nu, false));
-  let shade = clamp(cloud.altTime.z, 0.0, 1.0);
+  let air = regionalAir(R.rd, 0.0, d);
   let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, R.r0, R.mu);
   let inFrac = clamp((vec3<f32>(1.0) - o.trans) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
-  o.light = (inR * rayleighPhase(R.nu) + inM * miePhase(0.8, R.nu)) * atm.skyRadToLum.xyz * mix(1.0, cloud.cover.y, shade) + R.nightAir * inFrac;
+  o.light = (inR * rayleighPhase(R.nu) + inM * miePhase(0.8, R.nu)) * atm.skyRadToLum.xyz * mix(1.0, air.y, air.x) + R.nightAir * inFrac;
   return o;
 }
 

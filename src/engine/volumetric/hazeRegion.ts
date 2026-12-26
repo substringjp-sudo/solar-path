@@ -4,7 +4,7 @@
  */
 import type { CloudData } from '../../utils/weather/weatherTypes';
 import type { MetarObs } from '../../utils/weather/metar';
-import { REGION_RINGS_KM, regionalObsOf } from '../../utils/weather/regionalAir';
+import { regionalObsOf } from '../../utils/weather/regionalAir';
 import type { HazeInput, HazeRegion } from './hazeTypes';
 export type { HazeInput, HazeRegion };
 import { hazeFromObs } from './liveSceneHaze';
@@ -39,23 +39,15 @@ export function withHazeRegion(haze: HazeInput | undefined, obs: CloudData, grou
   };
 }
 
-const [R1, R2] = REGION_RINGS_KM.map(r => r.toFixed(1));
-/** hazeR0 = (켜짐, 관측점 안개 배율). en = 시선의 (동, 북) 성분(길이 = 수평 비율), d0~d1 = 층 안 구간(km). 돌려주는 값 (연무 배율, 안개 배율). */
+/** 적분 식 volRegSeg · volRegAz 는 CLOUD_GROUND_GLSL(REGION_SEG_GLSL)에 있어 그 뒤에 둠. hazeR0 = (켜짐, 관측점 안개 배율). en = 시선의 (동, 북) 성분(길이 = 수평 비율), d0~d1 = 층 안 구간(km). 돌려주는 값 (연무 배율, 안개 배율). */
 export const HAZE_REGION_GLSL = `
 uniform vec4 hazeR[8];
 uniform vec2 hazeR0;
-vec2 volRegInt(vec4 q, float r) {
-  vec2 c = vec2(1.0, hazeR0.y);
-  float a = min(r, ${R1}), b = clamp(r - ${R1}, 0.0, ${R2} - ${R1});
-  return c * a + (q.xz - c) * (a * a / (2.0 * ${R1})) + q.xz * b + (q.yw - q.xz) * (b * b / (2.0 * (${R2} - ${R1}))) + q.yw * max(r - ${R2}, 0.0);
-}
 vec2 volRegMean(vec2 en, float d0, float d1) {
   if (hazeR0.x < 0.5) return vec2(1.0, hazeR0.y);
-  float L = length(en), az = (L > 1e-4 ? atan(en.x, en.y) : 0.0) * 1.2732395 + 8.0;
-  int i = int(floor(az)); float f = smoothstep(0.0, 1.0, az - floor(az));
-  vec4 q = mix(hazeR[i % 8], hazeR[(i + 1) % 8], f);
-  float r0 = d0 * L, r1 = max(d1 * L, r0 + 0.05);
-  return (volRegInt(q, r1) - volRegInt(q, r0)) / (r1 - r0);
+  float L = length(en); vec2 az = volRegAz(en);
+  float r0 = d0 * L;
+  return volRegSeg(mix(hazeR[int(az.x)], hazeR[int(mod(az.x + 1.0, 8.0))], az.y), vec2(1.0, hazeR0.y), r0, max(d1 * L, r0 + 0.05));
 }
 vec2 volRegEN(vec3 v) { return vec2(dot(v, cityEast), dot(v, cityNorth)); }
 /** 시선이 땅 붙은 층(꼭대기 zT) 안에 있는 구간. */

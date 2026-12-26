@@ -75,10 +75,9 @@ float bf_sampleBldHeight(vec2 g) {
   return (t.r + t.g) * 255.0 + t.b;
 }
 
-float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad, float directVis) {
-  float vis = clamp(directVis, 0.0, 1.0);
-  int nSteps = int(ceil(${BLD_SH_STEPS}.0 * vis));
-  if (nSteps <= 0 || uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > ${BLD_SH_MAX_DIST}) return 0.0;
+float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad) {
+  const int nSteps = ${BLD_SH_STEPS};
+  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > ${BLD_SH_MAX_DIST}) return 0.0;
   float distFade = 1.0 - smoothstep(${BLD_SH_FADE_START}, ${BLD_SH_MAX_DIST}, vDistM);
   float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
   float sec2 = 1.0 + tanAlt * tanAlt;
@@ -102,7 +101,7 @@ float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float l
       }
     }
   }
-  return bestShade * distFade * vis;
+  return bestShade * distFade;
 }
 
 float bf_hash13(vec3 p3) {
@@ -375,8 +374,6 @@ void main() {
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
 
-  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
-  float shadowVis = smoothstep(0.06, 0.85, cloudT);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
@@ -384,8 +381,8 @@ void main() {
   // 옛 그림자 흐림(-0.3°→+1.4°)은 해가 떠 있는데 이웃 건물 그림자를 지워 해질녘 아래층 벽이 "해 받음"이 됐음 → 앞 공기 번짐(지형 Frag2 와 같은 원인).
   // 그림자는 해가 떠 있는 내내 그대로, 원반(각반경 0.265°)이 지평선 아래로 가면 직달 0.
   float sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad);
-  if (ndl > 0.0 && shadowVis > 0.001 && sunDiscUp > 0.001 && moonShare < 0.995) {
-    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad), shadowVis);
+  if (ndl > 0.0 && sunDiscUp > 0.001 && moonShare < 0.995) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), max(0.002, uSunAltRad));
   }
   ndl *= sunDiscUp;
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
@@ -394,8 +391,8 @@ void main() {
   float moonAltFade = smoothstep(-0.02, 0.02, uMoonAltRad);
   float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
   float moonShadowFade = smoothstep(-0.005, 0.025, uMoonAltRad);
-  if (ndlMoon > 0.0 && shadowVis > 0.001 && moonShadowFade > 0.001 && moonShare > 0.005) {
-    ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad), shadowVis);
+  if (ndlMoon > 0.0 && moonShadowFade > 0.001 && moonShare > 0.005) {
+    ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad));
   }
 
   vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
@@ -421,7 +418,7 @@ void main() {
   float rawWallHemi = clamp(0.62 * wallAz * groundAo * heightGrad + parapetBoost, 0.36, 1.18);
   float skyHemi = abs(n.y) > 0.5
     ? (0.96 + 0.14 * n.y)
-    : mix(rawWallHemi, max(rawWallHemi, 0.68), clamp(uOvercast, 0.0, 1.0) * 0.70);
+    : rawWallHemi;   // 흐린 날 고르게 밝아지는 몫은 합성이 그 자리 구름으로(cloudGroundWallAmb)
   // 건물 전용: lit2.g(vtWet) 채널에 실제 정규화 벽면 높이(벽면: 0.02..0.90, 옥상: 0.98)를 인코딩해 볼륨 패스에 전달
   float bldHeightCode = abs(n.y) > 0.5
     ? 0.98
@@ -560,17 +557,16 @@ void main() {
 
   vec3 n = normalize(vNormalW);
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
-  float shadowVis = smoothstep(0.06, 0.85, cloudT);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
   float ndlSunRaw = max(0.0, dot(n, sun));
   float ndl = ndlSunRaw;
-  if (ndl > 0.0 && shadowVis > 0.001 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
-    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad, shadowVis);
+  if (ndl > 0.0 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
+    ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
   }
   // 표적이 해를 못 받는 정도(등진 면 · 이웃 건물 그늘) — 아래 공기원근의 연무 단일산란 몫(bf_hazeLitWeight)에 씀
-  float bldTgtShaded = (ndlSunRaw > 1e-4 ? 1.0 - ndl / ndlSunRaw : 1.0) * shadowVis;
+  float bldTgtShaded = (ndlSunRaw > 1e-4 ? 1.0 - ndl / ndlSunRaw : 1.0);
 
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
@@ -578,8 +574,8 @@ void main() {
   float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722)), dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722))) + moonLum, 1e-6);
-  if (ndlMoon > 0.0 && shadowVis > 0.001 && uMoonAltRad > 0.002 && moonShare > 0.005) {
-    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad, shadowVis);
+  if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && moonShare > 0.005) {
+    ndlMoon *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), uMoonAltRad);
   }
   float sunUp = max(0.0, sin(uSunAltRad));
   float moonUp = max(0.0, sin(uMoonAltRad));

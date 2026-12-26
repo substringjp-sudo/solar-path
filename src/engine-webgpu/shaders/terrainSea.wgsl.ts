@@ -705,7 +705,7 @@ fn shadeWaterSurface(
   slope *= (0.35 + 1.3 * n3) * (1.0 - 0.35 * foamW);
   let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
-  let cloudSunTrans = clamp(world.building.z, 0.16, 1.0);
+  let cloudSunTrans = clamp(1.0 - light.air.x, 0.16, 1.0);
   let globalSunIrr = light.sunIrr * cloudSunTrans;
   let directSunIrr = light.sunIrr * cloudShadow;
   let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / 0.84, 0.0, 1.0));
@@ -890,7 +890,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, curbCol, curbW * 0.75);
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
-    let cloudSunTransRoad = clamp(world.building.z, 0.16, 1.0);
+    let cloudSunTransRoad = clamp(1.0 - light.air.x, 0.16, 1.0);
     let roadWetness = select(
       0.0,
       clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
@@ -923,7 +923,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
     if (wetShoreW > 0.01) {
-      let cloudSunTrans = clamp(world.building.z, 0.16, 1.0);
+      let cloudSunTrans = clamp(1.0 - light.air.x, 0.16, 1.0);
       let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / 0.84, 0.0, 1.0));
       let Vwet = -rd;
       let ndotvWet = max(dot(N, Vwet), 0.02);

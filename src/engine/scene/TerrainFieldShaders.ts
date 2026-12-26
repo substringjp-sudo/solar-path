@@ -701,12 +701,11 @@ void main() {
   float driftBase = 0.88;
   if (uSnowCover > 0.001 || h0 > uSnowLineM - uSnowBeltM * 2.8) {
     float shade = 0.0;
-    float shadowDirectVis = smoothstep(0.06, 0.85, clamp(1.0 - uOvercast, 0.0, 1.0));
     float sunShadowFade = smoothstep(-0.02, 0.015, uSunAltRad);
-    if (uBakedShadeValid > 0.5 && shadowDirectVis > 0.001 && sunShadowFade > 0.001) {
+    if (uBakedShadeValid > 0.5 && sunShadowFade > 0.001) {
       vec4 bHz = texture2D(uBakedShadeTex, vUv);
       float hzSun = -0.10 + (bHz.r + bHz.g) * 0.60;
-      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun) * sunShadowFade * shadowDirectVis;
+      shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun) * sunShadowFade;
     }
 
     float aspectAngle = atan(n.x, n.z);

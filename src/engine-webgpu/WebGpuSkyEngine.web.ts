@@ -391,6 +391,7 @@ export class WebGpuSkyEngine {
       nightWindowRate: input.nightWindowRate,
       nightWindowGlow: input.nightWindowGlow,
       cloudSunTrans,
+      airRegion: light.sky.region,
       cloudSkyT: Math.max(0.05, light.sky.deckT),
       betaMie: input.betaMie,
       fogExtKm: input.fogExtKm,
@@ -425,6 +426,7 @@ export class WebGpuSkyEngine {
           urbanGlow,
           hazeExt: horizonHazeExt,
           airShade: light.sky.shade,
+          airRegion: light.sky.region,
           cloudSkyT: Math.max(0.05, light.sky.deckT),
         })
       : false;

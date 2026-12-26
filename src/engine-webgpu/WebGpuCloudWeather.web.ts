@@ -200,7 +200,7 @@ export async function loadWebGpuCloudWeather(
     waveTau = tauModel * scale;
     wave = { ...rest, sigmaPerKm: 1000 * densityScale * scale, n: field.n, nz: field.nz, half16: field.half16, halfM: field.halfM, tau: field.tau, chi: field.chi, edge: field.edge };
   }
-  return { sceneMs: args.date.getTime(), lanes, wave, channels, tileKey: JSON.stringify(channels), macro, dist, sky: cloudSkyOf(scene.input.layers, waveTau), waveTau };
+  return { sceneMs: args.date.getTime(), lanes, wave, channels, tileKey: JSON.stringify(channels), macro, dist, sky: cloudSkyOf(scene.input, waveTau), waveTau };
 }
 
 /**
@@ -231,7 +231,7 @@ export function advanceWebGpuCloudLayers(data: WebGpuCloudWeatherData, args: Liv
       return g ? [x + flowParam(g, 'windU', 0) * hours, y + flowParam(g, 'windV', 0) * hours] : [x, y];
     }), B.driftKm),
   };
-  return { ...data, sceneMs: args.date.getTime(), wave, dist, sky: cloudSkyOf(scene.input.layers, data.waveTau), lanes: data.lanes.map((l) => byChannel.get(l.channel) ?? drifted(l)) };
+  return { ...data, sceneMs: args.date.getTime(), wave, dist, sky: cloudSkyOf(scene.input, data.waveTau), lanes: data.lanes.map((l) => byChannel.get(l.channel) ?? drifted(l)) };
 }
 
 /** 세포 무늬(RGB) + 가장자리 잡음(A) 256² 반복 타일 — WebGL2 와 같은 바이트. */

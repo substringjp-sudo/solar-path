@@ -207,12 +207,10 @@ export function createTerrainBaker(
     const hasDem = u.uDemValid?.value > 0.5 || u.uDemFarValid?.value > 0.5;
     const shadeAzStep = skipShadeBake ? 0.035 : 0.01;
     const qs = (x: number) => Math.round(x / shadeAzStep);
-    const directVis = Math.max(0, Math.min(1, 1 - Number(u.uOvercast?.value ?? 0)));
-    const sunActive = u.uSunAltRad.value > -0.02 && directVis > 0.06;
+    const sunActive = u.uSunAltRad.value > -0.02;
     const moonActive =
       u.uSunAltRad.value < 0.08
       && u.uMoonAltRad.value > 0.002
-      && directVis > 0.06
       && (u.uMoonRadiance.value as THREE.Vector3).lengthSq() > 1e-8;
     const anyDirectShadow = sunActive || moonActive;
 
@@ -313,7 +311,7 @@ export function createTerrainBaker(
     const snowActive = snowCover > 0.001 || snowLineM < 4500;
     const shadeValid = u.uBakedShadeValid?.value > 0.5 ? 1 : 0;
     const shadePart = snowActive
-      ? `${shadeValid}|${bakedShadeKey}|${Math.round(Number(u.uSunAltRad?.value ?? 0) / 0.05)}|${Math.round(Number(u.uOvercast?.value ?? 0) / 0.1)}`
+      ? `${shadeValid}|${bakedShadeKey}|${Math.round(Number(u.uSunAltRad?.value ?? 0) / 0.05)}`
       : 'dry';
 
     const weatherKey = `${patchSerial}|${ambValid}|${bakedAttrKey}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;

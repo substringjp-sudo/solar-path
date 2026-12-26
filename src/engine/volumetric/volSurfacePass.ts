@@ -46,7 +46,7 @@ import { pickRenderTargetType } from '../../utils/perf/webglCapabilities';
 import { injectIrradianceLogMu, type LightingFixFlags } from './lightingFix';
 import { macroPairGlsl } from './macroShader';
 import { VOL_SURFACE_CLOUD_SOFT_GLSL, VOL_WATER_BODY_GLINT_GLSL, VOL_WATER_SSR_BLD_LIGHT_GLSL } from './volSurfaceCloudGlsl';
-import { GROUND_GRAIN_GLSL } from './volumetricShaders'; import { GROUND_FOG_GLSL } from './groundFog'; import { HAZE_REGION_GLSL } from './hazeRegion'; import { HAZE_EVAL_GLSL, HAZE_LAYER_GLSL } from './hazeLayer';
+import { GROUND_GRAIN_GLSL } from './volumetricShaders'; import { GROUND_FOG_GLSL } from './groundFog'; import { HAZE_REGION_GLSL } from './hazeRegion'; import { AIR_REGION_GLSL, HAZE_EVAL_REGION_GLSL } from './airRegion'; import { HAZE_LAYER_GLSL } from './hazeLayer';
 
 const VERTEX_SHADER = /* glsl */ `
 uniform mat4 projectionMatrixInverse;
@@ -113,6 +113,9 @@ const SHARED_UNIFORM_KEYS = [
   'hazeG',
   'hazeR0',
   'hazeR',
+  'airR',
+  'airF',
+  'airR0',
   'moonLightW',
   'moonIrrRatio',
   'hdrBufGain',
@@ -173,7 +176,9 @@ function buildSurfaceFragmentBase(): string {
     'in vec2 vUv;',
     'in vec3 vCameraPosition;',
     'in vec3 vRayDirection;',
-    'out vec4 fragColor;',
+    'layout(location = 0) out vec4 fragColor;',
+    // r: 화소의 해 몫 × 그 자리의 구름 투과(합성의 지형 앞 연무가 씀 — 폰 합성은 같은 셰이더라 변수로 넘김)
+    'layout(location = 1) out vec4 fragLit;',
     '',
     BRUNETON_COMMON,
     BRUNETON_RUNTIME,
@@ -217,7 +222,7 @@ function buildSurfaceFragmentBase(): string {
     'uniform sampler2D cityAzTex;',
     'uniform float cityAzOn;',
     'uniform vec3 cityNorth;',
-    'uniform vec3 cityEast;', HAZE_REGION_GLSL,
+    'uniform vec3 cityEast;', HAZE_REGION_GLSL, AIR_REGION_GLSL,
     'uniform sampler2D farWeatherTex;',
     'uniform float farWeatherOn;',
     'uniform sampler2D farMacroTexAB;',
@@ -274,8 +279,8 @@ function buildSurfaceFragmentBase(): string {
     'float volEvalSurfaceCloudTrans(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
     '  if (farWeatherOn < 0.5) return 1.0;',
     '  float sinL = dot(lightDir, upDir);',
-    '  float globalTr = clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
     '  float slabW = smoothstep(0.005, 0.045, sinL);',
+    '  float globalTr = 1.0; if (slabW < 0.999) { vec3 gA = volAirAt(worldPosKm - vCameraPosition); globalTr = 1.0 - max(gA.x, gA.z); }',
     '  if (slabW <= 0.001) return globalTr;',
     '  float hSurfKm = max(0.0, length(worldPosKm) - 6360.0);',
     '  float muL = max(sinL, 0.045);',
@@ -343,20 +348,20 @@ function buildSurfaceFragmentBase(): string {
     '  vec3 unusedSky;',
     '  vec3 sunUpE = GetSunAndSkyIrradiance(pos, upDir, sunDir, outSkyE);',
     '  outSunE = GetSunAndSkyIrradiance(pos, sunDir, sunDir, unusedSky);',
-    '  float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);',
+    '  float shade = airShadeR;',
     '  outSunE *= 1.0 - shade;',
-    '  float tdCloud = clamp(1.0 - (1.0 - cloudSkyT) / max(shade, 1e-3), 0.0, 1.0);',
+    '  float tdCloud = clamp(1.0 - (1.0 - airSkyTR) / max(shade, 1e-3), 0.0, 1.0);',
     '  float cloudOptPath = -log(max(tdCloud, 0.05));',
     '  vec3 cloudWaterSpecT = exp(-vec3(0.085, 0.032, 0.0) * cloudOptPath);',
     '  outSkyE = (1.0 - shade) * outSkyE + shade * tdCloud * (sunUpE + outSkyE) * cloudWaterSpecT;',
     '  if (moonIrrRatio > 1e-10) { vec3 mSkyE; vec3 mSunUp = GetSunAndSkyIrradiance(pos, upDir, moonDirection, mSkyE); outSkyE += ((1.0 - shade) * mSkyE + shade * tdCloud * (mSunUp + mSkyE) * cloudWaterSpecT) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  outSunE *= hdrBufGain; outSkyE *= hdrBufGain;',
     '}',
-    HAZE_EVAL_GLSL,
+    HAZE_EVAL_REGION_GLSL,
     '',
     'void main() {',
     '  if (terrainDistOn < 0.5 || terrainLitOn < 0.5) {',
-    '    fragColor = vec4(0.0, 0.0, 0.0, 1.0);',
+    '    fragColor = vec4(0.0, 0.0, 0.0, 1.0); fragLit = vec4(0.0);',
     '    return;',
     '  }',
     '  vec2 uv = vUv;',
@@ -372,11 +377,12 @@ function buildSurfaceFragmentBase(): string {
     '  }',
     '  float vtKm = terrainDistDecodeKm(vtDistRaw);',
     '  if (vtKm >= 1e8) {',
-    '    fragColor = vec4(0.0, 0.0, 0.0, 1.0);',
+    '    fragColor = vec4(0.0, 0.0, 0.0, 1.0); fragLit = vec4(0.0);',
     '    return;',
     '  }',
     '  vec3 rayDirection = normalize(vRayDirection);',
-    '  float shadowLength = max(volTerrainShadowKm(rayDirection, 1e9), max(cloudAirShade, farAirShade) * min(vtKm, 350.0));',
+    '  volAirSetRay(rayDirection, vtKm);',
+    '  float shadowLength = max(volTerrainShadowKm(rayDirection, 1e9), airShadeR * min(vtKm, 350.0));',
     '  vec4 vtLit = textureLod(terrainLit, vtUv, 0.0);',
     '  vec3 vtAlb = vtLit.rgb * vtLit.rgb;',
     '  vec4 vtL2 = textureLod(terrainLit2, vtUv, 0.0);',
@@ -390,11 +396,12 @@ function buildSurfaceFragmentBase(): string {
     '  if (moonIrrRatio > 1e-10) { vec3 mVtSky, mVtUnused; GetSunAndSkyIrradiance(vtP, vtUp, moonDirection, mVtSky); vec3 mVtSun = GetSunAndSkyIrradiance(vtP, moonDirection, moonDirection, mVtUnused); vtSky += (mVtSky + mVtSun * max(0.0, dot(vtUp, moonDirection)) * 0.65) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  vtSky *= hdrBufGain; vtSun *= hdrBufGain;',
     '  if (fogP.x > 0.0) { float gT; vec3 gD, gU; volFogFlux(length(vtP) - 6360.0, dot(vtUp, sunDirection), volRegMean(volRegEN(rayDirection), vtKm, vtKm).y, vtSun, vtSky, gT, gD, gU); vtSky = gD; vtSun *= gT; }',
+    '  vec3 vtAir = volAirAt(rayDirection * vtKm);',
     '  float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
-    '  float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
+    '  float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : 1.0 - max(vtAir.x, vtAir.z);',
     '  float vtLocalCloudy = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
     '  if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }',
-    '  vtSky = cloudGroundSky(vtSky, vtLocalCloudy, cloudAirShade);',
+    '  vtSky = cloudGroundSky(vtSky, vtLocalCloudy, vtAir.x);',
     '  vec3 vtRad;',
     '  if (vtDistRaw.b > 0.5) {',
     '    float cosV = max(0.02, -dot(rayDirection, vtUp));',
@@ -411,7 +418,7 @@ function buildSurfaceFragmentBase(): string {
     '    refl *= hdrBufGain;',
     '    float seaSunBlock = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
     '    bool seaFullRefl = farSoftShadow > 0.5 && vtKm <= 28.0;',
-    '    float reflCloudA = clamp(max(vtLocalCloudy, max(cloudAirShade, farAirShade)), 0.0, 1.0);',
+    '    float reflCloudA = clamp(max(vtLocalCloudy, max(vtAir.x, vtAir.z)), 0.0, 1.0);',
     '    if (farWeatherOn > 0.5 && vtKm <= 28.0) reflCloudA = clamp(1.0 - volEvalSurfaceCloudTrans(vtP, vtUp, reflDir), 0.0, 1.0);',
     '    float seaOvercast = reflCloudA;',
     '    if (seaFullRefl && seaSunBlock > 0.01) {',
@@ -429,7 +436,7 @@ function buildSurfaceFragmentBase(): string {
     '    }',
     '    float sunElevSin = dot(vtUp, nSun);',
     '    vec3 clearRefl = mix(refl, vec3(dot(refl, vec3(0.2126, 0.7152, 0.0722))), 0.75 * seaOvercast);',
-    '    clearRefl *= mix(1.0, clamp(cloudSkyT, 0.05, 1.0), seaOvercast);',
+    '    clearRefl *= mix(1.0, clamp(vtAir.y, 0.05, 1.0), seaOvercast);',
     '    float dRefl = 1e4;',
     '    float hasCloudBase = 1.0 - smoothstep(20.0, 45.0, cloudAirBaseKm);',
     '    float seaCloudReflW = seaOvercast * hasCloudBase;',
@@ -446,10 +453,11 @@ function buildSurfaceFragmentBase(): string {
     '    }',
     '    if (hazeOn > 0.5) {',
     '      vec3 rSunE, rSkyE, rT, rL;',
+    '      vec2 airRay = vec2(airShadeR, airSkyTR); airShadeR = max(vtAir.x, vtAir.z); airSkyTR = vtAir.y;   // 되비친 하늘은 물 자리의 공기를 지남',
     '      volHazeIrradiance(vtP, vtUp, nSun, rSunE, rSkyE);',
     '      float rZ = max(length(vtP) - 6360.0, 0.0);',
     '      vec2 rPath = mix(volHazePath(rZ, cosV, 1e4, 1.0), volHazePath(rZ, cosV, dRefl, 1.0), seaCloudReflW);',
-    '      volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, rPath, volHazeA(rZ), 1.0, rT, rL);',
+    '      volEvalHaze(reflDir, vtUp, nSun, rSunE, rSkyE, rPath, volHazeA(rZ), 1.0, rT, rL); airShadeR = airRay.x; airSkyTR = airRay.y;',
     '      refl = refl * rT + rL;',
     '    }',
     '    float ssrMaxDistKm = farSoftShadow > 0.5 ? 28.0 : 16.0;',
@@ -526,11 +534,13 @@ function buildSurfaceFragmentBase(): string {
     `        float hAmb = hL2.r * ${LIT2_AMB_RANGE.toFixed(2)};`,
     '        float hFill = hL2.b;',
     '        float hIsBld = (ssrHitDistRaw.b > 0.25 && ssrHitDistRaw.b <= 0.5) ? 1.0 : 0.0;',
+    '        float hCloudT = farWeatherOn > 0.5 ? volEvalSurfaceCloudTrans(vCameraPosition + surfRelKm + ssrDir * ssrHitT, vtUp, sunDirection) : vtCloudEffT;',
+    '        hAmb = mix(hAmb, cloudGroundWallAmb(hAmb, hCloudT), hIsBld);',
     '        float hNight = clamp(nightDark, 0.0, 1.0);',
     '        float hSpatialCity = mix(1.0, hFill, hNight);',
     '        float hAmbCurve = 0.08 + 0.92 * pow(clamp(hAmb, 0.0, 1.5), 1.25);',
     '        float hSunH = max(0.0, sunElevSin);',
-    '        vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * cloudGroundSkyMul(vtCloudEffT) + vtSun * (hSunH * hFill * cloudGroundFillMul(vtCloudEffT) * (1.0 - hNight))) * hAmb);',
+    '        vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * hCloudT) + (vtSky * cloudGroundSkyMul(hCloudT) + vtSun * (hSunH * hFill * cloudGroundFillMul(hCloudT) * (1.0 - hNight))) * hAmb);',
     '        hitRad += (hAlb * albedoScale * mix(0.24, 1.65, hSpatialCity) + vec3(0.052, 0.038, 0.020) * pow(hSpatialCity, 1.25) * hNight * (1.0 - hIsBld)) * cityTerrainIrr * hAmbCurve;',
     '        hitRad += hAlb * albedoScale * nightAmbientIrr * hAmbCurve;',
     ...VOL_WATER_SSR_BLD_LIGHT_GLSL,
@@ -572,6 +582,7 @@ function buildSurfaceFragmentBase(): string {
     '    float nightMask = clamp(nightDark, 0.0, 1.0);',
     '    float vtFillLocal = vtFill * (1.0 - nightMask);',
     '    float spatialCity = mix(1.0, vtFill, nightMask);',
+    '    vtAmb = mix(vtAmb, cloudGroundWallAmb(vtAmb, vtCloudEffT), isWall);',
     '    float ambCurve = 0.08 + 0.92 * pow(clamp(vtAmb, 0.0, 1.5), 1.25);',
     '    float contactAo = mix(1.0, mix(0.70, 1.0, smoothstep(0.0, 0.42, wallH)), isWall);',
     '    float vtSkyCloudMod = cloudGroundSkyMul(vtCloudEffT);',
@@ -593,7 +604,8 @@ function buildSurfaceFragmentBase(): string {
     '      vec3 wRefl = GetSkyRadiance(vtP, wReflDir, 0.0, sunDirection, wT);',
     '      if (moonIrrRatio > 1e-10) { vec3 mWT; wRefl += max(GetSkyRadiance(vtP, wReflDir, 0.0, moonDirection, mWT), vec3(0.0)) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '      wRefl *= hdrBufGain;',
-    '      float wReflCloudA = clamp(max(vtLocalCloudy, cloudAirShade), 0.0, 1.0);',
+    // 반사 방향의 구름(지도 한 점)과 그 자리 둘레 평균 중 큰 값: 낮게 볼 때 지도 한 점의 틈만 믿으면 온통 흐린 날 파란 웅덩이가 생김
+    '      float wReflCloudA = clamp(max(vtLocalCloudy, vtAir.x), 0.0, 1.0); { float wT0 = vtKm <= 20.0 ? volEvalSurfaceCloudTrans(vtP, vtUp, wReflDir) : 1.0; wReflCloudA = farWeatherOn > 0.5 ? clamp(max(1.0 - wT0, vtAir.x), 0.0, 1.0) : wReflCloudA; }',
     '      if (vtKm <= 20.0 && wReflCloudA > 0.01 && cloudAirBaseKm < 45.0) {',
     '        float zCamW = max(0.0, length(vCameraPosition) - 6360.0);',
     '        float zVtW = max(0.0, length(vtP) - 6360.0);',
@@ -636,23 +648,25 @@ function buildSurfaceFragmentBase(): string {
     '  vec3 vtIn = max(GetSkyRadianceToPoint(vCameraPosition, vtP, vtShLen, sunDirection, vtT), vec3(0.0));',
     '  if (moonIrrRatio > 1e-10) { vec3 mInT; vtIn += max(GetSkyRadianceToPoint(vCameraPosition, vtP, 0.0, moonDirection, mInT), vec3(0.0)) * (moonIrrRatio * vec3(1.10, 0.98, 0.84)); }',
     '  vtIn *= hdrBufGain;',
-    '  float vtAirBlock = max(cloudAirShade, farAirShade);',
+    '  float vtAirBlock = airShadeR;',
     '  if (vtAirBlock > 0.01) {',
     '    float vtInL = dot(vtIn, vec3(0.2126, 0.7152, 0.0722));',
-    '    float vtDiffFloor = clamp(cloudSkyT, 0.08, 1.0);',
+    '    float vtDiffFloor = clamp(airSkyTR, 0.08, 1.0);',
     '    vtIn = mix(vtIn, mix(vec3(vtInL), vtIn, 0.35), vtAirBlock) * mix(1.0, vtDiffFloor, vtAirBlock);',
     '  }',
     '  vtRad *= vtT;',
     '  float volSurfaceT = clamp(dot(vtT, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);',
     '  vtRad += vtIn * hdKeep(2.0);',
     '  vtRad += cityTerrainIrr * (0.006 * clamp(nightDark, 0.0, 1.0) * volCityAzGain(rayDirection) * (1.0 - exp(-vtKm * 0.14))) + nightAmbientIrr * (0.006 * (1.0 - exp(-vtKm * 0.10)));',
-    '  fragColor = vec4(vtRad, volSurfaceT);',
+    '  fragColor = vec4(vtRad, volSurfaceT); fragLit = vec4(vtLit.a * vtCloudEffT, 0.0, 0.0, 1.0);',
     '}',
   ].join('\n');
 }
 
 export interface VolSurfacePass {
   readonly texture: Texture;
+  /** r = 해 몫 × 구름 투과 */
+  readonly litTexture: Texture;
   render(renderer: WebGLRenderer): void;
   setSize(w: number, h: number): void;
   setLightingFlags(flags: LightingFixFlags): void;
@@ -672,6 +686,7 @@ export function createVolSurfacePass(
   const w0 = Math.max(1, Math.round(width));
   const h0 = Math.max(1, Math.round(height));
   const rt = new WebGLRenderTarget(w0, h0, {
+    count: 2,
     type: rtType,
     format: RGBAFormat,
     minFilter: LinearFilter,
@@ -717,7 +732,8 @@ export function createVolSurfacePass(
   const orthoCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   return {
-    texture: rt.texture,
+    texture: rt.textures[0],
+    litTexture: rt.textures[1],
     render(r: WebGLRenderer) {
       const distOn = Number(au.get('terrainDistOn')?.value ?? 0);
       const litOn = Number(au.get('terrainLitOn')?.value ?? 0);

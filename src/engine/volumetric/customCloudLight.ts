@@ -2,6 +2,8 @@
  * 구름 한 표본이 내는 빛 — **앱(WebGL2)과 웹(WebGPU)이 함께 쓰는 식 한 벌.** WebGPU 쪽은 tools/webgpu/gen-cloud-wgsl.js 가 이 글자를 그대로 WGSL 로 옮김(CLOUD_LIGHT).
  * 균일변수 · 텍스처를 읽지 않고 인자로만 받으므로 어느 셰이더에도 끼울 수 있음. 여기를 고치면 두 엔진이 함께 바뀜(고친 뒤 생성기를 다시 돌릴 것).
  */
+import { REGION_RINGS_KM } from '../../utils/weather/regionRings';
+
 /** 조각구름 3차원 확산광 배율(앱 · 웹 공통, cloudSampleLit 의 k.x) */
 export const CLOUD_DIFFUSE_3D_APP = 0.4;
 
@@ -170,8 +172,28 @@ mediump vec3 cloudFarLit(mediump vec3 sunIrr, mediump vec3 skyIrr, float muLocal
 }
 `;
 
+const [R1, R2] = REGION_RINGS_KM.map((r) => r.toFixed(1));
+/**
+ * 지역 분포(연무 · 안개 · 구름 그늘)를 읽는 식. 8방위 × 2고리 값을 고리 사이는 직선, 방위 사이는 부드럽게 잇고 바깥 고리 너머는 그대로 둠.
+ * q = (첫째 값 가까운 고리, 먼 고리, 둘째 값 가까운 고리, 먼 고리), c = 관측점의 두 값.
+ */
+export const REGION_SEG_GLSL = /* glsl */ `float volRegArea(float c, float a1, float a2, float r) {
+  float a = min(r, ${R1}), b = clamp(r - ${R1}, 0.0, ${R2} - ${R1});
+  return c * a + (a1 - c) * (a * a / (2.0 * ${R1})) + a1 * b + (a2 - a1) * (b * b / (2.0 * (${R2} - ${R1}))) + a2 * max(r - ${R2}, 0.0);
+}
+// 수평 거리 r0 ~ r1 km 구간의 평균
+vec2 volRegSeg(vec4 q, vec2 c, float r0, float r1) {
+  return vec2(volRegArea(c.x, q.x, q.y, r1) - volRegArea(c.x, q.x, q.y, r0), volRegArea(c.y, q.z, q.w, r1) - volRegArea(c.y, q.z, q.w, r0)) / (r1 - r0);
+}
+// (동, 북) 방향 → (방위 칸 0~7, 다음 칸 비중)
+vec2 volRegAz(vec2 en) {
+  float az = (length(en) > 1e-4 ? atan(en.x, en.y) : 0.0) * 1.2732395 + 8.0;
+  return vec2(mod(floor(az), 8.0), smoothstep(0.0, 1.0, az - floor(az)));
+}
+`;
+
 /** 구름 아래 땅 · 물 · 건물 · 연무가 받는 빛 — 앱의 표면/공중원근 셰이더와 웹 WebGPU 월드 셰이더가 함께 씀(CLOUD_GROUND). */
-export const CLOUD_GROUND_GLSL = /* glsl */ `// 해 쪽으로 만난 자리의 운량 → 그 층을 지난 직사광 몫. 빙정 층은 빛을 거의 앞으로만 흩어 그늘이 옅음.
+export const CLOUD_GROUND_GLSL = /* glsl */ `${REGION_SEG_GLSL}// 해 쪽으로 만난 자리의 운량 → 그 층을 지난 직사광 몫. 빙정 층은 빛을 거의 앞으로만 흩어 그늘이 옅음.
 float cloudGroundTrans(float dens, float tauV, float densPow, float isIce) {
   float tr = exp(-min(tauV * pow(dens, clamp(densPow, 0.4, 2.0)) * mix(1.35, 0.24, step(0.5, isIce)), 6.0));
   return isIce > 0.5 ? max(tr, 0.72) : tr;
@@ -184,6 +206,8 @@ vec3 cloudGroundSky(vec3 skyE, float cloudy, float airShade) {
 float cloudGroundSkyMul(float cloudT) { return mix(0.74, 1.0, cloudT); }
 // 구름을 뚫고 퍼져 내려온 햇빛: 그 자리에서 직사광이 막힌 만큼(× 면 방향 몫 = TERRAIN_LOOK.cloudFill · 법선)
 float cloudGroundFillMul(float cloudT) { return (1.0 - cloudT) * mix(0.45, 1.0, cloudT); }
+// 건물 벽이 받는 하늘빛 몫: 구름에 덮이면 하늘이 고르게 밝아져 어두운 쪽 벽이 올라옴
+float cloudGroundWallAmb(float amb, float cloudT) { return mix(amb, max(amb, 0.68), 0.70 * (1.0 - cloudT)); }
 // 구름 그늘(shade) 아래 공기를 비추는 확산광. sunUpE: 구름 위 해빛의 수평면 조도, skyT: 구름층을 지난 확산광 몫(cloudSkyT).
 //   덱은 해빛과 하늘빛을 모두 받아 여러 번 산란한 뒤 고르게 내보냄 → 색은 거의 흰색. 조각구름은 skyT 가 틈까지 포함하므로 구름 자체 투과만 씀.
 //   Lee & Hernández-Andrés (Applied Optics, 2005): 구름이 두꺼울수록 물방울이 긴 파장을 흡수해 차가운 청회색으로 옮아감.

@@ -7,6 +7,7 @@
  * - 근거리 3D 건물(`BuildingMeshData`) + 원거리 건물 실루엣(`FarBuildingLightData`) + 원거리 간선도로 리본(`FarRoadMeshData`)
  * - 명시적 공용 BindGroupLayout(binding 0..11) + Reverse-Z `depth32float` 깊이 테스트
  */
+import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
@@ -30,7 +31,8 @@ import {
 } from './webgpuTypes';
 
 // WorldUniforms: 12 x vec4<f32> = 48 floats = 192 bytes
-const WORLD_UNIFORM_FLOATS = 48;
+const WORLD_AIR_OFFSET = 48;
+const WORLD_UNIFORM_FLOATS = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
 // TerrainExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (landcoverMeta + bldHeightMeta)
 const TERRAIN_EXTRA_FLOATS = 8;
@@ -274,6 +276,8 @@ export interface WorldFrameParams {
   nightWindowRate: number;
   nightWindowGlow: number;
   cloudSunTrans: number;
+  /** 둘레의 구름 그늘(airRegion.ts). 없으면 관측점 값 */
+  airRegion: readonly number[] | null;
   /** 구름층을 지난 확산광 몫(앱 cloudSkyT) */
   cloudSkyT: number;
   betaMie: number;
@@ -1000,6 +1004,8 @@ export class WebGpuSceneWorld {
     d[45] = this.urbanMeta.valid ? 1 : 0;
     d[46] = this.urbanMeta.paveHalfM;
     d[47] = this.urbanMeta.paveValid ? 1 : 0;
+
+    writeAirRegion(d, WORLD_AIR_OFFSET, params.airRegion);
 
     this.lampEyeHeightM = params.eyeHeightM;
     this.lampGlow = params.nightWindowGlow;

@@ -177,7 +177,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let highQ = world.render.w > 0.5;
   let light = computeBrunetonLightingBase(in.worldPos, max(in.baseElevM, 0.0));
   let cloudShadow = light.cloudT;
-  let globalCloudTrans = clamp(world.building.z, 0.12, 1.0);
+  let globalCloudTrans = clamp(1.0 - light.air.x, 0.12, 1.0);
   let localSunIrr = light.sunIrr * cloudShadow;
   let globalSunIrr = light.sunIrr * globalCloudTrans;
 
@@ -381,7 +381,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     let ndotv = clamp(dot(gN, V), 0.0, 1.0);
     let fresnel = (0.045 + 0.955 * pow(1.0 - ndotv, 5.0)) * glassReflect;
 
-    let clearSkyW = smoothstep(0.16, 0.92, clamp(world.building.z, 0.12, 1.0));
+    let clearSkyW = smoothstep(0.16, 0.92, globalCloudTrans);
     let fogReflDamp = exp(-max(world.haze.y, 0.0) * 0.45 - max(0.0, world.haze.x - 0.02) * 0.65);
 
     let R = reflect(rd, gN);

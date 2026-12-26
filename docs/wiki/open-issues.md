@@ -8,7 +8,6 @@
 | 뽑아 쓰는 값 통합(2026-12-25) 뒤 확인: 폰에서 별 · 카메라 프리셋 · 학습 화면의 구름 종류가 화면과 맞는지. 노을 점수의 AOD → β 맞춤(`verify-aerosol`)은 모형 AOD 로 맞춘 값이라 안개 낀 저녁 점수는 따로 검증 필요. 홈 위젯은 관측 보정 없음 | 확인 대기 | [기상 자료](weather-data.md) |
 | WebGPU 땅 재질 색이 앱보다 약 1.8배 밝음 · 밤하늘이 앱보다 푸르고 어두움(빛 · 노출 식은 12-26 통일) | 열림 | [WebGPU 엔진](webgpu-engine.md) |
 | 땅 구름 그늘을 그 자리 실제 구름으로 통일(2026-12-26) 뒤 확인: 폰에서 맑다가 흐려질 때 땅 · 건물 · 바다 밝기 | 확인 대기 | [구름 빛](cloud-lighting.md) |
-| 빛 점검 ① 다른 자리의 값: 땅 · 건물 · 먼 산의 그림자 옅어짐과 건물 하늘빛이 관측자 운량(`uOvercast`)을 씀 · 덱 아래 공기 그늘(`cloudAirShade`)이 관측자 층 하나로 화면 전체에 적용 · 웹의 지형 앞 공기 그늘(`hTgtCloudT`)만 관측자 평균(앱은 그 자리) · 물에 비친 건물이 물 자리의 구름 그늘을 씀 · WebGPU 는 반사 · 건물 반짝임이 평균 투과(`world.building.z`) | 열림 | [구름 빛](cloud-lighting.md) |
 | 빛 점검 ② 고정값: 구름 밑면이 받는 땅 반사가 늘 0.14(눈 · 바다 · 도시 무관 — 실제값 실험 `groundBounceAlbedo` 는 기본 끔) · 자료 없는 먼 구름의 두께 · τ 고정(`applyFar2DState`) · 구름이 해를 가리는 정도를 세 식(`cloudShadeOf` · `deckTransOf` · `surfaceSunTransmittance`)이 따로 셈 · WebGPU 젖은 길이 강수가 아니라 그늘 × 연무에서 나옴 | 열림 | [구름 빛](cloud-lighting.md) |
 | 구름 층 목록 통일(2026-12-25) 뒤 확인: Windows 실기 모양 · 속도. 맥 크롬에서만 확인 | 확인 대기 | [WebGPU 엔진](webgpu-engine.md) |
 | WebGPU 구름 예약어 · 비구름 닫기 고침(2026-12-25) 뒤 확인: Windows 에서 WebGPU 로 켜지는지 · 속도. 맥 크롬에서만 확인 | 확인 대기 | [WebGPU 엔진](webgpu-engine.md) |

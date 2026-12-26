@@ -9,6 +9,7 @@
  */
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_GROUND } from './cloudWeather.generated';
 import { CLOUD_SHADOW_WARP_WGSL } from './volumetricClouds.wgsl';
 
@@ -44,6 +45,9 @@ struct WorldUniforms {
   haze: vec4<f32>,
   // x: urbanHalfM, y: urbanValid (0/1), z: paveHalfM, w: paveValid (0/1)
   urbanMeta: vec4<f32>,
+  // 구름 아래 공기 그늘의 지역 분포(airRegion.wgsl)
+  airOn: vec4<f32>,
+  air: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -166,6 +170,8 @@ fn samplePaveMask(groundXZ: vec2<f32>) -> vec4<f32> {
 }
 
 struct LightingPair {
+  // 그 자리의 (구름 그늘, 확산광 몫) — 조각구름 하나하나가 아닌 둘레 평균
+  air: vec2<f32>,
   sunIrr: vec3<f32>,
   skyIrr: vec3<f32>,
   // 그 자리에 닿는 직사광 몫(구름 그림자)
@@ -224,9 +230,16 @@ fn computeSolarHazeTrans(altKm: f32, sunY: f32) -> vec3<f32> {
   return exp(-min(tauAeroSun + vec3<f32>(tauFogSun), vec3<f32>(40.0)));
 }
 
-// 그 자리에 닿는 직사광 몫 — 보이는 구름과 같은 분포로 구운 그림자 지도. 해가 지평선에 붙으면 층 전체의 평균(앱 volEvalSurfaceCloudTrans 와 같은 규칙)
-fn sampleCloudShadow(worldPos: vec3<f32>) -> f32 {
-  let mean = clamp(world.building.z, 0.0, 1.0);
+${airRegionWgsl('world', 'vec2<f32>(1.0 - clamp(world.building.z, 0.0, 1.0), world.render.y)')}
+// 그 자리의 (구름 그늘, 확산광 몫)
+fn regionalAirAt(worldPos: vec3<f32>) -> vec2<f32> {
+  let rel = (worldPos - world.eye.xyz) * 0.001;
+  let d = max(length(rel), 1e-4);
+  return regionalAir(rel / d, d, d);
+}
+
+// 그 자리에 닿는 직사광 몫 — 보이는 구름과 같은 분포로 구운 그림자 지도. 해가 지평선에 붙으면 그 자리 층 전체의 평균(앱 volEvalSurfaceCloudTrans 와 같은 규칙)
+fn sampleCloudShadow(worldPos: vec3<f32>, mean: f32) -> f32 {
   let w = smoothstep(0.005, 0.045, world.sun.y);
   if (w <= 0.001) { return mean; }
   let alt = worldPos.y + earthCurvatureDrop(worldPos.xz);
@@ -316,8 +329,9 @@ fn computeBrunetonLightingBase(worldPos: vec3<f32>, elevM: f32) -> LightingPair 
 
   var out: LightingPair;
   out.sunIrr = sunIrr;
-  out.cloudT = sampleCloudShadow(worldPos);
-  out.skyIrr = cloudGroundSky(skyIrr, 1.0 - out.cloudT, 1.0 - clamp(world.building.z, 0.0, 1.0)) * cloudGroundSkyMul(out.cloudT) + nightAmbient
+  out.air = regionalAirAt(worldPos);
+  out.cloudT = sampleCloudShadow(worldPos, 1.0 - out.air.x);
+  out.skyIrr = cloudGroundSky(skyIrr, 1.0 - out.cloudT, out.air.x) * cloudGroundSkyMul(out.cloudT) + nightAmbient
     // 구름을 뚫고 퍼져 내려온 햇빛
     + sunIrr * (max(muS, 0.0) * ${TERRAIN_LOOK.cloudFill.toFixed(3)} * cloudGroundFillMul(out.cloudT));
   return out;
@@ -430,8 +444,9 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let aerial = computeHorizonStableAerial(eyeAltKm, rd, sunDir, dKm);
   let trans = aerial.trans;
   // 구름 그늘 아래 공기는 층을 지난 확산광만 받음
-  let shade = 1.0 - clamp(world.building.z, 0.0, 1.0);
-  let atmInScat = aerial.inScat * mix(1.0, world.render.y, shade);
+  let air = regionalAir(rd, 0.0, min(dKm, 200.0));
+  let shade = air.x;
+  let atmInScat = aerial.inScat * mix(1.0, air.y, shade);
 
   // 시정·미세먼지(파장 의존)와 물방울 안개(파장 중립)를 분리해 고도 감쇠 적분
   let betaMie = max(world.haze.x, 0.02);
@@ -461,7 +476,7 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let solarHazeTrans = computeSolarHazeTrans(h0, sunDir.y);
   let sunTop = atm.solarAndRadius.xyz * sunTrans * solarHazeTrans * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.06, sunDir.y);
   let sunIrr = sunTop * (1.0 - shade);
-  let skyIrr = cloudUnderSky(sunTop * max(sunDir.y, 0.0), sampleIrradiance2D(atm, irradianceTex, linearSamp, r0, muS) * atm.skyRadToLum.xyz, shade, world.render.y);
+  let skyIrr = cloudUnderSky(sunTop * max(sunDir.y, 0.0), sampleIrradiance2D(atm, irradianceTex, linearSamp, r0, muS) * atm.skyRadToLum.xyz, shade, air.y);
 
   let thickFogW = clamp(1.0 - exp(-tauFog * 0.85), 0.0, 1.0);
   let isoPhase = 1.0 / (4.0 * PI);

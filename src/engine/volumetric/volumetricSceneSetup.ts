@@ -15,6 +15,7 @@ import { setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, set
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { hazeLayerParams } from './hazeLayer';
+import { airRegionOf, farAirRegionOf } from './airRegion';
 import { cloudShadeOf } from './skyLight';
 import { glCallDelta } from '../../utils/perf/glCallStats';
 import { setEdgePixelRad, setEdgeRough } from './cloudEdge';
@@ -404,6 +405,15 @@ const ckpt = (label: string) => {
     // 눈에서 밑면까지(자르지 않음, 음수 = 눈이 밑면 위). 셰이더의 '눈이 구름 속/위' 연속 가중치용 — 예전엔 눈 기준 값(cloudAirBaseKm)에서 해발 zCam 을 또 빼 두 번 셌음.
     au.get('cloudAirBaseRelKm')!.value = base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000;
     vst.lastAirShade = opt.cloudAirShade ? shade : 0; { const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, cloud: vst.lastAirShade, baseRel: base >= 50 ? 50 : repBase - (p.heightM ?? 0) / 1000 - (p.altitudeM ?? 0) / 1000 }; }
+    applyAirRegion(p);
+  };
+  /** 둘레 16곳의 구름 그늘(airRegion): 시선이 지나는 공기와 먼 땅 · 물 · 구름이 관측점이 아닌 그 자리의 그늘을 씀. */
+  const applyAirRegion = (p: VolumetricSceneInput) => {
+    const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
+    const rg = opt.cloudAirShade ? airRegionOf(p, vst.lastWaveInfo?.tauUsed) : null;
+    const eyeKm = ((p.heightM ?? 0) + (p.altitudeM ?? 0)) / 1000, obs = Number(au.get('cloudAirBaseRelKm')!.value);
+    (au.get('airR0')!.value as Vector2).set(rg ? 1 : 0, rg && obs >= 50 && rg.baseKm < 50 ? rg.baseKm - eyeKm : obs);
+    if (rg) (au.get('airR')!.value as Vector4[]).forEach((v, k) => v.fromArray(rg.q, 4 * k));
   };
   const applyHaze = (h: HazeInput | undefined) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
@@ -458,7 +468,9 @@ const ckpt = (label: string) => {
   };
   /** 먼 구름 가림의 관측점 공기 그늘(1 − T_air) — 대기 패스(열린 하늘·연무·구름 너머 하늘)와 구름 패스 공기 원근에 곱함. */
   vst.farAirShadeV = 0;
-  const setFarAirShade = (v: number) => {
+  const setFarAirShade = (v: number, weight = 0) => {
+    const farQ = weight > 0 && vst.farMap ? farAirRegionOf(vst.farMap.map, weight) : null;
+    ((aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('airF')!.value as Vector4[]).forEach((q, k) => { if (farQ) q.fromArray(farQ, 4 * k); else q.set(0, 0, 0, 0); });
     vst.farAirShadeV = Math.min(1, Math.max(0, v));
     (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('farAirShade')!.value = vst.farAirShadeV; const gd = globalThis as { __airFog?: Record<string, number> }; gd.__airFog = { ...gd.__airFog, far: vst.farAirShadeV };
     const cu = clouds.uniforms;
@@ -536,7 +548,7 @@ const ckpt = (label: string) => {
     vst.lastFarInfo = { ms: vst.farMap.map.ms, tLow: vst.farMap.map.meanT[0], tMid: vst.farMap.map.meanT[1], tHigh: vst.farMap.map.meanT[2], tAir: vst.farMap.map.meanT[3], tAirHere: vst.farMap.map.centerT[3] };
     // 일몰 후(태양 고도 < −0.5°) 및 고도 12°→8° 구간에서 부드럽게 감쇠해 farSun 온/오프 경계 단차를 없앱니다.
     const airSunWeight = Math.min(1, Math.max(0, (sunAltDeg + 0.5) / 1.3));
-    setFarAirShade((1 - vst.farMap.map.centerT[3]) * airSunWeight * farSunWeight);
+    setFarAirShade((1 - vst.farMap.map.centerT[3]) * airSunWeight * farSunWeight, airSunWeight * farSunWeight);
   };
   const applyFarSunAsync = async (p: VolumetricSceneInput, sunAltDeg: number, isStale: () => boolean) => {
     const cm = clouds.cloudsPass.currentMaterial as never;
@@ -603,7 +615,7 @@ const ckpt = (label: string) => {
     else setSunMaxM(Math.round(SUN_MARCH_MAX_M + (FAR_NEAR_KM * 1000 - SUN_MARCH_MAX_M) * farSunWeight));
     vst.lastFarInfo = { ms: vst.farMap.map.ms, tLow: vst.farMap.map.meanT[0], tMid: vst.farMap.map.meanT[1], tHigh: vst.farMap.map.meanT[2], tAir: vst.farMap.map.meanT[3], tAirHere: vst.farMap.map.centerT[3] };
     const airSunWeight = Math.min(1, Math.max(0, (sunAltDeg + 0.5) / 1.3));
-    setFarAirShade((1 - vst.farMap.map.centerT[3]) * airSunWeight * farSunWeight);
+    setFarAirShade((1 - vst.farMap.map.centerT[3]) * airSunWeight * farSunWeight, airSunWeight * farSunWeight);
   };
   const waveCacheMap = new Map<string, WaveField>();
   const waveGpuLru = new Set<string>();

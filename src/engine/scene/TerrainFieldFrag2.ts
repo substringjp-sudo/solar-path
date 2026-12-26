@@ -257,7 +257,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   // ⚠ 깎는 것은 **직달 몫뿐**입니다. 그늘진 사면도 하늘은 그대로 봅니다.
   // 조도에서 통째로 빼면 그늘이 새까매지는데, 실제 그늘은 하늘빛을 받아
   // 푸르스름합니다.
-  float shadowDirectVis = smoothstep(0.06, 0.85, clamp(1.0 - uOvercast, 0.0, 1.0));
+  // 흐린 날 그림자가 옅어지는 것은 직달에 그 자리의 구름 투과를 곱하면 저절로 됨 — 여기서 관측자 운량으로 미리 옅게 하지 않음.
   float shade = 0.0;
   float moonShade = 0.0;
   bool useBakedShade = uBakedShadeValid > 0.5 && uShadow > 0.5 && uDemValid > 0.5 && dem_inside(vGround) > 0.5;
@@ -267,14 +267,14 @@ export const FIELD_FRAG_2 = /* glsl */ `
   // 건물·산 그늘의 길·땅이 해질녘에 갑자기 "해 받음"(lit.a)이 되고 → 볼륨 합성의 앞 공기 전방 산란이 해 중심 번짐 막으로 덮었음(2026-12-18 강남 17:12).
   // 이제 그림자는 해가 떠 있는 내내 그대로, 원반이 지평선 아래로 가면 직달이 0(그늘 1)이 됩니다.
   float sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad);
-  if (useBakedShade && shadowDirectVis > 0.001) {
+  if (useBakedShade) {
     bakedHzSample = texture2D(uBakedShadeTex, dem_uv(vGround));
     if (sunDiscUp > 0.001) {
       float hzSun = -0.10 + (bakedHzSample.r + bakedHzSample.g) * 0.60;
       shade = smoothstep(uSunAltRad - 0.00463, uSunAltRad + 0.00463, hzSun);
       hazeTgt.xy = vec2(hzSun, 1.0);
     }
-  } else if (uShadow > 0.5 && uDemValid > 0.5 && sunDiscUp > 0.001 && shadowDirectVis > 0.001) {
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && sunDiscUp > 0.001) {
     vec2 sunHoriz = vec2(sun.x, sun.z);
     float sl = length(sunHoriz);
     if (sl > 1e-4) {
@@ -288,7 +288,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   hazeTgt.y *= 1.0 - 0.85 * paveAny;
   // 실제 3D 건물이 지면·도로·인도·광장에 드리우는 건물 그림자는 도로 위에서도 100% 선명하게 표현됩니다.
   vec2 bUv = (vGround + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
-  bool hasBldShade = uBldShadeValid > 0.5 && uShadow > 0.5 && shadowDirectVis > 0.001
+  bool hasBldShade = uBldShadeValid > 0.5 && uShadow > 0.5
     && bUv.x > 0.002 && bUv.x < 0.998 && bUv.y > 0.002 && bUv.y < 0.998;
   vec4 bldHzSample = vec4(0.0);
   float bldEdgeFade = 0.0;
@@ -303,8 +303,6 @@ export const FIELD_FRAG_2 = /* glsl */ `
     hazeTgt.zw = vec2(hzBldSun, bldEdgeFade);
   }
   shade = 1.0 - (1.0 - shade) * sunDiscUp;   // 원반이 지평선 아래면 직달 0
-  shade *= shadowDirectVis;
-  hazeTgt.yw *= shadowDirectVis;
   // ── 구름이 드리우는 그림자 ──────────────────────────────────────────────
   // 지상 좌표별 직달 투과율을 구운 지도에서 읽습니다 (utils/cloudShadowMap).
   // 여기서도 깎는 것은 직달뿐입니다 — 구름 그늘도 하늘은 봅니다.
@@ -320,11 +318,11 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float ndlMoonDot = dot(n, moon);
   float ndlMoonRaw = max(0.0, ndlMoonDot);
   if (useBakedShade) {
-    if (shadowDirectVis > 0.001 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+    if (moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
       float hzMoon = -0.10 + (bakedHzSample.b + bakedHzSample.a) * 0.60;
       moonShade = smoothstep(uMoonAltRad - 0.00463, uMoonAltRad + 0.00463, hzMoon);
     }
-  } else if (shadowDirectVis > 0.001 && uShadow > 0.5 && uDemValid > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
+  } else if (uShadow > 0.5 && uDemValid > 0.5 && moonUp > 0.0 && length(uMoonRadiance) > 1e-4) {
     vec2 moonHoriz = vec2(moon.x, moon.z);
     float ml = length(moonHoriz);
     if (ml > 1e-4) {
@@ -338,7 +336,6 @@ export const FIELD_FRAG_2 = /* glsl */ `
     float bldMoonShade = smoothstep(uMoonAltRad - 0.008, uMoonAltRad + 0.008, hzBldMoon) * bldEdgeFade;
     moonShade = max(moonShade, bldMoonShade);
   }
-  moonShade *= shadowDirectVis;
   float moonVis = (1.0 - moonShade) * cloudT;
   float ndlMoon = ndlMoonRaw * moonVis;
 

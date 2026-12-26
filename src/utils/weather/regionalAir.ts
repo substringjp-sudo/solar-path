@@ -7,7 +7,8 @@ export type { RegionKey };
 import type { MetarObs } from './metar';
 import { visibilityFromReports } from './metarRing';
 
-export const REGION_RINGS_KM = [50, 140] as const;
+import { REGION_RINGS_KM } from './regionRings';
+export { REGION_RINGS_KM };
 export const REGION_AZ_COUNT = 8;
 /** 순서: 방위 k × 45°(북 → 동) 안에 고리 2개. */
 export const REGION_ANCHORS: readonly { distKm: number; azDeg: number }[] =

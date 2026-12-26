@@ -293,6 +293,8 @@ export interface WebGpuCloudSky {
   topKm: number;
   baseKm: number;
   repBaseKm: number;
+  /** 둘레 16곳의 그늘 · 확산광 몫(앱 airRegionOf 의 q). 자료가 없으면 null */
+  region: readonly number[] | null;
 }
 
 export interface WebGpuCloudWeatherData {

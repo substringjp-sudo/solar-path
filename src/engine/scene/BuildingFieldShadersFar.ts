@@ -197,7 +197,6 @@ void main() {
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
 
-  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
   float ndl = max(0.0, dot(n, sun));
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad), sin(uMoonAltRad), -cos(uMoonAltRad) * cos(uMoonAzRad));
@@ -216,7 +215,7 @@ void main() {
   vec2 cPerp = vec2(-cDir.y, cDir.x);
   float wallAz = 0.80 + 0.44 * dot(nXZ, cDir) + 0.18 * dot(nXZ, cPerp);
   float rawWallHemi = clamp(0.62 * wallAz * hGrad, 0.36, 1.12);
-  float skyHemi = mix(rawWallHemi, max(rawWallHemi, 0.68), clamp(uOvercast, 0.0, 1.0) * 0.70);
+  float skyHemi = rawWallHemi;
   float bldHeightCode = clamp(0.02 + 0.88 * clamp(vLocalY / 36.0, 0.0, 1.0), 0.02, 0.90);
 
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
@@ -288,9 +287,8 @@ void main() {
   float lightAlt = useMoon ? uMoonAltRad : uSunAltRad;
   float directShare = useMoon ? moonShare : (1.0 - moonShare);
 
-  float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
   float altFade = smoothstep(0.002, 0.045, lightAlt);
-  float shadowVis = altFade * smoothstep(0.06, 0.85, cloudT) * smoothstep(0.05, 0.35, directShare);
+  float shadowVis = altFade * smoothstep(0.05, 0.35, directShare);
   if (shadowVis <= 0.005) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;

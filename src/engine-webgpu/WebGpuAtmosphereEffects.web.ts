@@ -5,6 +5,7 @@
  * - 후처리 패스(`postProcessPipeline`)에서 5-tap 블룸, 자동 노출, 섀도우 리프트, ACES 필름 톤매핑, sRGB 감마를 일괄 수행합니다.
  * - 장노출 누적 패스(`accumPipeline`)는 `accumTexA ↔ accumTexB` 핑퐁으로 평균 노출 및 별 궤적(Lighten)을 GPU에서 직접 합성합니다.
  */
+import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { CLOUD_DIFFUSE_3D_APP } from '../engine/volumetric/customCloudLight';
 import { TONE_CHROMA_ON } from '../engine/volumetric/skyLight';
 import { TONE_MAP } from './shaders/cloudWeather.generated';
@@ -34,7 +35,8 @@ const CLOUD_LANE_FLOATS = 28;
 const CLOUD_LOW_LANE_OFFSET = CLOUD_HEADER_FLOATS;
 const CLOUD_LANES_OFFSET = CLOUD_HEADER_FLOATS + CLOUD_LANE_FLOATS;
 const CLOUD_WAVE_OFFSET = CLOUD_LANES_OFFSET + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
-const CLOUD_UNIFORM_FLOATS = CLOUD_WAVE_OFFSET + 20;
+const CLOUD_AIR_OFFSET = CLOUD_WAVE_OFFSET + 20;
+const CLOUD_UNIFORM_FLOATS = CLOUD_AIR_OFFSET + AIR_REGION_FLOATS;
 /** 구름 분포가 처음 도착했을 때 서서히 나타나는 시간(초) */
 const CLOUD_FADE_IN_SEC = 1.5;
 // PrecipUniforms: 3 x vec4<f32> = 12 floats = 48 bytes
@@ -76,6 +78,7 @@ export interface CloudFrameParams {
   /** 구름 밑 공기 그늘 · 그 공기에 남는 하늘빛 몫(앱 cloudAirShade · cloudSkyT) */
   airShade: number;
   cloudSkyT: number;
+  airRegion: readonly number[] | null;
 }
 
 export interface PrecipFrameParams {
@@ -559,6 +562,7 @@ export class WebGpuAtmosphereEffects {
     d[28] = p.windU; d[29] = p.windV; d[30] = midHighCount; d[31] = pixelAngle;
     d[32] = CLOUD_DIFFUSE_3D_APP; d[33] = hasLowLane ? 1 : 0; d[34] = p.urbanGlow; d[35] = p.hazeExt;
 
+    writeAirRegion(d, CLOUD_AIR_OFFSET, p.airRegion);
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
     this.encodeCloudShadow(encoder, p, hasLowLane || hasWave || midHighCount > 0);
     const pass = encoder.beginRenderPass({

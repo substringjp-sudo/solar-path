@@ -1011,6 +1011,7 @@ export function runVolStage2(c: VolC2) {
     ci.skyRadToLum = baseSkyR2L ? scaledSkyRadToLum.copy(baseSkyR2L).multiplyScalar(curHdrBufGain) : undefined;
     ci.cloudAirShade = Number(au?.get('cloudAirShade')?.value ?? 0);
     ci.cloudSkyT = Number(au?.get('cloudSkyT')?.value ?? 1);
+    ci.airR = ((au?.get('airR0')?.value as Vector2 | undefined)?.x ?? 0) > 0.5 ? (au?.get('airR')?.value as Vector4[] | undefined) : undefined;
     ci.moonLightW = curMoonLightW;
     uFrame.moonDir.copy(moonVec);
     ci.moonDir = uFrame.moonDir;

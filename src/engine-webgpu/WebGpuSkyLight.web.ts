@@ -17,6 +17,7 @@ import { seaHorizonDipDeg } from '../utils/earth';
 import { getPrehydratedCityLightField } from '../utils/buildings/cityLightMap';
 import { BRUNETON_COMMON_WGSL } from './shaders/brunetonCommon.wgsl';
 import { METER_CODES, METER_STEP } from './shaders/cloudWeather.generated';
+import { airRegionOf } from '../engine/volumetric/airRegion';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import {
   GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE,
@@ -24,11 +25,11 @@ import {
 } from './webgpuTypes';
 
 const DEG = 180 / Math.PI;
-const CLEAR: WebGpuCloudSky = { deckT: 1, shade: 0, topKm: 0, baseKm: 50, repBaseKm: 50 };
+const CLEAR: WebGpuCloudSky = { deckT: 1, shade: 0, topKm: 0, baseKm: 50, repBaseKm: 50, region: null };
 
 /** 구름층 목록 → 하늘을 가리는 정도(노출 · 공기 그늘). waveTau: 채우기 덱의 광학두께. */
-export function cloudSkyOf(layers: Parameters<typeof deckTransOf>[0], waveTau?: number): WebGpuCloudSky {
-  return { deckT: deckTransOf(layers, waveTau), ...cloudShadeOf(layers) };
+export function cloudSkyOf(input: Parameters<typeof airRegionOf>[0], waveTau?: number): WebGpuCloudSky {
+  return { deckT: deckTransOf(input.layers, waveTau), ...cloudShadeOf(input.layers), region: airRegionOf(input, waveTau)?.q ?? null };
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

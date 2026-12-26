@@ -1,4 +1,4 @@
-/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 97674d4840ca374a */
+/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 a129579422ef4e1b */
 
 /** uniforms: 이름 → [vec4 칸, 성분 수]. stride: 레인마다 칸 수(레인 넷짜리만 count > stride). textures: 이름 → 바인딩(표본기는 +1). */
 export interface GeneratedPass {
@@ -6012,13 +6012,104 @@ export const CLOUD_GROUND: GeneratedPass = {
   textures: {},
   wgsl: /* wgsl */ `
 
+fn cg_volRegArea(c: f32, a1_: f32, a2_: f32, r: f32) -> f32 {
+    var c_1: f32;
+    var a1_1: f32;
+    var a2_1: f32;
+    var r_1: f32;
+    var a: f32;
+    var b: f32;
+
+    c_1 = c;
+    a1_1 = a1_;
+    a2_1 = a2_;
+    r_1 = r;
+    let _e9 = r_1;
+    a = min(_e9, 50f);
+    let _e13 = r_1;
+    b = clamp((_e13 - 50f), 0f, 90f);
+    let _e22 = c_1;
+    let _e23 = a;
+    let _e25 = a1_1;
+    let _e26 = c_1;
+    let _e28 = a;
+    let _e29 = a;
+    let _e37 = a1_1;
+    let _e38 = b;
+    let _e41 = a2_1;
+    let _e42 = a1_1;
+    let _e44 = b;
+    let _e45 = b;
+    let _e55 = a2_1;
+    let _e56 = r_1;
+    return (((((_e22 * _e23) + ((_e25 - _e26) * ((_e28 * _e29) / 100f))) + (_e37 * _e38)) + ((_e41 - _e42) * ((_e44 * _e45) / 180f))) + (_e55 * max((_e56 - 140f), 0f)));
+}
+
+fn volRegSeg(q: vec4<f32>, c_2: vec2<f32>, r0_: f32, r1_: f32) -> vec2<f32> {
+    var q_1: vec4<f32>;
+    var c_3: vec2<f32>;
+    var r0_1: f32;
+    var r1_1: f32;
+
+    q_1 = q;
+    c_3 = c_2;
+    r0_1 = r0_;
+    r1_1 = r1_;
+    let _e9 = c_3;
+    let _e11 = q_1;
+    let _e13 = q_1;
+    let _e15 = r1_1;
+    let _e16 = cg_volRegArea(_e9.x, _e11.x, _e13.y, _e15);
+    let _e17 = c_3;
+    let _e19 = q_1;
+    let _e21 = q_1;
+    let _e23 = r0_1;
+    let _e24 = cg_volRegArea(_e17.x, _e19.x, _e21.y, _e23);
+    let _e26 = c_3;
+    let _e28 = q_1;
+    let _e30 = q_1;
+    let _e32 = r1_1;
+    let _e33 = cg_volRegArea(_e26.y, _e28.z, _e30.w, _e32);
+    let _e34 = c_3;
+    let _e36 = q_1;
+    let _e38 = q_1;
+    let _e40 = r0_1;
+    let _e41 = cg_volRegArea(_e34.y, _e36.z, _e38.w, _e40);
+    let _e44 = r1_1;
+    let _e45 = r0_1;
+    return (vec2<f32>((_e16 - _e24), (_e33 - _e41)) / vec2((_e44 - _e45)));
+}
+
+fn volRegAz(en: vec2<f32>) -> vec2<f32> {
+    var en_1: vec2<f32>;
+    var local: f32;
+    var az: f32;
+
+    en_1 = en;
+    let _e3 = en_1;
+    if (length(_e3) > 0.0001f) {
+        let _e7 = en_1;
+        let _e9 = en_1;
+        local = atan2(_e7.x, _e9.y);
+    } else {
+        local = 0f;
+    }
+    let _e14 = local;
+    az = ((_e14 * 1.2732395f) + 8f);
+    let _e20 = az;
+    let _e21 = floor(_e20);
+    let _e29 = az;
+    let _e30 = az;
+    return vec2<f32>((_e21 - (floor((_e21 / 8f)) * 8f)), smoothstep(0f, 1f, (_e29 - floor(_e30))));
+}
+
 fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32) -> f32 {
     var dens_1: f32;
     var tauV_1: f32;
     var densPow_1: f32;
     var isIce_1: f32;
     var tr: f32;
-    var local: f32;
+    var local_1: f32;
 
     dens_1 = dens;
     tauV_1 = tauV;
@@ -6032,12 +6123,12 @@ fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32) -> f32 {
     let _e29 = isIce_1;
     if (_e29 > 0.5f) {
         let _e32 = tr;
-        local = max(_e32, 0.72f);
+        local_1 = max(_e32, 0.72f);
     } else {
         let _e35 = tr;
-        local = _e35;
+        local_1 = _e35;
     }
-    let _e37 = local;
+    let _e37 = local_1;
     return _e37;
 }
 

@@ -1,7 +1,7 @@
 /** customCloudPass 레이마치 GLSL 조각 1/4 — 이어 붙이면 원래 CLOUD_RAYMARCH_FRAG(customCloudPassGlsl.ts 가 조립). 조각 경계는 줄 단위라 문자열은 그대로. */
 import { brunetonLutGlsl, CLOUD_PASS_LUT_NAMES } from '../atmosphere/brunetonLutGlsl';
 import { BILLOW_PER, BILLOW_OCT, BILLOW_DIR_COUNT } from './customCloudBillow';
-import { CLOUD_LIGHT_CONST_GLSL, CLOUD_LIGHT_GLSL } from './customCloudLight';
+import { CLOUD_LIGHT_CONST_GLSL, CLOUD_LIGHT_GLSL, REGION_SEG_GLSL } from './customCloudLight';
 import { CLOUD_SUN_HAZE_GLSL } from './hazeLayer';
 import { DIST_FUNCS } from './customCloudDistGlsl';
 export const RAYMARCH_PART_1 = /* glsl */ `
@@ -157,6 +157,8 @@ uniform float uCityFallback;
 uniform vec2 uHazeP;              // (aod, alpha)
 uniform float uCloudAirShade;
 uniform float uCloudSkyT;
+uniform vec4 uAirR[8];            // 둘레 구름 그늘(airRegion.ts)
+uniform float uAirRegOn;
 uniform float uDiff3D;
 uniform float uSkyLightScale;
 uniform float uGroundBounceScale;
@@ -305,6 +307,15 @@ mediump float cycleField(vec2 pKm, float lamKm, float clock) {
 }
 
 
+${REGION_SEG_GLSL}// 눈 ~ 구름 사이 공기의 평균 (구름 그늘, 확산광 몫)
+vec2 cloudAirMean(vec3 rd, float distKm) {
+  vec2 c = vec2(uCloudAirShade, uCloudSkyT);
+  if (uAirRegOn > 0.5) {
+    vec2 en = vec2(dot(rd, uEast), dot(rd, uNorth)), az = volRegAz(en);
+    c = volRegSeg(mix(uAirR[int(az.x)], uAirR[int(mod(az.x + 1.0, 8.0))], az.y), c, 0.0, max(distKm * length(en), 0.05));
+  }
+  return clamp(c, 0.0, 1.0);
+}
 ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
   vec3 camPosM,
   float camH,
@@ -323,7 +334,8 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
 ) {
   float distKm = min(distM * 0.001, maxDistKm);
   float hMidKm = max(0.0, (max(camH, 0.0) + max(hitH, 0.0)) * 0.0005);
-  mediump float airShade = clamp(uCloudAirShade, 0.0, 1.0);
+  mediump vec2 airMean = cloudAirMean(rayDir, distKm);
+  mediump float airShade = airMean.x;
   mediump float nearUmbra = 1.0 - smoothstep(3.5, 16.0, distKm);
   mediump float cloudSunConeOcc = smoothstep(0.88, 0.995, cosTheta) * smoothstep(0.18, 0.85, alpha);
   mediump float localSunOcc = cloudSunConeOcc * mix(0.45, 1.0, nearUmbra);
@@ -362,7 +374,7 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
     mediump float extraM = (uHazeP.x > 0.005) ? (0.003996 * uHazeP.x * 2.5 * distKm * exp(-hMidKm / 1.2)) : 0.0;
     outTrans = clamp(tSeg * exp(-extraM * 1.11), vec3(0.0), vec3(1.0));
     // 구름 하부 공기 그늘(airShade) 및 근거리 태양 직광 차폐(localSunOcc) 시 직사 산란 완화
-    mediump float shadeScale = mix(1.0, uCloudSkyT, airShade) * (1.0 - 0.45 * localSunOcc * (1.0 - airShade));
+    mediump float shadeScale = mix(1.0, airMean.y, airShade) * (1.0 - 0.45 * localSunOcc * (1.0 - airShade));
     outInscatter = max(vec3(0.0), lutInscatter * shadeScale);
     return;
   }
@@ -377,7 +389,7 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
   mediump vec3 inscatterDirect = sunIrrBase * ((vec3(1.0) - exp(-optR)) * phaseR + vec3(1.0 - exp(-optM)) * phaseM)
                                * (airSunVis * (1.0 - airShade) * (1.0 - 0.45 * localSunOcc));
   mediump vec3 inscatterDiffuse = skyIrr * (RECIPROCAL_PI4 * 0.65) * (vec3(1.0) - exp(-optR))
-                                * mix(1.0, uCloudSkyT, airShade);
+                                * mix(1.0, airMean.y, airShade);
   outInscatter = inscatterDirect + inscatterDiffuse;
 }
 

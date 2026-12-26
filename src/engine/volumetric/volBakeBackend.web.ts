@@ -174,6 +174,7 @@ export const webVolBakeBackend: VolBakeBackend = {
     const volSurfacePass = createVolSurfacePass(renderer, aerial, width, height, lightingFlags);
     const au = (aerial as unknown as { uniforms?: Map<string, Uniform> }).uniforms;
     if (au?.get('surfaceShadingTex')) au.get('surfaceShadingTex')!.value = volSurfacePass.texture;
+    if (au?.get('surfaceLitTex')) au.get('surfaceLitTex')!.value = volSurfacePass.litTexture;
     if (au?.get('surfaceShadingOn')) au.get('surfaceShadingOn')!.value = 1;
     // 프리컴파일 시점부터 HAS_OVERLAY 매크로가 확정되도록 선연결(첫 프레임 재컴파일 방지)
     aerial.overlay = { map: customCloudTexture };
