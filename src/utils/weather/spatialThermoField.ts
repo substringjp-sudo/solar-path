@@ -72,6 +72,11 @@ export interface SpatialThermoSample {
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
+/** 경계층 + 하층 수증기 잠재량(0.08~1): 지면 45 % + 925 · 850 · 700 hPa 습도 가중 평균 55 %. 공간장과 관측점(`cloudWeather.cloudAirOf`)이 같은 식. */
+export function mesoMoistureOf(rhSurfPct: number, rh925: number, rh850: number, rh700: number): number {
+  return clamp((0.45 * rhSurfPct + 0.55 * (0.40 * rh925 + 0.35 * rh850 + 0.25 * rh700)) / 100, 0.08, 1);
+}
+
 /** 관측점 CloudData 에서 925/850/700/500 hPa 기온·습도를 추출해 중심점(0, 0) 샘플을 만듭니다. */
 function observerThermoPoint(obs: CloudData): SpatialThermoPoint | null {
   // THERMO_TEMP_LEVELS = [1000,975,950,925,900,850,800,750,700,600,500,400,300,250,200]
@@ -228,10 +233,8 @@ export function buildSpatialThermoField(
     vRhMid[k] = use500 ? rh500 : rh700;
 
     // 경계층 + 하층 수증기 잠재량 [0..1]
-    const spread = Math.max(0, t2 - td2);
-    const rhSurf = Math.exp(-spread / 18.0);
-    const rhCol = (0.40 * rh925 + 0.35 * rh850 + 0.25 * rh700) / 100;
-    vQMeso[k] = clamp(0.45 * rhSurf + 0.55 * rhCol, 0.08, 1.0);
+    const rhSurf = 100 * Math.min(1, Math.exp((17.62 * td2) / (243.12 + td2) - (17.62 * t2) / (243.12 + t2)));
+    vQMeso[k] = mesoMoistureOf(rhSurf, rh925, rh850, rh700);
 
     // 850→500 hPa 기온감률(표준 ~22°C, 불안정 ≥28°C, 안정 ≤16°C) 기반 공간 불안정도 [0..1]
     const lapse = t850 - t500;

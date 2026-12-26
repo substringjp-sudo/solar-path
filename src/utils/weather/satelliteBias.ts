@@ -274,6 +274,25 @@ export function coverResolution(columnPct: number): number {
 export const columnCover = (low: number, mid: number, high: number): number =>
   100 * (1 - (1 - pct(low) / 100) * (1 - pct(mid) / 100) * (1 - pct(high) / 100));
 
+/** 층 겹침 지수의 상한 — 실제 예보 5,520 지점의 99 % 가 1.39 이하. 그 위는 층별 · 총운량 시간 보간이 어긋난 것으로 봄. */
+export const OVERLAP_MAX = 1.5;
+/**
+ * 층 겹침 지수 k: 1 − 총운량 = Π(1 − 층 운량)^k. 1 이면 무작위 겹침, 1 보다 작으면 층이 서로 포개짐, 크면 서로 비켜 있음. 총운량(%)을 모르면 1.
+ */
+export function overlapExponent(low: number, mid: number, high: number, total: number | null | undefined): number {
+  if (total == null || !Number.isFinite(total)) return 1;
+  const gap = 1 - columnCover(low, mid, high) / 100, target = 1 - Math.min(99.5, Math.max(0, total)) / 100;
+  if (gap <= 0.005) return 1;
+  if (gap >= 1 - 1e-6) return target < 1 ? OVERLAP_MAX : 1;
+  return Math.min(OVERLAP_MAX, Math.log(target) / Math.log(gap));
+}
+/** 층 운량을 보정한 뒤의 총운량(%) — 보정 전 예보의 겹침 지수를 그대로 지킴. 총운량이 없던 자료는 그대로 없음. */
+export function totalAfterLayers<T extends number | null | undefined>(before: { low?: number; mid?: number; high?: number }, total: T, low: number, mid: number, high: number): T | number {
+  if (total == null || !Number.isFinite(total)) return total;
+  const k = overlapExponent(before.low ?? 0, before.mid ?? 0, before.high ?? 0, total);
+  return Math.min(100, Math.max(low, mid, high, 100 * (1 - Math.pow(Math.max(0, 1 - columnCover(low, mid, high) / 100), k))));
+}
+
 export interface LayerCover {
   low: number;
   mid: number;

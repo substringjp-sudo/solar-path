@@ -405,11 +405,11 @@ export class WebGpuAtmosphereEffects {
 
     const lut = L.channel >= 0 && L.channel < 4 ? this.cloudMacroLuts[L.channel] : null;
     const cycAmp = LANE_CYCLE_AMP[L.genus] ?? 0.45;
-    // 비 내리는 판구름: 목표 운량을 강수량만큼 1 쪽으로 올리고, 거의 닫힌 층(deckWeight)에서만 타일에 남은 틈을 채움
+    // 목표 운량은 공통 값 그대로(비는 `drawnCoversOf` 가 이미 넣음 — 여기서 다시 올리면 두 번 닫힘).
+    // 비 내리는 판구름이 거의 닫혔을 때(deckWeight)만 타일에 남은 틈을 채움
     // (음수 문턱 — 셰이더 CloudLane.macroCover 주석). 비가 없으면 0 이라 그대로.
     const rainClose = Math.max(0, Math.min(1, L.rainClose ?? 0));
-    const c0 = Math.max(0, Math.min(1, L.cover));
-    const cMid = c0 + (1 - c0) * rainClose;
+    const cMid = Math.max(0, Math.min(1, L.cover));
     const fill = Math.min(0.98, rainClose * deckWeight(cMid));
     const closed = (s: number) => s * (1 - fill) - fill / (1 - fill);
     const delta = cycAmp * cMid * (1 - 0.85 * cMid);

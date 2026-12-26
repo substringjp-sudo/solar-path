@@ -15,7 +15,7 @@ import { sharedWeatherCpuCache, textureToWeatherCpuEntry, touchWeatherCpuCache, 
 import { type GenusLayer, GENUS } from './cloudGenus';
 import { cellLanes } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
-import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics'; import { createCloudEnvLanes } from './cloudEnvTexture';
+import { fibrousOf, genusIceFraction, iceFraction, thermoAt, type ThermoInput } from './cloudPhysics'; import { cloudAirOf, convectionPhaseOf } from './cloudWeather'; import { createCloudEnvLanes } from './cloudEnvTexture';
 import { flowParam } from './cloudFlowShader';
 import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
 import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample } from '../../utils/weather/macroField';
@@ -714,46 +714,9 @@ export function runVolStage2(c: VolC2) {
       }
     }
   };
-  // Zero-GC 열역학 수증기/불안정도 변환 스크래치 (동화된 VolumetricSceneInput.thermo → GPU PDE 입력)
-  const thermoScratch = { moisture: 0.55, instability: 0.25 };
-  const thermoMoistureOf = (th?: ThermoInput) => {
-    if (!th) {
-      thermoScratch.moisture = 0.55;
-      thermoScratch.instability = 0.25;
-      return thermoScratch;
-    }
-    let qSum = 0;
-    let qW = 0;
-    if (typeof th.t2mC === 'number' && typeof th.td2mC === 'number' && Number.isFinite(th.t2mC) && Number.isFinite(th.td2mC)) {
-      const spread = Math.max(0, th.t2mC - th.td2mC);
-      const rhSurf = Math.exp(-spread / 18.0);
-      qSum += rhSurf * 0.45;
-      qW += 0.45;
-    }
-    if (th.rhLevels && th.rhLevels.length > 0) {
-      let rhAcc = 0;
-      let rhN = 0;
-      for (let i = 0; i < th.rhLevels.length; i++) {
-        const v = th.rhLevels[i];
-        if (typeof v === 'number' && Number.isFinite(v)) {
-          rhAcc += v > 1.5 ? v / 100 : v;
-          rhN++;
-        }
-      }
-      if (rhN > 0) {
-        qSum += (rhAcc / rhN) * 0.55;
-        qW += 0.55;
-      }
-    }
-    let moisture = qW > 0 ? qSum / qW : 0.55;
-    if (typeof th.precipMm === 'number' && Number.isFinite(th.precipMm) && th.precipMm > 0) {
-      moisture = Math.min(1, moisture + Math.min(0.22, th.precipMm * 0.045));
-    }
-    const cape = typeof th.capeJkg === 'number' && Number.isFinite(th.capeJkg) ? effectiveCapeJkg(th.capeJkg, th.cinJkg) : 200;
-    thermoScratch.moisture = Math.max(0.08, Math.min(1, moisture));
-    thermoScratch.instability = Math.max(0, Math.min(1, cape / 1800));
-    return thermoScratch;
-  };
+  // 관측점 공기 값 묶음(cloudWeather) — 장면 열역학이 바뀔 때만 다시 셈.
+  let airKey: ThermoInput | undefined, airVal = cloudAirOf();
+  const airOf = (th?: ThermoInput) => (th === airKey ? airVal : ((airKey = th), (airVal = cloudAirOf(th))));
   /** 매 프레임 GPU 핑퐁 FBO 에서 2D 중규모 기상 PDE(이류·확산·NWP 너징·지형·수증기 A) 1스텝을 실행하고 통합 프레임 상태(uFrame)와 매크로 텍스처를 갱신합니다. */
   const stepGpuWeather = (dtSec: number, forceReset = false) => {
     if (!vst.macro || !vst.lastInput) {
@@ -779,7 +742,7 @@ export function runVolStage2(c: VolC2) {
     fillBandWind('low', uFrame.windLow);
     fillBandWind('mid', uFrame.windMid);
     fillBandWind('high', uFrame.windHigh);
-    const tm = thermoMoistureOf(vst.lastInput.thermo); if (terrainWave.tick(uFrame.windLow, uFrame.windMid, vst.lastInput.thermo)) { gpuWeatherSim.reset(); gpuCloudGrowthSim.reset(); } (globalThis as { __twaveSim?: unknown }).__twaveSim = { simActive: gpuWeatherSim.active, macroMode: opt.macro, rh: tm.moisture, n: vst.macro.n };
+    const tm = airOf(vst.lastInput.thermo); if (terrainWave.tick(uFrame.windLow, uFrame.windMid, vst.lastInput.thermo)) { gpuWeatherSim.reset(); gpuCloudGrowthSim.reset(); } (globalThis as { __twaveSim?: unknown }).__twaveSim = { simActive: gpuWeatherSim.active, macroMode: opt.macro, rh: tm.moisture, n: vst.macro.n };
     const simTex = gpuWeatherSim.step(renderer, {
       nwpPairTex: pairTex,
       nwpMix: mix,
@@ -790,7 +753,7 @@ export function runVolStage2(c: VolC2) {
       windMid: uFrame.windMid,
       windHigh: uFrame.windHigh,
       baseMoisture: tm.moisture,
-      instability: tm.instability,
+      instability: tm.convection,
       thermoTex: getSpatialThermoTex(),
       forceReset,
     });
@@ -826,14 +789,11 @@ export function runVolStage2(c: VolC2) {
     }
     if (!forceReset && vst.isInteracting && profile.budget.skipSimWhileInteracting) return;
     const th = vst.lastInput.thermo;
-    const tm = thermoMoistureOf(th);
-    const tSurfC = (typeof th?.t2mC === 'number' && Number.isFinite(th.t2mC)) ? th.t2mC : 15.0;
+    const tm = airOf(th);
     const fx = vst.customFx;
     let convPhase = 0.5;
     if (fx.convectionPhase === 'auto') {
-      const d = vst.lastInput.date;
-      const solarH = ((d.getUTCHours() + d.getUTCMinutes() / 60 + vst.lastInput.lon / 15) % 24 + 24) % 24;
-      convPhase = 0.25 + 0.70 * Math.exp(-Math.pow((solarH - 15.0) / 4.2, 2));
+      convPhase = convectionPhaseOf(vst.lastInput.date, vst.lastInput.lon);
     } else if (Number.isFinite(fx.convectionPhase)) {
       convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
     }
@@ -863,14 +823,13 @@ export function runVolStage2(c: VolC2) {
       growthShearU[i] = Math.max(-40, Math.min(40, (upperU - wu) * 0.45));
       growthShearV[i] = Math.max(-40, Math.min(40, (upperV - wv) * 0.45));
       growthCover[i] = Math.max(0, Math.min(1, inp.cover));
-      // 연속 온도 기반 빙정 분율 (표준 감률 6.5°C/km, 0°C → -38°C Wegener-Bergeron-Findeisen 전이)
-      const tLayerC = tSurfC - 6.5 * midAltKm;
-      const iceT = Math.max(0, Math.min(1, -tLayerC / 38.0));
-      growthIceFrac[i] = iceT * iceT * (3 - 2 * iceT);
+      // 빙정 분율: 예보 기온 단면에서 층 가운데 기온 → 종류별 얼음 비율(미세물리와 같은 식)
+      const tLayerC = thermoAt(midAltKm * 1000, th).tC;
+      growthIceFrac[i] = g ? genusIceFraction(g.genus, tLayerC) : iceFraction(tLayerC);
       // 연속 대류 불안정도: CAPE 기반 대기 불안정도 + 구름 연직 두께(발달 깊이)로 연속 산출 (운종 if 분기 제거)
       const depthInstab = Math.max(0, Math.min(1, (cl.height - 600) / 5200));
       const lowBaseW = 1 - Math.max(0, Math.min(1, (midAltKm - 1.5) / 6.5));
-      growthStability[i] = Math.max(0.05, Math.min(1, 0.35 * tm.instability + 0.45 * depthInstab + 0.20 * lowBaseW * tm.instability));
+      growthStability[i] = Math.max(0.05, Math.min(1, 0.35 * tm.convection + 0.45 * depthInstab + 0.20 * lowBaseW * tm.convection));
     }
     if (!anyActive) {
       if (au?.get('farGrowthOn')) au.get('farGrowthOn')!.value = 0;
@@ -888,7 +847,7 @@ export function runVolStage2(c: VolC2) {
       dtSec,
       simTimeSec: vst.lastInput.date.getTime() * 0.001,
       baseMoisture: tm.moisture,
-      instability: tm.instability,
+      instability: tm.convection,
       thermoTex: getSpatialThermoTex(),
       convectionPhase: convPhase,
       windU: growthWindU,
@@ -1070,7 +1029,7 @@ export function runVolStage2(c: VolC2) {
       uFrame.profConstTerms.setComponent(i, dp ? dp.constantTerm : 0.25);
       const dpPow = g ? (opt.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
       uFrame.densPow.setComponent(i, dpPow);
-      const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && inp && bandOfInput(inp) === 'high' ? 1 : 0);
+      const isIce = g ? fibrousOf(g.genus) : inp && bandOfInput(inp) === 'high' ? 1 : 0;
       uFrame.ice.setComponent(i, isIce); if (opt.cloudEnv && active && g) { const e = envLanes(i, g.genus, cl.altitude, cl.height, vst.lastInput.thermo); uFrame.dens.setComponent(i, cl.densityScale * e.densMul); uFrame.ice.setComponent(i, Math.max(isIce, e.iceFrac)); envErode.setComponent(i, e.erodeMul); }   // 실험 구름 환경 질감(cloudEnvTexture)
       uFrame.driftU.setComponent(i, gdu ? gdu.getComponent(i) : 0);
       uFrame.driftV.setComponent(i, gdv ? gdv.getComponent(i) : 0);
@@ -1207,9 +1166,7 @@ export function runVolStage2(c: VolC2) {
     // 일중 대류 위상 (오후 15시 태양시 정점, 0..1)
     let convPhase = 0.5;
     if (fx.convectionPhase === 'auto') {
-      const d = vst.lastInput.date;
-      const solarH = ((d.getUTCHours() + d.getUTCMinutes() / 60 + vst.lastInput.lon / 15) % 24 + 24) % 24;
-      convPhase = 0.25 + 0.70 * Math.exp(-Math.pow((solarH - 15.0) / 4.2, 2));
+      convPhase = convectionPhaseOf(vst.lastInput.date, vst.lastInput.lon);
     } else if (Number.isFinite(fx.convectionPhase)) {
       convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
     }

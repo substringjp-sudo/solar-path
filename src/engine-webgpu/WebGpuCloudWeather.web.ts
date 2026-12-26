@@ -10,9 +10,10 @@ import { cellLanes, noiseTile } from '../engine/volumetric/cloudCells';
 import { flowParam } from '../engine/volumetric/cloudFlowShader';
 import { GENUS, type GenusLayer } from '../engine/volumetric/cloudGenusParams';
 import { genusEnvelope, genusLayerShape } from '../engine/volumetric/cloudGenusShaders';
-import { layerPhysics } from '../engine/volumetric/cloudPhysics';
+import { fibrousOf, layerPhysics } from '../engine/volumetric/cloudPhysics';
 import { buildLiveScene } from '../engine/volumetric/liveScene';
-import { rainColumnClosure, type LiveSceneArgs } from '../engine/volumetric/liveSceneBase';
+import { type LiveSceneArgs } from '../engine/volumetric/liveSceneBase';
+import { cloudAirOf } from '../engine/volumetric/cloudWeather';
 import {
   DEFAULT_VOLUMETRIC_OPTIONS,
   GENUS_TILE_KM,
@@ -31,8 +32,6 @@ import type { WebGpuCloudLane, WebGpuCloudWeatherData, WebGpuWaveDeck } from './
 export const WEBGPU_CLOUD_LANES = 3;
 
 const OPTIONS: VolumetricOptions = { ...DEFAULT_VOLUMETRIC_OPTIONS, genus: true, flow: true, flowUv: true, physics: true, macro: 1 };
-/** 빙정 비율 — 매끈한 밀도식(문턱 없음)과 위상함수를 고르는 값. */
-const ICE_FRAC: Record<string, number> = { ci: 1, cs: 1, cc: 0.8 };
 
 /** 비를 내리는 판구름(소나기구름 cu · cb 는 틈이 있는 것이 맞아 뺌). */
 const SHEET_GENERA = new Set<string>(['ns', 'st', 'sc', 'as']);
@@ -102,7 +101,7 @@ export function webGpuLayersOf(scene: LiveScene) {
       topKm: baseKm + thicknessM / 1000,
       sigmaPerKm: 1000 * (explicit ?? (phys ? phys.betaTop * physRenderComp(g.genus) : shape.densityScale)),
       profile: phys ? [phys.profile[0], phys.profile[1], phys.profile[2], phys.profile[3]] : [0, 0, 1 - pb, pb],
-      ice: ICE_FRAC[g.genus] ?? 0,
+      ice: fibrousOf(g.genus),
       mode: flowParam(g, 'flowMode', env.mode),
       edge: flowParam(g, 'flowEdge', env.edge),
       envBase: env.base,
@@ -120,7 +119,7 @@ export function webGpuLayersOf(scene: LiveScene) {
   }
 
   // 비가 내리는 자리의 하늘은 비를 내리는 판구름이 덮고 있음 — 채우기 덱이 있으면 그 단면(fillProfileOf)이 이미 닫혔으므로 쓰지 않음.
-  const rainClose = wave ? 0 : rainColumnClosure(scene.obs?.precipitation);
+  const rainClose = wave ? 0 : cloudAirOf(input.thermo).rainClose;
   const sheet = rainClose > 0 ? lanes.filter((l) => SHEET_GENERA.has(l.genus)).sort((x, y) => y.cover - x.cover)[0] : undefined;
   if (sheet) sheet.rainClose = rainClose;
 

@@ -134,6 +134,15 @@ export const GENUS_MICRO: Record<GenusKey, GenusMicro> = {
 export const ADIABATIC_PROFILE = { A: 0.2795, k: 6.56, b: 0.7209 };
 const ADIABATIC_MEAN = ADIABATIC_PROFILE.A * (1 - (1 - Math.exp(-ADIABATIC_PROFILE.k)) / ADIABATIC_PROFILE.k) + ADIABATIC_PROFILE.b / 2;
 
+/** 종류 · 기온별 얼음 비율(0~1) — 얼음 구름 1, 혼합상은 ECMWF 식(+ iceMin), 물 구름은 과냉각으로 버티다 −20 → −38 °C 에서 얾. 그리기 · 성장 계산 · 미세물리가 함께 씀. */
+export function genusIceFraction(genus: GenusKey, tC: number): number {
+  const m = GENUS_MICRO[genus];
+  return m.phase === 'ice' ? 1 : m.phase === 'mixed' ? Math.max(iceFraction(tC), m.iceMin ?? 0) : clamp((-20 - tC) / 18, 0, 1);
+}
+
+/** 셰이더의 결 있는 얼음 구름 꼴(문턱 없는 밀도 · 앞산란)을 쓰는지 0/1 — 얼음 구름(ci · cs · 모루)만. 기온에 따른 얼음 비율(`genusIceFraction`)과 다른 값. */
+export const fibrousOf = (genus: GenusKey): number => (GENUS_MICRO[genus].phase === 'ice' ? 1 : 0);
+
 /** 열역학 입력 — 관측점 예보(CloudData)에서 옮겨 담습니다. 빈 값은 NaN/undefined. */
 export interface ThermoInput {
   /** 관측점 지면 높이(m, 해발) */
@@ -151,6 +160,8 @@ export interface ThermoInput {
   windLowMps?: [number, number]; windMidMps?: [number, number];
   /** 시간 강수(mm) · 에어로졸 광학두께(550 nm, 실험 구름 환경 질감 Twomey) */
   precipMm?: number; aod550?: number;
+  /** 지면(2 m) 상대습도(%) */
+  rhSurfPct?: number;
 }
 const fin = (v: number | undefined | null): v is number => typeof v === 'number' && Number.isFinite(v);
 /** CIN(J/kg) 억제를 반영한 실효 CAPE(J/kg): |CIN|≤25 무시, 135에서 ×0.5로 연속 감쇠. */
@@ -244,7 +255,7 @@ export function layerPhysics(genus: GenusKey, baseM: number, heightM: number, th
       const h = k * dz, rho = (p * 100) / (RD * (t + 273.15));
       const fAd = m.convective ? Math.max(0.15, Math.exp(-h / 1200)) : m.fAd;
       const cond = fAd * ql * rho;
-      const f = m.phase === 'mixed' ? Math.max(iceFraction(t), m.iceMin ?? 0) : clamp((-20 - t) / 18, 0, 1);
+      const f = genusIceFraction(genus, t);
       const lw = (1 - f) * cond, iw = f * cond;
       const rl = effRadiusLiquid(lw, (1 - f) * m.nCm3 * 1e6, rFac), ri = effRadiusIce(t);
       const cur = { l: betaLiquid(lw, rl), i: betaIce(iw, ri) };

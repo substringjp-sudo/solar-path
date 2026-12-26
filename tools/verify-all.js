@@ -42,6 +42,7 @@ const STEPS = [
   { name: 'surface-thermo', ...node('tools/shader-preview/verify-surface-thermo.js') },
   { name: 'observed-weather', ...node('tools/audit/verify-observed-weather.js') },
   { name: 'cloud-layers', ...node('tools/audit/verify-cloud-layers.js') },
+  { name: 'cloud-weather', ...node('tools/audit/verify-cloud-weather.js') },
   { name: 'cloud-env', ...node('tools/shader-preview/verify-cloud-env.js') },
   { name: 'cell-tile', ...node('tools/precompute/verify-cell-tile.js') },
   { name: 'stratiform(C++↔JS)', ...node('tools/precompute/verify-stratiform.js') },

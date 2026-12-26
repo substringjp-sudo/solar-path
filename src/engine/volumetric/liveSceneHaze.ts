@@ -8,7 +8,8 @@ import { thermoAt, type ThermoInput } from './cloudPhysics';
 import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
-import { LiveSceneArgs, closedBandCoverOf, smooth01 } from './liveSceneBase';
+import { LiveSceneArgs, smooth01 } from './liveSceneBase';
+import { drawnCoversOf } from './cloudWeather';
 
 /**
  * §146 예보의 에어로졸 → 연무 입력. 대기 표(legacy)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이
@@ -455,20 +456,9 @@ export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: nu
 export function toMacroRing(list: CloudData[]): Partial<Record<'low' | 'mid' | 'high', { distance: number; azimuthOffset: number; cover: number }[]>> | undefined {
   const ringPts = dropSeamCopies(list.filter(q => Number.isFinite(q.distance) && Number.isFinite(q.azimuthOffset)));
   if (ringPts.length < 20) return undefined;
-  const dewOf = (q: CloudData) => (q.t2mC != null && q.td2mC != null && Number.isFinite(q.t2mC - q.td2mC) ? q.t2mC - q.td2mC : Infinity);
-  return {
-    low: ringPts.map(q => ({
-      distance: q.distance ?? 0,
-      azimuthOffset: q.azimuthOffset ?? 0,
-      cover: closedBandCoverOf(q.low ?? 0, q.mid ?? 0, q.precipitation ?? 0, q.humidity ?? 70, dewOf(q), q.total ?? 0),
-    })),
-    mid: ringPts.map(q => ({
-      distance: q.distance ?? 0,
-      azimuthOffset: q.azimuthOffset ?? 0,
-      cover: closedBandCoverOf(q.mid ?? 0, Math.max(q.low ?? 0, q.high ?? 0), q.precipitation ?? 0, q.humidity ?? 70, dewOf(q), q.total ?? 0),
-    })),
-    high: ringPts.map(q => ({ distance: q.distance ?? 0, azimuthOffset: q.azimuthOffset ?? 0, cover: effectiveHighCoverOf(q) })),
-  };
+  const covers = ringPts.map(q => drawnCoversOf(q, effectiveHighCoverOf(q)));
+  const band = (b: 'low' | 'mid' | 'high') => ringPts.map((q, i) => ({ distance: q.distance ?? 0, azimuthOffset: q.azimuthOffset ?? 0, cover: covers[i][b] }));
+  return { low: band('low'), mid: band('mid'), high: band('high') };
 }
 
 export function getCachedMacroKnot(pathData: CloudPathData[], knotMs: number): MacroKnotRing | undefined {

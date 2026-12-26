@@ -221,7 +221,7 @@ export interface WebGpuCloudLane {
   band: 'low' | 'mid' | 'high';
   genus: string;
   cover: number;
-  /** 비로 닫히는 정도 0~1(`rainColumnClosure`). 없으면 0. */
+  /** 비로 닫히는 정도 0~1(`cloudAirOf().rainClose`) — 운량(cover)에는 이미 들어 있고, 거의 닫힌 판의 남은 틈을 채우는 데만 씀. 없으면 0. */
   rainClose?: number;
   /** 날씨 타일 채널(0..3) */
   channel: number;

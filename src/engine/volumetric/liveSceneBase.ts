@@ -11,6 +11,7 @@ import { type AssimilationDiagnostics } from '../../utils/weather/dataAssimilati
 import type { VolumetricSceneInput } from './volumetricScene';
 import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics';
 import { clamp } from '../../utils/math';
+import { type CloudAir } from './cloudWeather';
 import { profileOf } from '../../utils/weather/derivedWeather';
 
 
@@ -99,15 +100,14 @@ export function deckTauFromGhi(obs: CloudData, date: Date, lat: number, lon: num
 
 /**
  * 비구름 거칠기(2026-11-12). 매끈한 난층운 = 안정·약한 바람·구름 아래 포화, 거친 비구름 = 대류(CAPE·소나기)·센 바람(돌풍)·구름 아래 건조.
- *   conv = max(CAPE/600, 소나기 0/1) · wind = (돌풍 m/s − 8)/12(돌풍 없으면 저층 바람 × 1.3) · dry = (기온 − 이슬점 − 1.5)/5, 모두 0~1
+ *   conv = max(대류 세기 √(CAPE/1800), 소나기 0/1) · wind = (돌풍 m/s − 8)/12(돌풍 없으면 저층 바람 × 1.3) · dry = (기온 − 이슬점 − 1.5)/5, 모두 0~1
  *   r = 1 − (1 − conv)(1 − 0.7·wind)(1 − 0.4·dry)
  */
-export function rainRoughness(obs: CloudData, windLowKmh: [number, number]): { r: number; conv: number; wind: number; dry: number } {
+export function rainRoughness(obs: CloudData, windLowKmh: [number, number], air: CloudAir): { r: number; conv: number; wind: number; dry: number } {
   const c01 = (v: number) => Math.min(1, Math.max(0, v));
   const fin = (v: number | undefined): v is number => v != null && Number.isFinite(v);
   const isThunder = obs.weatherCode === 95 || obs.weatherCode === 96 || obs.weatherCode === 99;
-  const effCape = effectiveCapeJkg(obs.capeJkg, obs.cinJkg);
-  const conv = Math.max(c01(effCape / 600), isThunder || (fin(obs.showers) && obs.showers >= 0.5) ? 1 : 0);
+  const conv = Math.max(air.convection, isThunder || (fin(obs.showers) && obs.showers >= 0.5) ? 1 : 0);
   const gustMs = fin(obs.gustKmh) ? obs.gustKmh / 3.6 : (Math.hypot(windLowKmh[0], windLowKmh[1]) / 3.6) * 1.3;
   const wind = c01((gustMs - 8) / 12);
   const dry = fin(obs.t2mC) && fin(obs.td2mC) ? c01((obs.t2mC - obs.td2mC - 1.5) / 5) : 0;
@@ -121,54 +121,16 @@ export const smooth01 = (v: number, e0: number, e1: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/**
- * 대기 기둥의 습윤 포화도(강수 플럭스 · 상대습도 · 이슬점차 · 타층 습윤 중첩)로부터
- * NWP 부분 운량(rawPct)이 전천 과포화 시트(1.0)로 닫히는 연속 운량(0~1)을 계산합니다.
- * 조건문 분기 없이 관측점 레이어와 768 km 거시 고리(toMacroRing)에 동일하게 적용됩니다.
- */
-export function closedBandCoverOf(
-  rawPct: number,
-  otherBandPct: number,
-  precipMm = 0,
-  rhPct = 70,
-  dewSpreadC = Infinity,
-  totalPct = 0,
-): number {
-  const c0 = Math.min(1, Math.max(0, rawPct / 100));
-  if (c0 <= 0) return 0;
-  const precipW = Math.min(1, Math.max(0, precipMm / 0.25));
-  const rhW = smooth01(rhPct, 75, 97);
-  const dewW = Number.isFinite(dewSpreadC) ? smooth01(3.8 - dewSpreadC, 0, 2.8) : 0;
-  const multiW = Math.max(smooth01(otherBandPct, 45, 88), smooth01(totalPct, 70, 98));
-  const wetSheetW = Math.min(1, Math.max(0, Math.max(precipW * 0.85, Math.max(rhW, dewW) * (0.45 + 0.55 * multiW) + 0.35 * precipW)));
-  const dryBaseCloseW = 0.72 * smooth01(rawPct, 58, 96) + 0.28 * smooth01(rawPct, 82, 98);
-  const totalAssistW = smooth01(totalPct, 68, 98) * smooth01(rawPct, 52, 88) * (0.45 + 0.55 * multiW);
-  const closeW = Math.min(1, Math.max(
-    dryBaseCloseW,
-    totalAssistW,
-    wetSheetW * smooth01(rawPct, 60, 86),
-    precipW * smooth01(rawPct, 68, 90),
-  ));
-  return c0 * (1 - closeW) + 1.0 * closeW;
-}
-
-/** 강수로 관측점 머리 위 기둥이 닫히는 정도(0~1). 1 − e^(−P/P0), P0 = 0.25 mm/h(닫힌 층 운량 함수의 강수 척도와 같음): 0.1 mm → 0.33, 0.5 → 0.86, 1 → 0.98. */
-export const RAIN_CLOSE_MM = 0.25;
-export function rainColumnClosure(precipMm: number | undefined): number {
-  return precipMm != null && Number.isFinite(precipMm) ? 1 - Math.exp(-Math.max(0, precipMm) / RAIN_CLOSE_MM) : 0;
-}
-
 /** 기압면 단면에서 높이별 운량(0~1)을 뽑습니다. 조건이 안 맞으면 null. */
-export function fillProfileOf(obs: CloudData): { zM: number; cover: number }[] | null {
+export function fillProfileOf(obs: CloudData, air: CloudAir): { zM: number; cover: number }[] | null {
   const hs = obs.profileHeightM, cs = obs.profileCoverPct;
   if (!hs || !cs || hs.length !== cs.length) return null;
   const lv = hs.map((z, i) => ({ zM: z, c: cs[i] })).filter(q => Number.isFinite(q.zM) && Number.isFinite(q.c) && q.zM <= FILL_RULE.maxZ).sort((a, b) => a.zM - b.zM);
   if (!lv.length) return null;
-  const precipW = Math.min(1, Math.max(0, (obs.precipitation ?? 0) / 0.1));
+  const rainClose = air.rainClose;
   const effLowPct = Math.max(obs.low ?? 0, ((obs.low ?? 0) >= 85 && (obs.total ?? 0) >= 93) ? 92 : (obs.low ?? 0));
   const lowCovW = smooth01(effLowPct, 78, 92);
-  const rhW = smooth01(obs.humidity ?? 70, 82, 96);
-  const wetSatW = Math.min(1, Math.max(0, precipW * lowCovW + 0.45 * rhW * lowCovW * precipW));
+  const wetSatW = Math.min(1, rainClose * lowCovW * (1 + 0.45 * air.saturation));
   // 습윤 종관 강수장(wetSatW -> 1)에서는 대류 불안정(CAPE)이 있어도 층상 비구름 덱이 공존하므로 대류 상한이 연속 확장됩니다.
   const effCapeMax = FILL_RULE.capeMax + 750 * wetSatW;
   if (effectiveCapeJkg(obs.capeJkg, obs.cinJkg) >= effCapeMax) return null;
@@ -183,7 +145,6 @@ export function fillProfileOf(obs: CloudData): { zM: number; cover: number }[] |
   });
   // 비가 내리는 자리의 하늘은 비를 내리는 구름이 덮고 있음(2026-12-25): 가장 짙은 높이가 강수량만큼 1 로 수렴하고, 나머지 높이는 같은 비율로
   // 따라 올라 단면 꼴을 지킴. 하층 운량과 무관 — 하층 64 % · 비 4.9 mm 에서 모든 높이의 같은 자리가 비어 하늘이 뚫렸음. 비 0 이면 예보 그대로.
-  const rainClose = rainColumnClosure(obs.precipitation);
   const top = Math.max(...sheet.map(q => q.c));
   const gain = 1 + rainClose * (1 / Math.max(top, 1e-3) - 1);
   return sheet.map(q => ({ zM: q.zM, cover: Math.round(Math.min(1, q.c * gain) * 100) / 100 }));
@@ -244,7 +205,7 @@ export function thermoOf(obs: CloudData, groundM: number): ThermoInput {
   return {
     groundM, t2mC: obs.t2mC, td2mC: obs.td2mC, levels,
     pblM: obs.pblM, capeJkg: obs.capeJkg, cinJkg: obs.cinJkg, freezingLevelM: obs.freezingLevelM, weatherCode: obs.weatherCode, rhLevels: rhLevels.length ? rhLevels : undefined,
-    windLowMps: mps(obs.windULow, obs.windVLow), windMidMps: mps(obs.windUMid, obs.windVMid), precipMm: obs.precipitation, aod550: obs.aod550,
+    windLowMps: mps(obs.windULow, obs.windVLow), windMidMps: mps(obs.windUMid, obs.windVMid), precipMm: obs.precipitation, aod550: obs.aod550, rhSurfPct: obs.humidity,
   };
 }
 

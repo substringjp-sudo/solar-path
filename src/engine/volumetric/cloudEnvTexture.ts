@@ -9,7 +9,7 @@
  *    침식 세기 배율 1 + 1.2·(0.8 − RH), 0.75~1.5(RH 80 % = 지금 그대로).
  * (역전 → 평평한 꼭대기는 이미 cloudSkeleton 이 역전 높이로 자르고, 4 단계에서 관측으로 고침. 기후 표는 AOD · RH 가 예보로 오므로 뺌.)
  */
-import { GENUS_MICRO, iceFraction, thermoAt, type ThermoInput } from './cloudPhysics';
+import { GENUS_MICRO, genusIceFraction, thermoAt, type ThermoInput } from './cloudPhysics';
 import type { GenusKey } from './cloudGenusKey';
 
 export interface CloudEnvFactors { densMul: number; iceFrac: number; erodeMul: number }
@@ -21,7 +21,7 @@ export function cloudEnvFactors(genus: GenusKey, baseM: number, heightM: number,
   const iceGenus = !m || m.phase === 'ice';
   const aod = th?.aod550;
   const densMul = !iceGenus && typeof aod === 'number' && Number.isFinite(aod) ? Math.pow(clamp(aod / AOD_REF, 0.2, 6), 1 / 6) : 1;
-  const iceFrac = iceGenus ? 1 : th ? clamp(iceFraction(thermoAt(baseM + Math.max(0, heightM) / 2, th).tC), 0, 1) : 0;
+  const iceFrac = iceGenus ? 1 : genusIceFraction(genus, thermoAt(baseM + Math.max(0, heightM) / 2, th).tC);
   let erodeMul = 1;
   const rl = th?.rhLevels;
   if (rl?.length) {

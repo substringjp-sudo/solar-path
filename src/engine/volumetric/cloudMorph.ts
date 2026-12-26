@@ -16,6 +16,7 @@
  * ⚠ 계수는 손값(사진·눈으로 맞출 대상)입니다. 입력이 물리량이라는 것이지 식이 물리 법칙이라는 뜻이 아닙니다.
  */
 import { iceFraction, thermoAt, type ThermoInput } from './cloudPhysics';
+import { convectionOf } from './cloudWeather';
 import { clamp, lerp, smoothstep as smooth } from '../../utils/math';
 
 export interface MorphParams {
@@ -55,7 +56,7 @@ export function convectivityOf(baseM: number, thickM: number, th?: ThermoInput |
   const thick = smooth(300, 2000, thickM);
   // 습윤단열(≈ 6 K/km)보다 가파르면 불안정, 4 K/km 아래면 안정 — 층 안 대류의 대리값
   const lapse = smooth(4, 8, lapseKPerKm(baseM, topM, th));
-  const cape = fin(th?.capeJkg) ? smooth(50, 1000, th!.capeJkg as number) : null;
+  const cape = fin(th?.capeJkg) ? convectionOf(th!.capeJkg, th!.cinJkg) : null;
   let c = cape == null ? 0.55 * thick + 0.45 * lapse : 0.4 * cape + 0.35 * thick + 0.25 * lapse;
   // 바로 위 300 m 가 역전(기온이 오름)이면 뚜껑 — 위로 못 자라고 옆으로 퍼짐
   if (lapseKPerKm(topM, topM + 300, th) < 0) c *= 0.6;

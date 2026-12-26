@@ -16,7 +16,7 @@ import { assimilateMacroRing, assimilateObserverWeather, type MacroRing, type Ma
 import { nearestStationLatest, type MetarObs } from './metar';
 import { visibilityFromReports } from './metarRing';
 import { observationSigFor, observationsFor } from './observationStore';
-import { columnCover } from './satelliteBias';
+import { totalAfterLayers } from './satelliteBias';
 import { assimilateSatRing, satObserverTerms, type SatCloudGrid } from './satelliteCloud';
 import { getSatCloudFor, satCloudSigFor } from './satelliteCloudStore';
 import { bindWeatherCorrector, getForecastWeather } from './weatherInterp';
@@ -118,10 +118,7 @@ function correctRing(raw: CloudData[], path: CloudPathData[], ms: number): Cloud
       if (Math.abs(d) > 1e-6) { next[k] = clamp(pct + d, 0, 100); moved = Math.max(moved, Math.abs(d)); }
     }
     if (moved < 0.05) return p;
-    const total = p.total != null && Number.isFinite(p.total)
-      ? clamp(p.total + columnCover(next.low, next.mid, next.high) - columnCover(p.low ?? 0, p.mid ?? 0, p.high ?? 0), Math.max(next.low, next.mid, next.high), 100)
-      : p.total;
-    return { ...p, ...next, total };
+    return { ...p, ...next, total: totalAfterLayers(p, p.total, next.low, next.mid, next.high) };
   });
 }
 

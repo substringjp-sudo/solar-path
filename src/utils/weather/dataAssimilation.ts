@@ -20,6 +20,7 @@ import {
   MIN_CLEAR_GHI,
   clearSkyGHIMean,
   columnCover,
+  totalAfterLayers,
   coverFromTau,
   coverResolution,
   tauFromCover,
@@ -554,15 +555,8 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
   const hasObsCloud = stations.some(m => m.layers.length > 0 && Math.abs(sceneMs - m.timeMs) <= 3 * 3600_000 && m.distanceKm <= 60);
   applyClearDeadZone(out, hasObsCloud, veto.dniClearUsed || veto.metarHighClear || clearBelowMin != null);
 
-  // 총운량 일관성 보정: 층별 동화로 기둥 운량이 변했다면 total 도 같은 비율 변화로 정합
-  if (obs.total != null && Number.isFinite(obs.total)) {
-    const colBefore = columnCover(obs.low ?? 0, obs.mid ?? 0, obs.high ?? 0);
-    const colAfter = columnCover(out.low, out.mid, out.high);
-    const deltaCol = colAfter - colBefore;
-    if (Math.abs(deltaCol) > 0.5) {
-      out.total = Math.round(clamp(obs.total + deltaCol, Math.max(out.low, out.mid, out.high), 100) * 10) / 10;
-    }
-  }
+  // 총운량: 보정한 층 운량에 예보의 겹침 지수를 그대로 적용(층을 모두 지웠는데 총운량만 남는 일이 없게)
+  if (obs.total != null && Number.isFinite(obs.total)) out.total = Math.round(totalAfterLayers(obs, obs.total, out.low, out.mid, out.high) * 10) / 10;
 
   // 층별 밑면 높이 연속 보정(저층 덱 + 장면용 저 · 중층 관측 밑면)
   applyObservedBases(obs, out, baseAcc, groundM, resLow.gain, resMid.gain); applySurfaceThermo(obs, out, surfAcc, groundM);   // 지상 기온 · 이슬점 → LCL · 혼합층 깊이
