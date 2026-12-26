@@ -226,6 +226,7 @@ export class WebGpuSkyEngine {
   setDemPatches(near: WebGpuDemPatchData | null, far: WebGpuDemPatchData | null): void {
     if (this.disposed) return;
     this.world.setDemPatches(near, far);
+    this.effects.setCloudDem(far);
   }
 
   setBuildings(mesh: BuildingMeshData | null): void {

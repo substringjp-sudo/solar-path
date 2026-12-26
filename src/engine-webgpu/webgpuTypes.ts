@@ -5,6 +5,9 @@
  * 실제 사용하는 WebGPU API 표면만 선언합니다.
  */
 
+import type { WeatherTileChannel } from '../engine/volumetric/gpuWeatherTile';
+import type { CloudDistLayers, CloudDistMacro } from './WebGpuCloudDistValues.web';
+
 export type WebRenderBackendPref = 'webgl' | 'auto' | 'webgpu';
 export type ResolvedRenderBackend = 'webgl' | 'webgpu';
 
@@ -221,8 +224,6 @@ export interface WebGpuCloudLane {
   band: 'low' | 'mid' | 'high';
   genus: string;
   cover: number;
-  /** 비로 닫히는 정도 0~1(`cloudAirOf().rainClose`) — 운량(cover)에는 이미 들어 있고, 거의 닫힌 판의 남은 틈을 채우는 데만 씀. 없으면 0. */
-  rainClose?: number;
   /** 날씨 타일 채널(0..3) */
   channel: number;
   baseKm: number;
@@ -272,12 +273,14 @@ export interface WebGpuWaveDeck {
 }
 
 export interface WebGpuCloudWeatherData {
-  key: string;
   /** 분포를 계산한 장면 시각 — 그 뒤로는 바람으로 밀림 */
   sceneMs: number;
-  tileKm: number;
-  size: number;
-  rgba: Uint8Array;
   lanes: WebGpuCloudLane[];
   wave: WebGpuWaveDeck | null;
+  /** 날씨 타일 네 채널의 값과 그 값이 바뀌었는지 보는 열쇠 */
+  channels: WeatherTileChannel[];
+  tileKey: string;
+  /** 넓은 운량 장(예보 고리가 없으면 null) */
+  macro: CloudDistMacro | null;
+  dist: CloudDistLayers;
 }

@@ -65,7 +65,7 @@ void main() {
 `;
 
 // 채널 1개 + 운종 1개(GENUS_TYPE 컴파일 타임 특화) 전용 초경량 프래그먼트 셰이더
-const WEATHER_TILE_FRAG = /* glsl */ `
+export const WEATHER_TILE_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 
@@ -326,7 +326,7 @@ void main() {
 `;
 
 // 누적분포 1패스 (128×64): 각 행(y)의 64개 raw 표본 중 v 이하 비율을 4채널 동시 집계 (64회 루프)
-const WEATHER_CDF_ROW_FRAG = /* glsl */ `
+export const WEATHER_CDF_ROW_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uRaw;
@@ -342,7 +342,7 @@ void main() {
 `;
 
 // 누적분포 2패스 (128×1): 64개 행의 비율을 평균내 최종 128칸 CDF 완성 (64회 루프)
-const WEATHER_CDF_COL_FRAG = /* glsl */ `
+export const WEATHER_CDF_COL_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uCdfRow;
@@ -415,7 +415,8 @@ export interface GpuWeatherTile {
   dispose(): void;
 }
 
-interface ChannelParams {
+/** 날씨 타일 한 채널(층)의 값 — 셰이더 균일변수 그대로. */
+export interface WeatherTileChannel {
   cover: number;
   gType: number;
   seed: number;
@@ -426,6 +427,51 @@ interface ChannelParams {
   veil: number;
   turb: number;
   waveCoh: number;
+}
+
+/** 층 계획 → 타일 네 채널의 값. WebGL2 · WebGPU 가 같이 씀. */
+export function weatherTileChannels(plan: WeatherPlan, weatherPeriod = 16): WeatherTileChannel[] {
+  const useFlow = !!plan.flow;
+  const channels: WeatherTileChannel[] = [];
+  for (let i = 0; i < 4; i++) {
+    const g = plan.useGenus ? plan.gl[i] : null;
+    if (g && g.cover > 0) {
+      const gId = GENUS_TYPE_ID[g.genus] ?? 0;
+      const seed = g.opts?.seed ?? (7 + i * 1000);
+      const windDeg = g.opts?.windDeg ?? 270;
+      const windRad = (windDeg * Math.PI) / 180;
+      const veil = Number((g.opts as { flowVeil?: number } | undefined)?.flowVeil ?? (g.genus === 'ci' ? 0.15 : 0));
+      const turb = Number(g.opts?.turbulence ?? 0.45);
+      const waveCoh = Number(g.opts?.waveCoherence ?? 0.15);
+      channels.push({
+        cover: Math.max(0, Math.min(1, g.cover)),
+        gType: gId,
+        seed,
+        windCos: Math.cos(windRad),
+        windSin: Math.sin(windRad),
+        scale: defaultScaleForGenus(g.genus),
+        dPow: gpuTileDPowOf(g, useFlow),
+        veil: Math.max(0, Math.min(1, Number.isFinite(veil) ? veil : 0)),
+        turb: Math.max(0, Math.min(1, Number.isFinite(turb) ? turb : 0.45)),
+        waveCoh: Math.max(0, Math.min(1, Number.isFinite(waveCoh) ? waveCoh : 0.15)),
+      });
+    } else {
+      const plainC = plan.plain[i] ?? 0;
+      channels.push({
+        cover: Math.max(0, Math.min(1, plainC)),
+        gType: 0,
+        seed: 1.7 + i * 13.1,
+        windCos: 1,
+        windSin: 0,
+        scale: Math.max(2, Math.min(16, Math.round(weatherPeriod * 0.5))),
+        dPow: 0.85,
+        veil: 0,
+        turb: 0.45,
+        waveCoh: 0.15,
+      });
+    }
+  }
+  return channels;
 }
 
 export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuWeatherTile {
@@ -543,7 +589,7 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
     rt = null;
   }
 
-  const applyChannelUniforms = (ch: ChannelParams, laneIdx: number) => {
+  const applyChannelUniforms = (ch: WeatherTileChannel, laneIdx: number) => {
     sharedUniforms.uCover.value = ch.cover;
     sharedUniforms.uSeed.value = ch.seed;
     sharedUniforms.uWindDir.value.set(ch.windCos, ch.windSin);
@@ -577,46 +623,7 @@ export function createGpuWeatherTile(_renderer: WebGLRenderer, size = 256): GpuW
       if (!active || !rt || !tileScene || !tileCam || !tileQuad) return null;
       if (lastKey === plan.key) return rt.texture;
 
-      const useFlow = !!plan.flow;
-      const channels: ChannelParams[] = [];
-      for (let i = 0; i < 4; i++) {
-        const g = plan.useGenus ? plan.gl[i] : null;
-        if (g && g.cover > 0) {
-          const gId = GENUS_TYPE_ID[g.genus] ?? 0;
-          const seed = g.opts?.seed ?? (7 + i * 1000);
-          const windDeg = g.opts?.windDeg ?? 270;
-          const windRad = (windDeg * Math.PI) / 180;
-          const veil = Number((g.opts as { flowVeil?: number } | undefined)?.flowVeil ?? (g.genus === 'ci' ? 0.15 : 0));
-          const turb = Number(g.opts?.turbulence ?? 0.45);
-          const waveCoh = Number(g.opts?.waveCoherence ?? 0.15);
-          channels.push({
-            cover: Math.max(0, Math.min(1, g.cover)),
-            gType: gId,
-            seed,
-            windCos: Math.cos(windRad),
-            windSin: Math.sin(windRad),
-            scale: defaultScaleForGenus(g.genus),
-            dPow: gpuTileDPowOf(g, useFlow),
-            veil: Math.max(0, Math.min(1, Number.isFinite(veil) ? veil : 0)),
-            turb: Math.max(0, Math.min(1, Number.isFinite(turb) ? turb : 0.45)),
-            waveCoh: Math.max(0, Math.min(1, Number.isFinite(waveCoh) ? waveCoh : 0.15)),
-          });
-        } else {
-          const plainC = plan.plain[i] ?? 0;
-          channels.push({
-            cover: Math.max(0, Math.min(1, plainC)),
-            gType: 0,
-            seed: 1.7 + i * 13.1,
-            windCos: 1,
-            windSin: 0,
-            scale: Math.max(2, Math.min(16, Math.round(weatherPeriod * 0.5))),
-            dPow: 0.85,
-            veil: 0,
-            turb: 0.45,
-            waveCoh: 0.15,
-          });
-        }
-      }
+      const channels = weatherTileChannels(plan, weatherPeriod);
 
       const gl = renderer.getContext();
       const prevTarget = renderer.getRenderTarget();

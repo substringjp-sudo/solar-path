@@ -38,12 +38,13 @@ export const DIST_BAKE_NR = 512;
 /** 먼 지평선 구름이 사라지는 거리(customCloudRaymarch4 의 420 km). */
 export const DIST_BAKE_MAX_M = 420000;
 /** 격자 간격 기준: 이보다 가까우면 거의 고른 간격, 멀면 거리에 비례(로그). */
-const DIST_BAKE_RC_M = 2000;
-const TILES = 4;
+export const DIST_BAKE_RC_M = 2000;
+export const TILES = 4;
 /** 거친 지도(고운 지도가 아직 없거나 급히 바뀌는 동안): 고운 지도의 1/4 크기라 값이 바뀔 때마다 통째로 구움. */
-const COARSE_NT = DIST_BAKE_NT / 2;
-const COARSE_NR = DIST_BAKE_NR / 2;
+export const COARSE_NT = DIST_BAKE_NT / 2;
+export const COARSE_NR = DIST_BAKE_NR / 2;
 const STRIPS = 8;
+export const DIST_BAKE_UNITS = TILES * STRIPS;
 const REBAKE_MIN_MS = 350;
 const STRUCT_SETTLE_MS = 200;
 /** 앞 그리기와의 간격이 이보다 길면 나눠 굽지 않음. */
@@ -102,6 +103,101 @@ const MOTION_KEYS: readonly [string, number][] = [
   ['uDriftKmU', 100], ['uDriftKmV', 100], ['uMacroDriftU', 50], ['uMacroDriftV', 50], ['uMacroMix', 50],
 ];
 
+const sigText = (v: unknown, scale: number): string => {
+  if (typeof v === 'number') return String(Math.round(v * scale));
+  const o = v as { uuid?: string; version?: number; toArray?: () => number[] } | null;
+  if (!o) return '-';
+  if (o.uuid) return o.uuid + ':' + (o.version ?? 0);
+  return o.toArray ? o.toArray().map(n => Math.round(n * scale)).join(',') : '-';
+};
+
+/** 이번 프레임에 할 일. */
+export interface DistBakeStep {
+  /** 읽을 지도: 거친 것 · 고운 것(front). */
+  coarse: boolean;
+  /** 거친 지도를 다시 그림. */
+  drawCoarse: boolean;
+  /** 고운 지도의 띠 [from, to) 를 target 에 그림(띠 = 네 장을 이어 세로로 나눈 것). */
+  draw: { target: 0 | 1; from: number; to: number } | null;
+  front: 0 | 1;
+}
+
+/** 언제 무엇을 구울지 — WebGL2 · WebGPU 가 같이 씀. */
+export function createDistBakeSchedule() {
+  let coarseSig = '';
+  let front: 0 | 1 = 0;
+  let bakes = 0;
+  let ready = false;
+  let unit = -1;
+  let structSig = '';
+  let bakedMotion = '';
+  let seenMotion = '';
+  let changedAt = 0;
+  let fast = false;
+  let lastStart = 0;
+  let lastUpdate = 0;
+  let structAt = 0;
+  const readCoarse = (sig: string, draw: DistBakeStep['draw']): DistBakeStep => {
+    const drawCoarse = sig !== coarseSig;
+    coarseSig = sig;
+    return { coarse: true, drawCoarse, draw, front };
+  };
+  return {
+    version: () => (ready ? bakes : 0),
+    invalidate() {
+      coarseSig = '';
+      ready = false;
+      unit = -1;
+      structSig = '';
+      seenMotion = '';
+      fast = false;
+    },
+    next(uniforms: Record<string, { value: unknown }>): DistBakeStep {
+      const now = Date.now();
+      // 화소 각은 5 % 단위(로그)로.
+      let s = sigText(uniforms.uOriginM.value, 0.01) + '|' + Math.round(Math.log((uniforms.uPixelAngle.value as number) || 1e-3) * 20);
+      for (const k of STRUCT_KEYS) s += '|' + sigText(uniforms[k].value, 1000);
+      let m = sigText(uniforms.tMacro.value, 1);
+      for (const [k, scale] of MOTION_KEYS) m += '|' + sigText(uniforms[k].value, scale);
+      if (!seenMotion) {
+        seenMotion = m;
+      } else if (m !== seenMotion) {
+        fast = now - changedAt < FAST_GAP_MS;
+        changedAt = now;
+        seenMotion = m;
+      } else if (now - changedAt >= FAST_GAP_MS) {
+        fast = false;
+      }
+      if (fast) {
+        ready = false; unit = -1; structSig = '';
+        return readCoarse(s + m, null);
+      }
+      const idle = now - lastUpdate > IDLE_GAP_MS;
+      lastUpdate = now;
+      if (s !== structSig) { structSig = s; structAt = now; ready = false; unit = -1; }
+      if (unit < 0 && now - structAt >= STRUCT_SETTLE_MS && (!ready || (m !== bakedMotion && now - lastStart >= REBAKE_MIN_MS))) {
+        bakedMotion = m;
+        unit = 0;
+        lastStart = now;
+      }
+      let draw: DistBakeStep['draw'] = null;
+      if (unit >= 0) {
+        const target = (ready ? 1 - front : front) as 0 | 1;
+        const to = Math.min(DIST_BAKE_UNITS, unit + (idle ? DIST_BAKE_UNITS : ready ? 1 : STRIPS));
+        draw = { target, from: unit, to };
+        unit = to;
+        if (unit >= DIST_BAKE_UNITS) {
+          front = target;
+          ready = true;
+          bakes++;
+          unit = -1;
+        }
+      }
+      return ready ? { coarse: false, drawCoarse: false, draw, front } : readCoarse(s + m, draw);
+    },
+  };
+}
+
 export interface CloudDistBake {
   getCompileTarget(): { label: string; scene: Scene; camera: Camera; material: RawShaderMaterial } | null;
   /** 고운 지도를 다 구운 횟수(아직 거친 지도면 0) — 지도를 읽어 굽는 해 쪽 두께가 다시 구울 때를 아는 표식. */
@@ -125,19 +221,7 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
   scene.add(new Mesh(quad, material));
   let rts: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
   let coarse: WebGLRenderTarget | null = null;
-  let coarseSig = '';
-  let front = 0;
-  let bakes = 0;
-  let ready = false;
-  let unit = -1;
-  let structSig = '';
-  let bakedMotion = '';
-  let seenMotion = '';
-  let changedAt = 0;
-  let fast = false;
-  let lastStart = 0;
-  let lastUpdate = 0;
-  let structAt = 0;
+  const schedule = createDistBakeSchedule();
 
   const makeRT = (nt: number, nr: number) => {
     const rt = new WebGLRenderTarget(nt, nr * TILES, {
@@ -150,32 +234,12 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
     return rt;
   };
 
-  const text = (v: unknown, scale: number): string => {
-    if (typeof v === 'number') return String(Math.round(v * scale));
-    const o = v as { uuid?: string; version?: number; toArray?: () => number[] } | null;
-    if (!o) return '-';
-    if (o.uuid) return o.uuid + ':' + (o.version ?? 0);
-    return o.toArray ? o.toArray().map(n => Math.round(n * scale)).join(',') : '-';
-  };
-
-  const bakeCoarse = (renderer: WebGLRenderer, sig: string) => {
-    if (sig !== coarseSig || !coarse) {
-      coarse ??= makeRT(COARSE_NT, COARSE_NR);
-      coarseSig = sig;
-      const prev = renderer.getRenderTarget();
-      const tile = uniforms.uDistBakeTile.value as Vector4;
-      for (let t = 0; t < TILES; t++) {
-        tile.set(t, COARSE_NT, COARSE_NR, t * COARSE_NR);
-        coarse.viewport.set(0, t * COARSE_NR, COARSE_NT, COARSE_NR);
-        coarse.scissor.set(0, t * COARSE_NR, COARSE_NT, COARSE_NR);
-        renderer.setRenderTarget(coarse);
-        renderer.render(scene, camera);
-      }
-      renderer.setRenderTarget(prev);
-    }
-    (uniforms.uDistBake.value as Vector4).x = 0;
-    (uniforms.uDistBakeV.value as Vector4).y = COARSE_NR;
-    uniforms.tDistBake.value = coarse.texture;
+  const draw = (renderer: WebGLRenderer, rt: WebGLRenderTarget, t: number, nt: number, nr: number, y0: number, h: number) => {
+    (uniforms.uDistBakeTile.value as Vector4).set(t, nt, nr, t * nr);
+    rt.viewport.set(0, t * nr, nt, nr);
+    rt.scissor.set(0, y0, nt, h);
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, camera);
   };
 
   return {
@@ -184,77 +248,27 @@ export function createCloudDistBake(uniforms: Record<string, IUniform>, camera: 
       return !allowed ? null : { label: 'vol:customCloudDistBake', scene, camera, material };
     },
 
-    version: () => (ready ? bakes : 0),
-
-    invalidate() {
-      coarseSig = '';
-      ready = false;
-      unit = -1;
-      structSig = '';
-      seenMotion = '';
-      fast = false;
-    },
+    version: schedule.version,
+    invalidate: schedule.invalidate,
 
     update(renderer) {
       const flag = uniforms.uDistBake.value as Vector4;
       if (!allowed) { flag.x = 0; return; }
-      const now = Date.now();
-      // 화소 각은 5 % 단위(로그)로.
-      let s = text(uniforms.uOriginM.value as Vector3, 0.01) + '|' + Math.round(Math.log((uniforms.uPixelAngle.value as number) || 1e-3) * 20);
-      for (const k of STRUCT_KEYS) s += '|' + text(uniforms[k].value, 1000);
-      let m = text(uniforms.tMacro.value, 1);
-      for (const [k, scale] of MOTION_KEYS) m += '|' + text(uniforms[k].value, scale);
-      if (!seenMotion) {
-        seenMotion = m;
-      } else if (m !== seenMotion) {
-        fast = now - changedAt < FAST_GAP_MS;
-        changedAt = now;
-        seenMotion = m;
-      } else if (now - changedAt >= FAST_GAP_MS) {
-        fast = false;
-      }
-      if (fast) {
-        ready = false; unit = -1; structSig = '';
-        bakeCoarse(renderer, s + m);
-        return;
-      }
-      const idle = now - lastUpdate > IDLE_GAP_MS;
-      lastUpdate = now;
-      if (s !== structSig) { structSig = s; structAt = now; ready = false; unit = -1; }
-      if (unit < 0 && now - structAt >= STRUCT_SETTLE_MS && (!ready || (m !== bakedMotion && now - lastStart >= REBAKE_MIN_MS))) {
-        bakedMotion = m;
-        unit = 0;
-      }
-      if (unit >= 0 && !rts) rts = [makeRT(DIST_BAKE_NT, DIST_BAKE_NR), makeRT(DIST_BAKE_NT, DIST_BAKE_NR)];
-      if (unit >= 0 && rts) {
-        if (unit === 0) lastStart = now;
-        const rt = rts[ready ? 1 - front : front];
-        const tile = uniforms.uDistBakeTile.value as Vector4;
-        const prev = renderer.getRenderTarget();
+      const step = schedule.next(uniforms);
+      const prev = renderer.getRenderTarget();
+      if (step.draw) {
+        rts ??= [makeRT(DIST_BAKE_NT, DIST_BAKE_NR), makeRT(DIST_BAKE_NT, DIST_BAKE_NR)];
         const strip = DIST_BAKE_NR / STRIPS;
-        const total = TILES * STRIPS;
-        const count = idle ? total : ready ? 1 : STRIPS;
-        for (let i = 0; i < count && unit < total; i++, unit++) {
-          const t = Math.floor(unit / STRIPS);
-          const y = t * DIST_BAKE_NR;
-          tile.set(t, DIST_BAKE_NT, DIST_BAKE_NR, y);
-          rt.viewport.set(0, y, DIST_BAKE_NT, DIST_BAKE_NR);
-          rt.scissor.set(0, y + (unit % STRIPS) * strip, DIST_BAKE_NT, strip);
-          renderer.setRenderTarget(rt);
-          renderer.render(scene, camera);
-        }
-        renderer.setRenderTarget(prev);
-        if (unit >= total) {
-          if (ready) front = 1 - front;
-          ready = true;
-          bakes++;
-          unit = -1;
-        }
+        for (let u = step.draw.from; u < step.draw.to; u++) draw(renderer, rts[step.draw.target], Math.floor(u / STRIPS), DIST_BAKE_NT, DIST_BAKE_NR, u * strip, strip);
       }
-      if (!ready || !rts) { bakeCoarse(renderer, s + m); return; }
-      uniforms.tDistBake.value = rts[front].texture;
-      (uniforms.uDistBakeV.value as Vector4).y = DIST_BAKE_NR;
-      flag.x = 1;
+      if (step.drawCoarse) {
+        coarse ??= makeRT(COARSE_NT, COARSE_NR);
+        for (let t = 0; t < TILES; t++) draw(renderer, coarse, t, COARSE_NT, COARSE_NR, t * COARSE_NR, COARSE_NR);
+      }
+      renderer.setRenderTarget(prev);
+      flag.x = step.coarse ? 0 : 1;
+      (uniforms.uDistBakeV.value as Vector4).y = step.coarse ? COARSE_NR : DIST_BAKE_NR;
+      uniforms.tDistBake.value = (step.coarse ? coarse! : rts![step.front]).texture;
     },
 
     dispose() {

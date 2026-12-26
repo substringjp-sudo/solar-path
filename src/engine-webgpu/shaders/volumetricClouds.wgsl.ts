@@ -2,14 +2,18 @@
  * volumetricClouds.wgsl.ts — 순수 WebGPU 3층 볼류메트릭 구름 셰이더.
  *
  * - 저층(적운/층적운): 3D 레이마칭 + Beer-Powder 산란 + 이중 Henyey-Greenstein(전방 은빛 테두리 + 후방 확산) + 태양 방향 광학두께 적분
- * - 중·상층(고적운·고층운·권운·권층운): WebGL2 엔진과 같은 날씨 타일(24 km)을 읽는 얇은 층 행진(`marchLane`).
+ * - 어디에 구름이 있는지(운량)는 앱과 같은 식으로 구운 **분포 지도**만 읽음(`cloudLane` · `cloudFarDens`, 앱 GLSL 을 자동으로 옮긴 CLOUD_DIST_READ). 여기에 분포 식을 따로 쓰지 말 것.
+ * - 중·상층(고적운·고층운·권운·권층운): 얇은 층 행진(`marchLane`).
  *   물방울 층은 문턱 밀도 + 세포 무늬 + 깎기, 빙정 층은 문턱 없는 밀도 + 바람결(가장자리가 부드럽게 풀림)
  * - 선형 HDR 복사휘도(`rgb`)와 투과율(`a = T`)을 출력해 `L_out = L_cloud + T * L_sky`로 물리 합성
  */
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+import { CLOUD_DIST_READ } from './cloudWeather.generated';
 
 export const VOLUMETRIC_CLOUDS_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
+
+${CLOUD_DIST_READ.wgsl}
 
 const LANES: i32 = 3;
 
@@ -23,15 +27,10 @@ struct CloudLane {
   env: vec4<f32>,
   // 연직 소광 단면: x·exp(y·h) + z·h + w
   prof: vec4<f32>,
-  // xy: 시트 A uv 이동, zw: 시트 B uv 이동
-  drift: vec4<f32>,
   // xy: 바람 방향(동, 북), zw: 이동(동, 북 km)
   wind: vec4<f32>,
   // x: 세포 세기, y: 세포 파장 km, z: erode, w: carve
   cell: vec4<f32>,
-  // x: sMid (목표 운량 문턱), y: sLo (소멸 위상 문턱), z: sHi (형성 위상 문턱), w: cycleClock
-  // 문턱이 음수면 자르지 않고 빈 곳을 채움(비 내리는 판구름): cov' = (cov − s)/(1 − s), s = −c/(1−c) 이면 mix(cov, 1, c)
-  macroCover: vec4<f32>,
 };
 
 struct CloudUniforms {
@@ -47,13 +46,11 @@ struct CloudUniforms {
   moon: vec4<f32>,
   // x: lowCover (0..1), y: midCover (0..1), z: highCover (0..1), w: highQuality (0/1)
   cover: vec4<f32>,
-  // x: lowAltKm, y: 중·상층 나타남 비율(0..1), z: 날씨 타일 한 변 km, w: timeSec
+  // x: lowAltKm, y: 중·상층 나타남 비율(0..1), z: 0, w: timeSec
   altTime: vec4<f32>,
   // x: windU (m/s East), y: windV (m/s North), z: 중·상층 층 수, w: 한 화소의 각(rad)
   wind: vec4<f32>,
-  // xy: 현재 생애 무늬 오프셋, zw: 다음 생애 무늬 오프셋
-  life: vec4<f32>,
-  // x: lifeW (0..1 crossfade), y: lowLane 활성(0/1), z: urbanGlow (0..1), w: hazeExt
+  // x: 0, y: lowLane 활성(0/1), z: urbanGlow (0..1), w: hazeExt
   lifeParams: vec4<f32>,
   lowLane: CloudLane,
   lanes: array<CloudLane, 3>,
@@ -74,10 +71,8 @@ struct CloudUniforms {
 @group(0) @binding(4) var singleMieTex: texture_3d<f32>;
 @group(0) @binding(5) var irradianceTex: texture_2d<f32>;
 @group(0) @binding(6) var linearSamp: sampler;
-@group(0) @binding(7) var weatherTex: texture_2d<f32>;
-@group(0) @binding(8) var noiseTex: texture_2d<f32>;
-@group(0) @binding(9) var repeatSamp: sampler;
-@group(0) @binding(10) var waveTex: texture_3d<f32>;
+// 7..11: 분포 지도 조각(CLOUD_DIST_READ) — 값 · 무늬 타일 · 지도
+@group(0) @binding(12) var waveTex: texture_3d<f32>;
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
@@ -137,12 +132,6 @@ fn fbm3(p: vec3<f32>) -> f32 {
   return v;
 }
 
-fn hash21(p: vec2<f32>) -> f32 {
-  var q = fract(p * vec2<f32>(123.34, 456.21));
-  q += dot(q, q + 45.32);
-  return fract(q.x * q.y);
-}
-
 // 구형 대기 껍질(반지름 rShell)과 시선(관측자 r0, 방향 rd)의 교차 거리(km)
 fn intersectShellKm(r0: f32, mu: f32, rShell: f32) -> f32 {
   let disc = r0 * r0 * (mu * mu - 1.0) + rShell * rShell;
@@ -193,170 +182,21 @@ fn sampleLowDensity(pKm: vec3<f32>, baseKm: f32, topKm: f32, cover: f32, windOff
 
 // ───── 중 · 상층 (WebGL2 엔진 customCloudRaymarch1·2·3 의 밀도 · 빛 식) ─────
 
-fn sheetWeight(pKm: vec2<f32>) -> f32 {
-  let a = sin(dot(pKm, vec2<f32>(0.2588, 0.9659)) * (6.2831853 / 37.0) + 0.7);
-  let b = sin(dot(pKm, vec2<f32>(0.9063, -0.4226)) * (6.2831853 / 61.0) + 2.2);
-  return smoothstep(-0.45, 0.45, 0.6 * a + 0.4 * b);
-}
-
-// 두 시트를 섞어도 운량 분포가 유지되는 혼합(genusSheetMix)
-fn sheetMix(a: f32, b: f32, w: f32) -> f32 {
-  let m = mix(a, b, w);
-  let s = max(sqrt((1.0 - w) * (1.0 - w) + w * w), 1e-3);
-  let dryMix = clamp(0.5 + (m - 0.5) / s, 0.0, 1.0);
-  let mu = clamp(mix(sqrt(a), sqrt(b), w), 0.0, 1.0);
-  let al = min(w, 1.0 - w);
-  let be = max(1.0 - al, 1e-3);
-  let denom = max(2.0 * al * be, 1e-3);
-  var u = mu;
-  if (al > 1e-3) {
-    if (mu < al) { u = clamp(mu * mu / denom, 0.0, 1.0); }
-    else if (mu < be) { u = clamp((mu - 0.5 * al) / be, 0.0, 1.0); }
-    else { u = clamp(1.0 - (1.0 - mu) * (1.0 - mu) / denom, 0.0, 1.0); }
-  }
-  let satMix = max(u * u, min(a, b) * 0.85);
-  return clamp(mix(dryMix, satMix, smoothstep(0.0, 1.5 / 255.0, min(a, b))), 0.0, 1.0);
-}
-
-fn weatherAt(uv: vec2<f32>, lod: f32, channel: i32) -> f32 {
-  return textureSampleLevel(weatherTex, repeatSamp, uv, lod)[channel];
-}
-
-// 2-phase 생애 교차 페이드(uLife) — 같은 타일이 제자리에서 굳지 않고 서서히 새 자리로 바뀜
-fn weatherLife(uv: vec2<f32>, lod: f32, channel: i32) -> f32 {
-  let lw = cloud.lifeParams.x;
-  if (lw <= 0.002) {
-    return weatherAt(uv + cloud.life.xy, lod, channel);
-  }
-  if (lw >= 0.998) {
-    return weatherAt(uv + cloud.life.zw, lod, channel);
-  }
-  let v0 = weatherAt(uv + cloud.life.xy, lod, channel);
-  let v1 = weatherAt(uv + cloud.life.zw, lod, channel);
-  return mix(v0, v1, lw);
-}
-
-fn cycleHash(xIn: u32) -> u32 {
-  var x = xIn;
-  x ^= x >> 16u;
-  x *= 0x7feb352du;
-  x ^= x >> 15u;
-  x *= 0x846ca68bu;
-  x ^= x >> 16u;
-  return x;
-}
-
-fn cycleCorner(c: vec2<f32>, clock: f32) -> f32 {
-  let m = c - 4096.0 * floor(c / 4096.0);
-  let ic = vec2<u32>(m);
-  let h = cycleHash(ic.x * 1973u + ic.y * 9277u + 26699u);
-  let ph = f32(h & 0xffffu) / 65536.0;
-  let rate = 0.7 + 0.6 * f32(h >> 16u) / 65536.0;
-  return sin(6.2831853 * fract(clock * rate + ph));
-}
-
-// 세포 파장(λ) 격자마다 다른 위상·속도로 구름 덩어리가 생기고 자라고 흩어지는 생애장 (−1..1)
-fn cycleField(pKm: vec2<f32>, lamKm: f32, clock: f32) -> f32 {
-  let rot = mat2x2<f32>(0.8660254, -0.5, 0.5, 0.8660254);
-  let q = rot * pKm / max(lamKm, 0.3) + vec2<f32>(0.37, 0.71);
-  let i = floor(q);
-  let f = fract(q);
-  let w = f * f * (3.0 - 2.0 * f);
-  let a = cycleCorner(i, clock);
-  let b = cycleCorner(i + vec2<f32>(1.0, 0.0), clock);
-  let c = cycleCorner(i + vec2<f32>(0.0, 1.0), clock);
-  let d = cycleCorner(i + vec2<f32>(1.0, 1.0), clock);
-  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
-}
-
-fn genusLsField(pKm: vec2<f32>) -> f32 {
-  let a = sin(dot(pKm, vec2<f32>(0.8090, 0.5878)) * (6.2831853 / 55.0) + 1.3);
-  let b = sin(dot(pKm, vec2<f32>(-0.3420, 0.9397)) * (6.2831853 / 89.0) + 4.1);
-  let c = sin(dot(pKm, vec2<f32>(0.9945, -0.1045)) * (6.2831853 / 144.0) + 2.7);
-  let d = sin(dot(pKm, vec2<f32>(0.4695, -0.8829)) * (6.2831853 / 37.0) + 0.6);
-  return 0.5 + 0.5 * (0.38 * a + 0.28 * b + 0.18 * c + 0.16 * d);
-}
-
-// 세포(고적운 양떼 무늬): r = 경계 거리, g = 중심 거리, b = 너덜 잡음
-fn cellField(L: CloudLane, pKm: vec2<f32>, cov: f32, footM: f32) -> f32 {
-  let lam = max(L.cell.y, 0.25);
-  let w = L.wind.xy;
-  let q = vec2<f32>(dot(pKm, w) / 1.32, dot(pKm, vec2<f32>(-w.y, w.x))) / (8.0 * lam);
-  let lod = max(0.0, log2(max(footM, 1.0) / (lam * 31.25)) - 1.0);
-  let t = textureSampleLevel(noiseTex, repeatSamp, q, lod).rgb;
-  let inner = clamp((t.r * 0.6 + (t.b - 0.5) * 0.44 - 0.2) / 0.12, 0.0, 1.0);
-  let dome = sqrt(clamp(1.0 - t.g * 0.8 / 0.9, 0.0, 1.0));
-  let farW = smoothstep(0.35 * lam * 1000.0, 1.2 * lam * 1000.0, footM);
-  return min(1.0, cov * 1.8) * mix(inner * (0.55 + 0.45 * dome), 0.42, farW);
-}
-
 // 잡음 타일(A, 평균 0.5 · 표준편차 0.16)을 −1..1 로
 fn tileNoise(uv: vec2<f32>, lod: f32) -> f32 {
-  return clamp((textureSampleLevel(noiseTex, repeatSamp, uv, lod).a - 0.5) / 0.30, -1.0, 1.0);
+  return clamp((textureSampleLevel(dm_tNoiseTile, dm_tNoiseTile_s, uv, lod).a - 0.5) / 0.30, -1.0, 1.0);
 }
 
 // 정규화 밀도(0..1 × 연직 단면). pKm = (동, 북), hf = 층 안 높이 0..1, detail = 결 · 깎기까지
 fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) -> f32 {
-  let ch = i32(L.geom.w);
-  let tileKm = cloud.altTime.z;
-  let uv = pKm / tileKm;
-  let lod = max(0.0, log2(max(footM, 1.0) / (tileKm * 3.90625)));
+  let m = cloudLane(pKm * 1000.0, hf, i32(L.geom.w), footM, select(0.0, 1.0, detail));
+  var cov = m.x;
+  if (cov <= 1e-4) { return 0.0; }
+  let diff = m.y;
   let ice = L.shape.x;
-  // 빙정은 떨어지며 흩어져 경계가 수백 m 에 걸쳐 옅어짐 — 거친 단계를 섞어 읽음
   let soft = smoothstep(0.45, 0.85, ice);
-  var a = weatherLife(uv + L.drift.xy, max(lod, 1.6 * soft), ch);
-  let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
-  var b = weatherLife(uvB, max(lod, 1.6 * soft), ch);
-  if (soft > 0.01) {
-    let wide = max(lod, 3.6);
-    a = mix(a, weatherLife(uv + L.drift.xy, wide, ch), 0.55 * soft);
-    b = mix(b, weatherLife(uvB, wide, ch), 0.55 * soft);
-  }
   let pd = pKm + L.wind.zw;
-  let diff = a - b;
-  let w0 = sheetWeight(pd);
-  let w = clamp(mix(w0, clamp(w0 * 0.44 + 0.56 * hf + 0.14 * diff, 0.0, 1.0), 0.74), 0.0, 1.0);
-  var cov = sheetMix(a, b, w);
-  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
-
-  // 장파장 비주기 변조 (24 km 타일 주기성 완화)
-  let ls = genusLsField(pd);
-  let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
-  cov = pow(max(cov, 1e-4), lsExp);
-
-  // 층별 운량 문턱 + 덩어리 생애 (고정 타일을 예보 운량에 맞춰 자르며 자리별 형성/소멸)
-  let sMid = L.macroCover.x;
-  let sLo = L.macroCover.y;
-  let sHi = L.macroCover.z;
-  let lamCyc = max(L.cell.y, 1.5);
-  let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
-  var sCut = sMid;
-  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
-    sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
-    if (sCut <= 0.001 && abs(cyc) > 0.01) {
-      cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
-    }
-  }
-  if (sCut > 0.001) {
-    let lin = clamp((cov - sCut) / max(1.0 - sCut, 1e-3), 0.0, 1.0);
-    if (lin <= 1e-4) { return 0.0; }
-    let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
-    cov = pow(lin, edgePow);
-  } else if (sCut < -0.001) {
-    cov = (cov - sCut) / (1.0 - sCut);
-  }
-  if (cov <= 1e-4) { return 0.0; }
-
   let nLod = max(0.0, log2(max(footM, 1.0) / 7.8));
-  if (detail && ice < 0.5) {
-    let edgeFade = 1.0 - smoothstep(250.0, 1000.0, footM);
-    cov = clamp(cov + 0.5 * edgeFade * (textureSampleLevel(noiseTex, repeatSamp, pd * 0.5, nLod).a - 0.5), 0.0, 1.0);
-  }
-  if (L.cell.x > 0.001) {
-    cov = mix(cov, cellField(L, pd, cov, footM), L.cell.x);
-  }
-  if (cov <= 1e-4) { return 0.0; }
 
   // 큰 결(약 1.5 km) — 층 가운데 높이와 두께를 자리마다 다르게
   var gTn = 0.0;
@@ -384,7 +224,7 @@ fn laneDensity(L: CloudLane, pKm: vec2<f32>, hf: f32, footM: f32, detail: bool) 
   let sdWater = (cov - (1.0 - hs)) * max(L.shape.z, 1.0);
   let sdIce = cov * hs * clamp(L.shape.z, 0.35, 1.2);
   var dens = clamp(mix(sdWater, sdIce, soft), 0.0, 1.0)
-           * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov);
+           * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov) * m.z;
   if (dens <= 1e-3) { return 0.0; }
 
   if (detail) {
@@ -470,7 +310,7 @@ fn ign(p: vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// 저층 날씨 타일(weatherLife + sCut + ls + cycle + cell + L.prof) 마스크 안에서 3D fbm3 입체 덩어리/침식 유지
+// 분포 지도의 운량 안에서 3D fbm3 입체 덩어리/침식 유지
 fn sampleLowWeatherDensity(
   L: CloudLane,
   p: vec3<f32>,
@@ -483,57 +323,12 @@ fn sampleLowWeatherDensity(
   let hf = clamp((p.y - baseKm) / thick, 0.0, 1.0);
   if (hf <= 0.001 || hf >= 0.999) { return 0.0; }
 
-  let ch = i32(clamp(L.geom.w, 0.0, 3.0));
-  let tileKm = max(cloud.altTime.z, 1.0);
   let pKm = vec2<f32>(p.x, -p.z);
-  let uv = pKm / tileKm;
-  let lod = max(0.0, log2(max(footM, 1.0) / (tileKm * 3.90625)));
-
-  let a = weatherLife(uv + L.drift.xy, lod, ch);
-  let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
-  let b = weatherLife(uvB, lod, ch);
-  if (a <= 1e-4 && b <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
-
+  let m = cloudLane(pKm * 1000.0, hf, i32(L.geom.w), footM, select(0.0, 1.0, detail));
+  var cov = m.x;
+  if (cov <= 1e-4) { return 0.0; }
+  let diff = m.y;
   let pd = pKm + L.wind.zw;
-  let diff = a - b;
-  let w0 = sheetWeight(pd);
-  let w = clamp(mix(w0, clamp(w0 * 0.44 + 0.56 * hf + 0.14 * diff, 0.0, 1.0), 0.74), 0.0, 1.0);
-  var cov = sheetMix(a, b, w);
-  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return 0.0; }
-
-  // 장파장 비주기 변조 (24 km 타일 주기성 완화)
-  let ls = genusLsField(pd);
-  let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
-  cov = pow(max(cov, 1e-4), lsExp);
-
-  // 층별 운량 문턱 + 덩어리 생애 (고정 타일을 예보 운량에 맞춰 자르며 자리별 형성/소멸)
-  let sMid = L.macroCover.x;
-  let sLo = L.macroCover.y;
-  let sHi = L.macroCover.z;
-  let lamCyc = max(L.cell.y, 1.5);
-  let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
-  var sCut = sMid;
-  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
-    sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
-    if (sCut <= 0.001 && abs(cyc) > 0.01) {
-      cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
-    }
-  }
-  if (sCut > 0.001) {
-    let lin = clamp((cov - sCut) / max(1.0 - sCut, 1e-3), 0.0, 1.0);
-    if (lin <= 1e-4) { return 0.0; }
-    let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
-    cov = pow(lin, edgePow);
-  } else if (sCut < -0.001) {
-    cov = (cov - sCut) / (1.0 - sCut);
-  }
-  if (cov <= 1e-4) { return 0.0; }
-
-  if (L.cell.x > 0.001) {
-    cov = mix(cov, cellField(L, pd, cov, footM), L.cell.x);
-  }
-  if (cov <= 1e-4) { return 0.0; }
 
   let floorW = smoothstep(0.05, 0.25, L.env.z);
   let core = clamp(L.env.x * 1.08 + (1.0 - cov) * 0.28 + 0.18 * diff, 0.16, 0.72);
@@ -555,7 +350,7 @@ fn sampleLowWeatherDensity(
   let hs = mix(mix(dome, lens, clamp(L.shape.y, 0.0, 1.0)), domeL, clamp(L.shape.y - 1.0, 0.0, 1.0));
 
   let sd = (cov - (1.0 - hs)) * max(L.shape.z, 1.0);
-  var dens = clamp(sd, 0.0, 1.0) * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov);
+  var dens = clamp(sd, 0.0, 1.0) * pow(cov, L.shape.w) * smoothstep(0.0, 2.0 / 255.0, cov) * m.z;
   if (dens <= 1e-3) { return 0.0; }
 
   // 날씨 마스크 내부에 3D fbm3 입체 덩어리 · 가장자리 침식 보존 (바람 이동 동기화)
@@ -632,7 +427,9 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
 
   let span = d1 - d0;
   let want = span / (thick * 0.30) + select(4.0, 6.0, R.highQ);
-  let steps = i32(clamp(want, mix(select(8.0, 12.0, R.highQ), select(5.0, 7.0, R.highQ), ice), mix(select(10.0, 16.0, R.highQ), select(6.0, 8.0, R.highQ), ice)));
+  // 두꺼운 층(비구름 · 고층운)도 지도의 또렷한 가장자리를 건너뛰지 않게
+  let fine = min(span / select(0.24, 0.14, R.highQ), select(20.0, 40.0, R.highQ)) * step(0.8, thick);
+  let steps = i32(max(fine, clamp(want, mix(select(8.0, 12.0, R.highQ), select(5.0, 7.0, R.highQ), ice), mix(select(10.0, 16.0, R.highQ), select(6.0, 8.0, R.highQ), ice))));
   let dt = span / f32(steps);
   let mid = d0 + span * 0.5;
   // 구면에서 층을 가로지르는 기울기
@@ -650,9 +447,9 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
 
   var light = vec3<f32>(0.0);
   var trans = 1.0;
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 40; i++) {
     if (i >= steps || trans < 0.015) { break; }
-    let t = d0 + (f32(i) + mix(0.5, R.jitter, 0.5)) * dt;
+    let t = d0 + (f32(i) + mix(0.5, R.jitter, select(0.5, 1.0, thick >= 0.8))) * dt;
     let h = R.eyeKm + R.rd.y * t + t * t * (1.0 - R.rd.y * R.rd.y) / (2.0 * botR);
     let hf = clamp((h - baseKm) / thick, 0.0, 1.0);
     let pKm = vec2<f32>(R.rd.x, -R.rd.z) * t;
@@ -716,11 +513,11 @@ fn waveDensity(pM: vec2<f32>, altKm: f32, det: f32) -> vec3<f32> {
   let altM = altKm * 1000.0;
   let d0 = cloud.waveBox.w;
   let wxy = pM + cloud.waveDrift.xy + cloud.waveDrift.zw * ((hf - 0.5) * 520.0);
-  let wv = textureSampleLevel(waveTex, repeatSamp, vec3<f32>(wxy / cloud.waveBox.x + 0.5, hf), 0.0).r;
+  let wv = textureSampleLevel(waveTex, dm_tNoiseTile_s, vec3<f32>(wxy / cloud.waveBox.x + 0.5, hf), 0.0).r;
   var ws = wv - cloud.waveP.x;
   if (det > 0.01 && abs(ws) < 1.8) {
     let q1 = vec3<f32>(wxy.x, altM * 1.15, wxy.y) * 0.00038 + vec3<f32>(d0 * 0.055, 0.0, -d0 * 0.041);
-    let r2 = (textureSampleLevel(noiseTex, repeatSamp, wxy * 0.00042 + vec2<f32>(d0 * 0.028, -d0 * 0.022), 0.0).a - 0.5) * 2.0;
+    let r2 = (textureSampleLevel(dm_tNoiseTile, dm_tNoiseTile_s, wxy * 0.00042 + vec2<f32>(d0 * 0.028, -d0 * 0.022), 0.0).a - 0.5) * 2.0;
     let r3 = waveNoise(q1 * 2.35 + vec3<f32>(0.37, 0.61, 0.23));
     ws += det * (0.42 * waveNoise(q1) + 0.26 * r2 + 0.20 * r3) / max(sqrt(max(cloud.waveP.z, 1.0)), 1.0) * exp(-ws * ws * 1.15);
   }
@@ -731,7 +528,7 @@ fn waveDensity(pM: vec2<f32>, altKm: f32, det: f32) -> vec3<f32> {
     var grain = 0.5;
     if (det > 0.01) {
       let shN = clamp(0.5 + 0.654 * waveNoise(vec3<f32>(wxy.x, altM * 1.15, wxy.y) * 0.00022 + vec3<f32>(d0 * 0.032, 0.0, d0 * 0.024)), 0.0, 1.0);
-      let fine = textureSampleLevel(noiseTex, repeatSamp, wxy * 0.00032 + vec2<f32>(d0 * 0.018, -d0 * 0.013), 0.0).a;
+      let fine = textureSampleLevel(dm_tNoiseTile, dm_tNoiseTile_s, wxy * 0.00032 + vec2<f32>(d0 * 0.018, -d0 * 0.013), 0.0).a;
       grain = mix(0.5, mix(shN, fine, 0.38), det);
     }
     let carve = (1.0 - grain) * mix(clamp(cloud.waveP.z * 0.26, 0.24, 0.56), 1.0, cloud.waveP.y);
@@ -856,57 +653,17 @@ fn evalFarShellLane(
   let shellFade = nearFade * farFade * limbFade * fadeScale;
   if (shellFade <= 0.002) { return clear; }
 
-  let pKm = vec2<f32>(R.rd.x, -R.rd.z) * tShell;
-  let tileKm = max(cloud.altTime.z, 1.0);
-  let uv = pKm / tileKm;
-  let ch = i32(clamp(L.geom.w, 0.0, 3.0));
-  let pixM = tShell * 1000.0 * cloud.wind.w;
-  let footM = pixM / sqrt(max(sinEl, 0.02));
+  // 낮은 시선은 층을 비스듬히 길게 지나므로 통과 구간의 세 자리 평균(앱 customCloudRaymarch4 와 같음)
   let ice = L.shape.x;
-  let soft = smoothstep(0.45, 0.85, ice);
-  let lod = clamp(max(log2(max(footM, 1.0) / (tileKm * 3.90625)), 1.6 * soft), 0.8, 3.5);
+  let ch = i32(L.geom.w);
+  let half = min(0.5 * thick * 1000.0 / max(sinEl, 0.02), 30000.0);
+  let footM = max(tShell * 1000.0 * cloud.wind.w, half * 0.6667);
+  let planeM = vec2<f32>(R.rd.x, -R.rd.z) * tShell * 1000.0;
+  let stepM = normalize(vec2<f32>(R.rd.x, -R.rd.z)) * half * 0.6667;
+  let dens = (cloudFarDens(planeM - stepM, ch, footM) + cloudFarDens(planeM, ch, footM) + cloudFarDens(planeM + stepM, ch, footM)) / 3.0;
+  if (dens <= 1e-6) { return clear; }
 
-  let a = weatherLife(uv + L.drift.xy, lod, ch);
-  let uvB = mat2x2<f32>(0.7986355, 0.6018150, -0.6018150, 0.7986355) * uv * 0.618034 + L.drift.zw;
-  let b = weatherLife(uvB, lod, ch);
-  let pd = pKm + L.wind.zw;
-  var cov = sheetMix(a, b, sheetWeight(pd));
-  if (cov <= 1e-4 && L.macroCover.x >= 0.0) { return clear; }
-
-  let ls = genusLsField(pd);
-  let lsExp = exp(-0.45 * (1.0 - 0.65 * L.env.z) * 0.75 * (2.0 * ls - 1.0));
-  cov = pow(max(cov, 1e-4), lsExp);
-
-  let sMid = L.macroCover.x;
-  let sLo = L.macroCover.y;
-  let sHi = L.macroCover.z;
-  let lamCyc = max(L.cell.y, 1.5);
-  let cycFade = 1.0 - smoothstep(lamCyc * 500.0, lamCyc * 2000.0, footM);
-  var sCut = sMid;
-  if (cycFade > 0.01 && L.macroCover.w >= 0.0) {
-    let cyc = cycleField(pd, lamCyc, L.macroCover.w) * cycFade;
-    sCut = select(mix(sMid, sLo, -cyc), mix(sMid, sHi, cyc), cyc >= 0.0);
-    if (sCut <= 0.001 && abs(cyc) > 0.01) {
-      cov = clamp(cov + 0.15 * cyc, 1e-4, 1.0);
-    }
-  }
-  if (sCut > 0.001) {
-    let lin = clamp((cov - sCut) / max(1.0 - sCut, 1e-3), 0.0, 1.0);
-    if (lin <= 1e-4) { return clear; }
-    let edgePow = mix(1.0, mix(1.65, 1.10, clamp(L.env.w, 0.0, 1.0)), clamp(sCut * 1.25, 0.0, 1.0));
-    cov = pow(lin, edgePow);
-  } else if (sCut < -0.001) {
-    cov = (cov - sCut) / (1.0 - sCut);
-  }
-  if (cov <= 1e-4) { return clear; }
-
-  let floorW = smoothstep(0.05, 0.25, L.env.z);
-  let floorMask = max(smoothstep(0.18, 0.68, cov), smoothstep(0.004, 0.12, cov) * floorW);
-  cov = mix(cov, mix(L.env.z, 1.0, cov), floorMask * (0.45 + 0.40 * floorW));
-  let dens = pow(max(cov, 1e-4), clamp(L.shape.w, 0.35, 2.2)) * smoothstep(0.0, 0.02, cov);
-  if (dens <= 0.002) { return clear; }
-
-  let tauCol = min(10.0, L.geom.z * thick * 0.38) * dens;
+  let tauCol = min(10.0, thick * 1000.0 * dens);
   let tauRay = tauCol / max(sinEl, 0.075);
   let alpha = (1.0 - exp(-tauRay)) * shellFade;
   if (alpha <= 0.003) { return clear; }
@@ -952,7 +709,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   let lowCov = clamp(cloud.cover.x, 0.0, 1.0);
   let lowLaneOn = cloud.lifeParams.y > 0.5;
-  let lowActive = select(lowCov > 0.01, lowCov > 0.005 || cloud.lowLane.macroCover.x < 0.995, lowLaneOn);
+  let lowActive = lowLaneOn || lowCov > 0.01;
   let laneN = i32(cloud.wind.z);
   let waveOn = cloud.waveGeom.w > 0.5;
   if (!lowActive && laneN == 0 && !waveOn) {
@@ -1002,9 +759,11 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     let insideOrBelow = select(d0 > 0.0, eyeKm < lowTop - 0.02, lowLaneOn);
     if (insideOrBelow && d1 > d0 && d0 < farLimitKm) {
       let maxDist = min(d1, select(110.0, 145.0, lowLaneOn));
-      let steps = select(14, 24, highQ);
+      // 분포 지도는 화소 크기까지 또렷하므로 걸음이 길면 세로 줄무늬가 생김 — 지나는 길이에 맞춰 걸음 수를 정함
+      let spanKm = maxDist - d0;
+      let steps = i32(clamp(spanKm / select(0.16, 0.09, highQ), select(14.0, 24.0, highQ), select(28.0, 56.0, highQ)));
       let dt = (maxDist - d0) / f32(steps);
-      let jitter = hash21(in.pos.xy + vec2<f32>(cloud.altTime.w * 7.1, 3.3)) * dt;
+      let jitter = ign(in.pos.xy) * dt;
       let mid = d0 + (maxDist - d0) * 0.5;
       let muLocal = max((r0 * mu + mid) / (botR + lowBase + lowThick * 0.5), 0.02);
       let pixM = mid * 1000.0 * cloud.wind.w;
@@ -1022,9 +781,9 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       var lowTrans = 1.0;
       let sigmaE = select(mix(0.65, 1.35, lowCov), cloud.lowLane.geom.z, lowLaneOn);
 
-      for (var i = 0; i < 24; i++) {
+      for (var i = 0; i < 56; i++) {
         if (i >= steps || lowTrans < 0.02) { break; }
-        let dist = d0 + (f32(i) + 0.5) * dt + jitter * 0.5;
+        let dist = d0 + f32(i) * dt + jitter;
         let p = vec3<f32>(rd.x * dist, eyeKm + rd.y * dist - (dist * dist) / (2.0 * botR), rd.z * dist);
         var dens = 0.0;
         if (lowLaneOn) {
@@ -1189,6 +948,12 @@ fn vsMain(@builtin(vertex_index) vid: u32) -> VsOut {
 
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
-  return textureSampleLevel(cloudHalfTex, linearSamp, in.uv, 0.0);
+  // 행진 시작점을 화소마다 어긋낸 잡음(IGN)은 이웃 3×3 평균에서 사라짐 — 이중선형 네 번으로 그 넓이를 덮음
+  let o = 0.75 / vec2<f32>(textureDimensions(cloudHalfTex));
+  return 0.25 * (
+    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, -o.y), 0.0) +
+    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(o.x, -o.y), 0.0) +
+    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, o.y), 0.0) +
+    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + o, 0.0));
 }
 `;

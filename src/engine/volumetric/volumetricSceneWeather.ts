@@ -17,9 +17,9 @@ import { cellLanes } from './cloudCells';
 import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
 import { fibrousOf, genusIceFraction, iceFraction, thermoAt, type ThermoInput } from './cloudPhysics'; import { cloudAirOf, convectionPhaseOf } from './cloudWeather'; import { createCloudEnvLanes } from './cloudEnvTexture';
 import { flowParam } from './cloudFlowShader';
-import { macroLutVectors, makeMacroTexture, makeMacroTextureFromBytes } from './macroShader';
-import { buildMacroCoverOnly, buildMacroField, samplesFromRing, type MacroSample } from '../../utils/weather/macroField';
-import { nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
+import { macroLutVectors, makeMacroTexture } from './macroShader';
+import { buildMacroField, type MacroSample } from '../../utils/weather/macroField';
+import { buildMacroTex, buildMacroTexAsync, macroMixAt, macroRingSamplesOf, macroSigOf } from './macroInput';
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
 import { createUnifiedFrameState } from './unifiedFrame';
@@ -43,24 +43,6 @@ export function runVolStage2(c: VolC2) {
   perfMark('장면생성:매크로 캐시 선언');
   const macroTexCache = new Map<string, DataTexture>();
   const MACRO_TEX_CACHE_MAX = 16;
-  const macroRingSamplesOf = (ring?: Partial<Record<MacroBand, MacroRingPoint[]>>): Partial<Record<MacroBand, MacroSample[]>> => {
-    const samples: Partial<Record<MacroBand, MacroSample[]>> = {};
-    if (!ring) return samples;
-    for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
-      const pts = ring[b];
-      if (pts && pts.length >= 12) samples[b] = samplesFromRing(pts.map(q => ({ distance: q.distance, azimuthOffset: q.azimuthOffset, cover: q.cover * 100 })));
-    }
-    return samples;
-  };
-  const macroSigOf = (samples: Partial<Record<MacroBand, MacroSample[]>>, effN: number, extentKm: number): string => {
-    let sig = `${effN}|${extentKm}`;
-    for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
-      const sm = samples[b];
-      sig += `|${b}:`;
-      if (sm) for (let i = 0; i < sm.length; i++) sig += `${Math.round(sm[i].cover * 1000)},`;
-    }
-    return sig;
-  };
   const hasCachedMacroTex = (samples: Partial<Record<MacroBand, MacroSample[]>>, effN: number, extentKm: number): boolean =>
     macroTexCache.has(macroSigOf(samples, effN, extentKm));
   const getOrBuildCachedMacroTex = (samples: Partial<Record<MacroBand, MacroSample[]>>, n: number, extentKm: number, overrideN?: number): DataTexture => {
@@ -72,19 +54,7 @@ export function runVolStage2(c: VolC2) {
       macroTexCache.set(sig, hit);
       return hit;
     }
-    const natRgba = nativeBarnesMacroSync(effN, extentKm / effN, samples);
-    let tex: DataTexture;
-    if (natRgba) {
-      tex = makeMacroTextureFromBytes(effN, natRgba);
-    } else {
-      const fields: Partial<Record<MacroBand, Float32Array>> = {};
-      for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
-        const sm = samples[b];
-        if (!sm) continue;
-        fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
-      }
-      tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
-    }
+    const tex = buildMacroTex(samples, effN, extentKm);
     macroTexCache.set(sig, tex);
     for (const [k, old] of macroTexCache) {
       if (macroTexCache.size <= MACRO_TEX_CACHE_MAX) break;
@@ -103,21 +73,9 @@ export function runVolStage2(c: VolC2) {
       macroTexCache.set(sig, hit);
       return hit;
     }
-    const natRgba = await nativeBarnesMacroAsync(effN, extentKm / effN, samples);
+    const tex = await buildMacroTexAsync(samples, effN, extentKm);
     const hitAfter = macroTexCache.get(sig);
-    if (hitAfter) return hitAfter;
-    let tex: DataTexture;
-    if (natRgba) {
-      tex = makeMacroTextureFromBytes(effN, natRgba);
-    } else {
-      const fields: Partial<Record<MacroBand, Float32Array>> = {};
-      for (const b of ['low', 'mid', 'high'] as MacroBand[]) {
-        const sm = samples[b];
-        if (!sm) continue;
-        fields[b] = buildMacroCoverOnly(sm, { n: effN, cellKm: extentKm / effN });
-      }
-      tex = makeMacroTexture(effN, { low: fields.low, mid: fields.mid, high: fields.high });
-    }
+    if (hitAfter) { tex.dispose(); return hitAfter; }
     macroTexCache.set(sig, tex);
     for (const [k, old] of macroTexCache) {
       if (macroTexCache.size <= MACRO_TEX_CACHE_MAX) break;
@@ -126,12 +84,6 @@ export function runVolStage2(c: VolC2) {
       old.dispose();
     }
     return tex;
-  };
-  const macroMixAt = (date: Date, spanMs?: [number, number]): number => {
-    if (!spanMs) return 0;
-    const [t0, t1] = spanMs;
-    if (!(t1 > t0)) return 0;
-    return Math.min(1, Math.max(0, (date.getTime() - t0) / (t1 - t0)));
   };
   let spatialThermoTex: DataTexture | null = null;
   let spatialThermoSig = '';

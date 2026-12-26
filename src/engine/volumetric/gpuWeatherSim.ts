@@ -46,7 +46,7 @@ void main() {
 }
 `;
 
-const PDE_STEP_FRAG = /* glsl */ `
+export const PDE_STEP_FRAG = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 
@@ -301,6 +301,49 @@ export interface GpuWeatherSim {
   dispose(): void;
 }
 
+/** 한 걸음의 셰이더 값. */
+export interface WeatherSimPass { init: boolean; dtHours: number; phase: number; nudge: number }
+export interface WeatherSimClock {
+  /** 이번에 돌릴 걸음들. 시간이 멈춰 있으면 빈 배열. */
+  advance(p: { dtSec: number; simTimeSec?: number; nudgeTauSec?: number; forceReset?: boolean }): WeatherSimPass[];
+  reset(): void;
+}
+
+/** 운량 장의 시간 걸음 — 처음 · 되감기 · 건너뛰기면 예보로 다시 시작해 20분 풀고, 아니면 3분 이하로 나눠 감. WebGL2 · WebGPU 가 같이 씀. */
+export function createWeatherSimClock(): WeatherSimClock {
+  let started = false;
+  let last: number | null = null;
+  let phase = 0;
+  return {
+    reset() { started = false; last = null; },
+    advance(p) {
+      const hasSimTime = typeof p.simTimeSec === 'number' && Number.isFinite(p.simTimeSec);
+      const rawDelta = hasSimTime && last !== null ? p.simTimeSec! - last : 0;
+      const init = !started || !!p.forceReset || (hasSimTime && (rawDelta < -1e-3 || rawDelta > 7200));
+      const deltaSec = hasSimTime
+        ? (init ? 0 : Math.max(0, rawDelta))
+        : Math.max(0, Math.min(180, Number.isFinite(p.dtSec) ? p.dtSec : 0));
+      if (hasSimTime) last = p.simTimeSec!;
+      // 시뮬레이션 시간이 정지해 있으면 GPU 패스를 건너뛰어 프레임레이트 의존 드리프트·블러를 원천 차단
+      if (!init && deltaSec <= 1e-4) return [];
+      started = true;
+      const tauSec = Math.max(60, p.nudgeTauSec ?? 900);
+      const step = (sec: number): WeatherSimPass => {
+        phase = (phase + (sec / 3600) * 2.5) % 628.3185;
+        return { init: false, dtHours: sec / 3600, phase, nudge: Math.min(0.85, 1 - Math.exp(-sec / tauSec)) };
+      };
+      if (init) {
+        phase = hasSimTime ? (((p.simTimeSec! / 3600) * 2.5) % 628.3185 + 628.3185) % 628.3185 : 0;
+        // 시간 되감기·점프·초기화 시 결정론적 워밍업(4스텝 × 300초 = 20분 물리 평형)
+        return [{ init: true, dtHours: 0, phase, nudge: 1 }, step(300), step(300), step(300), step(300)];
+      }
+      const steps = Math.max(1, Math.min(12, Math.ceil(deltaSec / 180)));
+      const sub = Math.min(180, deltaSec / steps);
+      return Array.from({ length: steps }, () => step(sub));
+    },
+  };
+}
+
 /**
  * `256×256` GPU 핑퐁 FBO 중규모 기상 PDE 솔버를 생성합니다.
  * `EXT_color_buffer_half_float` 또는 `EXT_color_buffer_float` 미지원 기기에서는
@@ -311,8 +354,7 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: 
   let active = false;
   let initialized = false;
   let ping = 0;
-  let simPhase = 0;
-  let lastSimTimeSec: number | null = null;
+  const clock = createWeatherSimClock();
 
   let rtA: WebGLRenderTarget | null = null;
   let rtB: WebGLRenderTarget | null = null;
@@ -423,25 +465,14 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: 
     },
     reset() {
       initialized = false;
-      lastSimTimeSec = null;
+      clock.reset();
     },
     step(r, params) {
       if (!active || !rtA || !rtB || !simScene || !simCam || !simMat) return null;
 
-      const hasSimTime = typeof params.simTimeSec === 'number' && Number.isFinite(params.simTimeSec);
-      const rawDelta = hasSimTime && lastSimTimeSec !== null ? params.simTimeSec! - lastSimTimeSec : 0;
-      const needReinit = !initialized || !!params.forceReset || (hasSimTime && (rawDelta < -1e-3 || rawDelta > 7200));
-      const deltaSec = hasSimTime
-        ? (needReinit ? 0 : Math.max(0, rawDelta))
-        : Math.max(0, Math.min(180, Number.isFinite(params.dtSec) ? params.dtSec : 0));
+      const passes = clock.advance({ ...params, forceReset: params.forceReset || !initialized });
+      if (passes.length === 0) return currentOutTarget()?.texture ?? null;
 
-      // 시뮬레이션 시간이 정지해 있으면 GPU 패스를 건너뛰어 프레임레이트 의존 드리프트·블러를 원천 차단
-      if (!needReinit && deltaSec <= 1e-4) {
-        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
-        return currentOutTarget()?.texture ?? null;
-      }
-
-      const tauSec = Math.max(60, params.nudgeTauSec ?? 900);
       const u = simMat.uniforms;
       u.uNwpPairTex.value = params.nwpPairTex;
       u.uNwpMix.value = Math.max(0, Math.min(1, params.nwpMix));
@@ -459,54 +490,23 @@ export function createGpuWeatherSim(renderer: WebGLRenderer, size = 256, wave?: 
       const prevAutoClear = r.autoClear;
       r.autoClear = false;
 
-      const runPass = (initFlag: boolean, stepDtSec: number) => {
-        const src = ping === 0 ? rtA! : rtB!;
-        const dst = ping === 0 ? rtB! : rtA!;
-        const dtH = stepDtSec / 3600;
-        if (!initFlag) {
-          simPhase = (simPhase + dtH * 2.5) % 628.3185;
-        }
-        const nudgeAlpha = initFlag ? 1.0 : Math.min(0.85, 1 - Math.exp(-stepDtSec / tauSec));
-        u.uStateTex.value = src.texture;
-        u.uInitMode.value = initFlag ? 1.0 : 0.0;
-        u.uDtHours.value = dtH;
-        u.uSimPhase.value = simPhase;
-        u.uNudgeAlpha.value = nudgeAlpha;
-        r.setRenderTarget(dst);
-        r.render(simScene!, simCam!);
-        ping = 1 - ping;
-        return dst.texture;
-      };
-
-      let outTex: Texture;
       try {
-        if (needReinit) {
-          if (hasSimTime) {
-            simPhase = (((params.simTimeSec! / 3600) * 2.5) % 628.3185 + 628.3185) % 628.3185;
-          } else {
-            simPhase = 0;
-          }
-          outTex = runPass(true, 0);
-          // 시간 되감기·점프·초기화 시 결정론적 워밍업(4스텝 × 300초 = 20분 물리 평형)
-          for (let k = 0; k < 4; k++) {
-            outTex = runPass(false, 300);
-          }
-        } else {
-          const maxSub = 12;
-          const steps = Math.max(1, Math.min(maxSub, Math.ceil(deltaSec / 180)));
-          const subDt = Math.min(180, deltaSec / steps);
-          outTex = currentOutTarget()!.texture;
-          for (let k = 0; k < steps; k++) {
-            outTex = runPass(false, subDt);
-          }
+        for (const pass of passes) {
+          u.uStateTex.value = (ping === 0 ? rtA : rtB).texture;
+          u.uInitMode.value = pass.init ? 1 : 0;
+          u.uDtHours.value = pass.dtHours;
+          u.uSimPhase.value = pass.phase;
+          u.uNudgeAlpha.value = pass.nudge;
+          r.setRenderTarget(ping === 0 ? rtB : rtA);
+          r.render(simScene, simCam);
+          ping = 1 - ping;
         }
         initialized = true;
-        if (hasSimTime) lastSimTimeSec = params.simTimeSec!;
       } finally {
         r.setRenderTarget(prevTarget);
         r.autoClear = prevAutoClear;
       }
-      return outTex;
+      return currentOutTarget()?.texture ?? null;
     },
     dispose() {
       active = false;
