@@ -369,10 +369,10 @@ export function createCustomCloudPass(
     uConvectionPhase: { value: 0.5 },
     ...createSunBakeUniforms(fallbackZero),
     ...createDistBakeUniforms(fallbackZero),
-  }, distBakeAllowed, splitStages ? 'MARCH' : undefined);
+  }, distBakeAllowed, sunBakeAllowed, splitStages ? 'MARCH' : undefined);
   // 나눠 그리기: 같은 uniforms 객체를 함께 씀(갱신은 한 번).
-  const farMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, 'FAR') : null;
-  const subMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, 'SUB') : null;
+  const farMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, false, 'FAR') : null;
+  const subMat = splitStages ? makeMarchMaterial(marchMat.uniforms, distBakeAllowed, false, 'SUB') : null;
   const sunBake = createCloudSunBake(marchMat.uniforms, orthoCam, sunBakeAllowed, distBakeAllowed);
   const distBake = createCloudDistBake(marchMat.uniforms, orthoCam, distBakeAllowed);
 

@@ -182,7 +182,7 @@ mediump vec4 cloudCarveLo(mediump vec4 dw, mediump float rawSum, mediump float i
   mediump vec4 carveAmt = max(uCarve, vec4(max(0.32 * highDeckW, 0.34 * rimMask))) * carveFade * (1.0 - iceMix);
   if (dot(carveAmt, dw) <= 0.01) return vec4(0.0);
   mediump float hfAct = dot(hf, dw);
-  mediump float vertEdge = smoothstep(0.38, 0.0, hfAct) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
+  mediump float vertEdge = (1.0 - smoothstep(0.0, 0.38, hfAct)) * 0.98 + smoothstep(0.34, 0.98, hfAct) * 1.15;
   return carveAmt * (0.82 + 0.48 * vertEdge);
 }
 mediump vec4 cloudCarve(mediump vec4 dens, mediump vec4 lo, mediump vec4 shapeN) {

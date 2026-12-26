@@ -93,7 +93,7 @@ export function glStage2(k: GK2) {
         cloudEngine: resolveVolumetricCloudEngine(s.volumetricCloudEngine, isLowSpecInit),
         genus: true,
         celestial: false,
-        sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto', distBake: Platform.OS === 'web' && typeof window !== 'undefined' && (/[?&]distBake=1/.test(window.location.search) || (!/[?&]distBake=0/.test(window.location.search) && 'auto')), // distBake: 웹만 기본 'auto'(?distBake=0 끔 · 1 강제)
+        sunBake: (useCelestialStore.getState().sunBakePref ?? 'auto') as boolean | 'auto', distBake: !(Platform.OS === 'web' && typeof window !== 'undefined' && /[?&]distBake=0/.test(window.location.search)), // 구름 분포 지도: 앱 · 웹 모두 켬(웹 ?distBake=0 이면 끔)
         flow: s.volumetricFlow ?? true,
         flowUv: s.volumetricFlowUv ?? true,
         physics: !!s.volumetricPhysics,

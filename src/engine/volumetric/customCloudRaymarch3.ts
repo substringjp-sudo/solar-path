@@ -8,38 +8,31 @@ export const RAYMARCH_PART_3 = /* glsl */ `
   return volBadF(sunDens) ? 0.0 : max(0.0, sunDens);
 }
 
-#ifndef SUN_BAKE_PASS
+#ifdef SUN_BAKE_READ
 // 굽은 해 쪽 먼 광학두께 읽기 (customCloudSunBake.ts 의 아틀라스). 굽기 끔 · 범위 밖 · 층 밖이면 -1 → 전부 걸음.
+// 중간 return 없이 끝에서 한 번만 돌려줌: 조건마다 -1 을 돌려주던 꼴은 Adreno 840 드라이버가 행진 셰이더를 잘못 컴파일해
+// 굽기를 꺼도 "굽은 값 있음"으로 새거나(해 쪽 걸음이 빠져 두꺼운 구름이 하얗게 뜸) 구름 덮임까지 틀렸음(2026-12-26, docs/wiki/performance.md).
 float sunBakeFar(vec3 p, float h) {
-  if (uSunBake.x < 0.5) return -1.0;
   vec3 d = p - uOriginM;
   vec2 xy = vec2(dot(d, uEast), dot(d, uNorth));
-  float H = uSunBake.y;
-  if (!(abs(xy.x) < H && abs(xy.y) < H)) return -1.0;
+  float H = max(uSunBake.y, 1.0);
   // h 를 담는 가장 얇은 층의 채널(세로 해상도가 가장 높음 — 어느 층이든 같은 위치의 값).
-  int lane = -1;
-  float thick = 1e9, hf = 0.0;
-  for (int k = 0; k < 4; k++) {
-    float ds = k == 0 ? uDensityScales.x : k == 1 ? uDensityScales.y : k == 2 ? uDensityScales.z : uDensityScales.w;
-    float lo = k == 0 ? uMinHeightsM.x : k == 1 ? uMinHeightsM.y : k == 2 ? uMinHeightsM.z : uMinHeightsM.w;
-    float hi = k == 0 ? uMaxHeightsM.x : k == 1 ? uMaxHeightsM.y : k == 2 ? uMaxHeightsM.z : uMaxHeightsM.w;
-    if (ds > 1e-6 && h >= lo - 1.0 && h <= hi + 1.0 && hi - lo < thick) {
-      lane = k;
-      thick = hi - lo;
-      hf = clamp((h - lo) / max(hi - lo, 1.0), 0.0, 1.0);
-    }
-  }
-  if (lane < 0) return -1.0;
-  float N = uSunBake.z, tx = uSunBake.w, S = uSunBakeV.x;
-  vec2 st = sign(xy) * sqrt(abs(xy) / H) * 0.5 + 0.5;
+  vec4 span = max(uMaxHeightsM - uMinHeightsM, vec4(1.0));
+  vec4 inL = step(vec4(1e-6), uDensityScales) * step(uMinHeightsM - 1.0, vec4(h)) * step(vec4(h), uMaxHeightsM + 1.0);
+  vec4 key = mix(vec4(1e9), span, inL);
+  float best = min(min(key.x, key.y), min(key.z, key.w));
+  vec4 pick = key.x <= best ? vec4(1.0, 0.0, 0.0, 0.0) : key.y <= best ? vec4(0.0, 1.0, 0.0, 0.0) : key.z <= best ? vec4(0.0, 0.0, 1.0, 0.0) : vec4(0.0, 0.0, 0.0, 1.0);
+  float hf = clamp(dot((vec4(h) - uMinHeightsM) / span, pick), 0.0, 1.0);
+  float N = max(uSunBake.z, 1.0), tx = max(uSunBake.w, 1.0), S = max(uSunBakeV.x, 1.0);
+  vec2 st = sign(xy) * sqrt(min(abs(xy) / H, vec2(1.0))) * 0.5 + 0.5;
   vec2 px = clamp(st * N, vec2(0.5), vec2(N - 0.5));
   vec2 size = N * vec2(tx, ceil(S / tx));
   float kf = hf * (S - 1.0);
   float k0 = floor(kf), k1 = min(k0 + 1.0, S - 1.0);
   vec4 a = textureLod(tSunBake, (vec2(mod(k0, tx), floor(k0 / tx)) * N + px) / size, 0.0);
   vec4 b = textureLod(tSunBake, (vec2(mod(k1, tx), floor(k1 / tx)) * N + px) / size, 0.0);
-  vec4 v = mix(a, b, kf - k0);
-  return lane == 0 ? v.x : lane == 1 ? v.y : lane == 2 ? v.z : v.w;
+  bool ok = uSunBake.x > 0.5 && best < 1e8 && max(abs(xy.x), abs(xy.y)) < H;
+  return ok ? dot(mix(a, b, kf - k0), pick) : -1.0;
 }
 #endif
 
@@ -61,12 +54,16 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
   int sunN = int(uSunBakeV.z);
   int sunFrom = int(uSunBakeV.y);
   int sunTo = sunN;
-#else
+#elif defined(SUN_BAKE_READ)
   // 굽은 값이 있으면 가까운 K 걸음만 정확히 걷고 나머지는 읽음.
   float bakedFar = sunBakeFar(startPos, startH);
   int sunN = bakedFar >= 0.0 ? int(uSunBakeV.z) : clamp(min(uSunSteps, maxSunSteps), 1, 4);
   int sunFrom = 0;
   int sunTo = bakedFar >= 0.0 ? int(uSunBakeV.y) : sunN;
+#else
+  int sunN = clamp(min(uSunSteps, maxSunSteps), 1, 4);
+  int sunFrom = 0;
+  int sunTo = sunN;
 #endif
   float nF = float(sunN);
   float dTop = clamp((localTop - startH) / max(muSun, 0.16), 80.0, 4200.0);
@@ -91,7 +88,7 @@ mediump float marchSunOpticalDepth(vec3 startPos, float startH, float maxAlt, fl
 
   // 상층 구름의 3D 하층 투영 그림자 (해석적 상층 교차 탭, 단일 층 장면에서는 비용 0)
   // 옛 muSun > 0.03(1.7°) 컷은 해질녘 상층 그늘을 한 번에 지웠음 — 구름 높이(≤ 8 km)의 지평선 내림각(−2.9°) 아래만 건너뜀(그곳은 직달 0).
-#ifndef SUN_BAKE_PASS
+#ifdef SUN_BAKE_READ
   if (bakedFar >= 0.0) {
     // 상층 투영 그늘은 굽은 값에 들어 있음 — 상층이 있는지만 알림.
     if (muSun > -0.05) {

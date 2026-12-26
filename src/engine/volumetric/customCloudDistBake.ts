@@ -1,6 +1,6 @@
 /**
  * customCloudDistBake.ts — **구름 분포 지도**(2D 운량) 굽기. 보이는 구름 · 먼 지평선 구름 · 해 쪽 두께 · 상층 그늘 · 빛내림이 이 지도 하나를 읽음(2026-12-26).
- * 식은 customCloudDistGlsl.ts 의 DIST_EXACT 한 벌. 웹은 `distBake: 'auto'`(Adreno 아니면 켬), 네이티브는 폰 측정 전까지 끔(그때는 같은 식을 그 자리에서 계산).
+ * 식은 customCloudDistGlsl.ts 의 DIST_EXACT 한 벌. 앱 · 웹 모두 켬(폰 Adreno 840 실측 2026-12-26). 웹 `?distBake=0` 이면 끔(같은 식을 그 자리에서 계산).
  *
  * 분포 계산은 수평 위치의 함수라 미리 구울 수 있음. 모든 계산이 지도만 읽음(가까운 구름도: 정확 계산과의 차 0.5/255, 2026-12-26).
  *   격자: 방위각 DIST_BAKE_NT × log(1 + 거리/Rc) DIST_BAKE_NR, 관측점 바로 위 ~ 420 km. 4장을 세로로 쌓은 RGBA8(버퍼당 17 MB, 두 장):

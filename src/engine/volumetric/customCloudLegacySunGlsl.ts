@@ -1,8 +1,8 @@
 /**
- * customCloudLegacySunGlsl.ts — 분포 지도를 **안 쓰는 기기**(네이티브 앱 · Adreno 웹)의 햇빛 · 그늘 · 먼 지평선 식. 2단계(2026-12-26) 전의 식 그대로.
+ * customCloudLegacySunGlsl.ts — 분포 지도를 **끈 경우**(`distBake` 끔)의 햇빛 · 그늘 · 먼 지평선 식. 2단계(2026-12-26) 전의 식 그대로.
  *
  * 흐름 왜곡 · 생애 · 뭉침 · 세포가 빠진 근사라 그늘이 보이는 구름과 어긋남. 새 식을 지도 없이 쓰면 화면이 1.3 ~ 1.7배 느려져 남겨 둠.
- * 폰에서 분포 지도를 재서 켜면(3단계) 이 파일과 `DIST_BAKE` 의 #else 갈래를 지움.
+ * 폰 Chrome 측정은 끝났고(2026-12-26) 실제 앱(expo-gl)에서 지도가 맞게 나오는 것을 확인하면 이 파일과 `DIST_BAKE` 의 #else 갈래를 지움.
  */
 /** 상층이 아래에 지우는 그늘의 운량 uCov (marchSunOpticalDepth). */
 export const LEGACY_SHADE_COV = /* glsl */ `      vec2 pKmU = planeU * 0.001;

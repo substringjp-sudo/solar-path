@@ -66,10 +66,11 @@ export type CloudStage = 'MARCH' | 'SUB' | 'FAR';
 
 /** 레이마치 재질. stage 가 있으면 그 단계만 남기고, 바탕(FAR) 위에 premultiplied over 로 겹침. */
 export function makeMarchMaterial(
-  uniforms: Record<string, IUniform>, distBake: boolean, stage?: CloudStage,
+  uniforms: Record<string, IUniform>, distBake: boolean, sunBake: boolean, stage?: CloudStage,
 ): RawShaderMaterial {
   const defines: Record<string, number> = {};
   if (distBake) defines.DIST_BAKE = 1;
+  if (sunBake) defines.SUN_BAKE_READ = 1;
   if (stage) defines[`CLOUD_STAGE_${stage}`] = 1;
   return new RawShaderMaterial({
     glslVersion: GLSL3,

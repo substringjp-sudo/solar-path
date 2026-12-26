@@ -5,7 +5,8 @@ import { CLOUD_SUN_HAZE_GLSL } from './hazeLayer';
 import { DIST_FUNCS } from './customCloudDistGlsl';
 export const RAYMARCH_PART_1 = /* glsl */ `
 precision highp float;
-precision mediump int;
+// 정수는 32비트: 덩어리 생애 난수(cycleHash)가 32비트 연산이라 mediump 이면 폰(Adreno)에서 16비트로 계산돼 구름 위치가 통째로 틀렸음(2026-12-26).
+precision highp int;
 precision mediump sampler3D;
 
 in vec2 vUv;
@@ -477,7 +478,7 @@ mediump float sampleCityLight(vec2 planeM) {
   vec2 relM = planeM - uCityShiftM;
   if (uCityTexOn > 0.5) {
     vec2 cUv = relM / max(uCityExtentM, 1000.0) + 0.5;
-    mediump float edgeFade = smoothstep(0.50, 0.42, max(abs(cUv.x - 0.5), abs(cUv.y - 0.5)));
+    mediump float edgeFade = 1.0 - smoothstep(0.42, 0.50, max(abs(cUv.x - 0.5), abs(cUv.y - 0.5)));
     if (edgeFade <= 0.001) return 0.0;
     return clamp(textureLod(tCity, clamp(cUv, vec2(0.0), vec2(1.0)), 0.0).r, 0.0, 1.5) * edgeFade;
   }
