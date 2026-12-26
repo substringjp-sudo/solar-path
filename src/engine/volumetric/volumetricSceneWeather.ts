@@ -4,6 +4,7 @@
  * volumetricScene.ts 의 createVolumetricScene 본문에서 문장을 **그대로** 옮긴 단계 함수(2026-12-09 분해). 여러 단계에 걸쳐 바뀌는 `let` 상태는 `st` 객체의
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
+import { columnTau } from './cloudBeam';
 import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, NoColorSpace, RedFormat, RGBAFormat, Texture, Uniform, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import { packSpatialThermoRgba } from '../../utils/weather/spatialThermoField';
 import { groundBounceOf, newGroundBounce } from './groundBounce';
@@ -1250,7 +1251,7 @@ export function runVolStage2(c: VolC2) {
       const g = plan.useGenus ? plan.gl[i] : null;
       const baseKm = cl.altitude / 1000;
       const thickKm = cl.height / 1000;
-      const tauV = Math.min(8, 0.04 * cl.densityScale * cl.height);
+      const tauV = Math.min(8, columnTau(cl.densityScale, cl.height));
       const densPow = g ? (plan.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
       const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && bandOfInput(inp) === 'high' ? 1 : 0);
       active.push({ lane: i, baseKm, thickKm, tauV, densPow, isIce, coverFb: inp.cover, lutCol: hasBandMacro ? i : -1, macroRow, macroOnly: false });

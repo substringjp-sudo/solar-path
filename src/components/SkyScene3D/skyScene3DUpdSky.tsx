@@ -33,7 +33,7 @@ export function updStage2(k: UK2) {
       const volSunOcc = volRef.current?.surfaceSunTransmittance?.();
       const cloudOcc = currentLayers.clouds
         ? (volDrewRef.current
-            ? (volSunOcc?.cloudDirect ?? volSunOcc?.direct ?? 1)
+            ? (volSunOcc?.disc ?? 1)
             : (lastCloudOpticsRef.current ? lastCloudOpticsRef.current.sunTransmittance : 1))
         : 1;
       updateSun(sunRef.current, sunAltRef.current, sunAzRef.current, atmosphere, cloudOcc, sunPlaceAlt, sunScale.scale, sunVis, {

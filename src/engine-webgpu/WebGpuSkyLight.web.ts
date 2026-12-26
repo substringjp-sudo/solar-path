@@ -30,7 +30,7 @@ const CLEAR: WebGpuCloudSky = { deckT: 1, shade: 0, topKm: 0, baseKm: 50, repBas
 
 /** 구름층 목록 → 하늘을 가리는 정도(노출 · 공기 그늘). waveTau: 채우기 덱의 광학두께. */
 export function cloudSkyOf(input: Parameters<typeof airRegionOf>[0] & { ground?: GroundInput }, waveTau?: number): WebGpuCloudSky {
-  return { deckT: deckTransOf(input.layers, waveTau), ...cloudShadeOf(input.layers), region: airRegionOf(input, waveTau)?.q ?? null, ground: input.ground ?? null };
+  return { deckT: deckTransOf(input.layers, waveTau), ...cloudShadeOf(input.layers, waveTau), region: airRegionOf(input, waveTau)?.q ?? null, ground: input.ground ?? null };
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

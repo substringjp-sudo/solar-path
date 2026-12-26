@@ -5,6 +5,7 @@
  * (`cloudGenusForecast.ts`)으로 층별 종류를 정해 `VolumetricSceneInput` 으로 옮깁니다. 시험 화면과 (다음 단계)
  * 하늘 화면이 같은 함수를 씁니다.
  */
+import { cloudColumnOf, diffuseUnder } from './cloudBeam';
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { getForecastWeather, type CloudData } from '../../utils/weather/weather';
 import { type ForecastGenus } from '../../utils/weather/cloudGenusForecast';
@@ -685,13 +686,8 @@ function adjustStage(c: C13) {
       const U = layers[j];
       if (!U || !U.genus || !(U.cover > 0.05) || U.baseKm <= L.baseKm + 0.3) continue;
       if ((U.opts as { wave?: unknown } | undefined)?.wave) continue;
-      const dsU = U.opts?.densityScale ?? GENUS[U.genus].densityScale;
-      const thickU = U.thicknessM ?? GENUS[U.genus].height;
-      const physCompU = U.genus === 'ac' ? (1 / 0.38) : (U.genus === 'cu' || U.genus === 'sc') ? (1 / 0.55) : 1;
-      const gU = (U.opts as { effectiveG?: number } | undefined)?.effectiveG
-        ?? (U.genus === 'ci' || U.genus === 'cs' || U.genus === 'cbanvil' ? DIFFUSE_G_ICE : DIFFUSE_G);
-      const tLayer = diffuseTransmittance(0.057 * dsU * thickU * physCompU, gU);
-      upperT *= 1 - U.cover + U.cover * tLayer;
+      const col = cloudColumnOf(U);
+      if (col) upperT *= diffuseUnder(col);
     }
     if (upperT < 0.995) {
       const nextBt = Math.round((L.opts?.beamTransmittance ?? 1) * upperT * 1000) / 1000;

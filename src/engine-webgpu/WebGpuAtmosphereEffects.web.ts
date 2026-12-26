@@ -5,6 +5,7 @@
  * - 후처리 패스(`postProcessPipeline`)에서 5-tap 블룸, 자동 노출, 섀도우 리프트, ACES 필름 톤매핑, sRGB 감마를 일괄 수행합니다.
  * - 장노출 누적 패스(`accumPipeline`)는 `accumTexA ↔ accumTexB` 핑퐁으로 평균 노출 및 별 궤적(Lighten)을 GPU에서 직접 합성합니다.
  */
+import { columnTau } from '../engine/volumetric/cloudBeam';
 import type { GroundBounce } from '../engine/volumetric/groundBounce';
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { CLOUD_DIFFUSE_3D_APP } from '../engine/volumetric/customCloudLight';
@@ -49,7 +50,7 @@ const POST_UNIFORM_FLOATS = 8;
 const ACCUM_UNIFORM_FLOATS = 4;
 
 /** 땅 그림자용 기둥 두께 — 앱의 farTauV(volumetricSceneWeather.applyFar2DState)와 같은 식 */
-const groundTauOf = (L: { sigmaPerKm: number; baseKm: number; topKm: number }) => Math.min(8, 0.04 * L.sigmaPerKm * (L.topKm - L.baseKm));
+const groundTauOf = (L: { sigmaPerKm: number; baseKm: number; topKm: number }) => Math.min(8, columnTau(L.sigmaPerKm, L.topKm - L.baseKm));
 /** 그림자 지도를 다시 그리는 간격(초) — 구름이 지도 한 칸(약 23 m)을 가는 데 1초 넘게 걸림 */
 const SHADOW_EVERY_SEC = 0.5;
 

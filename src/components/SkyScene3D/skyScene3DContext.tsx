@@ -103,7 +103,7 @@ export function useSky3D3(c: C3) {
       if (sunRef.current) {
         const volSunOcc = volRef.current?.surfaceSunTransmittance?.();
         sunRef.current.material.uniforms.uOcclusion.value = layersRef.current.clouds
-          ? (volSunOcc?.cloudDirect ?? volSunOcc?.direct ?? 1)
+          ? (volSunOcc?.disc ?? 1)
           : 1;
       }
       return;

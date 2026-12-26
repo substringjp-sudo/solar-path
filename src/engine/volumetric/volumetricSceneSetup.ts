@@ -396,7 +396,7 @@ const ckpt = (label: string) => {
   /** 구름 아래 공기 그늘(skyLight.cloudShadeOf): 그늘 비율 1 − T 와 구름 밑면 · 꼭대기를 대기 셰이더로 넘김. */
   const applyCloudAir = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const { shade, topKm: top, baseKm: base, repBaseKm: repBase } = cloudShadeOf(p.layers);
+    const { shade, topKm: top, baseKm: base, repBaseKm: repBase } = cloudShadeOf(p.layers, vst.lastWaveInfo?.tauUsed);
     au.get('cloudAirShade')!.value = opt.cloudAirShade ? shade : 0;
     // 구름 패스 연무는 빛줄기(SHADOW_LENGTH)가 켜진 high 에서는 그 값이 맡으므로 0.
     lastAirShadeC = opt.cloudAirShade && !aerial.shadowLength ? shade : 0;

@@ -159,7 +159,7 @@ export function syncDemAndSeaUniformsImpl(
   const volSun = volRef.current?.surfaceSunTransmittance?.();
   const sunT = volSun ? Math.min(1 - overcast, volSun.direct) : (1 - overcast);
   const diffT = volSun ? volSun.diffuse : 1;
-  const effectiveOvercast = Math.max(overcast, 1 - (volSun ? Math.min(1 - overcast, volSun.cloudDirect ?? volSun.direct) : (1 - overcast)));
+  const effectiveOvercast = Math.max(overcast, 1 - (volSun ? Math.min(1 - overcast, volSun.cloudDirect) : (1 - overcast)));
   const sinAlt = Math.max(0, Math.sin((sunAltRef.current * Math.PI) / 180));
   const direct = (sinAlt * sunT) / Math.PI;
   const surfaceIrr = {

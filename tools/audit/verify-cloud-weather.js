@@ -19,6 +19,10 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
     `export { toMacroRing } from '${ROOT}/src/engine/volumetric/liveSceneHaze';`,
     `export * from '${ROOT}/src/engine/volumetric/groundBounce';`,
     `export * from '${ROOT}/src/utils/terrain/groundAlbedo';`,
+    `export * from '${ROOT}/src/engine/volumetric/cloudBeam';`,
+    `export { cloudShadeOf, deckTransOf } from '${ROOT}/src/engine/volumetric/skyLight';`,
+    `export { airRegionOf } from '${ROOT}/src/engine/volumetric/airRegion';`,
+    `export { CLOUD_GROUND_GLSL } from '${ROOT}/src/engine/volumetric/customCloudLight';`,
     `export { REGION_WX_VARS, REGION_RINGS_KM } from '${ROOT}/src/utils/weather/regionalAir';`,
     `export { satelliteDateRange, fetchSatelliteIrradiance, missingInGk2aBox, fillFromGk2a } from '${ROOT}/src/utils/weather/satelliteIrradiance';`,
     `export * from '${ROOT}/src/utils/weather/gk2aIrradiance';`,
@@ -131,6 +135,27 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
       n++;
     }
     assert(n >= 6 && rings >= 6, `장면 ${n} · 고리 ${rings}`); return `${n} 장면`;
+  });
+  check('해 가림: 공기 · 땅 · 둘레 · 화면 그림자가 같은 식', () => {
+    const obsOf = (o) => ({ distance: 0, azimuthOffset: 0, latitude: 36, longitude: 140, low: 0, mid: 0, high: 0, precipitation: 0, capeJkg: 0, humidity: 70, t2mC: 9, td2mC: 4, windSpeed: 20, windDirection: 300, weatherCode: 3, layerAltLowKm: 1, ...o });
+    const T = {};
+    for (const [n, o] of Object.entries({ 맑음: {}, 저층60: { low: 60 }, 중층100: { mid: 100 }, 상층100: { high: 100 }, 여러층: { low: 40, mid: 40, high: 60 }, 비: { low: 100, mid: 90, high: 60, precipitation: 2, shortwaveRadiation: 60 } })) {
+      const obs = obsOf(o), ring = [obs];
+      for (const distance of [10, 70, 200]) for (let a = -180; a < 180; a += 45) ring.push({ ...obs, distance, azimuthOffset: a });
+      const { input } = M.buildLiveScene({ lat: 36, lon: 140, heightM: 20, date: new Date('2026-12-24T03:30:00Z'), obs, interpolatedWeather: ring, satCloud: null, az: 180, el: 10, fov: 70 });
+      const L = input.layers, beam = M.cloudBeamOf(L), q = M.airRegionOf(input)?.q;
+      near(1 - M.cloudShadeOf(L).shade, beam, 1e-9); near(M.deckTransOf(L), M.cloudDiffuseOf(L), 1e-9);
+      if (q) near(1 - q[0], beam, 0.03);
+      const disc = M.cloudDiscOf(L, 30); assert(disc >= 0 && disc <= 1 && M.cloudDiscOf(L, 3) <= disc + 1e-9 && M.cloudDiffuseOf(L) >= beam - 0.02, n);
+      T[n] = beam;
+    }
+    assert(T.맑음 === 1 && T.중층100 < 0.05 && T.상층100 > 0.7 && T.비 < 0.01, JSON.stringify(T));
+    // 셰이더에 들어간 상수가 같은 값인지
+    assert(M.CLOUD_GROUND_GLSL.includes(`mix(${M.BEAM.water.toFixed(2)}, ${M.BEAM.ice.toFixed(2)}, step(0.5, isIce)), ${M.BEAM.tauMax.toFixed(1)})`) && M.CLOUD_GROUND_GLSL.includes(`max(tr, ${M.BEAM.iceMin.toFixed(2)})`));
+    const hits = [], walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.tsx?$/.test(f.name) && f.name !== 'cloudBeam.ts') fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/(0\.0(4|57) \* [^;]*(densityScale|sigmaPerKm|dsU)|densityScale[^;]*\* 0\.0(4|57)\b)/.test(l)) hits.push(`${f.name}:${i + 1}`); }); } };
+    walk(path.join(ROOT, 'src/engine/volumetric')); walk(path.join(ROOT, 'src/engine-webgpu'));
+    assert(!hits.length, '두께를 따로 셈: ' + hits.join(', '));
+    return Object.entries(T).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(' · ');
   });
   check('WebGPU 가 운량에 비를 두 번 넣지 않음', () => {
     const s = fs.readFileSync(path.join(ROOT, 'src/engine-webgpu/WebGpuAtmosphereEffects.web.ts'), 'utf8');

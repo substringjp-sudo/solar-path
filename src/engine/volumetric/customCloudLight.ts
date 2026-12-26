@@ -2,6 +2,7 @@
  * 구름 한 표본이 내는 빛 — **앱(WebGL2)과 웹(WebGPU)이 함께 쓰는 식 한 벌.** WebGPU 쪽은 tools/webgpu/gen-cloud-wgsl.js 가 이 글자를 그대로 WGSL 로 옮김(CLOUD_LIGHT).
  * 균일변수 · 텍스처를 읽지 않고 인자로만 받으므로 어느 셰이더에도 끼울 수 있음. 여기를 고치면 두 엔진이 함께 바뀜(고친 뒤 생성기를 다시 돌릴 것).
  */
+import { BEAM } from './cloudBeam';
 import { REGION_RINGS_KM } from '../../utils/weather/regionRings';
 import { GROUND_RINGS_KM } from '../../utils/terrain/groundAlbedo';
 
@@ -205,8 +206,8 @@ vec2 volRegAz(vec2 en) {
 /** 구름 아래 땅 · 물 · 건물 · 연무가 받는 빛 — 앱의 표면/공중원근 셰이더와 웹 WebGPU 월드 셰이더가 함께 씀(CLOUD_GROUND). */
 export const CLOUD_GROUND_GLSL = /* glsl */ `${REGION_SEG_GLSL}// 해 쪽으로 만난 자리의 운량 → 그 층을 지난 직사광 몫. 빙정 층은 빛을 거의 앞으로만 흩어 그늘이 옅음.
 float cloudGroundTrans(float dens, float tauV, float densPow, float isIce) {
-  float tr = exp(-min(tauV * pow(dens, clamp(densPow, 0.4, 2.0)) * mix(1.35, 0.24, step(0.5, isIce)), 6.0));
-  return isIce > 0.5 ? max(tr, 0.72) : tr;
+  float tr = exp(-min(tauV * pow(dens, clamp(densPow, 0.4, 2.0)) * mix(${BEAM.water.toFixed(2)}, ${BEAM.ice.toFixed(2)}, step(0.5, isIce)), ${BEAM.tauMax.toFixed(1)}));
+  return isIce > 0.5 ? max(tr, ${BEAM.iceMin.toFixed(2)}) : tr;
 }
 // 구름에 덮일수록 하늘빛의 파랑이 빠짐(구름이 내보내는 빛은 색이 없음)
 vec3 cloudGroundSky(vec3 skyE, float cloudy, float airShade) {

@@ -48,6 +48,7 @@ export function airRegionOf(p: Pick<VolumetricSceneInput, 'layers' | 'macro' | '
   if (!ring || !BANDS.some((b) => (ring[b]?.length ?? 0) >= 12)) return null;
   const mix = p.macroNext ? macroMixAt(p.date, p.macroSpanMs) : 0;
   const wave = !!(p.layers[0]?.opts as { wave?: unknown } | undefined)?.wave;
+  const tau = waveTau ?? (p.layers[0]?.opts as { wave?: { tauTarget?: number } } | undefined)?.wave?.tauTarget;
   const q = new Array<number>(32).fill(0);
   let bw = 0, bs = 0;
   SPOTS.forEach((s, i) => {
@@ -60,28 +61,28 @@ export function airRegionOf(p: Pick<VolumetricSceneInput, 'layers' | 'macro' | '
     }
     // 채우기 덱은 저 · 중층을 합친 한 층
     if (wave) { c.low = 1 - (1 - (c.low ?? 0)) * (1 - (c.mid ?? 0)); delete c.mid; }
-    const shadeLayers: VolumetricLayerInput[] = [], skyLayers: VolumetricLayerInput[] = [], seen = new Set<Band>();
+    const here: VolumetricLayerInput[] = [], seen = new Set<Band>();
     p.layers.forEach((L, k) => {
-      const b = L?.band, here = b ? c[b] : undefined;
+      const b = L?.band, at = b ? c[b] : undefined;
       let cover = L?.cover ?? 0;
-      if (cover > 0 && b && here != null) {
+      if (cover > 0 && b && at != null) {
         // 한 띠에 층이 여럿이면 가장 넓은 층에 대한 비율을 지킴
         const top = Math.max(...p.layers.filter((o) => o?.band === b).map((o) => o.cover));
-        cover = here * (cover / top);
+        cover = at * (cover / top);
         seen.add(b);
       }
-      skyLayers.push({ ...L, cover });
-      // 그늘 식은 채우기 덱의 운량을 덱 전체 값으로 바꿔 읽으므로(cloudShadeOf) 그 표시를 떼고 이 자리의 운량을 넘김
-      shadeLayers.push(k === 0 && wave ? { ...L, cover, opts: { ...L.opts, wave: undefined } as VolumetricLayerInput['opts'] } : { ...L, cover });
+      // 채우기 덱의 운량은 이 자리 값을 씀(덱 전체의 평균 운량 표시는 뗌). 두께는 실제로 구운 값
+      const wv = k === 0 ? (L?.opts as { wave?: { baseM?: number } } | undefined)?.wave : undefined;
+      here.push(wv ? { ...L, cover, opts: { ...L.opts, wave: { baseM: wv.baseM } } as VolumetricLayerInput['opts'] } : { ...L, cover });
     });
     for (const b of BANDS) {
-      const here = c[b] ?? 0;
-      if (seen.has(b) || here < 0.02) continue;
-      const g = BAND_GENUS[b], L: VolumetricLayerInput = { genus: here > DECK_COVER ? g.deck : g.sparse, cover: here, baseKm: g.baseKm, band: b };
-      shadeLayers.push(L); skyLayers.push(L);
+      const at = c[b] ?? 0;
+      if (seen.has(b) || at < 0.02) continue;
+      const g = BAND_GENUS[b];
+      here.push({ genus: at > DECK_COVER ? g.deck : g.sparse, cover: at, baseKm: g.baseKm, band: b });
     }
-    const sh = cloudShadeOf(shadeLayers), o = 4 * (i >> 1) + (i % 2);
-    q[o] = sh.shade; q[o + 2] = Math.max(0.05, deckTransOf(skyLayers, waveTau));
+    const sh = cloudShadeOf(here, tau), o = 4 * (i >> 1) + (i % 2);
+    q[o] = sh.shade; q[o + 2] = Math.max(0.05, deckTransOf(here, tau));
     if (sh.baseKm < 50) { bw += sh.shade; bs += sh.shade * sh.repBaseKm; }
   });
   return { q, baseKm: bw > 0.05 ? bs / bw : 50 };

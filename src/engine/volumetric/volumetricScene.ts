@@ -18,6 +18,7 @@
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
+import { cloudBeamOf, cloudDiscOf } from './cloudBeam';
 import { createDemPatchLink } from './volumetricDemLink'; import type { DemPatch } from '../../utils/terrain/demTiles';
 import { Texture, Uniform, Vector4, WebGLRenderer } from 'three';
 import { type NightLights } from '../../utils/buildings/cityLightMap';
@@ -309,31 +310,16 @@ export async function createVolumetricScene(
     surfaceSunTransmittance: () => {
       const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
       const sinAlt = Math.max(0.06, Math.sin((Math.max(0, vst.lastTrueSunAlt) * Math.PI) / 180));
-      // 1) 실제 렌더링 중인 볼륨 구름층(광학두께 τ · 덮임률)에 대한 Beer-Lambert 연속 직달 투과율
-      let tCloud = 1;
-      if (vst.lastInput) {
-        for (let i = 0; i < Math.min(4, vst.lastInput.layers.length); i++) {
-          const L = vst.lastInput.layers[i];
-          const cl = clouds.cloudLayers[i];
-          if (!L || !(L.cover > 0) || !cl || !(cl.height > 0) || !(cl.densityScale > 0)) continue;
-          const isWave = i === 0 && !!(L.opts as { wave?: unknown } | undefined)?.wave;
-          const tauV = isWave && vst.lastWaveInfo?.tauUsed != null
-            ? vst.lastWaveInfo.tauUsed
-            : 0.04 * cl.densityScale * cl.height;
-          const cov = Math.max(0, Math.min(1, L.cover));
-          const tLayer = Math.exp(-Math.min(25, tauV / sinAlt));
-          tCloud *= (1 - cov) + cov * tLayer;
-        }
-      }
+      const layers = vst.lastInput?.layers ?? [], waveTau = vst.lastWaveInfo?.tauUsed;
       const tFar = Math.max(0, Math.min(1, 1 - vst.farAirShadeV));
-      const cloudDirect = Math.max(0, Math.min(1, tCloud * tFar));
+      const cloudDirect = cloudBeamOf(layers, waveTau) * tFar, disc = cloudDiscOf(layers, vst.lastTrueSunAlt, waveTau) * tFar;
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
       const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;
       const aodEff = aod * (1 - 0.52 * Math.max(0, Math.min(1, hazePV?.w ?? 0.95)) * Math.pow(Math.max(0, Math.min(0.95, hazePV?.z ?? 0.7)), 2));
       const tHaze = Math.exp(-Math.min(20, aodEff / sinAlt));
       const tFog = Math.exp(-(1 - FOG_G * FOG_G) * groundFogAt(vst.lastInput).tauAbove / sinAlt);
-      return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze * tFog)), cloudDirect, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
+      return { direct: Math.max(0, Math.min(1, cloudDirect * tHaze * tFog)), cloudDirect, disc, diffuse: Math.max(0.05, Math.min(1, vst.lastDeckT)) };
     },
     setToneChroma: s => { uToneChroma.value = Math.max(0, Math.min(1, s)); }, setHazeDiag: m => { const fx = aerial as unknown as { uniforms: Map<string, Uniform>; defines: Map<string, string>; setChanged(): void }; const v = Math.max(0, Math.min(8, Math.round(m))); const u = fx.uniforms.get('hazeDiag'); if (u) u.value = v; if ((v > 0) !== fx.defines.has('HAZE_DIAG')) { if (v > 0) fx.defines.set('HAZE_DIAG', '1'); else fx.defines.delete('HAZE_DIAG'); fx.setChanged(); volWebComposer?.syncAerialShader(); } }, // 진단 끔이면 셰이더에서 통째로 빠짐(끔에도 곱셈·분기가 남아 2.5~3 ms 들던 것, 2026-12-19) setSolarSlope: (k, alt, az) => gpuCloudGrowthSim.setSolarSlope(k, alt, az), setTerrainWave: on => terrainWave.setEnabled(on),
     render: dt => {
