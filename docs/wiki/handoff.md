@@ -1,7 +1,36 @@
 # 인수인계 — 새 세션이 바로 이어 가는 법
 
-한 줄: 이전 세션(2026-11-26~30)이 어디까지 했고, 무엇을 기다리고, 무엇을 먼저 해야 하는지. 작성 2026-11-30. **끝낸 항목은 지우고 [log](log.md) 에 옮길 것.**
+한 줄: 어디까지 했고, 무엇을 기다리고, 무엇을 먼저 해야 하는지. 갱신 2026-12-26(§0). **끝낸 항목은 지우고 [log](log.md) 에 옮길 것.**
 먼저 읽기: 이 쪽 → [로드맵](roadmap.md)(목표 · 지표 · 검증 환경 계획) → [결정](decisions.md)(사용자 선호) → 필요한 주제 쪽.
+
+## 0. 지금 상태 (2026-12-26)
+
+**한 줄**: 날씨 값과 구름 배치를 모든 화면 · 두 렌더러가 같이 쓰게 하는 일(4단계)이 끝남. 남은 큰 일은 실기기 확인과 Windows 엔진의 구름 빛.
+
+| 어디 | 들어간 데까지 |
+|---|---|
+| 맥 `main` | `b84882f7`(Windows 구름 배치 통일) + 문서 |
+| GitHub `origin/main` | `44501313`(12-25) — 그 뒤 커밋은 푸시 안 됨 |
+| 웹 `forescape-web.web.app` | 12-26 17:38 배포, 배포된 파일을 대조해 `e770d673`(앱 분포 지도)까지 확인. **빠진 것**: `1cd06adc` 점무늬, `b84882f7` Windows 통일 |
+| 앱 APK(맥에서 마지막 빌드) | 12-26 17:29 — 점무늬 수정 전 |
+
+**12-23~26 에 끝낸 큰 일**
+1. 날씨 · 구름 값 통일: 관측 보정(`observedWeather`) → 뽑아 쓰는 값(`derivedWeather`) → 구름용 값(`cloudWeather`) → 층 목록 → 분포 지도(`customCloudDistBake`) → WebGPU 자동 변환(`tools/webgpu/gen-cloud-wgsl.js`). [기상 자료](weather-data.md) · [구름 배치](cloud-placement.md) · [WebGPU](webgpu-engine.md)
+2. 하늘 · 구름 버그: 먹색 하늘, 비구름 큰 틈, 지평선 흰 띠, 화면 고정 점무늬. [하늘](sky-atmosphere.md)
+3. Windows 웹: WebGPU 엔진이 기본, 실패하면 WebGL2. 검은 하늘과 GPU 멈춤 고침. [성능](performance.md)
+4. 지형: 도심 평탄화, 물길 · 다리, 바다 채우기, 근경 정밀(유리창). [지형](terrain-ground.md)
+
+**다음 순서**
+1. 폰: 새 앱을 빌드해 싱가포르 비 하늘(방위 240° 고도 35°)의 점무늬와 속도 확인.
+2. Windows PC: WebGPU 로 켜지는지, 구름 모양, 비 · 흐린 날 속도(맥에서 약 1/3 느려짐).
+3. WebGPU 구름 빛 · 깎기 식을 앱과 맞추기(해질녘 큰 구름이 너무 검고, 비 오는 날 틈이 하얗게 뜸), 땅의 구름 그림자가 분포 지도를 읽게 하기.
+4. 정리: `customCloudLegacySunGlsl.ts` 와 `DIST_BAKE` #else 갈래 삭제, 채우기 덱의 켜짐 · 꺼짐 문턱을 이어지는 비율로.
+
+**주의**: `src/engine/volumetric/hazeLayer.ts` 의 커밋 안 된 변경은 작성자를 모름 — 사용자에게 묻기 전에는 건드리지 말 것. `npm run verify` 는 9단계가 원래 실패(structure · shader-stagger · live-scene · composer · sky-screen · sky-scene3d · sky-gl · sun-camera · volumetric)이고, golden 들은 기준 그림이 낡아 회귀를 못 잡음. 브랜치 규칙은 `CLAUDE.md` 를 따름(main 에서 직접).
+
+---
+
+# 예전 기록 (2026-11-30 기준 — 브랜치 · 배포 · 할 일은 낡음, 확정한 사실과 명령만 참고)
 
 > **2026-12-07 이후 로딩 속도 작업은 [다음 작업 — Antigravity 인수인계](next-for-antigravity.md) 를 먼저 보세요.** 아래 내용은 2026-11-30 기준이라 오래됐습니다.
 
