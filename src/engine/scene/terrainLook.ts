@@ -120,12 +120,12 @@ export function makeTerrainLookUniforms(): Uniforms {
 
 /**
  * 지형 빛 판 둘째 출력의 부호화(8비트) — 지형·해수면 쌍둥이가 쓰고, 볼륨 하늘의 대기 효과가 읽습니다(volumetricScene).
- *   R: 하늘빛 몫(AO × 반구 × 보정, 0~1.25 를 0~1 로) · G: 젖은 면의 하늘 되비침 가중 · B: 구름을 뚫은 햇빛 몫 ·
- *   A: 구름낌(1 − 직달 투과율) — 구름 그늘 아래 하늘빛을 중성으로 섞는 데 씁니다(맑은 하늘 모형은 파란 하늘빛만 압니다).
+ *   R: 하늘빛 몫(AO × 반구 × 보정, 0~1.25 를 0~1 로) · G: 젖은 면의 하늘 되비침 가중 · B: 구름을 뚫은 햇빛이 그 면에 닿는 몫(밤에는 도시빛 몫) ·
+ *   A: 0(유리창만 방위각을 적음 — nearDetailGlsl). 구름에 가린 정도는 여기 적지 않음: 합성이 그 자리의 실제 구름에서 구함.
  */
 export const LIT2_AMB_RANGE = 1.25;
 export const LIT2_ENCODE_GLSL = /* glsl */ `
-vec4 lit2Encode(float amb, float wet, float fill, float cloudy) {
-  return vec4(clamp(amb / ${LIT2_AMB_RANGE.toFixed(2)}, 0.0, 1.0), clamp(wet, 0.0, 1.0), clamp(fill, 0.0, 1.0), clamp(cloudy, 0.0, 1.0));
+vec4 lit2Encode(float amb, float wet, float fill) {
+  return vec4(clamp(amb / ${LIT2_AMB_RANGE.toFixed(2)}, 0.0, 1.0), clamp(wet, 0.0, 1.0), clamp(fill, 0.0, 1.0), 0.0);
 }
 `;

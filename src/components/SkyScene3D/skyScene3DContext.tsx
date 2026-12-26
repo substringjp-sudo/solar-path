@@ -27,7 +27,7 @@ import { buildCloudShadowTexture, CLOUD_SHADOW_HALF_M } from '../../utils/weathe
 import { syncDemAndSeaUniformsImpl } from './skySurfaceUniforms';
 import { type SampledSky } from '../../utils/weather/skyTimeline';
 import { representativeTauForObserver } from '../../utils/weather/cloudPresets';
-import { LAYER_ALTITUDE_KM, WeatherFan, buildSkyColumns, solveColumnOptics, resolveLayerWinds, elevationGrid, layerMeanCover, PLACEHOLDER_WIND_SPEED_KMH, PLACEHOLDER_WIND_BEARING_DEG, type ColumnOptics } from '../../utils/weather/skyColumn';
+import { WeatherFan, buildSkyColumns, solveColumnOptics, resolveLayerWinds, elevationGrid, layerMeanCover, PLACEHOLDER_WIND_SPEED_KMH, PLACEHOLDER_WIND_BEARING_DEG, type ColumnOptics } from '../../utils/weather/skyColumn';
 
 
 
@@ -177,29 +177,8 @@ export function useSky3D3(c: C3) {
         }
       }
     } else {
-      // 볼륨 하늘이 그릴 때는 CPU 지도를 굽지 않습니다. 실험 플래그가 켜져 있으면 GPU 매크로 운량장에서 대신 굽습니다.
-      let gpuShadowNote = 'skip(vol)';
-      if (skySettingsRef.current.gpuCloudShadow && volRef.current?.renderGroundCloudShadow) {
-        const obsNow = observerWeather();
-        const gtex = volRef.current.renderGroundCloudShadow({
-          tau: [opticsForLayer('low', obsNow).tau, opticsForLayer('mid', obsNow).tau, opticsForLayer('high', obsNow).tau],
-          layerKm: [LAYER_ALTITUDE_KM.low, LAYER_ALTITUDE_KM.mid, LAYER_ALTITUDE_KM.high],
-          sunAzDeg: sunAzRef.current,
-          sunAltDeg: sunAltRef.current,
-          halfM: CLOUD_SHADOW_HALF_M,
-        });
-        if (gtex) {
-          gpuShadowNote = 'gpu';
-          for (const h of [terrainFieldRef.current, seaPlaneRef.current]) {
-            const cu = h?.material.uniforms;
-            if (!cu?.uCloudShadowTex) continue;
-            cu.uCloudShadowTex.value = gtex;
-            cu.uCloudShadowHalfM.value = CLOUD_SHADOW_HALF_M;
-            cu.uCloudShadow.value = layersRef.current.clouds ? 1 : 0;
-          }
-        }
-      }
-      markCameraEvent('cldRebuild', `cols+optics=${(tCld1 - tCld0).toFixed(0)},shadowTex=${gpuShadowNote}${sampled ? ',sampled' : ''}`);
+      // 볼륨 하늘이 그릴 때는 이 지도를 아무도 안 읽음 — 땅 그늘은 합성이 그 자리의 실제 구름에서 구함(volEvalSurfaceCloudTrans).
+      markCameraEvent('cldRebuild', `cols+optics=${(tCld1 - tCld0).toFixed(0)},shadowTex=skip(vol)${sampled ? ',sampled' : ''}`);
     }
 
     // 태양 원반 차폐

@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL, makeTuningUniforms } from '../../utils/weather/atmosphere';
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { TERRAIN_SKY_DIR_CORE_GLSL } from './terrainSkyDir';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL } from './groundProjection';
@@ -206,10 +206,12 @@ void main() {
   // 2026-12-17 방위별 하늘빛(terrainSkyDir.ts, 가림 굽기 없음): 균일한 하늘이면 예전 0.55 + 0.45·n.y 와 같음(땅 반사 0.1).
   float skyR, gndB, skyT; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB, skyT);
   float amb = (skyR + 0.1 * gndB) * ambTrap;
-  float fill = 0.0;
+  // 구름을 뚫은 햇빛의 면 방향 몫 — 가까운 지형(TerrainFieldFrag3)과 같은 식. 밤 도시빛은 이 거리에 없음.
+  float fill = ${TERRAIN_LOOK.cloudFill.toFixed(3)} * clamp(clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0) / clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0), 0.0, 2.0)
+    * mix(1.0, 0.72, forestMask) * (1.0 - smoothstep(0.035, -0.105, uSunAltRad));
 
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
-  pc_fragColor1 = lit2Encode(amb, 0.0, fill, 0.0);
+  pc_fragColor1 = lit2Encode(amb, 0.0, fill);
   pc_fragColor2 = vec4(terrainDistEncode(vSlantM / 1000.0).rgb, terrainSkyTint(skyR, skyT, 0.1 * gndB));
   return;
 #endif

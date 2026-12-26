@@ -319,7 +319,7 @@ fn computeBrunetonLightingBase(worldPos: vec3<f32>, elevM: f32) -> LightingPair 
   out.cloudT = sampleCloudShadow(worldPos);
   out.skyIrr = cloudGroundSky(skyIrr, 1.0 - out.cloudT, 1.0 - clamp(world.building.z, 0.0, 1.0)) * cloudGroundSkyMul(out.cloudT) + nightAmbient
     // 구름을 뚫고 퍼져 내려온 햇빛
-    + sunIrr * (max(muS, 0.0) * (1.0 - out.cloudT) * ${TERRAIN_LOOK.cloudFill.toFixed(3)} * cloudGroundFillMul(out.cloudT));
+    + sunIrr * (max(muS, 0.0) * ${TERRAIN_LOOK.cloudFill.toFixed(3)} * cloudGroundFillMul(out.cloudT));
   return out;
 }
 

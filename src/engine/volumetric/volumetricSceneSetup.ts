@@ -28,7 +28,6 @@ import { resolveEngineProfile } from './engineProfile';
 import { createGpuWeatherSim } from './gpuWeatherSim'; import { createTerrainWaveField } from './terrainWaveField';
 import { createGpuWeatherTile } from './gpuWeatherTile';
 import { createGpuFarSun } from './gpuFarSun';
-import { createGpuGroundShadow } from './gpuGroundShadow';
 import { createGpuCloudGrowthSim } from './gpuCloudGrowthSim';
 import { createCustomCloudPass } from './customCloudPass';
 import { type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
@@ -447,7 +446,6 @@ const ckpt = (label: string) => {
   const gpuWeatherTile = createGpuWeatherTile(renderer, 256);
   // 64×64 GPU FBO 곡면 지구 원거리 태양광 추적기 (실시간 PDE 구름 + 광역 DEM 산맥 차폐, readPixels 0회)
   const gpuFarSun = createGpuFarSun(renderer, 64);
-  const gpuGroundShadow = createGpuGroundShadow(renderer, 96);
   // 256×256 (2×2 아틀라스, 층당 128×128) GPU 핑퐁 FBO 근거리 구름 생성·성장 PDE 솔버
   const gpuCloudGrowthSim = createGpuCloudGrowthSim(renderer, 256, terrainWave.uniforms);
   // 1~3단계 자체 모바일 최적화 2패스 볼륨 구름 렌더러 (Legacy 기본 모드에서는 1×1 휴면 상태로 VRAM 절감)
@@ -734,6 +732,6 @@ const ckpt = (label: string) => {
   });
   if (!options.precomputed) await new Promise<void>(r => setTimeout(r, 0));
 
-  return { profile, opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, LEGACY_SUN_LITE_MARCH, LEGACY_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, legacySun, legacySunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, terrainWave, gpuWeatherTile, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureLegacyShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
+  return { profile, opt, lightingFlags, baseMarch, camera, scene, atmosphereParams, ptimes, ptime, ptimeReport, ckpt, aerial, clouds, applySunLight, applyMaxRay, LEGACY_SUN_LITE_MARCH, LEGACY_SUN_LITE_INTERACT, syncBillowInteractionUniform, applyPrimaryMarch, physLight, isAdreno, legacySun, legacySunLite, resolvedSunMarch, bakeEnabled, bakeActive, applySunMarch, applyInteractionLod, CFW, lodUniforms, updateLod, setTerrainDistance, setWaterWind, applyCloudAir, applyHaze, setCloudAlphaOut, farSunTexPool, getMacroPairTex, gpuWeatherSim, terrainWave, gpuWeatherTile, gpuFarSun, gpuCloudGrowthSim, customCloudPass, cancelRefine, setFarAirShade, setSunMaxM, applyFarSun, applyFarSunAsync, waveCacheMap, waveGpuLru, GPU_WAVE_TEX_MAX, ensureWaveGpuTex, waveCacheGet, waveCachePut, genusMats, ensureLegacyShadowPatched, applyCloudLight, cloudVert, cloudVertBase, aerialFx, applyLightingFix, sun, vst };
 }
 export type VolC1 = VolC0 & Awaited<ReturnType<typeof runVolStage0>>;

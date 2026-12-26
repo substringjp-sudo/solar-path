@@ -1,7 +1,7 @@
 /** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
 
@@ -221,13 +221,13 @@ void main() {
 
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
-  float fill = (1.0 - cloudT) * 0.45 * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  float fill = ${TERRAIN_LOOK.cloudFill.toFixed(3)} * clamp(fillGeo / fillFlat, 0.0, 2.0);
   float nightW = smoothstep(0.035, -0.105, uSunAltRad);
   float bldSpatial = clamp(0.42 + 0.24 * clamp(wallAz - 0.5, 0.0, 0.9), 0.0, 1.0);
   fill = mix(fill, bldSpatial, nightW);
 
   gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
-  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
+  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
   bldDist.b = 0.4;
   float bldWinEmit = 0.0;

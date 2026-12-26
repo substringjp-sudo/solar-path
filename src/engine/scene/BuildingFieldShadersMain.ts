@@ -1,7 +1,7 @@
 /** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook';
+import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
@@ -429,7 +429,7 @@ void main() {
 
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
-  float fill = (1.0 - cloudT) * 0.45 * clamp(fillGeo / fillFlat, 0.0, 2.0);
+  float fill = ${TERRAIN_LOOK.cloudFill.toFixed(3)} * clamp(fillGeo / fillFlat, 0.0, 2.0);
   // 야간(해 +2°→-6°): lit2.b(fill)에 uBldHeightTex 이웃 건물 협곡 밀도 + 도시 방향 간접광 계수를 인코딩
   float nightW = smoothstep(0.035, -0.105, uSunAltRad);
   if (nightW > 0.001) {
@@ -462,10 +462,10 @@ ${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5;
   if (dkTop) {   // 상판 윗면은 합성에서 땅으로 다룸(밤 도시빛 · 하늘빛 색이 이어지는 도로와 같게)
     skyHemi = 1.0;
     bldHeightCode = uSurfaceWeatherValid > 0.5 && vWeatherIn > 0.5 ? clamp(texture2D(uSurfaceWeatherTex, vWeatherUv).g, 0.0, 1.0) * 0.58 : 0.0;
-    if (nightW > 0.001) fill = mix((1.0 - cloudT) * 0.45, bf_deckCity(vGroundRel, bf_deckPool(vGroundRel + uBldEyeOffset)), nightW);
+    if (nightW > 0.001) fill = mix(${TERRAIN_LOOK.cloudFill.toFixed(3)}, bf_deckCity(vGroundRel, bf_deckPool(vGroundRel + uBldEyeOffset)), nightW);
   }
 ` : ''}  gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
-  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill, 1.0 - cloudT);
+  pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
   bldDist.b = 0.4;
   float bldWinEmit = 0.0;

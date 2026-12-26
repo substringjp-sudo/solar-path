@@ -359,16 +359,15 @@ void main() {
   vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0));
 
 #ifdef SEA_LIT_OUT
-  // §129 볼륨 하늘 — 색 대신 수체·바닥·포말의 알베도(rgb)와 구름 그림자(a, 직달 몫). 하늘 되비침(프레넬)·윤슬·
+  // §129 볼륨 하늘 — 색 대신 수체·바닥·포말의 알베도(rgb)만(구름 그늘은 합성이 그 자리 실제 구름으로 곱함). 하늘 되비침(프레넬)·윤슬·
   // 대기 원근·노출은 legacy 이 하늘과 같은 값으로 계산합니다(이전 대기 모형의 되비침은 박명에 하늘과 다른 색이었음).
   {
     float fd = max(0.02, uFoamDepthM);
     float fg = clamp(40.0 / (fd / max(bedSlope, 1e-5)), 0.0, 1.0);
     float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg;
-    float seaCloudT = cloudShadowAt(vGround.xz);
     // §157 알베도는 sqrt 로 적습니다(지형과 같은 규약 — TerrainField 주석). 하늘빛 몫 1(열린 바다) · 젖음 0(바다는 자기 되비침이 있음).
-    gl_FragColor = vec4(sqrt(clamp(mix(uWaterAlbedo + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), seaCloudT);
-    pc_fragColor1 = lit2Encode(1.0, 0.0, (1.0 - seaCloudT) * uLookFill, 1.0 - seaCloudT);
+    gl_FragColor = vec4(sqrt(clamp(mix(uWaterAlbedo + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
+    pc_fragColor1 = lit2Encode(1.0, 0.0, uLookFill);
     vec4 seaDist = terrainDistEncode(vDistM / 1000.0);
     seaDist.b = 1.0;
     pc_fragColor2 = seaDist;

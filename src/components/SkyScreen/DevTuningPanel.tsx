@@ -180,7 +180,6 @@ const VolumetricPerfRow: React.FC = () => {
   const groundBounceAlbedo = useCelestialStore(s => !!s.skySettings.groundBounceAlbedo);
   const toneChroma = useCelestialStore(s => !!s.skySettings.toneChroma);
   const cloudEnvTexture = useCelestialStore(s => !!s.skySettings.cloudEnvTexture);
-  const gpuCloudShadow = useCelestialStore(s => !!s.skySettings.gpuCloudShadow);
   const satCloud = useCelestialStore(s => !!s.skySettings.volumetricSatCloud);
   const flow = useCelestialStore(s => s.skySettings.volumetricFlow ?? true);
   const flowUv = useCelestialStore(s => s.skySettings.volumetricFlowUv ?? true);
@@ -273,9 +272,6 @@ const VolumetricPerfRow: React.FC = () => {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ cloudEnvTexture: !cloudEnvTexture })} style={chip(cloudEnvTexture)}>
           <Text style={styles.volChipText}>구름 환경 질감</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => set({ gpuCloudShadow: !gpuCloudShadow })} style={chip(gpuCloudShadow)}>
-          <Text style={styles.volChipText}>땅 구름그림자 GPU</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ volumetricSatCloud: !satCloud })} style={chip(satCloud)}>
           <Text style={styles.volChipText}>위성 구름</Text>

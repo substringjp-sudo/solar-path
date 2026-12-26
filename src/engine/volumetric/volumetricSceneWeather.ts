@@ -27,7 +27,7 @@ import { createUnifiedFrameState } from './unifiedFrame';
 import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
-  const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuGroundShadow, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, bakeEnabled, vst } = c;
+  const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, bakeEnabled, vst } = c;
   const uFrame = createUnifiedFrameState(customCloudPass.texture, sun, atmosphereParams.solarIrradiance);
 
 
@@ -821,22 +821,6 @@ export function runVolStage2(c: VolC2) {
       sunAltDeg: vst.lastSunAltForLight,
     });
   };
-  /**
-   * 땅에 지는 구름 그림자 지도를 GPU 에서 굽습니다 (CPU `buildCloudShadowTexture` 의 대안, 같은 규약).
-   * 구름 덮임은 실시간 매크로 운량장에서 읽어 구름이 흐르면 그림자도 흐릅니다. 매크로가 없으면 null(CPU 지도 유지).
-   */
-  const renderGroundCloudShadow = (p: { tau: [number, number, number]; layerKm: [number, number, number]; sunAzDeg: number; sunAltDeg: number; halfM: number }) => {
-    if (!gpuGroundShadow.active || !vst.lastInput) return null;
-    const macroTex = uFrame.macroOn ? uFrame.macroTex : (vst.macro ? getMacroPairTex(vst.macro.texA, vst.macro.texB, vst.macro.n) : null);
-    if (!macroTex) return null;
-    return gpuGroundShadow.render(renderer, {
-      macroTex,
-      macroMix: uFrame.macroOn ? uFrame.macroMix : (vst.macro?.spanMs ? macroMixAt(vst.lastInput.date, vst.macro.spanMs) : 0),
-      macroExtentKm: vst.macro ? vst.macro.extentKm : 768,
-      obsCover: [0, 0, 0],
-      ...p,
-    });
-  };
   /** 구름 내부 3D 번개 점광원을 관측점 기준 방위·거리·고도(또는 기본 적란운 중심)에 발현합니다. */
   const triggerLightningImpl = (opts?: LightningTriggerOptions) => {
     const ls = vst.lightningState;
@@ -1292,6 +1276,6 @@ export function runVolStage2(c: VolC2) {
     syncFar2DDrift();
   };
 
-  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, overcastGain, baseExposureFor, exposureMeter, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, stepGpuWeather, triggerLightningImpl, renderGroundCloudShadow, stepCustomClouds, stepUnifiedFrame, uFrame, applyFar2DState };
+  return { MACRO_STEP_SEC, macroTexCache, MACRO_TEX_CACHE_MAX, macroRingSamplesOf, macroSigOf, hasCachedMacroTex, getOrBuildCachedMacroTex, getOrBuildCachedMacroTexAsync, macroMixAt, disposeMacro, macroBuildFields, layerU, applyCastMask, rollAxis, applyRollToUp, placeCamera, moonVec, altOf, MOON_SKY_COLOR, MOON_TERRAIN_COLOR, MOON_CLOUD_COLOR, TWILIGHT_SKY_COLOR, TWILIGHT_TERRAIN_COLOR, TWILIGHT_CLOUD_COLOR, sunAltAt, MOON_FULL, MOON_DIM, moonExposureOf, meterPhysScaleFor, CD_TO_RENDER, MOONLIT_CLOUD_CD, CITY_COLOR, STARLIGHT_SKY_COLOR, STARLIGHT_TERRAIN_COLOR, STAR_SKY_CD, STAR_TERRAIN_CD, applyCityMap, cityTimeF, updateCity, overcastGain, baseExposureFor, exposureMeter, sunSpotGoal, exposureFor, stepSunSpot, weatherCache, cellLanesOf, weatherPlan, GPU_WEATHER_TEX_MAX, cacheGet, cachePut, syncFar2DDrift, stepGpuWeather, triggerLightningImpl, stepCustomClouds, stepUnifiedFrame, uFrame, applyFar2DState };
 }
 export type VolC3 = VolC2 & ReturnType<typeof runVolStage2>;

@@ -371,12 +371,12 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
   float ridgeOcc = 1.0 + 0.28 * (convex - 0.5) * (1.0 - paveAny);
   float amb = (skyR + (1.0 - uLookHemi) * gndB) * uLookAmbGain * microAo * ridgeOcc * terrainAzWrap * ambTrapScale; float ambTint = terrainSkyTint(skyR, skyT, (1.0 - uLookHemi) * gndB); // 하늘빛 색 위치(거리 판 A)
   amb *= 1.0 + voxelGrain * 0.045 * voxelPaveScale;
-  // 구름 그늘의 땅에 닿는 **구름을 뚫은 햇빛**(확산) — 직달 투과가 막힌 만큼.
+  // 구름 그늘의 땅에 닿는 **구름을 뚫은 햇빛**(확산) — 여기선 면의 방향 몫만 적고, 그 자리 구름에 막힌 만큼은 볼륨 합성이 곱함(cloudGroundFillMul).
   // 구름을 뚫은 햇빛은 **해 쪽이 밝은 넓은 빛**입니다(해 둘레가 가장 밝은 구름 밑면) — 랩 램버트로 사면의 향을 보여 줍니다.
   // 평지의 값으로 나눠 평평한 벌판의 밝기는 그대로 둡니다.
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
-  float fill = (1.0 - cloudT) * uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0) * mix(1.0, 0.72, forestMask);
+  float fill = uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0) * mix(1.0, 0.72, forestMask);
   // 야간(해 +2°→-6°): lit2.b(fill)에 실제 광원 지도 3종(±60 km 도시 분포 + 가로등 빛 웅덩이 + 도시 방향 산 사면)의 공간별 간접광 계수를 인코딩
   float nightW = smoothstep(0.035, -0.105, uSunAltRad);
   if (nightW > 0.001) {
@@ -457,7 +457,7 @@ ${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShore
   amb = mix(amb, 1.0, waterMix);
   sheen = mix(sheen, 0.0, waterMix);
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
-  pc_fragColor1 = lit2Encode(amb, sheen, fill, 1.0 - cloudT);
+  pc_fragColor1 = lit2Encode(amb, sheen, fill);
   vec4 distOut = terrainDistEncode(vSlantM / 1000.0);
   if (waterMix > 0.55 && slope < 0.13) distOut.b = 1.0; distOut.a = ambTint;
   pc_fragColor2 = distOut;

@@ -8,7 +8,6 @@ import { clearDemCache, loadDemPatch } from '../../../src/utils/terrain/demTiles
 import { createTerrainField, updateTerrainFieldEye, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS, FIELD_SPOKES } from '../../../src/engine/scene/TerrainField';
 import { NativeAtmosphereLutGenerator } from '../../../src/engine/atmosphere/atmosphereLutGenerator';
 import { AtmosphereParameters } from '../../../src/engine/atmosphere/atmosphereParameters';
-import { createGpuGroundShadow } from '../../../src/engine/volumetric/gpuGroundShadow';
 import { createSeaPlane } from '../../../src/engine/scene/SeaPlane';
 import { createBuildingField } from '../../../src/engine/scene/BuildingField';
 import { createFarHorizonField } from '../../../src/engine/scene/FarHorizonField';
@@ -217,16 +216,6 @@ void main() {
       if (info.length) errors.push('programs diagnostics: ' + JSON.stringify(info.map(p => p.diagnostics)).slice(0, 300));
       compileCheck[name] = errors.length === before ? 'OK' : errors.slice(before).map(e => e.slice(0, 300)).join(' | ');
     }
-  }
-  // 땅 구름 그림자 GPU 지도(gpuGroundShadow) 컴파일·실행 점검
-  {
-    const before = errors.length;
-    const gs = createGpuGroundShadow(renderer, 96);
-    const macro = new THREE.DataTexture(new Float32Array(16 * 16 * 4).map((_, i) => (i % 4 === 3 ? 1 : ((i >> 2) % 16) / 16)), 16, 16, THREE.RGBAFormat, THREE.FloatType);
-    macro.needsUpdate = true;
-    const tex = gs.render(renderer, { macroTex: macro, macroMix: 0, macroExtentKm: 768, obsCover: [0, 0, 0], layerKm: [1.5, 4.2, 9], tau: [8, 4, 0.5], sunAzDeg: 120, sunAltDeg: 20, halfM: 12000 });
-    compileCheck['땅구름그림자GPU'] = gs.active && tex && errors.length === before ? 'OK' : (errors.slice(before).join(' | ').slice(0, 300) || 'inactive');
-    gs.dispose();
   }
   // ── 하늘 모델 대 하늘 모델: 지면 끝색(atm_skyRadiance) vs 하늘·구름이 읽는 Bruneton LUT 하늘 ─────────────
   const skyCompare: Record<string, unknown> = {};

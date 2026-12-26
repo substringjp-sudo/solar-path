@@ -52,7 +52,7 @@ export async function createVolumetricScene(
   const c2 = { ...c1, ...(await runVolStage1(c1)) };
   const c3 = { ...c2, ...(runVolStage2(c2)) };
   const c4 = { ...c3, ...(runVolStage3(c3)) };
-  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, lightingFlags, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, terrainWave, gpuWeatherTile, renderGroundCloudShadow, gpuGroundShadow, gpuFarSun, gpuCloudGrowthSim, customCloudPass, volSurfacePass, volWebComposer, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
+  const { uToneChroma, uToneSunAlt, meterGainOn, inlineToneOn, mainEffectPass, clouds, toneMapping, sunAltAt, updateCity, exposureFor, opt, baseMarch, applySunMarch, applyPrimaryMarch, updateLod, camera, setPreset, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, cancelRefine, precompileVolStep, setView, placeCamera, setDate, updateContinuousScene, maxTextureUnits, bakeEnabled, applyMaxRay, applySunLight, applyInteractionLod, applyTsun, scheduleAsyncRefine, genusMats, applyCloudLight, applyLightingFix, lightingFlags, cellLanesOf, syncBillowInteractionUniform, exposureMeter, aerial, releaseBakeRTs, shrinkLegacyBuffers, syncEngineResources, triggerLightningImpl, stepUnifiedFrame, uFrame, gpuWeatherSim, terrainWave, gpuWeatherTile, gpuFarSun, gpuCloudGrowthSim, customCloudPass, volSurfacePass, volWebComposer, tonePass, setCloudAlphaOut, composer, collectVolPassTargets, volDiag, baseExposureFor, meterPhysScaleFor, probeSamplers, setTerrainDistance, setWaterWind, tsunBuildInputOf, disposeMacro, macroTexCache, farSunTexPool, weatherCache, waveCacheMap, waveGpuLru, vst } = c4;
   /** GPU 결정일 때 거울(배율)을 한 번 읽어 vst.meterGain 에 맞춥니다 — 내보내기·측정처럼 정확한 값이 필요한 곳 앞에서만. */
   const syncMeterMirror = () => {
     if (!exposureMeter.gpu) return;
@@ -281,7 +281,6 @@ export async function createVolumetricScene(
     },
     setResolutionScale: s => { clouds.resolutionScale = s; customCloudPass.setSize(vst.viewW, vst.viewH, s); if (opt.cloudEngine === 'custom') shrinkLegacyBuffers(); updateLod(); },
     resolutionScale: () => clouds.resolutionScale,
-    renderGroundCloudShadow: p => renderGroundCloudShadow(p),
     atmosphereLuts: () => {
       const a = aerial as unknown as { transmittanceTexture: Texture | null; irradianceTexture: Texture | null; scatteringTexture: Texture | null; singleMieScatteringTexture: Texture | null; atmosphere: { bottomRadiusM: number; topRadiusM: number } };
       if (!a.transmittanceTexture || !a.scatteringTexture || !a.irradianceTexture || !a.singleMieScatteringTexture) return null;
@@ -531,7 +530,6 @@ export async function createVolumetricScene(
       gpuWeatherSim.dispose();
       gpuWeatherTile.dispose();
       gpuFarSun.dispose();
-      gpuGroundShadow.dispose();
       gpuCloudGrowthSim.dispose(); terrainWave.dispose();
       customCloudPass.dispose();
       volSurfacePass?.dispose();

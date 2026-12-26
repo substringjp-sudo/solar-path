@@ -566,7 +566,7 @@ export function patchAerialAtmosphereEffect(
       '          float vtCloudT = volEvalSurfaceCloudTransSoft(vtP, vtUp, sunDirection);',
       '          volTerrainCloudT = vtCloudT;',
       '          float vtCloudEffT = farWeatherOn > 0.5 ? vtCloudT : clamp(1.0 - max(cloudAirShade, farAirShade), 0.0, 1.0);',
-      '          float vtLocalCloudy = farWeatherOn > 0.5 ? clamp(1.0 - vtCloudT, 0.0, 1.0) : max(vtL2.a, cloudAirShade);',
+      '          float vtLocalCloudy = clamp(1.0 - vtCloudEffT, 0.0, 1.0);',
       '          if (vtDistRaw.b < 0.25) { vec3 vtTc = mix(skyTintA, skyTintB, vtDistRaw.a), vtTf = mix(skyTintA, skyTintB, skyTintFlat); vec3 vtL = vec3(0.2126, 0.7152, 0.0722); vtSky *= (vtTc / max(dot(vtTc, vtL), 1e-4)) / max(vtTf / max(dot(vtTf, vtL), 1e-4), vec3(1e-4)); }', '          vtSky = cloudGroundSky(vtSky, vtLocalCloudy, cloudAirShade);', // 2026-12-18 방위별 하늘 색(terrainSkyDir.ts): 지형 · 먼 지형(B<0.25)은 거리 판 A 의 색 위치로 하늘 조도 색을 기울임 — 평지 · 막힘 없음 = 1, 밝기는 그대로(휘도 1 로 맞춘 색 비).
       '          vec3 vtRad;',
       '          if (vtDistRaw.b > 0.5) {',
@@ -702,7 +702,7 @@ export function patchAerialAtmosphereEffect(
       '                float hSpatialCity = mix(1.0, hFill, hNight);',
       '                float hAmbCurve = 0.08 + 0.92 * pow(clamp(hAmb, 0.0, 1.5), 1.25);',
       '                float hSunH = max(0.0, sunElevSin);',
-      '                vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * cloudGroundSkyMul(vtCloudEffT) + vtSun * (hSunH * hFill * (1.0 - hNight))) * hAmb);',
+      '                vec3 hitRad = hAlb * albedoScale * (1.0 / 3.14159265) * (vtSun * (hLit.a * vtCloudEffT) + (vtSky * cloudGroundSkyMul(vtCloudEffT) + vtSun * (hSunH * hFill * cloudGroundFillMul(vtCloudEffT) * (1.0 - hNight))) * hAmb);',
       '                hitRad += (hAlb * albedoScale * mix(0.24, 1.65, hSpatialCity) + vec3(0.052, 0.038, 0.020) * pow(hSpatialCity, 1.25) * hNight * (1.0 - hIsBld)) * cityTerrainIrr * hAmbCurve;',
       '                hitRad += hAlb * albedoScale * nightAmbientIrr * hAmbCurve;',
       ...VOL_WATER_SSR_BLD_LIGHT_GLSL,

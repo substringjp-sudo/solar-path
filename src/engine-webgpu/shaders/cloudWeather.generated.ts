@@ -1,4 +1,4 @@
-/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 e9d182f120903110 */
+/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 97674d4840ca374a */
 
 /** uniforms: 이름 → [vec4 칸, 성분 수]. stride: 레인마다 칸 수(레인 넷짜리만 count > stride). textures: 이름 → 바인딩(표본기는 +1). */
 export interface GeneratedPass {
@@ -6068,8 +6068,9 @@ fn cloudGroundFillMul(cloudT_2: f32) -> f32 {
     var cloudT_3: f32;
 
     cloudT_3 = cloudT_2;
-    let _e5 = cloudT_3;
-    return mix(0.45f, 1f, _e5);
+    let _e4 = cloudT_3;
+    let _e8 = cloudT_3;
+    return ((1f - _e4) * mix(0.45f, 1f, _e8));
 }
 
 fn cloudUnderSky(sunUpE: vec3<f32>, skyE_2: vec3<f32>, shade: f32, skyT: f32) -> vec3<f32> {

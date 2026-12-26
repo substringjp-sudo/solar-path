@@ -182,8 +182,8 @@ vec3 cloudGroundSky(vec3 skyE, float cloudy, float airShade) {
 }
 // 그 하늘빛이 표면에 닿는 몫
 float cloudGroundSkyMul(float cloudT) { return mix(0.74, 1.0, cloudT); }
-// 구름을 뚫고 퍼져 내려온 햇빛이 그늘진 땅에 닿는 몫(× 지형의 채움 세기 TERRAIN_LOOK.fill)
-float cloudGroundFillMul(float cloudT) { return mix(0.45, 1.0, cloudT); }
+// 구름을 뚫고 퍼져 내려온 햇빛: 그 자리에서 직사광이 막힌 만큼(× 면 방향 몫 = TERRAIN_LOOK.cloudFill · 법선)
+float cloudGroundFillMul(float cloudT) { return (1.0 - cloudT) * mix(0.45, 1.0, cloudT); }
 // 구름 그늘(shade) 아래 공기를 비추는 확산광. sunUpE: 구름 위 해빛의 수평면 조도, skyT: 구름층을 지난 확산광 몫(cloudSkyT).
 //   덱은 해빛과 하늘빛을 모두 받아 여러 번 산란한 뒤 고르게 내보냄 → 색은 거의 흰색. 조각구름은 skyT 가 틈까지 포함하므로 구름 자체 투과만 씀.
 //   Lee & Hernández-Andrés (Applied Optics, 2005): 구름이 두꺼울수록 물방울이 긴 파장을 흡수해 차가운 청회색으로 옮아감.
