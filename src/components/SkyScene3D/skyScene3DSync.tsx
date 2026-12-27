@@ -496,7 +496,7 @@ export function useSky3D2(c: C2) {
     isActive, dragInertiaActiveRef, isActiveRef, disableGesturesRef, cameraAzimuthPropRef, markAdjustingRef, requestRender,
     cancelSettleRef, settleZoomRef, pinchSamplesRef, tapStartMsRef, trackingTargetRef, onSelectTrackingTargetRef,
     longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchTeleRef, pinchZoomProgressRef, pinchFovRef,
-    teleRef, zoomProgressRef, fovRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, applyZoomProgressRef,
+    teleRef, zoomProgressRef, eyeHeightRef, fovRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, applyZoomProgressRef,
     divingAnimFrameRef, setDivingLocation, setPendingPick, lastAzUpdateMsRef, lastSentAzElevRef, viewSizeRef,
     cameraAzRef, cameraElevRef, savedGroundElevRef, pickEnabledRef, pickAtRef, doPickRef, onContextMenuPickRef, setCameraFov, setCameraAzimuth, setCameraElevation,
   };

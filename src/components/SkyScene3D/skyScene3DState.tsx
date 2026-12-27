@@ -639,6 +639,16 @@ export function useSky3D0(c: C0) {
         return;
       }
     }
+    // 위성에서 지상으로 돌아올 때 위성뷰의 좌우 방향을 지상 수직 시점 방위각으로 이어받습니다.
+    if (prev >= P_HANDOFF && p < P_HANDOFF) {
+      const satYaw = satelliteBridgeRef.current?.getPose?.()?.yawDeg;
+      if (satYaw !== undefined && Number.isFinite(satYaw)) {
+        const normYaw = ((satYaw % 360) + 360) % 360;
+        cameraAzRef.current = normYaw;
+        lastSentAzElevRef.current.az = normYaw;
+        setCameraAzimuth(normYaw);
+      }
+    }
     zoomProgressRef.current = p;
     if (Math.abs(p - prev) > 1e-6) lastViewMoveMsRef.current = Date.now();
     if (p <= P_FOV_END) {
@@ -688,7 +698,14 @@ export function useSky3D0(c: C0) {
         if (!skipBridge && (pp <= P_GLOBE_FADE_END + 0.08 || !globeReadyRef.current)) {
           // 다른 GL 층과 겹치는 전환 구간(3D↔브릿지, 브릿지↔지구본)에서는 브릿지 렌더 배율을 0.6 으로 묶어 동시 GPU 부하를 줄임(2026-12-13 GPU 행)
           const overlap = pp < P_HANDOFF || (globeReadyRef.current && pp > P_GLOBE_FADE_START);
-          satelliteBridgeRef.current?.setView({ lat: cc.latitude, lon: cc.longitude, lonDelta: d, width: vs.w, qualityCap: overlap ? 0.6 : 1 });
+          satelliteBridgeRef.current?.setView({
+            lat: cc.latitude,
+            lon: cc.longitude,
+            lonDelta: d,
+            width: vs.w,
+            qualityCap: overlap ? 0.6 : 1,
+            yawDeg: pp < P_HANDOFF ? ((cameraAzRef.current % 360) + 360) % 360 : undefined,
+          });
         }
         if (pp >= P_HANDOFF) {
           mapGlobeRef.current?.setView({ radius: globeRadiusForDelta(cc.latitude, d, vs.w), center: cc, morph: globeMorphRef.current });

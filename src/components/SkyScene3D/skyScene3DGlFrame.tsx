@@ -168,7 +168,7 @@ export function glStage1(k: GK1) {
       }
       const pose = cameraPoseForProgress(
         zoomProgressRef.current, cameraElevRef.current, cameraAzRef.current,
-        homeRef.current.latitude, camera.aspect, fovRef.current,
+        homeRef.current.latitude, camera.aspect, fovRef.current, eyeHeightRef.current,
       );
       const altitudeM = zoomProgressRef.current <= P_FOV_END && eyeHeightRef.current !== undefined ? eyeHeightRef.current : pose.altitudeM;
       const cameraY = groundY + altitudeM;

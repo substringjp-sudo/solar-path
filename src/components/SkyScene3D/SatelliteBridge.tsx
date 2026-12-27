@@ -20,7 +20,7 @@ import { SatelliteBridgeScene } from './SatelliteBridgeScene';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
 export interface SatelliteBridgeHandle {
-  setView: (v: { lat: number; lon: number; lonDelta: number; width: number; qualityCap?: number }) => void;
+  setView: (v: { lat: number; lon: number; lonDelta: number; width: number; qualityCap?: number; yawDeg?: number }) => void;
   setDialView?: (patch: { tiltDeg?: number; yawDeg?: number; fovZoom?: number; exagScale?: number }) => void;
   getPose?: () => BridgeGestureView;
 }
@@ -37,6 +37,7 @@ interface SatelliteBridgeProps {
   initialLat: number;
   initialLon: number;
   initialLonDelta: number;
+  initialYawDeg?: number;
   interactive?: boolean;
   pickPin?: { latitude: number; longitude: number } | null;
   onViewChanging?: (v: { latitude: number; longitude: number; radius: number }) => void;
@@ -45,9 +46,10 @@ interface SatelliteBridgeProps {
 }
 
 const TOGGLE_3D_TILT_DEG = HANDOFF_TILT_DEG;
-function clampBridgeForGlobe(v: BridgeGestureView, s: number): BridgeGestureView {
+function clampBridgeForGlobe(v: BridgeGestureView, s: number, anchorYaw: number | null): BridgeGestureView {
   if (s <= 0) return v;
-  const y = Math.max(-180 * (1 - s), Math.min(180 * (1 - s), wrap180(v.yawDeg)));
+  const baseYaw = anchorYaw !== null ? wrap180(anchorYaw) : wrap180(v.yawDeg);
+  const y = baseYaw * (1 - s);
   return { ...v, tiltDeg: Math.min(v.tiltDeg, 80 * (1 - s)), yawDeg: (y + 360) % 360 };
 }
 function effectiveFovZoom(fovZoom: number, lonDelta: number, homeLat: number, aspect: number): number {
@@ -158,7 +160,7 @@ function pushBridgeTelemetry(
 
 export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle, SatelliteBridgeProps>(({
   homeLat, homeLon, width, height, sunAltitude, sunAzimuth = 180, selectedDateMs, opacity,
-  initialLat, initialLon, initialLonDelta, interactive = false, pickPin = null,
+  initialLat, initialLon, initialLonDelta, initialYawDeg = 0, interactive = false, pickPin = null,
   onViewChanging, onViewChange, onSelectLocation,
 }, ref) => {
   const showMyLocation = useCelestialStore((s) => s.spaceLayers.myLocation);
@@ -196,8 +198,10 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   orbitModeRef.current = orbitMode;
   const initialTilt = bridgeTargetTiltForLonDelta(initialLonDelta, homeLat, sizeRef.current.w / sizeRef.current.h);
   const [isTilted, setIsTilted] = useState(initialTilt > 6);
-  const [isRotated, setIsRotated] = useState(false);
-  const viewRef = useRef<BridgeGestureView>({ lat: initialLat, lon: initialLon, lonDelta: initialLonDelta, yawDeg: 0, tiltDeg: initialTilt });
+  const normInitialYaw = ((initialYawDeg % 360) + 360) % 360;
+  const [isRotated, setIsRotated] = useState(Math.min(normInitialYaw, 360 - normInitialYaw) > 2);
+  const viewRef = useRef<BridgeGestureView>({ lat: initialLat, lon: initialLon, lonDelta: initialLonDelta, yawDeg: normInitialYaw, tiltDeg: initialTilt });
+  const straightenYawRef = useRef<number | null>(null);
   const fovZoomRef = useRef(1);
   const exagScaleRef = useRef(1);
   const lastTelMsRef = useRef(0);
@@ -230,11 +234,12 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
 
   const { stopPoseAnim, animateTiltYaw } = useBridgePoseAnimator(viewRef, applyPose);
 
-  // 브릿지 이탈 시(지상 쪽은 45°, 지구본 쪽은 0°) 자연스럽게 전환 각도를 맞춤
+  // 브릿지 이탈 시 지구본 쪽은 수직·정북(0°), 지상 쪽은 수직(0°)만 맞추고 현재 좌우 방향은 유지합니다.
   useEffect(() => {
     if (interactive) return;
     setOrbitMode(false);
-    animateTiltYaw(bridgeTargetTiltForLonDelta(viewRef.current.lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h), 0, 240);
+    const s = bridgeStraightenFactor(viewRef.current.lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h);
+    animateTiltYaw(bridgeTargetTiltForLonDelta(viewRef.current.lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h), s > 0.01 ? 0 : null, 240);
   }, [interactive, animateTiltYaw]);
 
   const notifySettled = useCallback((final: BridgeGestureView, zoomedIn = false) => {
@@ -281,12 +286,23 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   });
 
   useImperativeHandle(ref, () => ({
-    setView: ({ lat, lon, lonDelta, width: w, qualityCap }) => {
+    setView: ({ lat, lon, lonDelta, width: w, qualityCap, yawDeg }) => {
       sceneRef.current?.setQualityCap(qualityCap ?? 1);
       const s = bridgeStraightenFactor(lonDelta, homeRef.current.lat, sizeRef.current.w / sizeRef.current.h);
+      if (s <= 0) {
+        straightenYawRef.current = interactiveRef.current ? viewRef.current.yawDeg : (yawDeg ?? viewRef.current.yawDeg);
+      }
       const next: BridgeGestureView = interactiveRef.current
-        ? clampBridgeForGlobe({ ...viewRef.current, lat, lon, lonDelta }, s)
-        : { lat, lon, lonDelta, yawDeg: 0, tiltDeg: HANDOFF_TILT_DEG * (1 - s) };
+        ? clampBridgeForGlobe({ ...viewRef.current, lat, lon, lonDelta }, s, straightenYawRef.current)
+        : {
+            lat,
+            lon,
+            lonDelta,
+            yawDeg: s > 0
+              ? ((wrap180(straightenYawRef.current ?? yawDeg ?? viewRef.current.yawDeg) * (1 - s)) + 360) % 360
+              : (((yawDeg ?? viewRef.current.yawDeg) % 360) + 360) % 360,
+            tiltDeg: HANDOFF_TILT_DEG * (1 - s),
+          };
       viewRef.current = next;
       sceneRef.current?.setView({ ...next, width: Math.max(1, w || sizeRef.current.w), height: sizeRef.current.h, fovZoom: 1 + (fovZoomRef.current - 1) * (1 - s), exagScale: exagScaleRef.current });
       syncMarkers(); emitTelemetry(false);

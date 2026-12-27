@@ -36,8 +36,13 @@ export { clamp01, smoothstep, wrap180 };
 
 /** 0~1: 지상 시야각 30° → 120°. */
 export const P_FOV_END = 1.0;
-/** 이 진행도에서 내려다보기(시선 −90°·시야각 90°·북쪽 위)가 끝납니다. */
+/** 이 진행도(~120 m)까지는 상하 각도 조절 허용, 이후 P_TILT_END 까지 수직 아래(-90°)로 강제 숙임. */
+export const P_PITCH_LOCK_START = 1.12;
+/** 이 진행도에서 내려다보기(시선 −90°·시야각 46°)가 끝납니다. */
 export const P_TILT_END = 1.28;
+/** 지상 눈높이(오른쪽 고도 눈금): 100 m 까지 상하 각도 자유 조절, 100→300 m 에서 수직 아래(-90°)로 강제 고정. */
+export const EYE_PITCH_LOCK_M = 100;
+export const EYE_MAX_ALT_M = 300;
 /** 위성 브릿지가 3D 위로 겹쳐 오르기 시작. */
 export const P_FADE_START = 1.3;
 /** 넘기는 점 — 위성 브릿지가 다 덮고 3D 는 멈춥니다. 고도 = `HANDOFF_ALT_M`. */
@@ -52,13 +57,13 @@ export const P_MAX = 3.0;
 
 export const EYE_ALT_M = 1.6;
 export const HANDOFF_ALT_M = 20000;
-/** 상공·3D 위성 브릿지 핸드오프 시선 고도각(°) 및 대응 기울기(°). */
-export const HANDOFF_ELEV_DEG = -45;
-export const HANDOFF_TILT_DEG = 45;
+/** 상공·3D 위성 브릿지 핸드오프 시선 고도각(°) 및 대응 기울기(°) — 수직 아래(nadir). */
+export const HANDOFF_ELEV_DEG = -90;
+export const HANDOFF_TILT_DEG = 0;
 /** 상공·위성 핸드오프 세로 시야각(°) — SatelliteBridgeScene(CAMERA_FOV_DEG = 46°)과 1:1 일치. */
 export const NADIR_FOV_DEG = 46;
-/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°) 전환 직전에만 시점을 수직(0°)으로 세우는 진행도 구간. */
-export const P_BRIDGE_STRAIGHTEN_START = 1.84;
+/** 위성 브릿지 → 우주 지구본(평면 메르카토르, tilt=0°, 정북 위) 전환 직전에만 수직·정북으로 세우는 진행도 구간. */
+export const P_BRIDGE_STRAIGHTEN_START = 1.76;
 export const P_BRIDGE_STRAIGHTEN_END = P_GLOBE_FADE_START;
 /** 진행도 끝(P_MAX)의 지도 폭(경도, °) — 지구본을 더 멀리 줌아웃해 우주 거리 천체를 볼 수 있게 260°까지 허용. */
 export const MAX_LON_DELTA = 260;
@@ -119,8 +124,18 @@ export const altitudeForProgress = (p: number, latDeg: number, aspect: number): 
   return EYE_ALT_M * Math.exp(b * s + c * s * s);
 };
 
-/** 내려다보기 섞임 0→1 (P_FOV_END → P_TILT_END, 부드럽게). */
-export const tiltBlend = (p: number) => smoothstep((p - P_FOV_END) / (P_TILT_END - P_FOV_END));
+/** 내려다보기 섞임 0→1 (P_PITCH_LOCK_START → P_TILT_END, 부드럽게). */
+export const tiltBlend = (p: number) => smoothstep((p - P_PITCH_LOCK_START) / (P_TILT_END - P_PITCH_LOCK_START));
+
+/** 지상 눈높이(100→300 m)에서 수직 아래(-90°)로 강제 숙여지는 섞임 0→1. */
+export const groundEyePitchBlend = (eyeHeightM?: number): number =>
+  eyeHeightM !== undefined && eyeHeightM > EYE_PITCH_LOCK_M
+    ? smoothstep((eyeHeightM - EYE_PITCH_LOCK_M) / (EYE_MAX_ALT_M - EYE_PITCH_LOCK_M))
+    : 0;
+
+/** 상하 각도(pitch) 조작이 잠기는 구간인지 여부(핀치 P_PITCH_LOCK_START 이상 또는 지상 눈높이 100 m 초과). */
+export const isPitchLocked = (p: number, eyeHeightM?: number): boolean =>
+  p >= P_PITCH_LOCK_START || (p <= P_FOV_END && (eyeHeightM ?? EYE_ALT_M) > EYE_PITCH_LOCK_M);
 
 export interface CameraPose {
   altitudeM: number;
@@ -147,15 +162,21 @@ export const cameraUp = (elevDeg: number, azDeg: number): [number, number, numbe
 export const cameraPoseForProgress = (
   p: number, groundElev: number, groundAz: number, latDeg: number, aspect: number,
   groundFov: number = 30 + clamp01(p) * 90,
+  eyeHeightM?: number,
 ): CameraPose => {
-  const t = tiltBlend(p);
-  const elevDeg = groundElev + (HANDOFF_ELEV_DEG - groundElev) * t;
-  const fovDeg = p <= P_FOV_END ? groundFov : 120 + (NADIR_FOV_DEG - 120) * t;
-  // 방위는 북(0)으로 섞입니다. `groundAz` 는 **끊기지 않는 값**이어야 합니다(상공에서 손으로 돌리면 ±180 을 넘어 커져도 됨).
-  // 예전에는 wrap180(-groundAz) 로 가까운 쪽을 골라 정남(180°)에서 섞는 방향이 뒤집혀, 정남↔정서 사이가 한 번에 넘어갔습니다.
-  const azDeg = (((groundAz * (1 - t)) % 360) + 360) % 360;
+  const pTilt = tiltBlend(p);
+  const eyeTilt = p <= P_FOV_END ? groundEyePitchBlend(eyeHeightM) : 0;
+  const pitchT = Math.max(pTilt, eyeTilt);
+  const elevDeg = groundElev + (HANDOFF_ELEV_DEG - groundElev) * pitchT;
+  const fovT = smoothstep((p - P_FOV_END) / (P_TILT_END - P_FOV_END));
+  const fovDeg = p <= P_FOV_END ? groundFov : 120 + (NADIR_FOV_DEG - 120) * fovT;
+  // 수직 아래(-90°)로 내려다보는 상태에서도 사용자가 돌린 좌우 방위각(azDeg)을 유지해 위성뷰와 1:1로 이어 붙입니다.
+  const azDeg = ((groundAz % 360) + 360) % 360;
+  const altitudeM = p <= P_FOV_END && eyeHeightM !== undefined
+    ? eyeHeightM
+    : altitudeForProgress(Math.min(p, P_HANDOFF), latDeg, aspect);
   return {
-    altitudeM: altitudeForProgress(Math.min(p, P_HANDOFF), latDeg, aspect),
+    altitudeM,
     fovDeg, elevDeg, azDeg, up: cameraUp(elevDeg, azDeg),
   };
 };

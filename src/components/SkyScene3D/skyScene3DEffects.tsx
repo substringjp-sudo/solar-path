@@ -762,7 +762,7 @@ export function useSky3D4(c: C4) {
 export type C5 = C4 & ReturnType<typeof useSky3D4>;
 
 export function useSky3D5(c: C5) {
-  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, divingLocationRef, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, divingLocationRef, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, cameraAzRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
   const sceneW = fullScreen ? width : SCENE_WIDTH;
   const sceneH = fullScreen ? height : SCENE_HEIGHT;
 
@@ -784,7 +784,7 @@ export function useSky3D5(c: C5) {
   const sunOverlayDelta = Math.pow(2, Math.round(Math.log2(currentLonDelta) * 2) / 2);
   const sunOverlay = useMemo(() => (!mapShown || isGlobeMode ? null : buildSunOverlay(new Date(overlayMinute * 60000), curLat, curLon, sunOverlayDelta)), [mapShown, isGlobeMode, curLat, curLon, sunOverlayDelta, overlayMinute]);
   const mapStartRegion = useMemo(() => ({ latitude: mapCenterRef.current.latitude, longitude: mapCenterRef.current.longitude, longitudeDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH) }), [mapMounted]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bridgeStart = useMemo(() => ({ lat: mapCenterRef.current.latitude, lon: mapCenterRef.current.longitude, lonDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH) }), [bridgeMounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bridgeStart = useMemo(() => ({ lat: mapCenterRef.current.latitude, lon: mapCenterRef.current.longitude, lonDelta: lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH), yawDeg: ((cameraAzRef.current % 360) + 360) % 360 }), [bridgeMounted]); // eslint-disable-line react-hooks/exhaustive-deps
   const globeStart = useMemo(() => {
     const c = mapCenterRef.current;
     const d = lonDeltaForProgress(zoomProgressRef.current, homeRef.current.latitude, sceneW / sceneH);

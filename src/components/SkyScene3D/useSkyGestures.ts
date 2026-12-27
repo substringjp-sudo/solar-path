@@ -4,6 +4,7 @@ import { PanResponder, Platform } from 'react-native';
 import {
   P_FADE_START,
   P_FOV_END,
+  isPitchLocked,
   pinchRateFromSamples,
   progressFromPinch,
 } from '../../utils/navigation/zoomContinuum';
@@ -34,6 +35,7 @@ export interface SkyGesturesContext {
   pinchFovRef: React.MutableRefObject<number>;
   teleRef: React.MutableRefObject<number>;
   zoomProgressRef: React.MutableRefObject<number>;
+  eyeHeightRef?: React.MutableRefObject<number | undefined>;
   fovRef: React.MutableRefObject<number>;
   onChangeTelephotoRef: React.MutableRefObject<((x: number) => void) | undefined>;
   onPinchZoomStateRef?: React.MutableRefObject<((active: boolean) => void) | undefined>;
@@ -80,7 +82,7 @@ function applySingleFingerDrag(c: SkyGesturesContext, dx: number, dy: number, vS
   const rawAz = c.cameraAzRef.current + dAz;
   c.cameraAzRef.current = c.zoomProgressRef.current > P_FOV_END ? rawAz : ((rawAz % 360) + 360) % 360;
   let dEl = 0;
-  if (c.zoomProgressRef.current <= P_FOV_END) {
+  if (!isPitchLocked(c.zoomProgressRef.current, c.eyeHeightRef?.current)) {
     const prevEl = c.cameraElevRef.current;
     c.cameraElevRef.current = Math.max(-45, Math.min(85, prevEl + dy * degPerPx));
     dEl = c.cameraElevRef.current - prevEl;
@@ -125,7 +127,7 @@ function launchDragInertia(
     const decay = Math.exp(-stepSec / 0.17);
     const rawAz = cur.cameraAzRef.current + vAz * stepSec;
     cur.cameraAzRef.current = cur.zoomProgressRef.current > P_FOV_END ? rawAz : ((rawAz % 360) + 360) % 360;
-    if (cur.zoomProgressRef.current <= P_FOV_END) {
+    if (!isPitchLocked(cur.zoomProgressRef.current, cur.eyeHeightRef?.current)) {
       cur.cameraElevRef.current = Math.max(-45, Math.min(85, cur.cameraElevRef.current + vEl * stepSec));
       cur.savedGroundElevRef.current = cur.cameraElevRef.current;
     }

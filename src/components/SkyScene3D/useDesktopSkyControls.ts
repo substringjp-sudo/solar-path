@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
-import { P_FOV_END, P_HANDOFF } from '../../utils/navigation/zoomContinuum';
+import { P_FOV_END, P_HANDOFF, isPitchLocked } from '../../utils/navigation/zoomContinuum';
 import { P_BASE, TELE_MAX, TELE_MIN } from './SkyScene3DTypes';
 import type { SkyGesturesContext } from './useSkyGestures';
 
@@ -166,9 +166,11 @@ export function useDesktopSkyControls(
       } else if (k === 'ArrowRight') {
         c.cameraAzRef.current = (c.cameraAzRef.current + panStep) % 360;
       } else if (k === 'ArrowUp') {
+        if (isPitchLocked(c.zoomProgressRef.current, c.eyeHeightRef?.current)) return;
         c.cameraElevRef.current = Math.min(85, c.cameraElevRef.current + panStep);
         c.savedGroundElevRef.current = c.cameraElevRef.current;
       } else if (k === 'ArrowDown') {
+        if (isPitchLocked(c.zoomProgressRef.current, c.eyeHeightRef?.current)) return;
         c.cameraElevRef.current = Math.max(-45, c.cameraElevRef.current - panStep);
         c.savedGroundElevRef.current = c.cameraElevRef.current;
       } else if (k === '=' || k === '+') {
