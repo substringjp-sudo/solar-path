@@ -451,7 +451,7 @@ void main() {
     float d0Sq = uT0 * uT0 + uR0 * uR0;
     float prob0 = clamp(pow(cityL, 0.62) * 1.18, 0.0, 0.96);
     float on0 = step(r0, prob0);
-    float core0 = exp(-d0Sq * mix(8.0, 3.0, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
+    float core0 = exp(-d0Sq * mix(9.5, 3.0, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
     float halo0 = exp(-d0Sq * mix(2.1, 0.95, hz.hazeAmt)) * on0 * 0.40;
 
     // Layer 1 (72° 회전 2차 성단·간선 알갱이)
@@ -468,7 +468,7 @@ void main() {
     float d1Sq = uT1 * uT1 + uR1 * uR1;
     float prob1 = clamp(pow(cityL, 0.72) * 0.95, 0.0, 0.90);
     float on1 = step(r1, prob1);
-    float core1 = exp(-d1Sq * mix(7.2, 2.7, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
+    float core1 = exp(-d1Sq * mix(8.6, 2.7, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
     float halo1 = exp(-d1Sq * mix(1.9, 0.90, hz.hazeAmt)) * on1 * 0.45;
 
     // 완전 연속 크로스페이드(정수 경계 튐 제거) + 극단적 스침각에서 개별 점 에너지를 유기적 빛 웅덩이로 전환
@@ -482,24 +482,26 @@ void main() {
     float bedN0 = tn_noise((ROT_L0 * wCity) / 560.0 + vec2(3.1, 7.4));
     float bedN1 = tn_noise((ROT_L1 * wCity) / 1450.0 + vec2(17.2, 23.6));
     float bedNoise = 0.45 + 0.55 * bedN0 + 0.35 * bedN1;
-    float softBed = pow(cityL, 1.05) * 0.12 * bedNoise * mix(1.0, 2.35, 1.0 - sparkleVis);
+    float anisoGlow = mix(1.0, 1.0 + 1.35 * hz.hazeAmt, 1.0 - sparkleVis);
+    float softBed = pow(cityL, 1.05) * 0.085 * bedNoise * anisoGlow * mix(0.38, 1.0, hz.hazeAmt);
 
     float tone = mix(t0, t1, step(core0 * w0, core1 * w1));
     vec3 grainTint = lh_lightTint(tone);
     vec3 bedTint = mix(vec3(1.00, 0.72, 0.40), vec3(1.00, 0.84, 0.58), bedN1);
 
-    vec3 directCol = grainTint * (core * mix(1.0, 0.52, hz.hazeAmt) + halo * 0.55) * hz.Tdirect
-                   + bedTint * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
-    vec3 scatterCol = grainTint * (halo * 0.65 + core * 0.25) * hz.Tscatter;
-    vec3 finalCol = directCol + scatterCol;
-    if (dot(finalCol, vec3(1.0)) <= 0.0008) {
+    vec3 sparkCol = grainTint * (
+      (core * mix(1.0, 0.52, hz.hazeAmt) + halo * 0.55) * hz.Tdirect
+      + (halo * 0.65 + core * 0.25) * hz.Tscatter
+    );
+    vec3 bedCol = bedTint * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
+    if (dot(sparkCol + bedCol, vec3(1.0)) <= 0.0008) {
       if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
       gl_FragColor = vec4(nearCol, 1.0);
       return;
     }
 
-    float midGain = mix(0.35, 1.0, smoothstep(1400.0, 11000.0, vDistM));
-    float farFade = smoothstep(1400.0, 3200.0, vDistM) * midGain * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
+    float midGain = mix(0.68, 1.0, smoothstep(1400.0, 5500.0, vDistM));
+    float farFade = smoothstep(1400.0, 3800.0, vDistM) * midGain * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
     float distGain = lh_distFalloff(vDistM);
     float cityLightsOn = step(0.0001, uLampGlow);
     float ct = clamp((6.0 - uSunAltDeg) / 10.0, 0.0, 1.0);
@@ -510,8 +512,8 @@ void main() {
       gLum = clamp(1.0 + (tn_hash(floor(gl_FragCoord.xy / cs) + vec2(17.3, 41.9)) - 0.5) * 0.16, 0.90, 1.10);
     }
     float cityScale = clamp(pow(cityL, 0.55) * 1.15, 0.05, 1.25);
-    float intensity = lh_toneLuminance(tone) * cityScale * farFade * distGain * flatMask * cityNight * gLum;
-    vec3 outCol = nearCol + finalCol * intensity;
+    float baseIntensity = cityScale * farFade * distGain * flatMask * cityNight * gLum;
+    vec3 outCol = nearCol + (sparkCol * lh_toneLuminance(tone) + bedCol * 1.74) * baseIntensity;
     if (dot(outCol, vec3(1.0)) <= 0.0001) discard;
     gl_FragColor = vec4(outCol, 1.0);
     return;

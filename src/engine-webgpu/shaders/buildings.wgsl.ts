@@ -176,6 +176,7 @@ fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec
 
 @fragment
 fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
+  let wallFw = clamp(fwidth(in.wallCoord.xy), vec2<f32>(0.0), vec2<f32>(64.0));
   let toSurf = in.worldPos - world.eye.xyz;
   let distM = length(toSurf);
   let rd = toSurf / max(distM, 1e-4);
@@ -329,6 +330,79 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
             }
           }
         }
+      }
+    }
+
+    // 중·원거리(0.65~30.5 km) 3D 초고층 안티앨리어싱 수평 층띠 + 상단 크라운 발광 (wgRoomInterior/유리반사 생략)
+    let farWinW = (1.0 - distFade) * (1.0 - smoothstep(22000.0, 30500.0, distM));
+    let farGlow = world.building.y;
+    let farRate = world.building.x;
+    if (farWinW > 0.005 && farGlow > 0.001 && farRate > 0.005) {
+      let wallTotalH = max(3.2, in.wallCoord.w * 3.2);
+      if (in.wallCoord.y >= 0.38 && in.wallCoord.y < wallTotalH) {
+        let pxVm = max(wallFw.y, 0.5);
+        let pxUm = max(wallFw.x, 0.5);
+        let dKm = distM * 0.001;
+        let hazeExtEst = world.haze.y + world.haze.x;
+        let hazeSoft = clamp(1.0 - exp(-hazeExtEst * dKm * 0.45), 0.0, 0.85);
+
+        let bandLog = clamp(log2(max(1.0, pxVm * 0.65)), 0.0, 4.0);
+        let bandLo = floor(bandLog);
+        let bandFr = fract(bandLog);
+        let bandH0 = 3.2 * exp2(bandLo);
+        let bandH1 = bandH0 * 2.0;
+
+        let bRate = clamp(farRate * mix(0.55, 1.45, h1) * select(1.0, 0.18, st == 3), 0.0, 0.95);
+
+        let idx0 = floor(in.wallCoord.y / bandH0);
+        let fy0 = fract(in.wallCoord.y / bandH0);
+        var prof0 = smoothstep(0.08, 0.28, fy0) * (1.0 - smoothstep(0.72, 0.92, fy0));
+        prof0 = mix(prof0, 0.64, max(smoothstep(0.35, 0.85, pxVm / bandH0), hazeSoft * 0.65));
+        let rnd0 = bHash31(vec3<f32>(idx0 + 3.0, bSeed.x + bandLo * 13.7, bSeed.y * 0.37 + 7.0));
+        let occ0 = clamp(bRate * (0.45 + 1.10 * rnd0), 0.0, 1.0);
+
+        let idx1 = floor(in.wallCoord.y / bandH1);
+        let fy1 = fract(in.wallCoord.y / bandH1);
+        var prof1 = smoothstep(0.08, 0.28, fy1) * (1.0 - smoothstep(0.72, 0.92, fy1));
+        prof1 = mix(prof1, 0.64, max(smoothstep(0.35, 0.85, pxVm / bandH1), hazeSoft * 0.65));
+        let rnd1 = bHash31(vec3<f32>(idx1 + 3.0, bSeed.x + (bandLo + 1.0) * 13.7, bSeed.y * 0.37 + 7.0));
+        let occ1 = clamp(bRate * (0.45 + 1.10 * rnd1), 0.0, 1.0);
+
+        let uSpan = in.wallCoord.x / max(14.0, pxUm * 2.4);
+        let uC0 = floor(uSpan);
+        let hVar0 = bHash31(vec3<f32>(uC0 + 1.0, idx0 + 5.0, bSeed.x * 0.13 + bSeed.y * 0.19));
+        let hVar1 = bHash31(vec3<f32>(uC0 + 2.0, idx0 + 5.0, bSeed.x * 0.13 + bSeed.y * 0.19));
+        let horizMod = mix(0.65, 1.35, mix(hVar0, hVar1, smoothstep(0.0, 1.0, fract(uSpan))));
+
+        let bandFill = mix(occ0 * prof0, occ1 * prof1, bandFr) * 0.82 * horizMod;
+        let bTempBias = (h2 - 0.5) * 0.36 + select(0.0, 0.22, st == 1);
+        let tBase = mix(
+          bHash31(vec3<f32>(idx0 + 13.0, bSeed.x * 0.11, bSeed.y * 0.17 + 5.0)),
+          bHash31(vec3<f32>(idx1 + 13.0, bSeed.x * 0.11, bSeed.y * 0.17 + 11.0)),
+          bandFr,
+        );
+        let tempRnd = clamp(tBase * 0.70 + 0.15 + bTempBias, 0.0, 1.0);
+        let warmCol = vec3<f32>(1.0, 0.70, 0.34);
+        let neutralCol = vec3<f32>(1.0, 0.89, 0.68);
+        let coolCol = vec3<f32>(0.82, 0.90, 1.0);
+        var farCol = mix(warmCol, neutralCol, smoothstep(0.0, 0.58, tempRnd));
+        farCol = mix(farCol, coolCol, smoothstep(0.62, 1.0, tempRnd));
+
+        let contrastLum = 0.42 + 1.12 * smoothstep(0.0, 1.0, tempRnd) + 0.32 * smoothstep(0.85, 1.0, tempRnd);
+        let distFalloff = 1.0 / pow(1.0 + dKm / 5.5, 0.60);
+        var farEmit = farCol * bandFill * contrastLum;
+
+        let tallMask = smoothstep(55.0, 110.0, wallTotalH);
+        if (tallMask > 0.001) {
+          let topBandH = max(4.5, pxVm * 1.4);
+          let crownEnv = smoothstep(wallTotalH - topBandH, wallTotalH - topBandH * 0.15, in.wallCoord.y);
+          let crownEnergy = pow(min(1.0, 5.0 / topBandH), 0.55);
+          let crownAmt = tallMask * crownEnv * crownEnergy * smoothstep(0.08, 0.25, farRate) * 0.34 * mix(1.0, 0.55, hazeSoft);
+          let crownTint = select(vec3<f32>(1.0, 0.88, 0.68), vec3<f32>(0.84, 0.92, 1.0), h3 > 0.45);
+          farEmit += crownTint * crownAmt;
+        }
+
+        emission += farEmit * farGlow * farWinW * distFalloff * 0.015;
       }
     }
   }

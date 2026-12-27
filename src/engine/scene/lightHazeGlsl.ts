@@ -10,7 +10,9 @@
 export const LIGHT_HAZE_VERT_GLSL = /* glsl */ `
 float lh_distFalloff(float dM) {
   float dKm = max(dM, 0.0) * 0.001;
-  return 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+  float base = 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+  float lift = 0.22 * smoothstep(2.0, 8.0, dKm) * exp(-0.025 * dKm);
+  return base + lift;
 }
 
 float lh_hazeSpread(float dKm, float distScale, float beta, float fogExtKm, float maxSpread) {
@@ -26,11 +28,16 @@ float lh_hazeSpread(float dKm, float distScale, float beta, float fogExtKm, floa
 export const LIGHT_HAZE_FRAG_GLSL = /* glsl */ `
 float lh_distFalloff(float dM) {
   float dKm = max(dM, 0.0) * 0.001;
-  return 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+  float base = 1.0 / pow(1.0 + dKm / 3.2, 0.88);
+  float lift = 0.22 * smoothstep(2.0, 8.0, dKm) * exp(-0.025 * dKm);
+  return base + lift;
 }
 
 float lh_toneLuminance(float tone) {
-  return (0.55 + 0.35 * tone) * 2.4;
+  float t = clamp(tone, 0.0, 1.0);
+  float base = smoothstep(0.0, 1.0, t);
+  float hero = smoothstep(0.85, 1.0, t);
+  return 0.72 + 1.955 * base + 0.565 * hero;
 }
 
 vec3 lh_lightTint(float tone) {

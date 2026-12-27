@@ -649,8 +649,8 @@ export function buildFarBuildingLights(
     // 멀수록 층별 점을 솎습니다(4.5 km 밖에서 거리에 반비례) — 중거리(0.9~4.5 km) 창문 밀도를 충분히 유지.
     const dM = Math.hypot(eastM, southM);
     const isPromoted3D = b.ring.length >= 3;
-    // 4.8 km 이내 3D 승격 랜드마크는 windowMesh가 이미 창문을 그리므로 중복 원거리 점을 생략합니다.
-    if (isPromoted3D && dM < 4800) continue;
+    // 30.5 km 이내 3D 승격 랜드마크는 windowMesh/litMesh가 이미 원거리 창문·층띠를 그리므로 중복 원거리 점을 생략합니다.
+    if (isPromoted3D && dM < 30500) continue;
     const rawFloors = Math.round((usableH / floorHeightM) * Math.min(1, 4500 / Math.max(dM, 1)));
     const floors = Math.max(1, Math.min(isCluster ? Math.min(maxFloorsPerBldg, 18) : maxFloorsPerBldg, rawFloors));
     const stepY = usableH / floors;
@@ -1032,7 +1032,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v9_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v10_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

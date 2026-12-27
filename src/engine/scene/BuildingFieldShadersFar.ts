@@ -414,7 +414,7 @@ void main() {
   gl_PointSize = origPx + padPx;
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
-  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.80);
+  vPxAreaScale = pow(max(1e-4, min(1.0, szRaw / max(basePx, 0.001))), 1.25);
   vDistGain = lh_distFalloff(d);
 }
 `;

@@ -283,69 +283,142 @@ ${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩
     return;
   }
 ` : ''}  vec2 wallXY = bf_exactWallXY();
+  vec2 rawFw = clamp(fwidth(vWallCoord.xy), vec2(0.0), vec2(64.0));
   vec2 dwx = clamp(dFdx(wallXY), vec2(-6.0), vec2(6.0));
   vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 8500.0 || eyeWinFade <= 0.001) discard;
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 30500.0 || eyeWinFade <= 0.001) discard;
 ${nearSwitch('  if (wallXY.x < 0.0 || abs(vNormalW.y) > 0.5) discard;   // 비탈에서 드러난 아래층(음수 행)에도 창', '  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;')}
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
-  if (uGroundGrain > 0.5) {
-    float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
-    vec2 dPx = bf_grainDeltaPx(grainR, 0.0);
-    wallXY += dwx * dPx.x + dwy * dPx.y;
-  }
-  float cellU = wallXY.x / ${WINDOW_CELL_M.toFixed(1)};
-  float cellV = wallXY.y / ${WINDOW_CELL_M.toFixed(1)};
-  float colIdx = floor(cellU), rowIdx = floor(cellV);
-${nearSwitch('  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx >= vWallCoord.w) discard;\n  if (rowIdx < 0.0) rowIdx += 211.0;   // 난수 함수는 0 이상에서만 고르게 섞임', '  if (colIdx < 0.0 || colIdx >= vWallCoord.z || rowIdx < 0.0 || rowIdx >= vWallCoord.w) discard;')}
   float totalWin = vWallCoord.z * vWallCoord.w;
   float rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
   // 저녁~초야간에는 소형 3D 벽면도 원거리 불빛과 마찬가지로 최소 점등 확률을 보장하고, 심야에는 자연 소등을 유지합니다.
   float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
   if (litQuota < 0.05) discard;
-  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
-  float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
-  if (!bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) discard;
+
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float hazeAmt = hz.hazeAmt;
-  float uF = fract(cellU), vF = fract(cellV);
-  vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
-  float fwMax = max(cellFw.x, cellFw.y);
-  float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
-  float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
-  float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
-  float bWinW = mix(0.12, 0.28, bf_hash13(vec3(bSeed, 61.3)));
-  float bWinY0 = mix(0.20, 0.34, bf_hash13(vec3(bSeed, 67.1)));
-  float bWinY1 = mix(0.74, 0.86, bf_hash13(vec3(bSeed, 71.9)));
-  float xLo = bWinW - farPad, xHi = (1.0 - bWinW) + farPad, yLo = bWinY0 - farPad, yHi = bWinY1 + farPad;
-  float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
-  float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
-  // 중간 거리 막대 건물 불빛(FAR_BLD_LIGHT_FRAG)과 동일한 밝기·연무 응답으로 통일
-  float subPxFill = max(smoothstep(1400.0, 3400.0, vDistM), smoothstep(0.38, 0.88, fwMax));
-  float paneCore = mix(wx * wy, 0.52, subPxFill) * mix(1.0, 0.68, hazeAmt);
-  float wallBleed = 0.0, sillBounce = 0.0;
-  float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.85);
-  if (bleedFade > 0.005) {
-    float dPane = length(vec2(max(0.0, max(xLo - uF, uF - xHi)), max(0.0, max(yLo - vF, vF - yHi)) * 1.15));
-    wallBleed = exp(-dPane * mix(9.0, 3.0, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.30, 0.46, hazeAmt), dPane)) * mix(0.16, 0.36, hazeAmt) * bleedFade;
-    sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
-      * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
-  }
-${NEAR_WINDOW_LIGHT_GLSL}  if (max(paneCore, wallBleed + sillBounce) < 0.006) discard;
+
+  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
   float bTempBias = (bf_hash13(vec3(bSeed, 79.3)) - 0.5) * 0.38 + (vStyle > 0.5 && vStyle < 1.5 ? 0.18 : 0.0);
-  float rTone = clamp(bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0)) * 0.72 + 0.14 + bTempBias, 0.0, 1.0);
-  vec3 winTint = lh_lightTint(rTone);
-  float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
-  vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
-  vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.34)
-    + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
+
+  float pxCells = max(rawFw.x, rawFw.y) / ${WINDOW_CELL_M.toFixed(1)};
+  float combinedLod = max(pxCells * 0.45, smoothstep(1800.0, 5500.0, vDistM));
+  float lodBlend = smoothstep(0.25, 0.65, combinedLod);
+
+  // 1) 근·중거리 개별 창문 (0 ~ ~4.5 km)
+  vec3 nearWinOut = vec3(0.0);
+  if (lodBlend < 0.999) {
+    vec2 nearWallXY = wallXY;
+    if (uGroundGrain > 0.5) {
+      float grainR = mix(0.10, 0.25, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+      vec2 dPx = bf_grainDeltaPx(grainR, 0.0);
+      nearWallXY += dwx * dPx.x + dwy * dPx.y;
+    }
+    float cellU = nearWallXY.x / ${WINDOW_CELL_M.toFixed(1)};
+    float cellV = nearWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
+    float colIdx = floor(cellU), rowIdx = floor(cellV);
+${nearSwitch('    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) rowIdx += 211.0;', '    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w;')}
+    if (nearInBounds && bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
+      float uF = fract(cellU), vF = fract(cellV);
+      vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
+      float fwMax = max(cellFw.x, cellFw.y);
+      float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
+      float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
+      float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
+      float bWinW = mix(0.12, 0.28, bf_hash13(vec3(bSeed, 61.3)));
+      float bWinY0 = mix(0.20, 0.34, bf_hash13(vec3(bSeed, 67.1)));
+      float bWinY1 = mix(0.74, 0.86, bf_hash13(vec3(bSeed, 71.9)));
+      float xLo = bWinW - farPad, xHi = (1.0 - bWinW) + farPad, yLo = bWinY0 - farPad, yHi = bWinY1 + farPad;
+      float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
+      float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
+      float subPxFill = max(smoothstep(1400.0, 3400.0, vDistM), smoothstep(0.38, 0.88, fwMax));
+      float paneCore = mix(wx * wy, 0.52, subPxFill) * mix(1.0, 0.68, hazeAmt);
+      float wallBleed = 0.0, sillBounce = 0.0;
+      float bleedFade = max(1.0 - smoothstep(320.0, 900.0, vDistM), hazeAmt * 0.85);
+      if (bleedFade > 0.005) {
+        float dPane = length(vec2(max(0.0, max(xLo - uF, uF - xHi)), max(0.0, max(yLo - vF, vF - yHi)) * 1.15));
+        wallBleed = exp(-dPane * mix(9.0, 3.0, hazeAmt)) * (1.0 - smoothstep(0.0, mix(0.30, 0.46, hazeAmt), dPane)) * mix(0.16, 0.36, hazeAmt) * bleedFade;
+        sillBounce = smoothstep(xLo - 0.06, xLo + 0.02, uF) * (1.0 - smoothstep(xHi - 0.02, xHi + 0.06, uF))
+          * smoothstep(yLo - 0.14, yLo - 0.01, vF) * (1.0 - smoothstep(yLo - 0.01, yLo + 0.03, vF)) * 0.20 * bleedFade;
+      }
+      wallXY = nearWallXY;
+${NEAR_WINDOW_LIGHT_GLSL}      if (max(paneCore, wallBleed + sillBounce) >= 0.006) {
+        float rTone = clamp(bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0)) * 0.72 + 0.14 + bTempBias, 0.0, 1.0);
+        vec3 winTint = lh_lightTint(rTone);
+        float interiorGrad = 0.78 + 0.30 * clamp((vF - yLo) / max(0.05, yHi - yLo), 0.0, 1.0);
+        vec3 bleedTint = winTint * vec3(1.08, 0.82, 0.58);
+        vec3 finalWinCol = winTint * (paneCore * interiorGrad) * (hz.Tdirect + hz.Tscatter * 0.34)
+          + bleedTint * ((wallBleed + sillBounce) * (1.0 - 0.65 * paneCore)) * (hz.Tdirect + hz.Tscatter * 0.55);
+        nearWinOut = finalWinCol * lh_toneLuminance(rTone);
+      }
+    }
+  }
+
+  // 2) 원거리 초고층 안티앨리어싱 수평 층띠 + 상단 크라운 포인트 (~2.5 ~ 30.5 km, 무아레 0)
+  vec3 farWinOut = vec3(0.0);
+  float wallTotalH = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
+  if (lodBlend > 0.001 && vWallCoord.z >= 1.0 && vWallCoord.w >= 1.0 && wallXY.y >= 0.0 && wallXY.y < wallTotalH) {
+    float wallY = wallXY.y;
+    float pxVm = max(rawFw.y, 0.5);
+    float pxUm = max(rawFw.x, 0.5);
+    float bOcc = mix(0.32, 1.55, bf_hash13(vec3(bSeed, 11.3)));
+    float effRate = clamp((litQuota / max(1.0, totalWin)) * bOcc, 0.0, 0.96);
+
+    float bandLog = clamp(log2(max(1.0, pxVm * 0.65)), 0.0, 4.0);
+    float bandLo = floor(bandLog);
+    float bandFr = fract(bandLog);
+    float h0 = ${WINDOW_CELL_M.toFixed(1)} * exp2(bandLo);
+    float h1 = h0 * 2.0;
+
+    float idx0 = floor(wallY / h0);
+    float fy0 = fract(wallY / h0);
+    float prof0 = smoothstep(0.08, 0.28, fy0) * (1.0 - smoothstep(0.72, 0.92, fy0));
+    prof0 = mix(prof0, 0.64, smoothstep(0.35, 0.85, pxVm / h0));
+    float bRnd0 = bf_hash13(vec3(idx0 + 3.0, bSeed.x + bandLo * 13.7, bSeed.y * 1.13 + 7.0));
+    float occ0 = clamp(effRate * (0.45 + 1.10 * bRnd0), 0.0, 1.0);
+
+    float idx1 = floor(wallY / h1);
+    float fy1 = fract(wallY / h1);
+    float prof1 = smoothstep(0.08, 0.28, fy1) * (1.0 - smoothstep(0.72, 0.92, fy1));
+    prof1 = mix(prof1, 0.64, smoothstep(0.35, 0.85, pxVm / h1));
+    float bRnd1 = bf_hash13(vec3(idx1 + 3.0, bSeed.x + (bandLo + 1.0) * 13.7, bSeed.y * 1.13 + 7.0));
+    float occ1 = clamp(effRate * (0.45 + 1.10 * bRnd1), 0.0, 1.0);
+
+    float uSpan = wallXY.x / max(14.0, pxUm * 2.4);
+    float uC0 = floor(uSpan);
+    float hVar0 = bf_hash13(vec3(uC0 + 1.0, idx0 + 5.0, seedZ + 9.3));
+    float hVar1 = bf_hash13(vec3(uC0 + 2.0, idx0 + 5.0, seedZ + 9.3));
+    float horizMod = mix(0.65, 1.35, mix(hVar0, hVar1, smoothstep(0.0, 1.0, fract(uSpan))));
+
+    float bandFill = mix(occ0 * prof0, occ1 * prof1, bandFr) * 0.78 * horizMod * mix(1.0, 0.68, hazeAmt);
+    float tone0 = clamp(bf_hash13(vec3(idx0 + 19.0, bSeed.x * 0.7 + 7.0, seedZ * 1.37 + 5.0)) * 0.68 + 0.16 + bTempBias, 0.0, 1.0);
+    float tone1 = clamp(bf_hash13(vec3(idx1 + 19.0, bSeed.x * 0.7 + 11.0, seedZ * 1.37 + 5.0)) * 0.68 + 0.16 + bTempBias, 0.0, 1.0);
+    float farTone = mix(tone0, tone1, bandFr);
+    farWinOut = lh_lightTint(farTone) * bandFill * (hz.Tdirect + hz.Tscatter * 0.34) * lh_toneLuminance(farTone);
+
+    // 초고층(>= 55 m) 상단 건축 크라운 은은한 악센트
+    float tallMask = smoothstep(55.0, 110.0, wallTotalH);
+    if (tallMask > 0.001) {
+      float topBandH = max(4.5, pxVm * 1.4);
+      float crownEnv = smoothstep(wallTotalH - topBandH, wallTotalH - topBandH * 0.15, wallY);
+      float crownEnergy = pow(min(1.0, 5.0 / topBandH), 0.55);
+      float crownAmt = tallMask * crownEnv * crownEnergy * smoothstep(0.08, 0.25, styleRate) * 0.32 * mix(1.0, 0.55, hazeAmt);
+      vec3 crownTint = mix(vec3(1.00, 0.88, 0.68), vec3(0.84, 0.92, 1.00), step(0.45, bf_hash13(vec3(bSeed, 89.7))));
+      farWinOut += crownTint * crownAmt * (hz.Tdirect + hz.Tscatter * 0.42) * 1.74;
+    }
+  }
+
+  vec3 blendedWin = mix(nearWinOut, farWinOut, lodBlend);
+  if (dot(blendedWin, vec3(1.0)) <= 0.0006) discard;
   float midMatch = mix(1.45, 1.15, smoothstep(1200.0, 6500.0, vDistM));
   float paneGain = 1.40;
-  float lum = lh_toneLuminance(rTone) * uWinGlow * midMatch * paneGain * eyeWinFade * lh_distFalloff(vDistM);
-  float distFade = 1.0 - smoothstep(4500.0, 8500.0, vDistM);
+  float lum = uWinGlow * midMatch * paneGain * eyeWinFade * lh_distFalloff(vDistM);
+  float distFade = 1.0 - smoothstep(22000.0, 30500.0, vDistM);
   float winCellMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
-  gl_FragColor = vec4(finalWinCol * lum * distFade * winCellMod, 1.0);
+  gl_FragColor = vec4(blendedWin * lum * distFade * winCellMod, 1.0);
 }
 #elif defined(TERRAIN_LIT_OUT)
 ${TERRAIN_DIST_GLSL}
@@ -468,20 +541,41 @@ ${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5;
   float bldWinEmit = 0.0;
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   vec2 litWallXY = bf_exactWallXY();
-  if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && litWallXY.x >= 0.0 && litWallXY.y >= 0.0 && vDistM <= 8500.0) {
+  vec2 litRawFw = clamp(fwidth(vWallCoord.xy), vec2(0.0), vec2(64.0));
+  if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && litWallXY.x >= 0.0 && litWallXY.y >= 0.0 && vDistM <= 30500.0) {
     float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
-    float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
-    float colIdx = floor(cellU), rowIdx = floor(cellV);
-${nearSwitch('    bool winRowOk = rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) rowIdx += 211.0;\n    if (colIdx >= 0.0 && colIdx < vWallCoord.z && winRowOk) {', '    if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {')}
-      float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
-      float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
-      float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
-      if (litQuota >= 0.05 && bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
-        float uF = fract(cellU), vF = fract(cellV);
-        float wx = smoothstep(0.14, 0.24, uF) * (1.0 - smoothstep(0.76, 0.86, uF)), wy = smoothstep(0.20, 0.30, vF) * (1.0 - smoothstep(0.74, 0.84, vF));
-        float paneVal = mix(wx * wy, 0.62, smoothstep(1000.0, 2800.0, vDistM)), rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
-        bldWinEmit = clamp(paneVal * (0.62 + 0.38 * rTone) * uWinGlow * eyeWinFade * (1.0 - smoothstep(4500.0, 8500.0, vDistM)), 0.0, 1.0);
+    float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
+    float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
+    if (litQuota >= 0.05) {
+      float litPxCells = max(litRawFw.x, litRawFw.y) / ${WINDOW_CELL_M.toFixed(1)};
+      float litLod = smoothstep(0.25, 0.65, max(litPxCells * 0.45, smoothstep(1800.0, 5500.0, vDistM)));
+      float nearEmit = 0.0;
+      if (litLod < 0.999) {
+        float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
+        float colIdx = floor(cellU), rowIdx = floor(cellV);
+${nearSwitch('        bool winRowOk = rowIdx < vWallCoord.w;\n        if (rowIdx < 0.0) rowIdx += 211.0;\n        if (colIdx >= 0.0 && colIdx < vWallCoord.z && winRowOk) {', '        if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {')}
+          float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
+          if (bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
+            float uF = fract(cellU), vF = fract(cellV);
+            float wx = smoothstep(0.14, 0.24, uF) * (1.0 - smoothstep(0.76, 0.86, uF)), wy = smoothstep(0.20, 0.30, vF) * (1.0 - smoothstep(0.74, 0.84, vF));
+            float paneVal = mix(wx * wy, 0.62, smoothstep(1000.0, 2800.0, vDistM)), rTone = bf_hash13(vec3(colIdx + 19.0, rowIdx + 7.0, seedZ * 1.37 + 5.0));
+            nearEmit = paneVal * (0.62 + 0.38 * rTone);
+          }
+        }
       }
+      float farEmit = 0.0;
+      if (litLod > 0.001 && vWallCoord.z >= 1.0 && vWallCoord.w >= 1.0 && litWallXY.y < wallTotalH) {
+        float pxVm = max(litRawFw.y, 0.5);
+        float bOcc = mix(0.32, 1.55, bf_hash13(vec3(bSeed, 11.3)));
+        float effRate = clamp((litQuota / max(1.0, totalWin)) * bOcc, 0.0, 0.96);
+        float bandH = ${WINDOW_CELL_M.toFixed(1)} * exp2(floor(clamp(log2(max(1.0, pxVm * 0.65)), 0.0, 4.0)));
+        float bIdx = floor(litWallXY.y / bandH);
+        float fy = fract(litWallXY.y / bandH);
+        float prof = mix(smoothstep(0.10, 0.28, fy) * (1.0 - smoothstep(0.72, 0.90, fy)), 0.66, smoothstep(0.35, 0.85, pxVm / bandH));
+        float bRnd = bf_hash13(vec3(bIdx + 3.0, bSeed.x, bSeed.y * 1.13 + 7.0));
+        farEmit = clamp(effRate * (0.45 + 1.10 * bRnd), 0.0, 1.0) * prof * 0.82;
+      }
+      bldWinEmit = clamp(mix(nearEmit, farEmit, litLod) * uWinGlow * eyeWinFade * (1.0 - smoothstep(22000.0, 30500.0, vDistM)), 0.0, 1.0);
     }
   }
   bldDist.a = bldWinEmit;${NEAR_WINDOW_LIT_GLSL}${riversOn() ? '  if (dkTop) { bldDist.b = 0.0; bldDist.a = uSkyTFlat; }\n' : ''}  pc_fragColor2 = bldDist;

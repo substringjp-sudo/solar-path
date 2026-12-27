@@ -359,7 +359,7 @@ void main() {
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
   float szRaw = uLampPx * (4000.0 / max(d, 900.0)) * zoomScale;
-  float minPx = 1.65 * uLampPx;
+  float minPx = 1.25 * uLampPx;
   float maxPx = 5.8 * uLampPx * zoomMaxBoost;
   float basePx = clamp(szRaw, minPx, maxPx);
   float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.6), 13.5 * uLampPx * zoomMaxBoost);
@@ -368,7 +368,7 @@ void main() {
   vOrigPx = origPx; vDrawPx = gl_PointSize;
   vHazeSpread = origPx / max(basePx, 0.001);
   // 줌 배율(0.5x~3x) 및 원거리에서 최소 픽셀 하한에 걸린 스프라이트의 가산 에너지 밀도 보존
-  vPxAreaScale = pow(min(1.0, szRaw / max(basePx, 0.001)), 1.30);
+  vPxAreaScale = pow(max(1e-4, min(1.0, szRaw / max(basePx, 0.001))), 1.05);
   vDistGain = lh_distFalloff(d);
 }
 `;
