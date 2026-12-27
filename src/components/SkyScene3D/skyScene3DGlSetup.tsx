@@ -222,7 +222,7 @@ export function glStage0(k: GK0) {
     const camera = new THREE.PerspectiveCamera(
       fovRef.current,
       gl.drawingBufferWidth / gl.drawingBufferHeight,
-      0.1,
+      1.0,
       1000
     );
     // 지면 위 160cm(1.6 유닛) 사람 눈높이 시점
