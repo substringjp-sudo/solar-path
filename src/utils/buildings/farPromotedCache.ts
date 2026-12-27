@@ -15,7 +15,7 @@ import { packBuildingMeshData, unpackBuildingMeshData, type BuildingMeshData } f
 export interface FarPromoted { mesh: BuildingMeshData; keys: string[] }
 
 const MAGIC = 0x31504246; // 'FBP1'
-const cacheKey = (lat: number, lon: number) => `farpromoted_v2_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+const cacheKey = (lat: number, lon: number) => `farpromoted_v3_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 
 /** 동(+x)·남(+z) 로컬 좌표를 (dx, dz) 만큼 옮긴 사본. */
 export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: number): BuildingMeshData {

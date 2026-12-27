@@ -1056,7 +1056,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v11_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v12_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

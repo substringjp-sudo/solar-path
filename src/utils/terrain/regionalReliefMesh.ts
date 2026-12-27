@@ -594,7 +594,7 @@ export function unpackRegionalMeshData(raw: Uint8Array, block: RegionalBlockSpec
 
 async function readRegionalMeshDiskCache(cacheKey: string, block: RegionalBlockSpec): Promise<RegionalTerrainMeshData | null> {
   try {
-    const gz = await readAuxBinaryCache(`regmesh_v1_${cacheKey}`);
+    const gz = await readAuxBinaryCache(`regmesh_v2_${cacheKey}`);
     if (!gz || gz.byteLength < 12) return null;
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
     return raw ? unpackRegionalMeshData(raw, block) : null;
@@ -608,7 +608,7 @@ function writeRegionalMeshDiskCache(cacheKey: string, data: RegionalTerrainMeshD
     try {
       const raw = packRegionalMeshData(data);
       const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw, { level: 1 });
-      writeAuxBinaryCache(`regmesh_v1_${cacheKey}`, gz);
+      writeAuxBinaryCache(`regmesh_v2_${cacheKey}`, gz);
     } catch { /* ignore */ }
   })();
 }
