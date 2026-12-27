@@ -42,7 +42,7 @@ export function runVolStage3(c: VolC3) {
     vst.tsunAtlas = null;   // 텍스처는 부른 쪽(하네스) 소유
     const position = new Geodetic(radians(p.lon), radians(p.lat), p.heightM).toECEF();
     const nue = Ellipsoid.WGS84.getNorthUpEastFrame(position, new Matrix4());
-    vst.curPos = position; vst.curNue = nue;
+    vst.curPos = position; vst.curNue = nue; vst.curPosHeightM = p.heightM;
     placeCamera(p);
 
     // 해가 지평선 근처면 층 그림자 지도(BSM)가 NaN 을 내 화면이 통째로 검어집니다(웹 시제품에서 해 1.1° 에서 확인).

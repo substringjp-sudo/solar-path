@@ -163,12 +163,25 @@ export interface FarClusterRingSpec {
 /** 공간 격자 클러스터 압축을 적용할 최대 거리(m) */
 export const FAR_CLUSTER_MAX_DIST_M = 14000;
 
-/** 거리별 공간 격자 클러스터 압축 링 사양: 1~3km 40m/80m²/800, 3~7km 80m/200m²||2/1200, 7~14km 140m/500m²||2/1000 */
+/**
+ * 거리별 공간 격자 클러스터 압축 링 사양: 1~3km 40m/80m², 3~7km 80m/200m²||2, 7~14km 140m/500m²||2.
+ * cap 은 메모리 안전선일 뿐, 보통 도시에서는 닿지 않아야 합니다 — 예전 값(800/1200/1000)은 고베에서 닿아
+ * 먼 도시가 성겨졌습니다(건물 윤곽 약 3만 7천 → 4만 4천 개, 2026-12-27).
+ */
 export const FAR_CLUSTER_RINGS: readonly FarClusterRingSpec[] = [
-  { maxDistM: 3000, cellSizeM: 40, minAreaM2: 80, minCount: Infinity, cap: 800 },
-  { maxDistM: 7000, cellSizeM: 80, minAreaM2: 200, minCount: 2, cap: 1200 },
-  { maxDistM: FAR_CLUSTER_MAX_DIST_M, cellSizeM: 140, minAreaM2: 500, minCount: 2, cap: 1000 },
+  { maxDistM: 3000, cellSizeM: 40, minAreaM2: 80, minCount: Infinity, cap: 4000 },
+  { maxDistM: 7000, cellSizeM: 80, minAreaM2: 200, minCount: 2, cap: 6000 },
+  { maxDistM: FAR_CLUSTER_MAX_DIST_M, cellSizeM: 140, minAreaM2: 500, minCount: 2, cap: 8000 },
 ];
+
+/** 먼 도시(건물 불빛 · 윤곽) 받기 설정. 두 엔진이 같은 값을 씁니다. */
+export const FAR_CITY_LOAD = {
+  outerM: FAR_CLUSTER_MAX_DIST_M,
+  minVisibleDeg: -2.0,
+  pickMinVisibleDeg: 0.10,
+  dropRings: true,
+  clusterBlocks: true,
+} as const;
 
 /** 한 건물 후보 — 타일에서 읽은 바깥 링의 위경도와 높이·면적·형상 복잡도. */
 export interface FarCandidate {

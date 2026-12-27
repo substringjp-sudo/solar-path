@@ -122,6 +122,10 @@ export async function runVolStage0(c: VolC0) {
   disposed: boolean;
   viewOffsetYFrac: number;
   eyeNorthM: number;
+  /** 땅이 쓰는 발밑 고도(m, 해발). 있으면 하늘 카메라도 이 높이에 둠(setEyeGround). */
+  eyeGroundM: number | null;
+  /** curPos 를 만들 때 쓴 고도(m, 해발). */
+  curPosHeightM: number;
   eyeEastM: number;
   isScrubbing: boolean;
   customFx: Required<CustomCloudFxOptions>;

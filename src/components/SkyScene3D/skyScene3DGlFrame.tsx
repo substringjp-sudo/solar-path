@@ -255,7 +255,8 @@ export function glStage1(k: GK1) {
       }
       if (farHorizonFieldRef.current) {
         const farVisible = Boolean(terrainFieldRef.current?.mesh.visible);
-        updateFarHorizonEye(farHorizonFieldRef.current, camera, altitudeM, farVisible);
+        const te = terrainFieldRef.current?.material.uniforms;
+        updateFarHorizonEye(farHorizonFieldRef.current, camera, altitudeM, farVisible, te && te.uEyeGroundValid?.value > 0.5 ? Number(te.uEyeGroundElevM.value) : undefined);
         if (farVisible) {
           const farInteracting =
             isSlidingRef.current ||

@@ -37,5 +37,6 @@ export function terrainPassKeyOf(a: { viewKey: string; lightDirKey: string; terr
   const qSnowLine = Math.round(((u?.uSnowLineM?.value as number | undefined) ?? 6000) / 25);
   const qWinGlow = Math.round(((bu?.uWinGlow?.value as number | undefined) ?? 0) * 20);
   const qWinRate = Math.round(((bu?.uWinRate?.value as number | undefined) ?? 0) * 20);
-  return `${a.viewKey}|${a.lightDirKey}|${a.terrain?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${a.urbanSerial}|${a.demSerial}|${qSnow}|${qSnowLine}|${qWinGlow}|${qWinRate}`;
+  const cityOn = ((u?.uCityPatchValid?.value as number | undefined) ?? 0) > 0.5 ? 1 : 0;   // 먼 도시 땅색이 불빛 지도를 읽음
+  return `${a.viewKey}|${cityOn}|${a.lightDirKey}|${a.terrain?.mesh.uuid ?? ''}|${terrainOn ? 1 : 0}|${bldSerial}|${a.urbanSerial}|${a.demSerial}|${qSnow}|${qSnowLine}|${qWinGlow}|${qWinRate}`;
 }

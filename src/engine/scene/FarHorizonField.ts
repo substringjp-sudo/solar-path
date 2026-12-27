@@ -508,6 +508,8 @@ export function updateFarHorizonEye(
   camera: THREE.Camera,
   eyeHeightM: number,
   visible: boolean,
+  /** 땅이 쓰는 발밑 고도(m). 없으면 능선 자료를 만들 때의 고도. */
+  eyeGroundM?: number,
 ): void {
   const show = visible && handle.hasProfile();
   handle.mesh.position.copy(camera.position);
@@ -517,4 +519,5 @@ export function updateFarHorizonEye(
   handle.litMesh.position.copy(camera.position);
   handle.litMesh.visible = show;
   handle.material.uniforms.uEyeHeightM.value = eyeHeightM;
+  if (eyeGroundM !== undefined && Number.isFinite(eyeGroundM)) handle.material.uniforms.uObsElevM.value = eyeGroundM;
 }

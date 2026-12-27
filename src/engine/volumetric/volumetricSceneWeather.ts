@@ -150,7 +150,7 @@ export function runVolStage2(c: VolC2) {
 
   vst.lastInput = null;
   vst.last = null;
-  vst.curPos = new Vector3(), vst.curNue = new Matrix4();
+  vst.curPos = new Vector3(), vst.curNue = new Matrix4(), vst.curPosHeightM = 0, vst.eyeGroundM = null;
   vst.lastShadow = null;
   /**
    * §178 g2 — applyScene 이 정한 층별 그림자 지도(BSM) 드리움 자격(해 고도와 무관: 종류 없는 상층·빈 채널은 false). setDate 가 해 12° 를 넘을 때
@@ -178,7 +178,8 @@ export function runVolStage2(c: VolC2) {
     const cosEl = Math.cos(el), sinEl = Math.sin(el), cosAz = Math.cos(az), sinAz = Math.sin(az);
     const position = vst.curPos, nue = vst.curNue;
     camera.fov = p.fov;
-    const alt = p.altitudeM ?? 2;
+    // 구운 장면의 고도(날씨 자료 · GPS)와 화면의 땅 고도(지형 자료)가 다르면 하늘의 지평선이 땅에서 떨어져 띠가 생김 → 땅 쪽에 맞춤.
+    const alt = (p.altitudeM ?? 2) + (vst.eyeGroundM != null ? vst.eyeGroundM - vst.curPosHeightM : 0);
     let worldToECEF: Matrix4;
     if (opt.frame === 'ecef') {
       // legacy 기본: 장면 좌표 = ECEF. 카메라를 관측점에 두고, 위쪽을 그 자리의 연직으로(Zero-GC 스크래치 재사용).

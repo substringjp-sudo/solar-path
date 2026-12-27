@@ -1,3 +1,4 @@
+import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
 import type React from 'react';
 import { PixelRatio, Platform } from 'react-native';
 import * as THREE from 'three';
@@ -355,6 +356,9 @@ export function markFarLightsForceRefresh(key = '*'): void {
   farLightForceRefreshKey = key;
 }
 
+/** 먼 땅 높이를 기다리는 한도(ms). 넘으면 가까운 자료만으로 그리되 저장하지 않아 다음에 다시 받습니다. */
+const FAR_DEM_WAIT_MS = 20000;
+
 function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn: boolean): void {
   const {
     sunAltRef,
@@ -378,6 +382,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     sceneDirtyRef,
     rendererRef,
     eyeHeightRef,
+    skySettingsRef,
     applyCityLights,
     fullLightMap,
     applyFarBuildingLights,
@@ -394,12 +399,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
   if (farLightLocKeyRef.current === lightLocKey) return;
   if (!blockCovers(demPatchRef.current, center.lat, center.lng, denseRadiusM(demPatchRef.current), 0)) return;
-  const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
-  if (!sample) return;
-  const patch = demPatchRef.current;
-  const maskPatch = demMaskPatchRef.current;
-  const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-  const eye = ground + (eyeHeightRef.current ?? 1.6);
+  if (!sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current)) return;
   farLightAbortRef.current?.abort();
   const ctl = new AbortController();
   farLightAbortRef.current = ctl;
@@ -440,7 +440,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           perfSpan('원거리불빛:캐시반영', () => {
             farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
             farLightLocKeyRef.current = lightLocKey;
-            publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
+            publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
             buildingFieldRef.current!.setFarBuildingLights(cached.lights);
             buildingFieldRef.current!.setFarLamps(cached.lamps);
             buildingFieldRef.current!.setFarRoads(cached.roads);
@@ -453,7 +453,18 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       }
 
       await new Promise(r => setTimeout(r, 800));
-      if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      // 먼 땅 높이(60 km)가 오기 전에 타일을 고르면 가까운 자료 밖의 타일이 모두 '땅에 가림'으로 빠져 도시가 몇 km 에서 끊깁니다 — 올 때까지 기다립니다.
+      // 저화질(도트) 모드는 먼 땅 높이를 받지 않으므로 기다리지 않습니다(저장도 안 함 — 보통 모드가 잘린 도시를 읽지 않게).
+      const farDemWaitMs = (skySettingsRef.current.pixelArtRows ?? 0) > 0 ? 0 : FAR_DEM_WAIT_MS;
+      const farDemReady = () => Boolean(demMaskPatchRef.current && blockCovers(demMaskPatchRef.current, cLat, cLng, 0, 0));
+      for (let w = 0; w < farDemWaitMs && !farDemReady() && !ctl.signal.aborted; w += 200) await new Promise(r => setTimeout(r, 200));
+      if (ctl.signal.aborted || !buildingFieldRef.current || !rendererRef.current || !demPatchRef.current) return;
+      const planComplete = farDemReady();
+      const patch = demPatchRef.current;
+      const maskPatch = demMaskPatchRef.current;
+      const sample = sceneHeightSampler(rendererRef.current, patch, maskPatch);
+      if (!sample) return;
+      const eye = (sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 1.6);
       showedStatus = true;
       setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: 0, total: 0 } });
       let appliedCount = 0, waveApplying = false;
@@ -465,12 +476,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         eyeM: eye,
         sample,
         existing: farLightTilesRef.current,
-        outerM: 14000,
+        ...FAR_CITY_LOAD,
         maxTiles: Platform.OS === 'web' ? 128 : 96,
-        minVisibleDeg: -2.0,
-        pickMinVisibleDeg: 0.10,
-        dropRings: true,
-        clusterBlocks: true,
         promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
         concurrency: Platform.OS === 'web' ? 4 : 2,
@@ -553,7 +560,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       applyEye();
       requestRender(4);
       // 일부 타일이 실패하거나 잘린 결과는 디스크 캐시에 쓰지 않아 깨진 도시가 영구 고정되는 것을 막습니다.
-      if (loadRes.failed === 0 && !loadRes.truncated) {
+      if (loadRes.failed === 0 && !loadRes.truncated && planComplete) {
         void (async () => {
           const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
           try {

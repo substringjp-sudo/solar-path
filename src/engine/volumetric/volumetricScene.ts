@@ -152,6 +152,12 @@ export async function createVolumetricScene(
     precompileStep: precompileVolStep,
     setView,
     exportJob: () => (vst.lastInput && (syncMeterMirror(), true) ? JSON.stringify({ name: 'phone', glInfo: readGlInfo(renderer.getContext() as WebGL2RenderingContext), input: vst.lastInput, options: opt, exposureScale: vst.exposureScale * (vst.lastInput.exposure == null && vst.exposureMode === 'metered' ? vst.meterGain : 1), exposureInfo: { scale: vst.exposureScale, meterGain: vst.meterGain, mode: vst.exposureMode } }) : null),
+    setEyeGround: (groundM: number | null) => {
+      const g = groundM != null && Number.isFinite(groundM) ? groundM : null;
+      if (g === vst.eyeGroundM) return;
+      vst.eyeGroundM = g;
+      if (vst.lastInput) placeCamera(vst.lastInput);
+    },
     setEyeOffset: (northM: number, eastM: number) => {
       const n = Number.isFinite(northM) ? northM : 0, e = Number.isFinite(eastM) ? eastM : 0;
       if (n === vst.eyeNorthM && e === vst.eyeEastM) return;

@@ -1,4 +1,5 @@
 /** FIELD_FRAG 조각 3/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
+import { FAR_CITY_GROUND_GLSL } from './farCityGlsl';
 import { NEAR_GROUND_LIT_GLSL, NEAR_GROUND_WET_GLSL } from './nearDetailGlsl';
 import { NATURE_FARM_GLSL, NATURE_FOREST_GLSL, NATURE_LIT_GLSL, NATURE_SAND_GLSL } from './natureGlsl';
 
@@ -456,7 +457,7 @@ ${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShore
   outLitAlb = mix(outLitAlb, inlandWaterAlb, waterMix);
   amb = mix(amb, 1.0, waterMix);
   sheen = mix(sheen, 0.0, waterMix);
-  gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
+${FAR_CITY_GROUND_GLSL}  gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, sheen, fill);
   vec4 distOut = terrainDistEncode(vSlantM / 1000.0);
   if (waterMix > 0.55 && slope < 0.13) distOut.b = 1.0; distOut.a = ambTint;

@@ -169,7 +169,10 @@ export function glStage3(k: GK3) {
         const altQuant = altitudeM > 50
           ? Math.round(altitudeM / Math.max(10, altitudeM * (isInteractingNow ? 0.06 : 0.02)))
           : Math.round(altitudeM);
-        const viewKey = `${effectiveAz.toFixed(2)}|${effectiveElev.toFixed(2)}|${camera.fov.toFixed(2)}|${altQuant}|${volRollDeg.toFixed(2)}|${volOffY.toFixed(3)}|${eyeKey}`;
+        // 땅이 그리는 발밑 고도 — 하늘 카메라도 같은 값(땅이 없으면 장면 고도).
+        const tuEye = terrainFieldRef.current?.mesh.visible ? terrainFieldRef.current.material.uniforms : null;
+        const eyeGroundM = tuEye && tuEye.uEyeGroundValid?.value > 0.5 ? Number(tuEye.uEyeGroundElevM.value) : null;
+        const viewKey = `${effectiveAz.toFixed(2)}|${effectiveElev.toFixed(2)}|${camera.fov.toFixed(2)}|${altQuant}|${volRollDeg.toFixed(2)}|${volOffY.toFixed(3)}|${eyeKey}|${eyeGroundM == null ? '' : eyeGroundM.toFixed(0)}`;
         const isFast = isLowSpec;
         const volKeyChanged = Boolean(live && key !== volKeyRef.current);
         const debounceKey = `${key}|${isFast ? 1 : 0}`;
@@ -428,6 +431,7 @@ export function glStage3(k: GK3) {
           const demPatch = terrainOn ? (terrainFieldRef.current?.demFarPatch?.() ?? null) : null;
           vol.setTerrainDemPatch?.(demPatch, demSerialRef.current);
           vol.setWaterWind?.(undefined, undefined, undefined, (now * 0.001) % 3600);
+          vol.setEyeGround?.(eyeGroundM);
           if (viewKey !== volViewRef.current) {
             const volHere = volSceneOriginRef.current ?? locationRef.current?.coords;
             const rawEyeOff = curEyeForKey && volHere ? localOffsetM(volHere, curEyeForKey.latitude, curEyeForKey.longitude) : { eastM: 0, northM: 0 };

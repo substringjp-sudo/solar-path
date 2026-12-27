@@ -1,6 +1,7 @@
 /** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
+import { FAR_CITY_ALB_GLSL } from './farCityGlsl';
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
@@ -149,7 +150,7 @@ void main() {
  */
 export const FAR_BLD_SIL_LIT_FRAG = /* glsl */ `
 precision highp float;
-${TERRAIN_DIST_GLSL}
+${FAR_CITY_ALB_GLSL}${TERRAIN_DIST_GLSL}
 ${LIT2_ENCODE_GLSL}
 ${GRAIN_JITTER_GLSL}
 varying float vDistM;
@@ -207,7 +208,7 @@ void main() {
   vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
-  vec3 bldAlb = mix(vec3(0.148, 0.145, 0.140), vec3(0.122, 0.128, 0.138), bWarm) * (0.88 + 0.24 * bTone);
+  vec3 bldAlb = mix(FC_WALL_WARM, FC_WALL_COOL, bWarm) * (0.88 + 0.24 * bTone);
   float hGrad = 0.74 + 0.30 * smoothstep(0.0, 32.0, vLocalY);
   vec3 litAlb = bldAlb * hGrad;
 
@@ -389,22 +390,22 @@ void main() {
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
   float nearIn = mix(smoothstep(48000.0, 56000.0, d),
                      smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
-  if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002) {
+  float patchActive = step(0.5, uCityPatchValid) * aMid * smoothstep(1400.0, 3200.0, d);
+  if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002 || patchActive > 0.995) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
-  float patchActive = step(0.5, uCityPatchValid) * aMid * smoothstep(1400.0, 3200.0, d);
-  float midPatchAmp = mix(1.0, 0.28, patchActive);
-  float midPatchSize = mix(1.0, 0.72, patchActive);
+  // 불빛 지도(땅)가 같은 구간을 고르게 그리므로 틈 메우기 점은 물러남 — 남기면 건물 자료가 끝나는 14 km 바로 바깥에만 큰 점이 한 줄로 섬.
+  float midPatchAmp = 1.0 - patchActive;
   float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : 471.0;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn * midPatchAmp;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
-  float szRaw = uLampPx * aSize * zoomScale * midPatchSize;
+  float szRaw = uLampPx * aSize * zoomScale;
   float minPx = 1.4 * uLampPx;
   float maxPx = 9.0 * uLampPx * zoomMaxBoost;
   float basePx = clamp(szRaw, minPx, maxPx);

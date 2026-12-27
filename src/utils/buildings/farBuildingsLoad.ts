@@ -615,7 +615,7 @@ export function buildFarBuildingLights(
   if (singles.length === 0 && clusterDedup.size === 0) return null;
   singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
 
-  // 전역 클러스터 링별 상한(800 / 1200 / 1000)을 면적 내림차순으로 강제합니다.
+  // 전역 클러스터 링별 상한(FAR_CLUSTER_RINGS.cap)을 면적 내림차순으로 강제합니다.
   const clusterByRing: Array<Array<FarPick<FarBuildingCandidate>>> = FAR_CLUSTER_RINGS.map(() => []);
   for (const p of clusterDedup.values()) {
     const ri = p.item.clusterRing ?? 0;
@@ -1032,7 +1032,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v8_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v9_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

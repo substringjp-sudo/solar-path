@@ -228,11 +228,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uSnowBeltM: { value: 180 },
     uSurfaceWeatherTex: { value: emptyBldHeightTex },
     uSurfaceWeatherValid: { value: 0 },
+    // 밤 불빛 지도 — 값은 땅 재질에서 프레임마다 옮김(skyScene3DGlFrame). 먼 도시 점이 늘 읽으므로 물길 시험판과 무관하게 둠.
+    uCityPatchTex: { value: null }, uCityPatchValid: { value: 0 }, uCityPatchHalfM: { value: 60000 }, uFarUrban: { value: 0 },
   };
 
   if (riversOn()) {
     Object.assign(uniforms, { uDeckLamps: { value: Array.from({ length: DECK_LAMPS_MAX }, () => new THREE.Vector3()) }, uSkyTFlat: SKY_TINT.flat, uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },
-      uCityPatchTex: { value: null }, uCityPatchValid: { value: 0 }, uCityPatchHalfM: { value: 60000 }, uFarUrban: { value: 0 } });   // 값은 땅 재질에서 프레임마다 옮김(skyScene3DGlFrame)
+    });
   }
 
   const material = new THREE.ShaderMaterial({

@@ -698,6 +698,8 @@ export interface VolumetricScene {
    * 장면(구름 층)은 원점 기준 그대로라, 눈이 가면 구름이 그만큼 시차로 움직입니다. 값이 같으면 아무것도 안 합니다.
    */
   setEyeOffset?(northM: number, eastM: number): void;
+  /** 땅이 쓰는 발밑 고도(m, 해발) — 하늘 · 구름 카메라를 매 프레임 같은 높이에 둡니다. null 이면 장면 고도. */
+  setEyeGround?(groundM: number | null): void;
   /** 시각만 바꿉니다(해 방향·노출·바람 드리프트). driftSec 는 §155 바람 드리프트 시각(초), 없으면 date. */
   setDate(date: Date, driftSec?: number): void;
   /** 2D 베이스 타일 재생성 없이 연속 보간된 층 높이·두께·밀도·연무·거시 격자 키프레임을 부드럽게 갱신합니다. */
