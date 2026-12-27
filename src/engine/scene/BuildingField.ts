@@ -32,7 +32,7 @@ import {
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
 } from './BuildingFieldShaders';
 import { BUILDING_FRAG } from './BuildingFieldShadersMain';
-import { FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG, FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG, CITY_LIGHT_VERT, CITY_LIGHT_FRAG, LAMP_3D_VERT, LAMP_3D_FRAG } from './BuildingFieldShadersFar';
+import { FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG, FAR_BLD_SIL_WINDOW_FRAG, FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG, CITY_LIGHT_VERT, CITY_LIGHT_FRAG, LAMP_3D_VERT, LAMP_3D_FRAG } from './BuildingFieldShadersFar';
 
 /**
  * 현지 시각(0~24h)에 따른 야간 창문 점등 비율 (0~1).
@@ -134,6 +134,8 @@ export interface BuildingFieldHandle {
   farLightSilhouettes: THREE.Mesh;
   /** 원거리 건물 실루엣의 볼륨 MRT 쌍둥이(지형·3D 건물과 동일한 대기원근·연무·구름 그림자 적용). */
   farLightSilhouettesLit: THREE.Mesh;
+  /** 원거리 건물 실루엣 표면의 야간 층별 창문 발광 메쉬(silGeo 재사용, AdditiveBlending). */
+  farLightSilhouettesWindows: THREE.Mesh;
   /** 원거리 건물 투영 그림자(기존 silGeo 재사용, LAYER_TERRAIN_LIT 직달광 알파만 감쇠). */
   farLightShadowsLit: THREE.Mesh;
   /** 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 메시. */
@@ -352,6 +354,25 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   farLightSilhouettesLit.frustumCulled = false;
   farLightSilhouettesLit.visible = false;
   farLightSilhouettesLit.layers.set(LAYER_TERRAIN_LIT);
+
+  const farSilWindowMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FAR_BLD_SIL_VERT,
+    fragmentShader: FAR_BLD_SIL_WINDOW_FRAG,
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
+  });
+  const farLightSilhouettesWindows = new THREE.Mesh(farSilEmptyGeo, farSilWindowMaterial);
+  farLightSilhouettesWindows.name = 'farBuildingSilhouettesWindows';
+  farLightSilhouettesWindows.frustumCulled = false;
+  farLightSilhouettesWindows.visible = false;
 
   const farShadowLitMaterial = new THREE.ShaderMaterial({
     uniforms,
@@ -643,6 +664,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightSilhouettes.visible = hasFarLights && eyeH <= 1800;
     farLightSilhouettesLit.visible = farLightSilhouettes.visible;
+    farLightSilhouettesWindows.visible = farLightSilhouettes.visible && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightShadowsLit.visible = farLightSilhouettes.visible;
     farRoadMesh.visible = hasFarRoads && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
@@ -658,6 +680,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farLightPoints,
     farLightSilhouettes,
     farLightSilhouettesLit,
+    farLightSilhouettesWindows,
     farLightShadowsLit,
     farRoadMesh,
     cityLightPoints,
@@ -704,6 +727,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farLightPoints.geometry = geo;
       farLightSilhouettes.geometry = silGeo;
       farLightSilhouettesLit.geometry = silGeo;
+      farLightSilhouettesWindows.geometry = silGeo;
       farLightShadowsLit.geometry = silGeo;
       old.dispose();
       oldSil.dispose();
@@ -853,6 +877,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farLightSilhouettes.geometry.dispose();
       farSilMaterial.dispose();
       farSilLitMaterial.dispose();
+      farSilWindowMaterial.dispose();
       farShadowLitMaterial.dispose();
       farRoadMesh.geometry.dispose();
       farRoadMaterial.dispose();
@@ -877,6 +902,7 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.farRoadMesh.position.copy(camera.position);
   handle.farLightSilhouettes.position.copy(camera.position);
   handle.farLightSilhouettesLit.position.copy(camera.position);
+  handle.farLightSilhouettesWindows.position.copy(camera.position);
   handle.farLightShadowsLit.position.copy(camera.position);
   handle.farLightPoints.position.copy(camera.position);
   handle.cityLightPoints.position.copy(camera.position);

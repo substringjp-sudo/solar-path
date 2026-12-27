@@ -335,6 +335,9 @@ export function glStage0(k: GK0) {
     buildingField.windowMesh.renderOrder = -0.466;
     scene.add(buildingField.windowMesh);
     assignLayer(buildingField.windowMesh, LAYER_MID);
+    buildingField.farLightSilhouettesWindows.renderOrder = -0.466;
+    scene.add(buildingField.farLightSilhouettesWindows);
+    assignLayer(buildingField.farLightSilhouettesWindows, LAYER_MID);
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
@@ -483,6 +486,7 @@ export function glStage0(k: GK0) {
       { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSilLit', label: 'bld:farSilLit', object: buildingField.farLightSilhouettesLit, camera, targetScene: scene, priority: 25 },
+      { id: 'bld:farSilWin', label: 'bld:farSilWin', object: buildingField.farLightSilhouettesWindows, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farShdLit', label: 'bld:farShdLit', object: buildingField.farLightShadowsLit, camera, targetScene: scene, priority: 25 },
       { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },

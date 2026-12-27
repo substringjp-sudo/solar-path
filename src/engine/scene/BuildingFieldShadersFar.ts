@@ -254,6 +254,107 @@ void main() {
 `;
 
 /**
+ * 원거리(900 m ~ 30 km) 실루엣 건물 표면의 야간 층별 창문 가산 발광 패스:
+ * 3D 건물의 windowMesh(farWinOut)와 동일하게 실루엣 메쉬(silGeo)를 재사용해,
+ * 깊이 버퍼 가림을 100% 유지하면서 무아레 없는 안티앨리어싱 수평 층띠를 직접 그립니다.
+ */
+export const FAR_BLD_SIL_WINDOW_FRAG = /* glsl */ `
+precision highp float;
+${ATMOSPHERE_GLSL}
+${LIGHT_TINT_GLSL}
+${GRAIN_JITTER_GLSL}
+${LIGHT_HAZE_FRAG_GLSL}
+varying float vDistM;
+varying float vSide;
+varying vec2 vBldPos;
+varying float vLocalY;
+uniform float uWinGlow;
+uniform float uWinRate;
+uniform float uEyeHeightM;
+uniform float uBeta;
+uniform float uFogExtKm;
+uniform float uAngstrom;
+uniform float uElevScale;
+
+float farSilHash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+void main() {
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < 900.0 || vDistM > 30500.0 || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
+  float eyeFade = 1.0 - smoothstep(1400.0, 1800.0, uEyeHeightM);
+  if (eyeFade <= 0.001) discard;
+
+  float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
+  float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
+  float sideSample = vSide;
+  if (uGroundGrain > 0.5) {
+    float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
+    vec2 dPx = bf_grainDeltaPx(silR, 1.0);
+    sideSample = vSide + dSideX * dPx.x + dSideY * dPx.y;
+  }
+  if (abs(sideSample) > 0.74) discard;
+
+  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+  if (hz.alive <= 0.001) discard;
+
+  vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
+  float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
+  float bTempBias = (farSilHash13(vec3(bSeed, 79.3)) - 0.5) * 0.36;
+  float bOcc = mix(0.38, 1.48, farSilHash13(vec3(bSeed, 11.3)));
+  float effRate = clamp(uWinRate * bOcc, 0.0, 0.95);
+
+  // 픽셀당 수직 미터(fwidth)에 맞춰 2단 밉 층띠를 보간해 모든 거리에서 무아레를 제거합니다.
+  float pxVm = max(clamp(fwidth(vLocalY), 0.0, 64.0), 0.5);
+  float bandLog = clamp(log2(max(1.0, pxVm * 0.65)), 0.0, 4.0);
+  float bandLo = floor(bandLog);
+  float bandFr = fract(bandLog);
+  float h0 = 3.6 * exp2(bandLo);
+  float h1 = h0 * 2.0;
+
+  float idx0 = floor(vLocalY / h0);
+  float fy0 = fract(vLocalY / h0);
+  float prof0 = smoothstep(0.10, 0.28, fy0) * (1.0 - smoothstep(0.72, 0.90, fy0));
+  prof0 = mix(prof0, 0.64, smoothstep(0.35, 0.85, pxVm / h0));
+  float bRnd0 = farSilHash13(vec3(idx0 + 3.0, bSeed.x + bandLo * 13.7, bSeed.y * 1.13 + 7.0));
+  float occ0 = step(bRnd0, effRate) * (0.55 + 0.45 * fract(bRnd0 * 23.7));
+
+  float idx1 = floor(vLocalY / h1);
+  float fy1 = fract(vLocalY / h1);
+  float prof1 = smoothstep(0.10, 0.28, fy1) * (1.0 - smoothstep(0.72, 0.90, fy1));
+  prof1 = mix(prof1, 0.64, smoothstep(0.35, 0.85, pxVm / h1));
+  float bRnd1 = farSilHash13(vec3(idx1 + 3.0, bSeed.x + (bandLo + 1.0) * 13.7, bSeed.y * 1.13 + 7.0));
+  float occ1 = step(bRnd1, effRate) * (0.55 + 0.45 * fract(bRnd1 * 23.7));
+
+  // 가로 3열 창문 분할 + 실루엣 바깥 가장자리 부드러운 페이드
+  float uNorm = (sideSample + 0.74) / 1.48;
+  float colSpan = uNorm * 3.0;
+  float colIdx = floor(colSpan);
+  float colF = fract(colSpan);
+  float colGap = mix(smoothstep(0.06, 0.18, colF) * (1.0 - smoothstep(0.82, 0.94, colF)), 0.82, smoothstep(2200.0, 7000.0, vDistM));
+  float colRnd = farSilHash13(vec3(colIdx + 5.0, idx0 + 9.0, seedZ + 3.7));
+  float colMod = mix(0.28, 1.35, colRnd) * colGap;
+  float edgeMask = 1.0 - smoothstep(0.60, 0.74, abs(sideSample));
+
+  float bandFill = mix(occ0 * prof0, occ1 * prof1, bandFr) * colMod * edgeMask * mix(1.0, 0.68, hz.hazeAmt);
+  if (bandFill <= 0.001) discard;
+
+  float tone0 = clamp(farSilHash13(vec3(idx0 + 19.0, colIdx * 3.1 + bSeed.x * 0.7, seedZ * 1.37 + 5.0)) * 0.68 + 0.16 + bTempBias, 0.0, 1.0);
+  float tone1 = clamp(farSilHash13(vec3(idx1 + 19.0, colIdx * 3.1 + bSeed.x * 0.7, seedZ * 1.37 + 11.0)) * 0.68 + 0.16 + bTempBias, 0.0, 1.0);
+  float farTone = mix(tone0, tone1, bandFr);
+
+  vec3 winCol = lh_lightTint(farTone) * bandFill * (hz.Tdirect + hz.Tscatter * 0.34) * lh_toneLuminance(farTone);
+  float farFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(22000.0, 30500.0, vDistM));
+  float midMatch = mix(1.35, 1.05, smoothstep(1200.0, 6500.0, vDistM));
+  float lum = uWinGlow * midMatch * 1.25 * eyeFade * farFade * lh_distFalloff(vDistM);
+  float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
+  gl_FragColor = vec4(winCol * lum * gLum, 1.0);
+}
+`;
+
+/**
  * 원거리(900 m ~ 25 km) 직선 건물(silGeo) 재사용 그림자 투영 패스:
  * 새 지오메트리 없이 기존 실루엣 쿼드의 상단 정점(position.y)만 광원 반대 수평 방향으로
  * DEM 경사면 보정 투영(y / tan(alt))하고, LAYER_TERRAIN_LIT MRT 의 Attachment 0 알파(litDirect)만
