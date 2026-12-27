@@ -219,11 +219,13 @@ export function glStage0(k: GK0) {
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
+    // 씬 최대 반경이 스카이돔(500)이고 최소 눈높이가 0.5m이므로 near=0.5, far=600으로 잡아
+    // 원거리(r=470) 24비트 깊이 정밀도를 5배 높여(1 ULP ≈ 0.026) 지형·실루엣·불빛 Z-fighting을 방지합니다.
     const camera = new THREE.PerspectiveCamera(
       fovRef.current,
       gl.drawingBufferWidth / gl.drawingBufferHeight,
-      0.1,
-      1000
+      0.5,
+      600
     );
     // 지면 위 160cm(1.6 유닛) 사람 눈높이 시점
     camera.position.set(0, 1.6, 0);

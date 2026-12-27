@@ -23,8 +23,8 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  // 지형(bf_ringRadius)보다 앞(-0.08), 원거리 도로(-0.04)보다 앞, 자기 불빛 점(-0.14)보다는 뒤에 배치합니다.
-  float r = bf_ringRadius(d) - 0.08;
+  // 지형(bf_ringRadius)보다 앞(-0.24), 원거리 도로·가로등(-0.12)보다 앞, 자기 불빛 점(-0.38)보다는 뒤에 배치합니다.
+  float r = bf_ringRadius(d) - 0.24;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -404,7 +404,7 @@ void main() {
   float midPatchAmp = 1.0 - patchActive;
   // 원거리(52km~) 불빛은 FarHorizonField 능선 밴드(474/476/478) 뒤(475/477/479)에 놓아 산맥에 정상 가려지게 합니다.
   float farR = d < 52000.0 ? 471.0 : (d < 115000.0 ? 475.0 : (d < 215000.0 ? 477.0 : 479.0));
-  float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : farR;
+  float r = aMid > 0.5 ? bf_ringRadius(d) - 0.10 : farR;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn * midPatchAmp;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
