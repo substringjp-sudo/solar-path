@@ -15,7 +15,7 @@
  *     (처음에는 "간격 mag 0 → 450 ms, 1 → 120 ms, 0.5 → 285 ms"와 "한 걸음 이동량의 크기가 걸음 크기와 같다(100 m 걸음, 45° → 70.7 m)"도 있었습니다. 2026-11-20 연속 이동 조이스틱 3단계에서
  *      걸음 단위 이동을 속도 기반 연속 이동으로 바꾸는 것을 사용자가 승인해 `stickIntervalMs` · `stepMove` 를 지웠으므로 이 두 기준은 함께 지웠습니다. 그 자리를 속도 곡선(`verify-joystick-motion.js`)과
  *      프레임 이어 붙이기 · 한 번 확정(`verify-joystick-driver.js`)이 맡습니다.)
- *  5b. 스크린리더 한 눈금: stepToTick(눈 높이 10, 위) = 30, 아래 = 1.6, 사이 값 12 는 위 30 · 아래 10, 끝에서는 그대로(1.6 아래 → 1.6, 300 위 → 300), 줌 7.3 은 위 10 · 아래 5.
+ *  5b. 스크린리더 한 눈금: stepToTick(눈 높이 10, 위) = 30, 아래 = 1.6, 사이 값 12 는 위 30 · 아래 10, 끝에서는 그대로(1.6 아래 → 1.6, 400 위 → 400), 줌 7.3 은 위 10 · 아래 5.
  *  6. 앱 소스와 맞춤: `ZOOM_RANGE.max` = `SkyScene3D.TELE_MAX`, 눈 높이 눈금 = `SandboxPanel.EYE_HEIGHT_CHOICES_M`(처음과 끝은 범위), 줌 눈금 = 예전 망원 단추 1 · 2 · 5 · 10 · 20.
  *  7. 시선 읽음 줄(2026-11-20): `fmtAz` 는 0 이상 360 미만 한 자리 — 128.44 → "128.4", 128.46 → "128.5", 359.94 → "359.9", 359.96 · 360 · −0.04 → "0.0", −10 → "350.0", 725 → "5.0", NaN → "—".
  *     `fmtEl` 은 한 자리, 음수만 부호 — 6.94 → "6.9", −3.24 → "-3.2", −0.04 → "0.0"(-0.0 아님), 90 → "90.0", NaN → "—".
@@ -124,7 +124,7 @@ const RAD = Math.PI / 180;
   {
     const e = D.EYE_TICKS, z = D.ZOOM_TICKS;
     ok(D.stepToTick(10, e, 1) === 30 && D.stepToTick(10, e, -1) === 1.6 && D.stepToTick(12, e, 1) === 30 && D.stepToTick(12, e, -1) === 10, `눈 높이 10 → 위 ${D.stepToTick(10, e, 1)} · 아래 ${D.stepToTick(10, e, -1)}, 12 → 위 ${D.stepToTick(12, e, 1)} · 아래 ${D.stepToTick(12, e, -1)}`);
-    ok(D.stepToTick(1.6, e, -1) === 1.6 && D.stepToTick(300, e, 1) === 300 && D.stepToTick(1, z, -1) === 1 && D.stepToTick(20, z, 1) === 20, '끝에서는 그대로');
+    ok(D.stepToTick(1.6, e, -1) === 1.6 && D.stepToTick(400, e, 1) === 400 && D.stepToTick(1, z, -1) === 1 && D.stepToTick(20, z, 1) === 20, '끝에서는 그대로');
     ok(D.stepToTick(7.3, z, 1) === 10 && D.stepToTick(7.3, z, -1) === 5, `줌 7.3 → 위 ${D.stepToTick(7.3, z, 1)} · 아래 ${D.stepToTick(7.3, z, -1)}`);
   }
 
@@ -132,8 +132,8 @@ const RAD = Math.PI / 180;
   {
     const tele = /export const TELE_MAX\s*=\s*(\d+)/.exec(fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'SkyScene3D', 'SkyScene3D.tsx'), 'utf8'));
     ok(!!tele && +tele[1] === D.ZOOM_RANGE.max, `줌 최댓값 ${D.ZOOM_RANGE.max} = 장면의 TELE_MAX ${tele && tele[1]}`);
-    const eyeSrc = /EYE_HEIGHT_CHOICES_M\s*=\s*\[([^\]]*)\]/.exec(fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'SkyScreen', 'SandboxPanel.tsx'), 'utf8'));
-    const choices = eyeSrc ? eyeSrc[1].split(',').map(x => parseFloat(x)).filter(Number.isFinite) : [];
+    const eyeSrc = /EYE_HEIGHT_CHOICES_M\s*=\s*EYE_TICKS;/.exec(fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'SkyScreen', 'SandboxPanel.tsx'), 'utf8'));
+    const choices = eyeSrc ? D.EYE_TICKS : [];
     ok(choices.join() === D.EYE_TICKS.join() && choices[0] === D.EYE_RANGE.min && choices[choices.length - 1] === D.EYE_RANGE.max, `눈 높이 눈금 ${choices.join(' · ')} = 칩 목록, 처음·끝 = 범위`);
     ok(D.ZOOM_TICKS.join() === '1,2,5,10,20' && D.ZOOM_TICKS[0] === D.ZOOM_RANGE.min && D.ZOOM_TICKS[4] === D.ZOOM_RANGE.max, '줌 눈금 1 · 2 · 5 · 10 · 20 = 예전 망원 단추, 처음·끝 = 범위');
   }

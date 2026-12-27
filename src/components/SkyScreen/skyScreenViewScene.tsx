@@ -47,6 +47,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           onZoomMinLimit={triggerMinZoomFlash}
           showLensInfo={expertMode}
           eyeHeightM={eyeH}
+          onChangeEyeHeight={(m) => { k.userChangedEyeRef.current = true; k.setEyeH(m); }}
           exposureScale={
             expertMode && !ascended && sandboxShootMode === 'photo'
               ? Math.pow(

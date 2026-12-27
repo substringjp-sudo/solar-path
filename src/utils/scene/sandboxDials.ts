@@ -1,9 +1,10 @@
 import { clamp } from '../math';
+import { EYE_ALT_M, EYE_MAX_ALT_M } from '../navigation/zoomContinuum';
 /**
  * sandboxDials.ts — 샌드박스의 **세로 막대(높이 · 줌)와 이동 조이스틱**(docs/SANDBOX_MODE_PLAN.md 2.2, 목업 2번)이 쓰는 계산. 순수 함수입니다.
  *
- *  - 세로 막대는 **로그 눈금**입니다(아래 = 최솟값, 위 = 최댓값). 눈 높이 1.6 m → 300 m, 줌 1× → 20×. 낮은 값에서 잘게, 높은 값에서 크게 움직입니다.
- *  - 눈금(미리 정한 값: 눈 높이 1.6 · 10 · 30 · 100 · 300 m, 줌 1 · 2 · 5 · 10 · 20×) **가까이(±3.5 %)에서 놓으면 그 값으로 붙습니다.**
+ *  - 세로 막대는 **로그 눈금**입니다(아래 = 최솟값, 위 = 최댓값). 눈 높이 1.6 m → 400 m, 줌 1× → 20×. 낮은 값에서 잘게, 높은 값에서 크게 움직입니다.
+ *  - 눈금(미리 정한 값: 눈 높이 1.6 · 10 · 30 · 100 · 400 m, 줌 1 · 2 · 5 · 10 · 20×) **가까이(±3.5 %)에서 놓으면 그 값으로 붙습니다.**
  *    예전의 칩과 망원 단추가 하던 일을 막대 위 눈금이 이어받습니다.
  *  - 조이스틱은 손잡이를 민 **방향과 정도**(`stickState`)만 냅니다. 중심 둘레 데드존(28 %) 안에서는 움직이지 않고, 방향은 손잡이 축(위 = 앞, 오른쪽 = 오른쪽)입니다.
  *    이 축을 지도의 동 · 북 속도로 바꾸고(시선 기준 · 나침반 기준) 프레임마다 이어 붙여 눈을 옮기는 일은 `joystickMotion.ts` · `joystickDriver.ts` 가 합니다.
@@ -14,8 +15,8 @@ import { clamp } from '../math';
 export interface DialRange { min: number; max: number }
 
 /** 눈 높이(m). `SandboxPanel.EYE_HEIGHT_CHOICES_M` 의 처음과 끝과 같아야 합니다(판정이 소스에서 대어 봅니다). */
-export const EYE_RANGE: DialRange = { min: 1.6, max: 300 };
-export const EYE_TICKS: readonly number[] = [1.6, 10, 30, 100, 300];
+export const EYE_RANGE: DialRange = { min: EYE_ALT_M, max: EYE_MAX_ALT_M };
+export const EYE_TICKS: readonly number[] = [EYE_ALT_M, 10, 30, 100, EYE_MAX_ALT_M];
 /** 줌 배율. `SkyScene3D.TELE_MAX` 와 같아야 합니다(판정이 소스에서 대어 봅니다). */
 export const ZOOM_RANGE: DialRange = { min: 1, max: 20 };
 export const ZOOM_TICKS: readonly number[] = [1, 2, 5, 10, 20];

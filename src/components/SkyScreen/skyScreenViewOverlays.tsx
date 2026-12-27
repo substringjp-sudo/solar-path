@@ -108,7 +108,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
                   <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={2}>
-                    {L3(language, '건물·능선을 탭해 해·달을 걸거나 두 손가락 축소로 우주까지 나가 보세요', 'Tap a building/ridge to align Sun/Moon, or pinch out to space', '建物・稜線をタップして太陽・月を重ねるか、ピンチアウトで宇宙へ')}
+                    {L3(language, '건물·능선을 탭해 해·달을 걸거나, 다이얼의 높이 칸에서 위성 버튼으로 우주까지 나가 보세요', 'Tap a building/ridge to align Sun/Moon, or press Satellite on the height dial to go up', '建物・稜線をタップして太陽・月を重ねるか、高さダイヤルの衛星ボタンで宇宙へ')}
                   </Text>
                   <GlassChip
                     label={L3(language, '추천 장면', 'Samples', 'サンプル')}
@@ -128,7 +128,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
               <View style={overlayStyles.previewBannerWrap} pointerEvents="box-none">
                 <GlassSurface style={overlayStyles.previewBanner}>
                   <Text style={[overlayStyles.previewBannerText, { flexShrink: 1, color: glassInk.text }]} numberOfLines={2}>
-                    {L3(language, '두 손가락으로 화면을 축소하면 지도·우주로 나갑니다', 'Pinch out to zoom out to map & space', '2本指で縮小すると地図・宇宙へ出ます')}
+                    {L3(language, '오른쪽 고도 레일을 위로 밀면 위성·우주로 나갑니다', 'Slide the altitude rail on the right up to reach satellite & space', '右の高度レールを上へ動かすと衛星・宇宙へ出ます')}
                   </Text>
                   <GlassChip
                     label="✕"

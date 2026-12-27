@@ -5,8 +5,6 @@ import {
   P_FADE_START,
   P_FOV_END,
   isPitchLocked,
-  pinchRateFromSamples,
-  progressFromPinch,
 } from '../../utils/navigation/zoomContinuum';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -21,7 +19,7 @@ export interface SkyGesturesContext {
   markAdjustingRef: React.MutableRefObject<(on: boolean) => void>;
   requestRender: (frames?: number) => void;
   cancelSettleRef: React.MutableRefObject<() => void>;
-  settleZoomRef: React.MutableRefObject<(rate: number) => void>;
+  settleFrameRef: React.MutableRefObject<number | null>;
   pinchSamplesRef: React.MutableRefObject<Array<{ t: number; p: number }>>;
   tapStartMsRef: React.MutableRefObject<number>;
   trackingTargetRef: React.MutableRefObject<any>;
@@ -31,8 +29,6 @@ export interface SkyGesturesContext {
   lastTouchRef: React.MutableRefObject<{ x: number; y: number } | null>;
   pinchDistRef: React.MutableRefObject<number | null>;
   pinchTeleRef: React.MutableRefObject<number>;
-  pinchZoomProgressRef: React.MutableRefObject<number>;
-  pinchFovRef: React.MutableRefObject<number>;
   teleRef: React.MutableRefObject<number>;
   zoomProgressRef: React.MutableRefObject<number>;
   eyeHeightRef?: React.MutableRefObject<number | undefined>;
@@ -59,6 +55,10 @@ export interface SkyGesturesContext {
   setCameraAzimuth: (az: number) => void;
   setCameraElevation: (el: number) => void;
 }
+
+/** 위성으로 올라가거나 착륙하는 중 — 이 동안 하늘 손짓은 받지 않습니다(중간 고도에 멈추지 않게). 올라가는 길은 버튼 · 고도 레일뿐입니다. */
+const stageMoving = (c: SkyGesturesContext): boolean =>
+  c.zoomProgressRef.current > P_FOV_END || c.settleFrameRef.current !== null || c.divingAnimFrameRef.current !== null;
 
 function getTouchDist(touches: any[]): number {
   if (touches.length < 2) return 0;
@@ -148,11 +148,8 @@ function launchDragInertia(
 export function useSkyGestures(ctx: SkyGesturesContext) {
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
-  const pinchSkyRef = useRef(false);
-  const pinchAtMinRef = useRef(false);
   const pinchZoomActiveRef = useRef(false);
   const minLimitFiredInPinchRef = useRef(false);
-  const pinchTriggeredDiveRef = useRef(false);
   const endPinchZoom = () => {
     if (pinchZoomActiveRef.current) {
       pinchZoomActiveRef.current = false;
@@ -174,7 +171,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
   const beginPinch = (dist: number) => {
     const c = ctxRef.current;
     let tele = c.teleRef.current;
-    let p = c.zoomProgressRef.current;
+    const p = c.zoomProgressRef.current;
     if (p <= P_FOV_END) {
       const eq = Math.max(TELE_MIN, Math.min(TELE_MAX, 60 / Math.max(1, (30 + p * 90) / tele)));
       if (Math.abs(p - P_BASE) > 1e-4 || Math.abs(eq - tele) > 1e-4) {
@@ -182,17 +179,12 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.onChangeTelephotoRef.current?.(Math.round(eq * 10) / 10);
         c.applyZoomProgressRef.current(P_BASE, { force: true });
         tele = eq;
-        p = P_BASE;
       }
     }
     c.pinchDistRef.current = dist;
     c.pinchTeleRef.current = tele;
-    c.pinchZoomProgressRef.current = p;
-    c.pinchFovRef.current = c.fovRef.current;
-    pinchSkyRef.current = c.zoomProgressRef.current > P_FOV_END;
-    pinchAtMinRef.current = !pinchSkyRef.current && tele <= TELE_MIN + 1e-3;
     minLimitFiredInPinchRef.current = false;
-    if (!pinchSkyRef.current && !pinchZoomActiveRef.current) {
+    if (!pinchZoomActiveRef.current) {
       pinchZoomActiveRef.current = true;
       c.onPinchZoomStateRef?.current?.(true);
     }
@@ -205,7 +197,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           const btn = (evt?.nativeEvent as any)?.button;
           if (typeof btn === 'number' && btn !== 0) return false;
         }
-        return !ctxRef.current.disableGesturesRef.current && ctxRef.current.cameraAzimuthPropRef.current === undefined;
+        return !stageMoving(ctxRef.current) && !ctxRef.current.disableGesturesRef.current && ctxRef.current.cameraAzimuthPropRef.current === undefined;
       },
       onMoveShouldSetPanResponder: (evt, gs) => {
         if (Platform.OS === 'web') {
@@ -213,21 +205,21 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           if (typeof btn === 'number' && btn !== 0) return false;
         }
         return (
+          !stageMoving(ctxRef.current) &&
           !ctxRef.current.disableGesturesRef.current &&
           ctxRef.current.cameraAzimuthPropRef.current === undefined &&
           (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4 || evt.nativeEvent.touches.length >= 2)
         );
       },
       onStartShouldSetPanResponderCapture: (evt) =>
-        !ctxRef.current.disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
+        !stageMoving(ctxRef.current) && !ctxRef.current.disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
       onMoveShouldSetPanResponderCapture: (evt) =>
-        !ctxRef.current.disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
+        !stageMoving(ctxRef.current) && !ctxRef.current.disableGesturesRef.current && evt.nativeEvent.touches.length >= 2,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
         const c = ctxRef.current;
         stopInertia();
         dragVelSamplesRef.current = [];
-        pinchTriggeredDiveRef.current = false;
         useCelestialStore.getState().setGestureBlocked(true);
         c.markAdjustingRef.current(true);
         c.requestRender(4);
@@ -257,6 +249,7 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
       },
       onPanResponderMove: (evt) => {
         const c = ctxRef.current;
+        if (stageMoving(c)) return;
         c.requestRender(2);
         const touches = evt.nativeEvent.touches;
         if (touches.length >= 2) {
@@ -273,59 +266,26 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           }
           const dist = getTouchDist(touches);
           if (dist > 0) {
-            if (pinchTriggeredDiveRef.current && c.divingAnimFrameRef.current) return;
-            if (c.divingAnimFrameRef.current) {
-              cancelAnimationFrame(c.divingAnimFrameRef.current);
-              c.divingAnimFrameRef.current = null;
-              c.setDivingLocation(null);
-              beginPinch(dist);
-            }
             const distRatio = (c.pinchDistRef.current ?? dist) / dist;
-            if (pinchSkyRef.current || (pinchAtMinRef.current && distRatio > 1)) {
-              if (!pinchSkyRef.current) {
-                pinchSkyRef.current = true;
-                c.pinchZoomProgressRef.current = P_FOV_END;
-                endPinchZoom();
-              }
-              const nextP = progressFromPinch(c.pinchZoomProgressRef.current, distRatio);
-              if (nextP <= P_FOV_END) {
-                c.teleRef.current = TELE_MIN;
-                c.onChangeTelephotoRef.current?.(TELE_MIN);
-                c.applyZoomProgressRef.current(P_BASE, { force: true });
-                pinchSkyRef.current = false;
-                pinchAtMinRef.current = false;
-                c.pinchDistRef.current = dist;
-                c.pinchTeleRef.current = TELE_MIN;
-                c.pinchZoomProgressRef.current = P_BASE;
-              } else {
-                const wasDiving = Boolean(c.divingAnimFrameRef.current);
-                c.applyZoomProgressRef.current(nextP);
-                if (!wasDiving && c.divingAnimFrameRef.current) {
-                  pinchTriggeredDiveRef.current = true;
-                  return;
-                }
-              }
-            } else {
-              if (!pinchZoomActiveRef.current) {
-                pinchZoomActiveRef.current = true;
-                c.onPinchZoomStateRef?.current?.(true);
-              }
-              const rawTele = c.pinchTeleRef.current / distRatio;
-              const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
-              if (rawTele < TELE_MIN - 0.025) {
-                if (!minLimitFiredInPinchRef.current) {
-                  minLimitFiredInPinchRef.current = true;
-                  c.onZoomMinLimitRef?.current?.();
-                }
-              } else if (rawTele >= TELE_MIN + 0.04) {
-                minLimitFiredInPinchRef.current = false;
-              }
-              if (Math.abs(nextTele - c.teleRef.current) > 1e-3) {
-                c.teleRef.current = nextTele;
-                c.onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
-              }
-              c.applyZoomProgressRef.current(P_BASE);
+            if (!pinchZoomActiveRef.current) {
+              pinchZoomActiveRef.current = true;
+              c.onPinchZoomStateRef?.current?.(true);
             }
+            const rawTele = c.pinchTeleRef.current / distRatio;
+            const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
+            if (rawTele < TELE_MIN - 0.025) {
+              if (!minLimitFiredInPinchRef.current) {
+                minLimitFiredInPinchRef.current = true;
+                c.onZoomMinLimitRef?.current?.();
+              }
+            } else if (rawTele >= TELE_MIN + 0.04) {
+              minLimitFiredInPinchRef.current = false;
+            }
+            if (Math.abs(nextTele - c.teleRef.current) > 1e-3) {
+              c.teleRef.current = nextTele;
+              c.onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
+            }
+            c.applyZoomProgressRef.current(P_BASE);
             const samples = c.pinchSamplesRef.current;
             const tNow = Date.now();
             samples.push({ t: tNow, p: c.zoomProgressRef.current });
@@ -375,20 +335,8 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.lastSentAzElevRef.current.el = c.cameraElevRef.current;
         c.setCameraAzimuth(c.cameraAzRef.current);
         c.setCameraElevation(c.cameraElevRef.current);
-        const triggeredDive = pinchTriggeredDiveRef.current;
-        pinchTriggeredDiveRef.current = false;
-        const hadPinchOrOverlay = c.pinchSamplesRef.current.length > 0 || c.zoomProgressRef.current > P_FOV_END;
-        if (triggeredDive && c.divingAnimFrameRef.current) {
-          c.pinchSamplesRef.current = [];
-          endPinchZoom();
-          c.requestRender(5);
-          useCelestialStore.getState().setGestureBlocked(false);
-          c.markAdjustingRef.current(false);
-          return;
-        }
-        if (hadPinchOrOverlay) {
+        if (c.pinchSamplesRef.current.length > 0) {
           c.setCameraFov(c.fovRef.current);
-          if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(pinchRateFromSamples(c.pinchSamplesRef.current));
         } else if (!wasTap) {
           launchDragInertia(ctxRef, dragVelSamplesRef, inertiaRafRef);
         }
@@ -402,7 +350,6 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         const c = ctxRef.current;
         stopInertia();
         dragVelSamplesRef.current = [];
-        pinchTriggeredDiveRef.current = false;
         if (c.longPressTimerRef.current) {
           clearTimeout(c.longPressTimerRef.current);
           c.longPressTimerRef.current = null;
@@ -414,15 +361,10 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
         c.lastSentAzElevRef.current.el = c.cameraElevRef.current;
         c.setCameraAzimuth(c.cameraAzRef.current);
         c.setCameraElevation(c.cameraElevRef.current);
-        const triggeredDive = pinchTriggeredDiveRef.current;
-        pinchTriggeredDiveRef.current = false;
-        const hadPinchOrOverlay = c.pinchSamplesRef.current.length > 0 || c.zoomProgressRef.current > P_FOV_END;
+        const hadPinch = c.pinchSamplesRef.current.length > 0;
         c.pinchSamplesRef.current = [];
         endPinchZoom();
-        if (hadPinchOrOverlay && !(triggeredDive && c.divingAnimFrameRef.current)) {
-          c.setCameraFov(c.fovRef.current);
-          if (c.zoomProgressRef.current > P_FOV_END) c.settleZoomRef.current(0);
-        }
+        if (hadPinch) c.setCameraFov(c.fovRef.current);
         c.requestRender(3);
         useCelestialStore.getState().setGestureBlocked(false);
         c.markAdjustingRef.current(false);

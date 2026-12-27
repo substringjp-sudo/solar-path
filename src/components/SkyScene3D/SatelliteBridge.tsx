@@ -11,7 +11,7 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
+import { HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, P_SATELLITE_MAX, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -280,8 +280,10 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
   const containerRef = useRef<any>(null);
   const minLonDeltaRef = useRef(0);
   minLonDeltaRef.current = lonDeltaForProgress(P_FADE_START, homeLat, sizeRef.current.w / sizeRef.current.h) * 0.9;
+  const maxLonDeltaRef = useRef(0);
+  maxLonDeltaRef.current = lonDeltaForProgress(P_SATELLITE_MAX, homeLat, sizeRef.current.w / sizeRef.current.h);
   const panResponder = useSatelliteBridgeGestures({
-    minLonDeltaRef, homeLatRef: homeRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
+    minLonDeltaRef, maxLonDeltaRef, homeLatRef: homeRef, interactiveRef, orbitModeRef, viewRef, sizeRef,
     applyPose, notifySettled, panByScreenDelta, pickLatLon, onUserAdjustTilt, onSelectLocationRef, containerRef,
   });
 

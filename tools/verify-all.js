@@ -43,6 +43,7 @@ const STEPS = [
   { name: 'observed-weather', ...node('tools/audit/verify-observed-weather.js') },
   { name: 'road-grade', ...node('tools/audit/verify-road-grade.js') },
   { name: 'standard-lens', ...node('tools/audit/verify-standard-lens.js') },
+  { name: 'altitude-stage', ...node('tools/audit/verify-altitude-stage.js') },
   { name: 'cloud-layers', ...node('tools/audit/verify-cloud-layers.js') },
   { name: 'cloud-weather', ...node('tools/audit/verify-cloud-weather.js') },
   { name: 'cloud-wgsl', ...node('tools/webgpu/gen-cloud-wgsl.js', '--check') },

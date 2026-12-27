@@ -18,9 +18,9 @@ import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
-import { TELE_MIN, type SkyScene3DHandle } from './SkyScene3DTypes';
-import { easeInOutCubic, P_FOV_END } from '../../utils/navigation/zoomContinuum';
-import { buildStageDialActions } from './stageDialActions';
+import { type SkyScene3DHandle } from './SkyScene3DTypes';
+import { easeInOutCubic, P_ASCENT_START, P_FOV_END } from '../../utils/navigation/zoomContinuum';
+import { buildStageDialActions, cancelDive } from './stageDialActions';
 import type { C1 } from './skyScene3DState';
 
 export function useSky3D1(c: C1) {
@@ -319,20 +319,16 @@ export function useSky3D1(c: C1) {
     enterSpace: () => {
       if (overrideSceneTimeMsRef.current !== null || remoteViewRef.current !== null) return;
       cancelSettleRef.current();
-      if (divingAnimFrameRef.current !== null) {
-        cancelAnimationFrame(divingAnimFrameRef.current);
-        divingAnimFrameRef.current = null;
-      }
-      teleRef.current = TELE_MIN;
-      onChangeTelephotoRef.current?.(TELE_MIN);
-      const from = Math.max(0, zoomProgressRef.current);
+      cancelDive(c);
+      // 지금 눈높이 · 시야각 · 시선 그대로 상승 구간의 첫머리에서 출발합니다(자세는 `cameraPoseForProgress` 가 이어 줌).
+      const from = Math.max(P_ASCENT_START, zoomProgressRef.current);
       const target = 1.55;
       if (from >= target - 0.02) {
         applyZoomProgressRef.current(target, { force: true, keepCenter: true });
         return;
       }
       const t0 = performance.now();
-      const duration = Math.round(1100 + 550 * Math.max(0, target - from));
+      const duration = Math.round(1500 + 550 * Math.max(0, target - from));
       const step = () => {
         const t = Math.max(0, Math.min(1, (performance.now() - t0) / duration));
         const p = from + (target - from) * easeInOutCubic(t);

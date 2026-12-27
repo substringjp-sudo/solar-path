@@ -4,6 +4,7 @@
  * 기본은 접혀 있어 넓은 3D 뷰포트를 유지하고, 'I' 키 또는 하단 버튼으로 엽니다.
  * 2탭 구성: [시점 · 레이어] (줌·눈높이·노출·지상/우주·레이어·저장 장면·단축키) | [광학 · 효과] (렌즈·필터·필름·토이박스)
  */
+import { EYE_RANGE } from '../../utils/scene/sandboxDials';
 import React from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { LayerState, SkySettings, ToyboxMode, ToyboxWeatherInput } from '../../engine';
@@ -132,7 +133,7 @@ const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
         <RangeRow
           label={L3(language, '눈높이', 'Eye Height', '目線の高さ')}
           valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)} m`}
-          min={1.6} max={300} step={1} value={eyeH}
+          min={EYE_RANGE.min} max={EYE_RANGE.max} step={1} value={eyeH}
           presets={[{ label: '1.6m', value: 1.6 }, { label: '15m', value: 15 }, { label: '50m', value: 50 }, { label: '150m', value: 150 }]}
           onChange={onChangeEyeH}
         />

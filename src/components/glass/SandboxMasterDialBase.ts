@@ -24,7 +24,7 @@ export const ALL_DIAL_PARAMS: readonly SandboxDialParam[] = ['date', 'time', 'ev
 
 export const ZOOM_DIAL_RANGE: DialRange = { min: 0.5, max: 20 };
 export const ZOOM_MAJOR_MARKS = [0.5, 1, 1.5, 2, 3, 5, 10, 20] as const;
-export const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 300] as const;
+export const EYE_MAJOR_MARKS = [1.6, 5, 10, 30, 100, 200, 400] as const;
 export const DAY_MS = 24 * 3_600_000;
 export const HOUR_MS = 3_600_000;
 export const MIN_MS = 60_000;

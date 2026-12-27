@@ -1,13 +1,13 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
-import { P_FOV_END, P_HANDOFF, isPitchLocked } from '../../utils/navigation/zoomContinuum';
+import { P_FOV_END, isPitchLocked } from '../../utils/navigation/zoomContinuum';
 import { P_BASE, TELE_MAX, TELE_MIN } from './SkyScene3DTypes';
 import type { SkyGesturesContext } from './useSkyGestures';
 
 /**
  * 데스크탑 웹 전용 3D 하늘 입력 훅:
- * - 마우스 휠: 줌 배율(telephotoX) 조절 및 최소 줌 초과 시 우주/위성 모드 전환
+ * - 마우스 휠: 줌 배율(telephotoX) 조절(위성 · 우주로는 버튼으로만 올라감)
  * - Shift + 마우스 휠: 시간 스크럽(±10분 단위, forescape:time-scrub 이벤트 발행)
  * - 키보드 방향키 / WASD / + / -: 시선(방위·고도) 및 줌 미세 조절
  * - 마우스 커서: 3D 뷰포트에서 grab / grabbing 커서 피드백 제공
@@ -38,7 +38,7 @@ export function useDesktopSkyControls(
 
     const isInSkyStage = () => {
       const c = ctxRef.current;
-      return c.isActiveRef.current && !c.disableGesturesRef.current && c.zoomProgressRef.current < P_HANDOFF - 1e-4;
+      return c.isActiveRef.current && !c.disableGesturesRef.current && c.zoomProgressRef.current <= P_FOV_END;
     };
 
     const applyZoomDelta = (deltaZoom: number) => {
@@ -46,31 +46,13 @@ export function useDesktopSkyControls(
       if (!isInSkyStage()) return;
       c.cancelSettleRef.current();
 
-      const p = c.zoomProgressRef.current;
-      if (p > P_FOV_END) {
-        const nextP = Math.max(P_FOV_END, Math.min(P_HANDOFF + 0.15, p - deltaZoom * 0.12));
-        if (nextP <= P_FOV_END + 1e-4 && deltaZoom > 0) {
-          c.teleRef.current = TELE_MIN;
-          c.onChangeTelephotoRef.current?.(TELE_MIN);
-          c.applyZoomProgressRef.current(P_BASE, { force: true });
-        } else {
-          c.applyZoomProgressRef.current(nextP);
-        }
-        c.requestRender(4);
-        return;
-      }
-
       const factor = Math.pow(1.12, deltaZoom);
       const rawTele = c.teleRef.current * factor;
-      if (rawTele < TELE_MIN - 0.015 && deltaZoom < 0) {
-        c.onZoomMinLimitRef?.current?.();
-        c.applyZoomProgressRef.current(P_FOV_END + 0.04);
-      } else {
-        const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
-        c.teleRef.current = nextTele;
-        c.onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
-        c.applyZoomProgressRef.current(P_BASE);
-      }
+      if (rawTele < TELE_MIN - 0.015 && deltaZoom < 0) c.onZoomMinLimitRef?.current?.();
+      const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
+      c.teleRef.current = nextTele;
+      c.onChangeTelephotoRef.current?.(Math.round(nextTele * 10) / 10);
+      c.applyZoomProgressRef.current(P_BASE);
       c.setCameraFov(c.fovRef.current);
       c.requestRender(4);
     };

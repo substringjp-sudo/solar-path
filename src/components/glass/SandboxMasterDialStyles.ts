@@ -117,7 +117,7 @@ export const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
-  leftEdgeBtn: {
+  edgeBtn: {
     position: 'absolute',
     top: 7,
     height: 26,
@@ -127,7 +127,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 6,
   },
-  leftEdgeBtnText: {
+  edgeBtnText: {
     fontFamily: mono,
     fontSize: 10,
     fontWeight: '800',

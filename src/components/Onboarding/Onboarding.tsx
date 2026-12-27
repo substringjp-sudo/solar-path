@@ -3,7 +3,7 @@
  *
  * 처음 실행할 때(저장하는 `onboardingSeen`) 앱이 준비되는 대로 뜨고, 설정의 "안내 다시 보기"로 언제든 다시 엽니다.
  * 6장 구성:
- *  1) 3D 하늘 · 위성 · 우주 연속 이동 (핀치 줌아웃 · 길게 눌러 착륙)
+ *  1) 3D 하늘 · 위성 · 우주 연속 이동 (고도 레일 · 위성 버튼 · 길게 눌러 착륙)
  *  2) 타임라인 시간 이동 & 16일 노을 점수 · 데이터
  *  3) 샌드박스(눈높이·화각·노출) & 3D 레이어
  *  4) AR 카메라 촬영 · 상황별 모드 추천 · 장면 저장
@@ -66,9 +66,9 @@ const stepsOf = (lang: Lang): Step[] => [
     title: L3(lang, '땅에서 우주까지 한 번에 탐색', 'Explore from ground to space', '地上から宇宙までシームレスに探索'),
     sub: L3(
       lang,
-      '화면을 드래그해 360° 하늘·지형·구름을 둘러보고, 두 손가락으로 줌아웃하면 위성 지형과 우주 지구본까지 이어집니다. 위성·우주에서 원하는 곳을 길게 누르면 바로 착륙해 그 자리의 하늘을 볼 수 있어요.',
-      'Drag to look around 360° terrain and clouds, or pinch out to ascend seamlessly to 3D satellite relief and the space globe. Long-press any spot in satellite or space view to land right there.',
-      'ドラッグで360°の空・地形・雲を見渡し、ピンチアウトで3D衛星地形から宇宙グローブまで連続移動できます。衛星や宇宙で好きな場所を長押しすると、そのスポットへすぐ着陸できます。',
+      '화면을 드래그해 360° 하늘·지형·구름을 둘러보고, 오른쪽 고도 레일을 위로 밀면 위성 지형과 우주 지구본까지 이어집니다. 위성·우주에서 원하는 곳을 길게 누르면 바로 착륙해 그 자리의 하늘을 볼 수 있어요.',
+      'Drag to look around 360° terrain and clouds, or slide the altitude rail on the right up to ascend to 3D satellite relief and the space globe. Long-press any spot in satellite or space view to land right there.',
+      'ドラッグで360°の空・地形・雲を見渡し、右の高度レールを上へ動かすと3D衛星地形から宇宙グローブまで連続移動できます。衛星や宇宙で好きな場所を長押しすると、そのスポットへすぐ着陸できます。',
     ),
   },
   {

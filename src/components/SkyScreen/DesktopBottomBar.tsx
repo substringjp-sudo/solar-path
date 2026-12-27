@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Aperture, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset, Timer } from '../ui/icons';
 import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
+import { EYE_RANGE } from '../../utils/scene/sandboxDials';
 import { L3 } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
 import { DesktopStepperChip as StepperChip } from './DesktopStepperChip';
@@ -122,8 +123,8 @@ const TimelineTrack: React.FC<{
 
 const dragZoom = (start: number, dx: number) => Math.max(0.5, Math.min(20, Math.round(start * Math.pow(1.012, dx) * 100) / 100));
 const wheelZoom = (cur: number, steps: number) => Math.max(0.5, Math.min(20, Math.round(cur * Math.pow(1.14, steps) * 100) / 100));
-const dragEye = (start: number, dx: number) => Math.max(1.6, Math.min(300, Math.round(start * Math.pow(1.016, dx) * 10) / 10));
-const wheelEye = (cur: number, steps: number) => Math.max(1.6, Math.min(300, Math.round(cur * Math.pow(1.16, steps) * 10) / 10));
+const dragEye = (start: number, dx: number) => Math.max(EYE_RANGE.min, Math.min(EYE_RANGE.max, Math.round(start * Math.pow(1.016, dx) * 10) / 10));
+const wheelEye = (cur: number, steps: number) => Math.max(EYE_RANGE.min, Math.min(EYE_RANGE.max, Math.round(cur * Math.pow(1.16, steps) * 10) / 10));
 const dragEv = (start: number, dx: number) => Math.max(-3, Math.min(3, Math.round((start + dx * 0.015) * 100) / 100));
 const wheelEv = (cur: number, steps: number) => Math.max(-3, Math.min(3, Math.round((cur + steps * 0.2) * 100) / 100));
 

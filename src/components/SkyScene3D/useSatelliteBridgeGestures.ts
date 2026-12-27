@@ -34,6 +34,8 @@ export interface SatelliteBridgeGestureCtx {
   homeLatRef?: React.MutableRefObject<{ lat: number; lon: number }>;
   /** 부모(줌 진행도 하한 P_HANDOFF)가 허용하는 가장 작은 지도 폭(°). 이보다 더 확대하면 부모가 되돌려 깜빡입니다. */
   minLonDeltaRef?: React.MutableRefObject<number>;
+  /** 위성 단계의 가장 넓은 지도 폭(°). 지구본으로는 버튼으로만 넘어가므로 손짓은 여기서 멈춥니다. */
+  maxLonDeltaRef?: React.MutableRefObject<number>;
   onSelectLocationRef: React.MutableRefObject<((coord: { latitude: number; longitude: number }) => void) | undefined>;
   containerRef?: React.RefObject<any>;
 }
@@ -150,7 +152,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
           }
           const base = twoRef.current;
           const scaleRatio = base.dist / m.dist;
-          const nextLonDelta = Math.max(MIN_LON_DELTA, c.minLonDeltaRef?.current ?? 0, Math.min(MAX_LON_DELTA, base.lonDelta * scaleRatio));
+          const nextLonDelta = Math.max(MIN_LON_DELTA, c.minLonDeltaRef?.current ?? 0, Math.min(MAX_LON_DELTA, c.maxLonDeltaRef?.current ?? MAX_LON_DELTA, base.lonDelta * scaleRatio));
           const { h } = c.sizeRef.current;
           const straighten = bridgeStraightenFactor(nextLonDelta, c.homeLatRef?.current.lat ?? v.lat, w / Math.max(1, h));
 
@@ -266,7 +268,7 @@ export function useSatelliteBridgeGestures(ctx: SatelliteBridgeGestureCtx) {
       const nextLonDelta = Math.max(
         MIN_LON_DELTA,
         c.minLonDeltaRef?.current ?? 0,
-        Math.min(MAX_LON_DELTA, v.lonDelta * scaleRatio),
+        Math.min(MAX_LON_DELTA, c.maxLonDeltaRef?.current ?? MAX_LON_DELTA, v.lonDelta * scaleRatio),
       );
       const straighten = bridgeStraightenFactor(
         nextLonDelta,

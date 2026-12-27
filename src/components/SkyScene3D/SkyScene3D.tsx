@@ -69,6 +69,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     topInset = 0,
     bottomInset = 0,
     eyeHeightM,
+    onChangeEyeHeight,
     exposureScale = 1,
     shutterS = null,
     toyboxMode = null,
@@ -79,7 +80,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   },
   ref
 ) => {
-  const c0: C0 = { sim, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, theme, layers, fullScreen, skySettings, trackingTarget, onSelectTrackingTarget, timeline, isActive, isSliding, cameraAzimuthProp, registerPrimary, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, hideCompassBar, onAscendedChange, onSpaceModeChange, telephotoX, onChangeTelephoto, onPinchZoomState, onZoomMinLimit, showLensInfo, topInset, bottomInset, eyeHeightM, exposureScale, shutterS, toyboxMode, pickEnabled, onPickTarget, onContextMenuPick, pickedTarget, ref };
+  const c0: C0 = { sim, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, theme, layers, fullScreen, skySettings, trackingTarget, onSelectTrackingTarget, timeline, isActive, isSliding, cameraAzimuthProp, registerPrimary, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, hideCompassBar, onAscendedChange, onSpaceModeChange, telephotoX, onChangeTelephoto, onPinchZoomState, onZoomMinLimit, onChangeEyeHeight, showLensInfo, topInset, bottomInset, eyeHeightM, exposureScale, shutterS, toyboxMode, pickEnabled, onPickTarget, onContextMenuPick, pickedTarget, ref };
   const c1 = { ...c0, ...useSky3D0(c0) };
   const c2 = { ...c1, ...useSky3D1(c1) };
   const c3 = { ...c2, ...useSky3D2(c2) };

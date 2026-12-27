@@ -516,12 +516,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'height') {
-            if (st.onEnterSpace && ds.eyeT >= 0.98 && -g.dx > 52 && !ds.spaceTriggered) {
-              ds.spaceTriggered = true;
-              hapticTickMajor();
-              st.onEnterSpace();
-              return;
-            }
             const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
             const q = Math.round(nextT * 45);
             if (q !== ds.lastQuant) {
@@ -818,17 +812,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
     if (activeParam === 'height') {
       const curT = valueToT(eyeHeightM, EYE_RANGE);
-      if (onEnterSpace) {
-        const spaceU = (1.11 - curT) / 0.45;
-        if (Math.abs(spaceU) <= 1.04) {
-          out.push({
-            key: 'h-space',
-            u: spaceU,
-            kind: 'major',
-            label: L3(language, '우주↗', 'Space↗', '宇宙↗'),
-          });
-        }
-      }
       const totalSub = 60;
       for (let i = 0; i <= totalSub; i++) {
         const t = i / totalSub;
@@ -905,7 +888,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       });
     }
     return out;
-  }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec, onEnterSpace, stageTelemetry]);
+  }, [activeParam, displayMs, tz, isLiveTicking, language, lang, exposure, zoomX, eyeHeightM, effIso, effShutterS, astroDurationSec, effAstroSubS, tlDurationMin, tlVideoSec, stageTelemetry]);
 
   const trackCenterMs = isLiveTicking ? displayMs : Math.round(displayMs / MIN_MS) * MIN_MS;
   // 눈금 아래 띠: 노을 점수(밝아짐) 띠 + 일출 · 일몰 표시. 눈금과 같은 원통 투영(±2.5시간)으로 위치를 맞춥니다.
@@ -1073,11 +1056,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   const exitTranslateX = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [-(exitingStrip?.dir ?? 1) * 14, 0] });
   const exitScale = stripExitAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
 
-  const leftEdgeAction = useMemo(() => {
-    if (activeParam === 'zoom' && onEnterSpace && zoomX <= ZOOM_DIAL_RANGE.min + 0.005) {
+  const edgeAction = useMemo(() => {
+    if (activeParam === 'height' && onEnterSpace) {
       return {
         testID: 'dial-enter-satellite',
-        label: L3(language, '← 위성으로', '← Satellite', '← 衛星へ'),
+        side: { right: 4 },
+        label: L3(language, '위성 →', 'Satellite →', '衛星 →'),
         onPress: () => {
           hapticTickMajor();
           onEnterSpace();
@@ -1087,6 +1071,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     if ((activeParam === 'satAlt' || activeParam === 'satZoom') && onEnterSpaceFromSatellite) {
       return {
         testID: 'dial-enter-globe',
+        side: { right: Math.round(width / 2) + 12 },
         label: L3(language, '← 지구본으로', '← Globe', '← 地球儀へ'),
         onPress: () => {
           hapticTickMajor();
@@ -1095,7 +1080,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       };
     }
     return null;
-  }, [activeParam, onEnterSpace, onEnterSpaceFromSatellite, zoomX, language]);
+  }, [activeParam, onEnterSpace, onEnterSpaceFromSatellite, width, language]);
 
   return (
     <View
@@ -1287,23 +1272,23 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
 
       </View>
-      {leftEdgeAction && !collapseCtx.collapsed ? (
+      {edgeAction && !collapseCtx.collapsed ? (
         <Pressable
-          testID={leftEdgeAction.testID}
-          onPress={leftEdgeAction.onPress}
+          testID={edgeAction.testID}
+          onPress={edgeAction.onPress}
           hitSlop={6}
           style={({ pressed }) => [
-            styles.leftEdgeBtn,
+            styles.edgeBtn,
+            edgeAction.side,
             {
-              right: Math.round(width / 2) + 12,
               borderColor: ink.accent,
               backgroundColor: ink.frostBg,
               opacity: pressed ? 0.72 : 1,
             },
           ]}
         >
-          <Text style={[styles.leftEdgeBtnText, { color: ink.accent }]} numberOfLines={1}>
-            {leftEdgeAction.label}
+          <Text style={[styles.edgeBtnText, { color: ink.accent }]} numberOfLines={1}>
+            {edgeAction.label}
           </Text>
         </Pressable>
       ) : null}

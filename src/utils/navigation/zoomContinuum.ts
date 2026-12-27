@@ -36,13 +36,15 @@ export { clamp01, smoothstep, wrap180 };
 
 /** 0~1: 지상 시야각 30° → 120°. */
 export const P_FOV_END = 1.0;
+/** 상승이 시작되고 착륙이 끝나는 진행도(지상 구간 바로 위). */
+export const P_ASCENT_START = P_FOV_END + 1e-4;
 /** 이 진행도(~120 m)까지는 상하 각도 조절 허용, 이후 P_TILT_END 까지 수직 아래(-90°)로 강제 숙임. */
 export const P_PITCH_LOCK_START = 1.12;
 /** 이 진행도에서 내려다보기(시선 −90°·시야각 46°)가 끝납니다. */
 export const P_TILT_END = 1.28;
-/** 지상 눈높이(오른쪽 고도 눈금): 100 m 까지 상하 각도 자유 조절, 100→300 m 에서 수직 아래(-90°)로 강제 고정. */
-export const EYE_PITCH_LOCK_M = 100;
-export const EYE_MAX_ALT_M = 300;
+/** 지상 눈높이(고도 레일 · 다이얼): 300 m 까지 상하 각도 자유 조절, 300→400 m 에서 수직 아래(-90°)로 고정. 상한은 모든 높이 조절 UI 가 이 값을 씁니다(`sandboxDials.EYE_RANGE`). */
+export const EYE_PITCH_LOCK_M = 300;
+export const EYE_MAX_ALT_M = 400;
 /** 위성 브릿지가 3D 위로 겹쳐 오르기 시작. */
 export const P_FADE_START = 1.3;
 /** 넘기는 점 — 위성 브릿지가 다 덮고 3D 는 멈춥니다. 고도 = `HANDOFF_ALT_M`. */
@@ -51,6 +53,8 @@ export const P_HANDOFF = 1.38;
 export const P_MAP_MOUNT = 1.80;
 /** 위성 브릿지 위로 지구본(EarthGlobeGL)이 겹쳐 오르기 시작(~215km 폭, 메르카토르 구간). */
 export const P_GLOBE_FADE_START = 1.92;
+/** 위성 단계 안에서 손짓 · 고도 다이얼로 갈 수 있는 가장 높은 진행도 — 지구본으로는 버튼으로만 넘어갑니다. */
+export const P_SATELLITE_MAX = P_GLOBE_FADE_START - 0.01;
 /** 지구본이 위성 브릿지를 완전히 덮는 진행도(~510km 폭). */
 export const P_GLOBE_FADE_END = 2.12;
 export const P_MAX = 3.0;
@@ -110,7 +114,7 @@ export const mapZoomRate = (latDeg: number, aspect: number) =>
  * 진행도 → 카메라 고도(m). 0~1 은 지상, 1~P_HANDOFF 는 로그 고도 2차식(넘기는 점에서
  * 값·기울기가 지도와 같음), 그 뒤는 지도 폭을 따라가는 **가상** 고도입니다.
  */
-export const altitudeForProgress = (p: number, latDeg: number, aspect: number): number => {
+export const altitudeForProgress = (p: number, latDeg: number, aspect: number, eyeHeightM: number = EYE_ALT_M): number => {
   if (p <= P_FOV_END) return EYE_ALT_M;
   const m = mapZoomRate(latDeg, aspect);
   const sh = P_HANDOFF - P_FOV_END;
@@ -121,19 +125,21 @@ export const altitudeForProgress = (p: number, latDeg: number, aspect: number): 
   let c = (sh * m - L) / (sh * sh);
   let b = m - 2 * c * sh;
   if (c > 0) { c = 0; b = L / sh; }   // 지도 속도가 비정상적으로 빠르면(이론상만) 직선
-  return EYE_ALT_M * Math.exp(b * s + c * s * s);
+  // 떠나는(내려앉는) 눈높이에서 끊김 없이 이어지게: 차이를 P_TILT_END 까지 0 으로 줄입니다(지도와 겹치는 구간은 그대로).
+  const k = 1 - clamp01(s / (P_TILT_END - P_FOV_END));
+  return EYE_ALT_M * Math.exp(b * s + c * s * s + Math.log(Math.max(0.5, eyeHeightM) / EYE_ALT_M) * k * k);
 };
 
 /** 내려다보기 섞임 0→1 (P_PITCH_LOCK_START → P_TILT_END, 부드럽게). */
 export const tiltBlend = (p: number) => smoothstep((p - P_PITCH_LOCK_START) / (P_TILT_END - P_PITCH_LOCK_START));
 
-/** 지상 눈높이(100→300 m)에서 수직 아래(-90°)로 강제 숙여지는 섞임 0→1. */
+/** 지상 눈높이(`EYE_PITCH_LOCK_M` → `EYE_MAX_ALT_M`)에서 수직 아래(-90°)로 강제 숙여지는 섞임 0→1. */
 export const groundEyePitchBlend = (eyeHeightM?: number): number =>
   eyeHeightM !== undefined && eyeHeightM > EYE_PITCH_LOCK_M
     ? smoothstep((eyeHeightM - EYE_PITCH_LOCK_M) / (EYE_MAX_ALT_M - EYE_PITCH_LOCK_M))
     : 0;
 
-/** 상하 각도(pitch) 조작이 잠기는 구간인지 여부(핀치 P_PITCH_LOCK_START 이상 또는 지상 눈높이 100 m 초과). */
+/** 상하 각도(pitch) 조작이 잠기는 구간인지 여부(상승 진행도 P_PITCH_LOCK_START 이상 또는 지상 눈높이 `EYE_PITCH_LOCK_M` 초과). */
 export const isPitchLocked = (p: number, eyeHeightM?: number): boolean =>
   p >= P_PITCH_LOCK_START || (p <= P_FOV_END && (eyeHeightM ?? EYE_ALT_M) > EYE_PITCH_LOCK_M);
 
@@ -165,16 +171,17 @@ export const cameraPoseForProgress = (
   eyeHeightM?: number,
 ): CameraPose => {
   const pTilt = tiltBlend(p);
-  const eyeTilt = p <= P_FOV_END ? groundEyePitchBlend(eyeHeightM) : 0;
+  const eyeTilt = groundEyePitchBlend(eyeHeightM);
   const pitchT = Math.max(pTilt, eyeTilt);
   const elevDeg = groundElev + (HANDOFF_ELEV_DEG - groundElev) * pitchT;
   const fovT = smoothstep((p - P_FOV_END) / (P_TILT_END - P_FOV_END));
-  const fovDeg = p <= P_FOV_END ? groundFov : 120 + (NADIR_FOV_DEG - 120) * fovT;
+  // 지상에서 보던 시야각에서 바로 이어집니다(예전에는 120° 까지 벌어졌다 좁아졌습니다).
+  const fovDeg = p <= P_FOV_END ? groundFov : groundFov + (NADIR_FOV_DEG - groundFov) * fovT;
   // 수직 아래(-90°)로 내려다보는 상태에서도 사용자가 돌린 좌우 방위각(azDeg)을 유지해 위성뷰와 1:1로 이어 붙입니다.
   const azDeg = ((groundAz % 360) + 360) % 360;
   const altitudeM = p <= P_FOV_END && eyeHeightM !== undefined
     ? eyeHeightM
-    : altitudeForProgress(Math.min(p, P_HANDOFF), latDeg, aspect);
+    : altitudeForProgress(Math.min(p, P_HANDOFF), latDeg, aspect, eyeHeightM);
   return {
     altitudeM,
     fovDeg, elevDeg, azDeg, up: cameraUp(elevDeg, azDeg),
@@ -351,19 +358,6 @@ export const easeInOutCubic = (t: number) => {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 };
 /**
- * 두 손가락 줌의 최근 표본(ms, 진행도)에서 손을 뗀 순간의 속도(진행도/초). 표본이 0.1 초 안에 없거나
- * 마지막 표본이 오래됐으면(손가락을 멈춘 뒤 뗌) 0.
- */
-export const pinchRateFromSamples = (samples: Array<{ t: number; p: number }>, nowMs = Date.now()): number => {
-  if (samples.length < 2) return 0;
-  const a = samples[0], b = samples[samples.length - 1];
-  const dt = (b.t - a.t) / 1000;
-  if (dt < 0.016 || nowMs - b.t > 80) return 0;
-  const r = (b.p - a.p) / dt;
-  return Math.abs(r) < 0.15 ? 0 : r;
-};
-
-/**
  * 줌인으로 넘기는 점에 다가갈 때 지도 한가운데를 관측점으로 데려옵니다. 진행도가
  * `pPrev → pNew` 로 줄어든 몫만큼 남은 거리를 줄여 **넘기는 점에서 정확히 관측점**
  * (3D 카메라 바로 아래)이 됩니다. 줌아웃·넘기는 점 아래에서는 그대로 둡니다.
@@ -380,12 +374,4 @@ export const homeCenterStep = (
     latitude: center.latitude + (home.latitude - center.latitude) * k,
     longitude: wrap180(center.longitude + wrap180(home.longitude - center.longitude) * k),
   };
-};
-
-/** 손짓 배율 → 진행도 변화. 오므리기(ratio > 1)가 줌아웃입니다. 상공·위성 브릿지 구간은 속도를 완만하게 낮춰 준비 시간을 확보합니다. */
-export const PINCH_GAIN = 0.28;
-export const PINCH_GAIN_ASCENT = 0.19;
-export const progressFromPinch = (startProgress: number, distRatio: number) => {
-  const gain = startProgress >= P_FOV_END ? PINCH_GAIN_ASCENT : PINCH_GAIN;
-  return Math.max(0, Math.min(P_MAX, startProgress + Math.log(distRatio) * gain));
 };

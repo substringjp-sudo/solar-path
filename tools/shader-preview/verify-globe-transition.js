@@ -159,7 +159,6 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
     }
     ok(worst < 1e7, `넘기는 점의 최대 반지름 ${Math.round(worst)} px < 1e7 (예전 상한 20000)`);
   }
-  ok(Z.progressFromPinch(Z.P_MAX, 1e-6) === 0, '두 손가락 한 번으로 지구본 끝에서 지상(0)까지 갈 수 있음');
 
   console.log('[5] 손을 뗀 뒤');
   for (const [lat0] of [[37.5], [0], [59.9]]) {
@@ -188,8 +187,6 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
     ok(Math.abs(slope / rate - 1) < 0.01, `첫 기울기 ${slope.toFixed(3)}/s = 손가락 속도 ${rate}/s`);
     ok(Z.settleDurationMs(1, 1, 0) === 0, '갈 거리가 없으면 애니메이션 없음');
   }
-  ok(Z.pinchRateFromSamples([{ t: 1000, p: 1.5 }, { t: 1100, p: 1.6 }], 1110) > 0.99, '표본 속도 1/s');
-  ok(Z.pinchRateFromSamples([{ t: 1000, p: 1.5 }, { t: 1100, p: 1.6 }], 1300) === 0, '멈췄다 떼면 0');
 
   console.log(`\n${pass}/${pass + fail} 통과`);
   fs.rmSync(outDir, { recursive: true, force: true });

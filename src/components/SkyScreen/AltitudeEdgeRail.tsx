@@ -7,7 +7,7 @@ import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { color, mono } from '../../theme/tokens';
 import { clamp, clamp01 } from '../../utils/math';
-import { roundEye, tToValue, valueToT, type DialRange } from '../../utils/scene/sandboxDials';
+import { EYE_RANGE, roundEye, tToValue, valueToT, type DialRange } from '../../utils/scene/sandboxDials';
 import { roundSpaceDist, type ViewStage } from '../../utils/scene/stageDialConfig';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
@@ -22,7 +22,7 @@ const TAP_MOVE_PX = 6;
 const EMIT_THROTTLE_MS = 36;
 const TRANSITION_COOLDOWN_MS = 320;
 
-const GROUND_RANGE: DialRange = { min: 1.6, max: 300 };
+const GROUND_RANGE: DialRange = EYE_RANGE;
 const SAT_RANGE: DialRange = { min: 20, max: 200 };
 const SPACE_RANGE: DialRange = { min: 1500, max: 40000 };
 

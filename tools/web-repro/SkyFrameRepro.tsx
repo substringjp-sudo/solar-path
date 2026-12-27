@@ -104,7 +104,7 @@ export function SkyFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) {
         customRuler={Q.dial ? (
           <SandboxMasterDial
             language={lang} timeMs={timeMs} tz={tz} nowMs={C} live={false}
-            exposure={0} zoomX={1} eyeHeightM={1.6}
+            exposure={0} zoomX={1} eyeHeightM={Q.eye ?? 1.6} onEnterSpace={() => {}}
             initialParam={Q.param ?? 'time'} autoResetToTimeMs={Q.auto ? 1500 : undefined}
             sunriseMs={C - 1.2 * 3600000} sunriseLabel="일출 06:51" sunsetMs={C + 1.1 * 3600000} sunsetLabel="일몰 17:20"
             scoreSamples={Array.from({ length: 21 }, (_, i) => ({ t: C - 2.5 * 3600000 + i * 0.25 * 3600000, score: Math.max(0, 90 - Math.abs(i - 14) * 22) }))}

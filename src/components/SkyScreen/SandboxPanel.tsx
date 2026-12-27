@@ -20,7 +20,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { color as DARK, mono, radius } from '../../theme/tokens';
 import { L3 } from '../../utils/ui/i18n';
 import { MoveStick, ViewReadout } from './SandboxDials';
-import type { ViewAzEl } from '../../utils/scene/sandboxDials';
+import { EYE_TICKS, type ViewAzEl } from '../../utils/scene/sandboxDials';
 import { MODE_MAX_SPEED_MPS, MOVE_MODES, formatSpeed, type HeadingRef, type MoveMode } from '../../utils/navigation/joystickMotion';
 import type { LatLon } from '../../utils/navigation/joystickDriver';
 import { loadBar, type LoadBar, type LoadProgress } from '../../utils/perf/loadProgress';
@@ -39,7 +39,7 @@ export interface FarStatus {
   failed?: number;
 }
 
-export const EYE_HEIGHT_CHOICES_M = [1.6, 10, 30, 100, 300] as const;
+export const EYE_HEIGHT_CHOICES_M = EYE_TICKS;
 
 /** 이 거리(m) 넘게 떨어지면 "내 위치 아님". */
 export const AWAY_THRESHOLD_M = 150;

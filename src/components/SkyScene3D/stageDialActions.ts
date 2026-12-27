@@ -1,7 +1,6 @@
 /**
  * stageDialActions.ts — SkyScene3D의 단계 전환(착륙·우주 진입) 및 위성·우주 다이얼 적용 헬퍼.
  */
-import { P_BASE } from './SkyScene3DTypes';
 import {
   altitudeForProgress,
   easeInOutCubic,
@@ -11,16 +10,22 @@ import {
   P_GLOBE_FADE_START,
   P_HANDOFF,
   P_MAX,
+  P_SATELLITE_MAX,
 } from '../../utils/navigation/zoomContinuum';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { C1 } from './skyScene3DState';
 
+/** 내려오던 착륙을 멈춥니다(다시 올라가기 전에). */
+export function cancelDive(c: Pick<C1, 'divingAnimFrameRef' | 'setDivingLocation'>): void {
+  if (c.divingAnimFrameRef.current === null) return;
+  cancelAnimationFrame(c.divingAnimFrameRef.current);
+  c.divingAnimFrameRef.current = null;
+  c.setDivingLocation(null);
+}
+
 export function buildStageDialActions(c: C1) {
-  const animateProgress = (from: number, target: number, duration: number, keepCenter: boolean) => {
-    const stepOpts = (force: boolean) =>
-      keepCenter
-        ? (force ? { force: true, keepCenter: true } : { keepCenter: true })
-        : (force ? { force: true, resetToHome: true } : { resetToHome: true });
+  const animateProgress = (from: number, target: number, duration: number) => {
+    const stepOpts = (force: boolean) => (force ? { force: true, keepCenter: true } : { keepCenter: true });
     if (Math.abs(target - from) < 1e-4 || duration <= 0) {
       c.applyZoomProgressRef.current(target, stepOpts(true));
       return;
@@ -44,24 +49,23 @@ export function buildStageDialActions(c: C1) {
     enterSpaceFromSatellite: () => {
       if (c.overrideSceneTimeMsRef.current !== null || c.remoteViewRef.current !== null) return;
       c.cancelSettleRef.current();
+      cancelDive(c);
       const from = Math.max(P_HANDOFF, c.zoomProgressRef.current);
       const target = 2.35;
       const duration = Math.round(1150 + 550 * Math.max(0, target - from));
-      animateProgress(from, target, duration, true);
+      animateProgress(from, target, duration);
     },
     landToGround: () => {
       if (c.overrideSceneTimeMsRef.current !== null || c.remoteViewRef.current !== null) return;
-      c.cancelSettleRef.current();
-      const from = c.zoomProgressRef.current;
-      const duration = Math.round(1300 + 650 * Math.max(0, from - P_BASE));
-      animateProgress(from, P_BASE, duration, false);
+      // 착륙은 한 길(`startDivingLanding`): 눈높이 1.6 m · 줌 1× · 떠나기 전 상하 시선으로 끝납니다.
+      c.startDivingLandingRef.current(c.homeRef.current.latitude, c.homeRef.current.longitude);
     },
     setSatelliteDial: (patch: { altKm?: number; fovZoom?: number; tiltDeg?: number; yawDeg?: number; exagScale?: number }) => {
       if (patch.altKm !== undefined && Number.isFinite(patch.altKm)) {
         const vs = c.viewSizeRef.current;
         const rate = mapZoomRate(c.homeRef.current.latitude, Math.max(0.3, vs.w / Math.max(1, vs.h)));
         const rawP = P_HANDOFF + Math.log(Math.max(1, (patch.altKm * 1000) / HANDOFF_ALT_M)) / rate;
-        c.applyZoomProgressRef.current(Math.max(P_HANDOFF, Math.min(P_GLOBE_FADE_START - 0.01, rawP)), { force: true, keepCenter: true });
+        c.applyZoomProgressRef.current(Math.max(P_HANDOFF, Math.min(P_SATELLITE_MAX, rawP)), { force: true, keepCenter: true });
       }
       if (patch.fovZoom !== undefined || patch.tiltDeg !== undefined || patch.yawDeg !== undefined || patch.exagScale !== undefined) {
         c.satelliteBridgeRef.current?.setDialView?.(patch);

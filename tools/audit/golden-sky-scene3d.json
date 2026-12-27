@@ -440,5 +440,31 @@
    "clearEye": "8dabdeca",
    "afterRenderState": "77074ba4"
   }
+ },
+ "satellite-and-land": {
+  "html": "9aae9de1",
+  "htmlLen": 47242,
+  "store": "873d2da3",
+  "nodes": 412,
+  "texts": "e2107439",
+  "calls": "",
+  "ncalls": 0,
+  "probe": {
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "renderState0": "77074ba4",
+   "volReady": "0b069958",
+   "bufMean": "14cd0a2b",
+   "eye0": "8dabdeca",
+   "bldProg": "54acde3c",
+   "horizon": "77074ba4",
+   "skyline": "77074ba4",
+   "setView": "77074ba4",
+   "setView2": "77074ba4",
+   "clearLens": "77074ba4",
+   "target": "77074ba4",
+   "setEye": "226327f9",
+   "clearEye": "8dabdeca",
+   "afterRenderState": "77074ba4"
+  }
  }
 }
