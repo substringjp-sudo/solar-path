@@ -157,6 +157,7 @@ struct DemFlattenStats {
   float meanDropM = 0.0f;
   float maxDropM = 0.0f;
   float maxRaiseM = 0.0f;
+  uint32_t roadNodes = 0;   // 도로 다듬기(road_grade_bake.h)가 쓴 점 수
   bool cancelled = false;
 };
 

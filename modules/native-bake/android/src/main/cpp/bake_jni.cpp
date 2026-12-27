@@ -323,6 +323,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildingHeightTex(
 
 // DEM 건물/수면/발자국/도로 평탄화 → RGBA8(n*n*4) + 16바이트 메타(uint32 touched, float meanDropM, maxDropM, maxRaiseM). 취소 시 nullptr.
 // ints = [n, coverSize, waterCount, fpCount, paveSize, (선택) genLo, genHi]
+// paveSize < 0: pave 자리에 도로 중심선 float32 |paveSize| 개(road_grade_bake.h) — 이때 메타는 20바이트(뒤 4 = 도로 점 수)
 // scalars = [tileSpanM, observerU, observerV, coverHalfM, paveHalfM, ...waterMeta(size, halfM pairs)]
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
@@ -390,20 +391,28 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
     env->GetByteArrayRegion(paveBytes, 0, (jsize)paveIn.size(), reinterpret_cast<jbyte*>(paveIn.data()));
   }
 
+  std::vector<float> roads;
+  if (paveSize < 0 && paveBytes && (size_t)env->GetArrayLength(paveBytes) >= (size_t)-paveSize * 4) {
+    roads.resize((size_t)-paveSize);
+    env->GetByteArrayRegion(paveBytes, 0, (jsize)(roads.size() * 4), reinterpret_cast<jbyte*>(roads.data()));
+  }
+
   size_t rgbaBytesLen = (size_t)n * n * 4;
-  std::vector<uint8_t> out(rgbaBytesLen + 16);
+  std::vector<uint8_t> out(rgbaBytesLen + (roads.empty() ? 16 : 20));
   auto stats = bake::flattenDemPatchRgba(
       rgbaIn.data(), n, tileSpanM, obsU, obsV,
       coverIn.empty() ? 0 : coverSize, coverHalfM, coverIn.empty() ? nullptr : coverIn.data(),
       waterRefs,
       fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
       paveIn.empty() ? 0 : paveSize, paveHalfM, paveIn.empty() ? nullptr : paveIn.data(),
+      roads.data(), roads.size(),
       out.data(), cancel);
   if (stats.cancelled || cancel.isCancelled()) return nullptr;
   std::memcpy(out.data() + rgbaBytesLen + 0, &stats.touched, 4);
   std::memcpy(out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
   std::memcpy(out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
   std::memcpy(out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
+  if (!roads.empty()) std::memcpy(out.data() + rgbaBytesLen + 16, &stats.roadNodes, 4);
 
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));

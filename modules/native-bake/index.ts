@@ -770,6 +770,8 @@ export async function nativeFlattenDemPatch(args: {
   water?: Array<{ size: number; halfM: number; data: Uint8Array }>;
   footprints?: Float32Array[];
   pave?: { size: number; halfM: number; data: Uint8Array };
+  /** 도로 중심선 묶음(`roadGrade.ts` packRoads). 있으면 pave 대신 씀. 이걸 모르는 옛 네이티브면 pave 로 다시 부름. */
+  roads?: Float32Array | null;
   gen?: number;
 }): Promise<NativeDemFlattenOut | null> {
   const b = await getBackendAsync();
@@ -778,6 +780,7 @@ export async function nativeFlattenDemPatch(args: {
   if (activeGen === null) return null;
   try {
     const { rgba, n, tileSpanM, observerU, observerV, coverSize, coverHalfM, coverData, water, footprints, pave } = args;
+    const roads = args.roads?.length ? args.roads : null;
     const wList = water ?? [];
     const fpList = footprints ?? [];
     const scalars: number[] = [tileSpanM, observerU, observerV, coverHalfM, pave?.halfM ?? 0];
@@ -804,15 +807,16 @@ export async function nativeFlattenDemPatch(args: {
       fpOff += fpList[i].length;
     }
     const [genLo, genHi] = packGenLoHi(activeGen);
-    const ints = [n, coverSize, wList.length, fpList.length, pave?.size ?? 0, genLo, genHi];
+    const ints = [n, coverSize, wList.length, fpList.length, roads ? -roads.length : pave?.size ?? 0, genLo, genHi];
     const res = await b.flattenDemPatch(
       ints, scalars, rgba, coverData, waterBytes,
       new Uint8Array(fpLens.buffer, fpLens.byteOffset, fpLens.byteLength),
       new Uint8Array(fpCoords.buffer, fpCoords.byteOffset, fpCoords.byteLength),
-      pave?.data ?? EMPTY_U8,
+      roads ? new Uint8Array(roads.buffer, roads.byteOffset, roads.byteLength) : pave?.data ?? EMPTY_U8,
     );
     if (activeGen > 0 && jsChannelGen.dem !== activeGen) return null;
-    const raw = toBytes(res, n * n * 4 + 16);
+    const raw = toBytes(res, n * n * 4 + (roads ? 20 : 16));
+    if (!raw && roads && toBytes(res, n * n * 4 + 16)) return nativeFlattenDemPatch({ ...args, roads: null });
     if (!raw) return null;
     const rgbaLen = n * n * 4;
     const outRgba = new Uint8Array(rgbaLen);

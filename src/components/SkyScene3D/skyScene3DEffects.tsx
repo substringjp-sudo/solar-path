@@ -23,7 +23,7 @@ import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import { buildNearGround } from '../../utils/buildings/nearGround';
 import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
-import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
+import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { SEA_MASK_RADIUS_M } from '../../engine';
 import { assignLayer, LAYER_MID } from '../../engine';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
@@ -430,16 +430,9 @@ export function useSky3D4(c: C4) {
           applyEye();
           // 지도가 DEM 보다 늦게 왔으면 여기서 건물 자리 고도를 비동기 청크로 깎고 패치를 다시 꽂습니다.
           let changed = false;
-          if (mask.bld) {
-            const cover: BuildingCover = {
-              ...mask.bld,
-              water: [
-                ...(mask.waterHi ? [mask.waterHi] : []),
-                ...(mask.water ? [{ size: mask.size, halfM: mask.halfM, data: mask.water }] : []),
-              ],
-              footprints: mask.footprints,
-              pave: mask.pave,
-            };
+          const cover = await terrainCoverOf(mask, maskLat, maskLng);
+          if (controller.signal.aborted || !terrainFieldRef.current) return;
+          if (cover) {
             bldCoverRef.current = { key, lat: maskLat, lng: maskLng, cover };
             const patch = demPatchRef.current, renderer = rendererRef.current;
             if (patch && renderer && blockCovers(patch, maskLat, maskLng, denseRadiusM(patch), 0)) {

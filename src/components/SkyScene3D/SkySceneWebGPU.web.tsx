@@ -32,6 +32,8 @@ import {
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { terrainCoverOf } from '../../utils/buildings/terrainCover';
+import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import type { HeightSampler } from '../../utils/terrain/demPick';
 import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
@@ -486,7 +488,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     let active = true;
     const forceRefresh = cityReloadNonce > 0;
 
-    void loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal)
+    const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
+    void demJob
       .then(async ({ near, far }) => {
         if (!active || !engineRef.current) return;
         engineRef.current.setDemPatches(near, far);
@@ -538,10 +541,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       })
       .catch(() => {});
 
-    void fetchUrbanMask(latDeg, lonDeg, {
+    const maskJob = fetchUrbanMask(latDeg, lonDeg, {
       signal: ctl.signal,
       forceRefresh,
-    })
+    });
+    void maskJob
       .then((mask) => {
         if (!active || !engineRef.current) return;
         engineRef.current.setUrbanMask(mask);
@@ -558,6 +562,20 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         }
       })
       .catch(() => {});
+
+    // 땅과 지도가 다 오면 앱과 같은 차례(건물 높이 · 물 · 도로 · 건물 바닥)로 가까운 땅을 다듬어 바꿔 끼움
+    void Promise.all([demJob, maskJob])
+      .then(async ([{ near, far }, mask]) => {
+        const cover = near && mask ? await terrainCoverOf(mask, latDeg, lonDeg) : null;
+        if (!active || !near || !cover) return;
+        const shaped = await shapeTerrainRgba(near.rgba, near, cover, () => !active);
+        if (!active || !engineRef.current || !shaped || shaped.stats.touched === 0) return;
+        near.rgba = shaped.rgba;
+        engineRef.current.setDemPatches(near, far);
+        const ground = sampleWebGpuDemElevM(near, 0, 0);
+        if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
+      })
+      .catch((err) => console.warn('[SkySceneWebGPU] 땅 다듬기 실패:', err));
 
     void fetchNearbyBuildings(latDeg, lonDeg, {
       signal: ctl.signal,

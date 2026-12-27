@@ -288,6 +288,20 @@ export function extractOuterRings(rings: MvtRingPoint[][]): MvtRingPoint[][] {
   return outers.length > 0 ? outers : [rings[0]];
 }
 
+/** 구멍(섬)이 있는 물 다각형을 한 고리로 잇습니다(짝홀 채우기에서 구멍만 빠짐). C++ 짝: mvt_decode.h `ringsWithHoles`. */
+export function ringsWithHoles(rings: MvtRingPoint[][]): MvtRingPoint[][] {
+  const out: MvtRingPoint[][] = [];
+  for (const r of rings) {
+    if (r.length < 3) continue;
+    if (!out.length || ringSignedArea(r) > 0) { out.push([...r]); continue; }
+    const o = out[out.length - 1], back = o[0];
+    o.push(back);
+    for (const p of r) o.push(p);
+    o.push(r[0], back);
+  }
+  return out;
+}
+
 export function lonLatToTileXY(lat: number, lon: number, z: number): TileCoord {
   const n = 1 << z;
   const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
@@ -698,7 +712,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v6_${z}_${lat.toFixed(3)}_${lon.toFixed(3)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v7_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {
@@ -843,7 +857,7 @@ async function buildUrbanMask(
       if (wt) {
         for (const f of wt.features) {
           if (f.type !== 3) continue;
-          for (const r of extractOuterRings(f.rings)) pushCmd(3, 0, 0, tc, wt.extent, r);
+          for (const r of ringsWithHoles(f.rings)) pushCmd(3, 0, 0, tc, wt.extent, r);
         }
       }
       const ww = layers.waterway;

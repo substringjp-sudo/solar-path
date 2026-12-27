@@ -5,7 +5,7 @@
 //   RawHeight
 //     ├─ Pass 1: Buildings 밀도 형태학 필터 (SRTM 레이더 솟음 제거 → 맨땅 기준선)
 //     ├─ Pass 2: Hydrology 레벨링 (바다·닫힌 호수·넓은 강 + 적응형 제방 경사, 수면 보호 마스크 생성)
-//     ├─ Pass 3: Transport 도로 다림질 (교량·수면 영역 침범 금지)
+//     ├─ Pass 3: 도로 다듬기 — 중심선이 있으면 기울기 한계(road_grade_bake.h), 없으면 포장 덮개 다림질(transport_bake.h)
 //     └─ Pass 4: Buildings 발자국 바닥 평탄화 (주변 마른 땅 고리 기준, 수면 침하 방지)
 
 #include <cmath>
@@ -16,6 +16,7 @@
 #include "building_pad_bake.h"
 #include "hydrology_bake.h"
 #include "transport_bake.h"
+#include "road_grade_bake.h"
 
 namespace bake {
 
@@ -35,6 +36,8 @@ static DemFlattenStats composeTerrainHeightsRgba(
     int paveSize,
     double paveHalfM,
     const uint8_t* paveData,
+    const float* roads,
+    size_t roadFloats,
     uint8_t* rgbaOut,
     const CancelToken& cancel = CancelToken::none()) {
   DemFlattenStats stats{};
@@ -71,8 +74,12 @@ static DemFlattenStats composeTerrainHeightsRgba(
       heights, n, tileSpanM, texelM, observerU, observerV,
       waterGrids, scratchA, scratchB, scratchC, waterMask, stats, cancel)) return aborted();
 
-  // Pass 3: 도로 노면 다림질 (교량·수면 보호)
-  if (!flattenTransportPass(
+  // Pass 3: 도로
+  std::vector<uint8_t> bed;
+  if (roads && roadFloats > 0) {
+    if (!gradeRoadsPass(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D,
+                        roads, roadFloats, waterMask, bed, stats, cancel)) return aborted();
+  } else if (!flattenTransportPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
       paveSize, paveHalfM, paveData, waterMask,
       scratchA, scratchB, scratchC, stats, cancel)) return aborted();
@@ -80,7 +87,7 @@ static DemFlattenStats composeTerrainHeightsRgba(
   // Pass 4: 건물 발자국 바닥 평탄화 (수면 보호 + 마른 땅 고리 기준)
   if (!flattenBuildingFootprintsPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
-      fpCount, fpLens, fpCoords, waterMask, stats, cancel)) return aborted();
+      fpCount, fpLens, fpCoords, waterMask, bed, stats, cancel)) return aborted();
 
   // Terrarium RGBA 재인코딩
   if (cancel.isCancelled()) return aborted();

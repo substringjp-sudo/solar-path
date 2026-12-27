@@ -198,19 +198,25 @@ WASM_EXPORT uint32_t wasm_flatten_dem_patch(
     if (fpCoordsLen > 0) std::memcpy(fpCoords.data(), fpCoordsBytes, fpCoordsLen);
   }
 
+  // paveSize < 0: pave 자리에 도로 중심선 float32 |paveSize| 개
+  std::vector<float> roads(paveSize < 0 && paveIn ? (size_t)-paveSize : 0);
+  if (!roads.empty()) std::memcpy(roads.data(), paveIn, roads.size() * 4);
+
   size_t rgbaBytesLen = (size_t)n * n * 4;
-  g_out.resize(rgbaBytesLen + 16);
+  g_out.resize(rgbaBytesLen + (roads.empty() ? 16 : 20));
   auto stats = bake::flattenDemPatchRgba(
       rgbaIn, n, tileSpanM, obsU, obsV,
       (coverSize > 0 && coverIn) ? coverSize : 0, coverHalfM, (coverSize > 0 && coverIn) ? coverIn : nullptr,
       waterRefs,
       fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
       (paveSize > 0 && paveIn) ? paveSize : 0, paveHalfM, (paveSize > 0 && paveIn) ? paveIn : nullptr,
+      roads.data(), roads.size(),
       g_out.data());
   std::memcpy(g_out.data() + rgbaBytesLen + 0, &stats.touched, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
+  if (!roads.empty()) std::memcpy(g_out.data() + rgbaBytesLen + 16, &stats.roadNodes, 4);
   return (uint32_t)g_out.size();
 }
 

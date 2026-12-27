@@ -290,6 +290,23 @@ static inline void pushOuterRingsCmd(
   }
 }
 
+// 구멍(섬)이 있는 물 다각형: 바깥 고리에서 구멍까지 갔다 돌아오는 선으로 이어 한 고리로 만듭니다.
+// 짝홀 채우기에서 오간 선은 서로 지워지고 구멍만 빠집니다. (JS 짝: mvtTiles.ts `ringsWithHoles`)
+static inline std::vector<std::vector<RingPt>> ringsWithHoles(const std::vector<std::vector<RingPt>>& rings) {
+  std::vector<std::vector<RingPt>> out;
+  for (const auto& r : rings) {
+    if (r.size() < 3) continue;
+    if (out.empty() || ringSignedArea(r) > 0.0) { out.push_back(r); continue; }
+    auto& o = out.back();
+    const RingPt back = o[0];
+    o.push_back(back);
+    o.insert(o.end(), r.begin(), r.end());
+    o.push_back(r[0]);
+    o.push_back(back);
+  }
+  return out;
+}
+
 // 단일 비압축 MVT(.pbf) 타일에서 도시 마스크 8개 레이어의 래스터 명령을 추출합니다.
 static inline void extractUrbanCommandsFromPbfTile(
     const uint8_t* pbfBytes, size_t pbfLen,
@@ -511,7 +528,11 @@ static inline void extractUrbanCommandsFromPbfTile(
       decodeGeometryRings(geomInts, rings);
       if (rings.empty()) continue;
 
-      if (isPoly) {
+      if (isPoly && op == 3) {
+        for (const auto& r : ringsWithHoles(rings)) {
+          pushRingCmd(out, op, p0, p1, tx, ty, z, extent, centerLat, centerLon, mPerDegLat, mPerDegLon, r);
+        }
+      } else if (isPoly) {
         pushOuterRingsCmd(out, op, p0, p1, tx, ty, z, extent, centerLat, centerLon, mPerDegLat, mPerDegLon, rings);
       } else {
         for (const auto& line : rings) {

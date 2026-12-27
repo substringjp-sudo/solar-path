@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+/**
+ * verify-road-grade.js — 도로 다듬기(`utils/terrain/roadGrade.ts`)가 약속을 지키는지. 네트워크 · 브라우저 없이.
+ *   1. 앞뒤: 다듬은 노면을 따라 잰 기울기가 도로 종류의 한계를 넘지 않음(봉우리 · 구덩이 · 가파른 산비탈)
+ *   2. 좌우: 노면 폭 안 높이 차가 작음(산허리 길)
+ *   3. 옆 땅은 비탈 한계 안 · 물 칸은 도로가 아니면 그대로 · 평평한 땅과 먼 땅은 그대로
+ *   4. 교차로 · 나란한 차도의 높이가 이어짐
+ */
+const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
+const { execFileSync } = require('child_process');
+const ROOT = path.resolve(__dirname, '../..');
+let bad = 0;
+const check = async (name, fn) => { try { const m = await fn(); console.log(`PASS ${name}${m ? ` — ${m}` : ''}`); } catch (e) { bad++; console.log(`FAIL ${name} — ${String(e.message).split('\n')[0]}`); } };
+const N = 256, T = 15, C = N / 2;
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';`);
+  execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE } = require(out);
+  /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
+  const gradeRoads = async (h, roads, water) => {
+    const rgba = new Uint8Array(N * N * 4);
+    h.forEach((v, k) => { const q = Math.round((v + 32768) * 256); rgba[4 * k] = q >> 16; rgba[4 * k + 1] = (q >> 8) & 255; rgba[4 * k + 2] = q & 255; rgba[4 * k + 3] = 255; });
+    const half = (N * T) / 2;
+    const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: half, coverData: new Uint8Array(64), water: water ? [{ size: N, halfM: half, data: water.map((v) => v * 255) }] : [], roads: packRoads(roads) });
+    return { heights: Float32Array.from(h, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768), stats: r.stats };
+  };
+  const grid = (f) => { const h = new Float32Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) h[y * N + x] = f((x + 0.5 - C) * T, (y + 0.5 - C) * T); return h; };
+  const at = (h, e, s) => { const x = e / T + C - 0.5, y = s / T + C - 0.5, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, g = (a, b) => h[b * N + a]; return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
+  const road = (pts, widthM, maxGrade) => ({ pts: Float32Array.from(pts), widthM, maxGrade });
+  /** 노면 가운데 · 양 끝을 따라 30 m 간격 기울기, 그리고 폭 안 좌우 기울기 */
+  const measure = (h, [ax, ay, bx, by], w) => {
+    const L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L; let along = 0, across = 0;
+    for (let d = 30; d < L - 60; d += 5) {
+      for (const o of [-w / 2, 0, w / 2]) { const p = (q) => at(h, ax + ux * q - uy * o, ay + uy * q + ux * o); along = Math.max(along, Math.abs(p(d + 30) - p(d)) / 30); }
+      const l = at(h, ax + ux * d - uy * w / 2, ay + uy * d + ux * w / 2), r = at(h, ax + ux * d + uy * w / 2, ay + uy * d - ux * w / 2);
+      across = Math.max(across, Math.abs(l - r) / w);
+    }
+    return { along, across };
+  };
+  const seg = [-900, -210, 800, 330];
+  const scenes = {
+    '칸 하나짜리 봉우리 · 구덩이': (e, s) => 10 + (Math.abs(e % 200) < 9 ? 18 : 0) - (Math.abs((e + 90) % 310) < 9 ? 9 : 0),
+    '넓은 언덕(폭 300 m, 60 m)': (e, s) => 60 * Math.exp(-((e / 150) ** 2)),
+    '산허리(좌우 35 % 비탈)': (e, s) => 100 + 0.35 * s,
+    '거친 땅': (e, s) => 40 + 12 * Math.sin(e / 47) * Math.cos(s / 39) + 8 * Math.sin(e / 21 + s / 33),
+  };
+  for (const [name, f] of Object.entries(scenes)) for (const cls of ['motorway', 'secondary', 'minor']) {
+    const w = { motorway: 24, secondary: 12, minor: 7 }[cls], g = ROAD_MAX_GRADE[cls], h = grid(f);
+    await check(`${name} · ${cls}`, async () => {
+      const r = await gradeRoads(h, [road(seg, w, g)]), a = measure(h, seg, w), b = measure(r.heights, seg, w);
+      const line = `앞뒤 ${(a.along * 100).toFixed(0)} → ${(b.along * 100).toFixed(1)} % (한계 ${g * 100}), 좌우 ${(a.across * 100).toFixed(0)} → ${(b.across * 100).toFixed(1)} %`;
+      assert(b.along <= g * 1.05 + 0.003, line); assert(b.across <= 0.04, line); return line;
+    });
+  }
+  await check('평평한 땅은 그대로', async () => { const h = grid((e) => 5 + 0.001 * e), r = await gradeRoads(h, [road(seg, 16, 0.08)]); assert(r.stats.maxDropM < 0.05 && r.stats.maxRaiseM < 0.05, JSON.stringify(r.stats)); });
+  await check('먼 땅은 그대로 · 옆 땅 비탈', async () => {
+    const h = grid(scenes['산허리(좌우 35 % 비탈)']), r = await gradeRoads(h, [road([-900, 0, 900, 0], 16, 0.08)]);
+    for (let y = 0; y < N; y++) for (let x = 20; x < N - 20; x++) if (Math.abs((y + 0.5 - C) * T) > 90) assert(r.heights[y * N + x] === h[y * N + x], `${x},${y}`);
+    for (let y = 40; y < N - 40; y++) assert(Math.abs(r.heights[(y + 1) * N + 80] - r.heights[y * N + 80]) <= T * 1.01, `비탈 ${y}`);
+  });
+  await check('물가 도로도 다듬고 물 칸은 그대로', async () => {
+    const f = (e, s) => (s > 30 ? 2 : 11 + (Math.abs(e % 260) < 9 ? 18 : 0)), h = grid(f), water = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if ((y + 0.5 - C) * T > 30) water[y * N + x] = 1;
+    const ln = [-900, 8, 900, 8], r = await gradeRoads(h, [road(ln, 20, 0.06)], water), b = measure(r.heights, ln, 20);
+    assert(b.along <= 0.065 && b.across <= 0.04, JSON.stringify(b));
+    for (let y = 0; y < N; y++) if ((y + 0.5 - C) * T > 60) for (let x = 0; x < N; x++) assert(r.heights[y * N + x] === h[y * N + x]);
+    const e = at(r.heights, 100, 8); assert(e > 9 && e < 14, `노면 ${e}`); return `노면 ${e.toFixed(1)} m(둑 11 · 물 2)`;
+  });
+  await check('교차로 · 나란한 차도', async () => {
+    const h = grid(scenes['거친 땅']), A = [-800, 5, 800, 5], B = [7, -800, 7, 800], P = [-800, 25, 800, 25];
+    const r = await gradeRoads(h, [road(A, 16, 0.08), road(B, 10, 0.12), road(P, 16, 0.08)]);
+    const a = measure(r.heights, A, 16), b = measure(r.heights, B, 10), x = Math.max(...Array.from({ length: 100 }, (_, i) => Math.abs(at(r.heights, -500 + i * 10, 5) - at(r.heights, -500 + i * 10, 25))));
+    assert(a.along < 0.09 && b.along < 0.13 && x < 1, JSON.stringify({ a, b, x })); return `두 차도 높이 차 최대 ${x.toFixed(2)} m`;
+  });
+  await check('다리(물 위)는 새기지 않음', async () => {
+    const h = grid((e) => (Math.abs(e) < 300 ? 2 : 12)), water = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (Math.abs((x + 0.5 - C) * T) < 300) water[y * N + x] = 1;
+    const r = await gradeRoads(h, [{ ...road([-900, 0, 900, 0], 16, 0.08), bridge: true }], water); assert(at(r.heights, 0, 0) === 2); assert(Math.abs(at(r.heights, -450, 0) - 12) < 0.5);
+  });
+  await check('강변을 따라 물에 걸친 다리는 둑길로 이음', async () => {
+    const h = grid((e, s) => (s > 20 ? 2 : 11)), water = new Uint8Array(N * N), ln = [-900, 10, 900, 40];
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if ((y + 0.5 - C) * T > 20) water[y * N + x] = 1;
+    const r = await gradeRoads(h, [{ ...road(ln, 20, 0.08), bridge: true }], water), b = measure(r.heights, ln, 20);
+    assert(b.along <= 0.085 && b.across <= 0.04 && at(r.heights, 700, 36.7) > 9, JSON.stringify(b)); return `노면 ${at(r.heights, 700, 36.7).toFixed(1)} m`;
+  });
+  process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

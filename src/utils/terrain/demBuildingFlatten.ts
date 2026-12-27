@@ -24,6 +24,7 @@ import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch } from '../../../modules/native-bake';
+import { packRoads, type RoadLine } from './roadGrade';
 import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
 import {
   decodeTbk1TileIntoRgba,
@@ -57,7 +58,12 @@ export interface BuildingCover {
    * 직선 도로가 위아래·좌우로 구불거리거나 도로 한가운데 가짜 언덕 그림자가 생기는 것을 막습니다.
    */
   pave?: { size: number; halfM: number; data: Uint8Array };
+  /** 도로 중심선(`buildings/roadLines.ts`). 있으면 포장 덮개 다림질 대신 기울기 한계를 지키는 도로 다듬기(`roadGrade.ts`)를 씁니다. */
+  roads?: readonly RoadLine[] | null;
 }
+
+/** 격자가 놓인 자리 — DemPatch 와 WebGPU 의 고도 묶음이 함께 가진 값. */
+export interface DemGrid { blockTiles: number; tileSpanM: number; observerU: number; observerV: number }
 
 /** 발자국 둘레에서 바닥 높이를 재는 고리 폭(m). */
 export const FOOTPRINT_RING_M = 10;
@@ -485,6 +491,39 @@ export function flattenWaterHeights(
  * 패치를 제자리에서 깎습니다(텍스처를 새것으로 바꿈). 같은 덮개로 두 번 부르면 아무것도 안 합니다.
  * 성공하면 통계를, 읽기를 못 하거나 건물이 없으면 null 을 돌려줍니다.
  */
+function footprintsToGrid(grid: DemGrid, footprints: Float32Array[]): Float32Array[] {
+  const px = DEM_TILE_SIZE_PX / grid.tileSpanM;
+  return footprints.map((fp) => {
+    const q = new Float32Array(fp.length);
+    for (let t = 0; t < fp.length; t += 2) {
+      q[t] = fp[t] * px + grid.observerU * DEM_TILE_SIZE_PX;
+      q[t + 1] = fp[t + 1] * px + grid.observerV * DEM_TILE_SIZE_PX;
+    }
+    return q;
+  });
+}
+
+/**
+ * **지도에 맞춰 땅을 다듬는 유일한 차례** — 앱(WebGL)과 Windows(WebGPU)가 함께 씁니다. 계산은 모두 C++/WASM(`terrain_compose.h`):
+ * 건물 높이 지우기 → 물 고르기 → 도로 다듬기(기울기 한계, `road_grade_bake.h`) → 건물 바닥.
+ * 도로 중심선이 없으면(지도 일부를 못 받음) 도로는 예전처럼 포장 덮개 다림질로 합니다.
+ */
+export async function shapeTerrainRgba(
+  rgba: Uint8Array, grid: DemGrid, cover: BuildingCover, shouldAbort?: () => boolean,
+): Promise<{ rgba: Uint8Array; stats: FlattenStats } | null> {
+  const n = DEM_TILE_SIZE_PX * grid.blockTiles;
+  const res = await nativeFlattenDemPatch({
+    rgba, n, tileSpanM: grid.tileSpanM, observerU: grid.observerU, observerV: grid.observerV,
+    coverSize: cover.size, coverHalfM: cover.halfM, coverData: cover.data,
+    // 외해(바다)는 물 고르기 · 제방에서 빼 해안가 침수와 바닥 경사 파괴를 막습니다.
+    water: stripOceanFromWaterGrids(rgba, n, grid, cover.water),
+    footprints: cover.footprints,
+    pave: cover.pave,
+    roads: cover.roads?.length ? packRoads(cover.roads) : null,
+  });
+  return shouldAbort?.() ? null : res;
+}
+
 /** 패치의 원본 Terrarium RGBA 를 읽습니다. 네이티브 rawRgba 가 있으면 GPU readRenderTargetPixels 를 건너뜁니다. */
 function readPatchSourceRgba(
   renderer: THREE.WebGLRenderer,
@@ -628,15 +667,7 @@ export function flattenDemPatchUnderBuildings(
   }
   // Pass 4: 건물 발자국 바닥 평탄화 (수면 보호 + 마른 땅 고리 기준)
   if (cover.footprints?.length) {
-    const px = DEM_TILE_SIZE_PX / patch.tileSpanM;
-    const polys = cover.footprints.map((fp) => {
-      const q = new Float32Array(fp.length);
-      for (let t = 0; t < fp.length; t += 2) {
-        q[t] = fp[t] * px + patch.observerU * DEM_TILE_SIZE_PX;
-        q[t + 1] = fp[t + 1] * px + patch.observerV * DEM_TILE_SIZE_PX;
-      }
-      return q;
-    });
+    const polys = footprintsToGrid(patch, cover.footprints);
     const fRes = flattenFootprints(heights, n, texelM, polys, waterMask);
     heights = fRes.heights;
     stats.touched += fRes.stats.touched;
@@ -736,7 +767,7 @@ function buildDilatedOceanMaskFromHeights(h: Float32Array, n: number, texelM: nu
 function stripOceanFromWaterGrids(
   rgba: Uint8Array,
   n: number,
-  patch: DemPatch,
+  patch: DemGrid,
   waterGrids: Array<{ size: number; halfM: number; data: Uint8Array }> | undefined,
 ): Array<{ size: number; halfM: number; data: Uint8Array }> | undefined {
   if (!waterGrids?.length) return waterGrids;
@@ -786,9 +817,9 @@ const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats 
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v5_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v6_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
-    `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}`
+    `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}_${cover.roads ? 1 : 0}`
   );
 }
 
@@ -890,30 +921,14 @@ export async function flattenDemPatchUnderBuildingsAsync(
   await yieldToLoop();
   if (shouldAbort?.()) return null;
 
-  // 외해(바다) 영역은 수계 평탄화·제방 베벨에서 제외해 해안가 침수 및 해저 경사 파괴를 막습니다.
-  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
-
-  // C++ 멀티스레드 백그라운드 DEM 평탄화 (건물·수면·발자국·도로 일괄 처리)
-  const nativeRes = await nativeFlattenDemPatch({
-    rgba,
-    n,
-    tileSpanM: patch.tileSpanM,
-    observerU: patch.observerU,
-    observerV: patch.observerV,
-    coverSize: cover.size,
-    coverHalfM: cover.halfM,
-    coverData: cover.data,
-    water: inlandWater,
-    footprints: cover.footprints,
-    pave: cover.pave,
-  });
-  if (shouldAbort?.() || !nativeRes) return null;
-  if (nativeRes.stats.touched === 0) {
+  const shaped = await shapeTerrainRgba(rgba, patch, cover, shouldAbort);
+  if (shouldAbort?.() || !shaped) return null;
+  if (shaped.stats.touched === 0) {
     patch.flattenedBy = cover;
-    return nativeRes.stats;
+    return shaped.stats;
   }
-  const out = nativeRes.rgba;
-  const stats = nativeRes.stats;
+  const out = shaped.rgba;
+  const stats = shaped.stats;
   applyFlattenedBytes(patch, cover, out, n);
   demFlatMemCache.set(cacheKey, { rgba: out, stats });
   while (demFlatMemCache.size > DEM_FLAT_MEM_MAX) {
@@ -934,7 +949,7 @@ export async function flattenDemPatchUnderBuildingsAsync(
     minOverlap: 0.95,
   });
 
-  if (saveTiles.length > 0) {
+  if (saveTiles.length > 0 && cover.roads) {   // 도로를 못 받은 판은 저장하지 않음
     setTimeout(() => {
       void (async () => {
         for (const tile of saveTiles) {

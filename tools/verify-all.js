@@ -41,6 +41,7 @@ const STEPS = [
   { name: 'terrain-wave', ...node('tools/shader-preview/verify-terrain-wave.js') },
   { name: 'surface-thermo', ...node('tools/shader-preview/verify-surface-thermo.js') },
   { name: 'observed-weather', ...node('tools/audit/verify-observed-weather.js') },
+  { name: 'road-grade', ...node('tools/audit/verify-road-grade.js') },
   { name: 'cloud-layers', ...node('tools/audit/verify-cloud-layers.js') },
   { name: 'cloud-weather', ...node('tools/audit/verify-cloud-weather.js') },
   { name: 'cloud-wgsl', ...node('tools/webgpu/gen-cloud-wgsl.js', '--check') },

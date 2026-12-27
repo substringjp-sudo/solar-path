@@ -1,3 +1,4 @@
+- 2026-12-27 · feat(terrain) — 도로를 따라 땅을 깎고 메워 앞뒤 기울기를 도로 종류별 한계 안으로, 좌우는 거의 평평하게. 앱 · 웹 · Windows 가 같은 C++ 를 씀(Windows 는 그동안 땅 고르기가 없었음). 강 속 섬(밤섬)이 지워지던 것도 고침. 폰 · Windows 확인 대기 — [지형](terrain-ground.md)
 - 2026-12-27 · fix — 마무리 점검 다섯 곳 고침(`f8520688`): 공항 보고 갱신 · 장면 키 · 비/눈 비율 · Windows 공기 뿌염 · 둘레 보정이 모두 한 식을 씀([기상 자료](weather-data.md) · [WebGPU 엔진](webgpu-engine.md)). 기준 그림 7종 다시 기록([검증](harness-verification.md)). 남은 실패 검사는 `structure` · `shader-stagger` 둘
 - 2026-12-27 · docs(audit) — 마무리 점검: 날씨 → 보정 → 구름 → 빛의 큰 줄기는 두 엔진이 함께 쓰고 무작위 날씨 3,000가지에서 깨진 값 0. 따로 셈하는 곳 다섯(공항 보고 갱신 누락 · 앱 다시 만들기 키 · Windows 공기 뿌염 · 비/눈 비율 · 거시 장의 둘레 값)과 낡은 기준 그림을 [남은 일](open-issues.md)에 적음. 코드는 안 고침
 - 2026-12-27 · refactor(light) — 구름이 해를 가리는 정도를 `cloudBeam.ts` 한 곳에서 계산(공기 · 땅 · 해 원반 · 위층 가림 · 둘레 · WebGPU). 꽉 찬 비구름 낮은 어두워짐 — [구름 빛](cloud-lighting.md)

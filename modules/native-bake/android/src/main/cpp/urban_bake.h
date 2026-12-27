@@ -55,6 +55,7 @@ static void fillPolygonXZCpp(
     std::sort(xs.begin(), xs.end());
     size_t base = (size_t)row * size;
     for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+      if (xs[k + 1] - xs[k] < 1e-6) continue;  // 구멍을 잇는 오간 선(폭 0)
       int col0 = std::max(0, (int)std::floor((xs[k] + halfM) * scale));
       int col1 = std::min(size - 1, (int)std::floor((xs[k + 1] + halfM) * scale));
       for (int col = col0; col <= col1; col++) buf[base + col] = value;

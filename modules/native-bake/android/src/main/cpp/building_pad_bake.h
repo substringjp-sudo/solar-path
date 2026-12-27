@@ -125,6 +125,7 @@ static bool flattenBuildingFootprintsPass(
     const uint32_t* fpLens,
     const float* fpCoords,
     const std::vector<uint8_t>& waterMask,
+    const std::vector<uint8_t>& bed,   // 이미 다듬은 노면 — 고치지 않음(비어 있으면 없음)
     DemFlattenStats& stats,
     const CancelToken& cancel = CancelToken::none()) {
   if (fpCount <= 0 || !fpLens || !fpCoords) return true;
@@ -237,7 +238,7 @@ static bool flattenBuildingFootprintsPass(
       for (int i = bb[4 * k]; i <= bb[4 * k + 1]; i++) {
         size_t idx = row + i;
         if (own[idx] != k + 1) continue;
-        if (!waterMask.empty() && waterMask[idx]) continue;
+        if ((!waterMask.empty() && waterMask[idx]) || (!bed.empty() && bed[idx])) continue;
         float d = heights[idx] - pad;
         heights[idx] = pad;
         stats.touched++;

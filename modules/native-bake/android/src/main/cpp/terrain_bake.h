@@ -32,13 +32,15 @@ static inline DemFlattenStats flattenDemPatchRgba(
     int paveSize,
     double paveHalfM,
     const uint8_t* paveData,
+    const float* roads,
+    size_t roadFloats,
     uint8_t* rgbaOut,
     const CancelToken& cancel = CancelToken::none()) {
   return composeTerrainHeightsRgba(
       rgbaIn, n, tileSpanM, observerU, observerV,
       coverSize, coverHalfM, coverData,
       waterGrids, fpCount, fpLens, fpCoords,
-      paveSize, paveHalfM, paveData,
+      paveSize, paveHalfM, paveData, roads, roadFloats,
       rgbaOut, cancel);
 }
 

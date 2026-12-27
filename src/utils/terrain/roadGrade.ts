@@ -1,0 +1,32 @@
+/**
+ * roadGrade.ts — 도로 다듬기의 입력(중심선)과 **기울기 한계**. 계산은 두 엔진이 함께 쓰는 C++ `road_grade_bake.h`.
+ */
+
+/**
+ * 도로 종류 → 앞뒤 기울기 한계(높이/거리). 도로 구조 기준의 산지 · 낮은 설계 속도 쪽 값이고, 골목은 실제 비탈 동네를 살리려고 넉넉히 둡니다.
+ * 더 눕히려면 여기만 고치고, 저장된 고도 타일의 판(`terrainTileCache.ts` 의 `tbk1_v…`)을 올립니다.
+ */
+export const ROAD_MAX_GRADE: Record<string, number> = {
+  motorway: 0.06, trunk: 0.08, primary: 0.10, secondary: 0.12, tertiary: 0.15, minor: 0.20, service: 0.25,
+};
+
+/** 관측자 기준 (동, 남) m 쌍의 중심선. */
+export interface RoadLine {
+  pts: Float32Array;
+  widthM: number;
+  maxGrade: number;
+  /** 다리 구간 — 물 위에서는 땅을 메우지 않음 */
+  bridge?: boolean;
+}
+
+/** C++ 로 넘기는 꼴: 도로마다 [점 수, 폭, 기울기 한계, 다리] + 점들. */
+export function packRoads(roads: readonly RoadLine[]): Float32Array {
+  const out = new Float32Array(roads.reduce((s, r) => s + 4 + r.pts.length, 0));
+  let o = 0;
+  for (const r of roads) {
+    out[o] = r.pts.length / 2; out[o + 1] = r.widthM; out[o + 2] = r.maxGrade; out[o + 3] = r.bridge ? 1 : 0;
+    out.set(r.pts, o + 4);
+    o += 4 + r.pts.length;
+  }
+  return out;
+}

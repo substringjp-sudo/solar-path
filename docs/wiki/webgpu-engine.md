@@ -60,6 +60,7 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 ## 바다 (2026-12-24)
 - 코드: `src/engine-webgpu/shaders/terrainSea.wgsl.ts` `shadeWaterSurface`. 그림 [전후](../evidence/webgpu-sea-fix-1224.jpg).
 - DEM 의 바다는 대부분 0 m(수심 모름)라 **수심으로 물가를 찾으면 안 됨** — 포말은 지도 물 마스크(`pave.b`) 가장자리에만, 마스크 테두리 앞에서는 끔.
+- 가까운 땅은 앱과 같은 `shapeTerrainRgba` 로 다듬음(12-27): 고도를 먼저 띄우고, 지도가 오면 다듬은 고도로 바꿔 끼움. [지형](terrain-ground.md)
 - 물 판별은 화소마다. 외해 마스크와 지도 물 마스크를 하나의 물로 칠하고, 바다 · 강의 차이는 고도로 이어 줌.
 - 파도는 깊은 물 분산의 갈래 5개(저사양 3개), 화소보다 잘아지면 사라짐.
 
