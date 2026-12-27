@@ -242,26 +242,33 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
   const badgeText = labelForProgress(displayT, language);
 
   return (
-    <View
-      {...pan.panHandlers}
-      style={[styles.container, { bottom: dockInset + 72, opacity: dragging ? 0.95 : 0.42 }]}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel={L3(language, '고도 레일', 'Altitude rail', '高度レール')}
-      accessibilityValue={{ text: badgeText }}
-    >
-      <View pointerEvents="none" style={styles.railLayer}>
-        <View style={styles.hairline} />
-        {MINOR_TICKS.map((t, i) => <View key={i} style={[styles.minorTick, { top: (1 - t) * RAIL_HEIGHT - 0.5 }]} />)}
-        {ANCHORS.map((t, i) => <View key={i} style={[styles.anchorTick, { top: (1 - t) * RAIL_HEIGHT - 0.75 }]} />)}
-        <View style={[styles.thumb, dragging && styles.thumbActive, { top: thumbY - 4 }]} />
+    <>
+      <View
+        {...pan.panHandlers}
+        style={[styles.container, { bottom: dockInset + 72, opacity: dragging ? 0.95 : 0.42 }]}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={L3(language, '고도 레일', 'Altitude rail', '高度レール')}
+        accessibilityValue={{ text: badgeText }}
+      >
+        <View pointerEvents="none" style={styles.railLayer}>
+          <View style={styles.hairline} />
+          {MINOR_TICKS.map((t, i) => <View key={i} style={[styles.minorTick, { top: (1 - t) * RAIL_HEIGHT - 0.5 }]} />)}
+          {ANCHORS.map((t, i) => <View key={i} style={[styles.anchorTick, { top: (1 - t) * RAIL_HEIGHT - 0.75 }]} />)}
+          <View style={[styles.thumb, dragging && styles.thumbActive, { top: thumbY - 4 }]} />
+        </View>
       </View>
       {dragging && (
-        <View pointerEvents="none" style={[styles.badge, { top: clamp(thumbY - 12, 0, RAIL_HEIGHT - 24) }]}>
-          <Text style={styles.badgeText} numberOfLines={1}>{badgeText}</Text>
+        <View
+          pointerEvents="none"
+          style={[styles.badgeOverlay, { bottom: dockInset + 72 }]}
+        >
+          <View style={[styles.badge, { top: clamp(thumbY - 12, 0, RAIL_HEIGHT - 24) }]}>
+            <Text style={styles.badgeText} numberOfLines={1}>{badgeText}</Text>
+          </View>
         </View>
       )}
-    </View>
+    </>
   );
 };
 
@@ -276,8 +283,9 @@ const styles = StyleSheet.create({
     shadowColor: color.accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.9, shadowRadius: 6, elevation: 4,
   },
   thumbActive: { right: 1.5, width: 10, height: 8, borderRadius: 4, shadowRadius: 9 },
+  badgeOverlay: { position: 'absolute', left: 16, right: 28, height: RAIL_HEIGHT, zIndex: 18, alignItems: 'flex-end' },
   badge: {
-    position: 'absolute', right: 24, height: 24, paddingHorizontal: 8, borderRadius: 4,
+    position: 'absolute', right: 0, height: 24, paddingHorizontal: 8, borderRadius: 4,
     backgroundColor: color.overlay, borderWidth: 1, borderColor: color.borderStrong, justifyContent: 'center', alignItems: 'center',
   },
   badgeText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },

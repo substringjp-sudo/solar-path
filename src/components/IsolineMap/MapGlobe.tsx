@@ -247,6 +247,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     },
     stopMotion: () => {
       live.current.selfDriving = false;
+      setIsInteracting(false);
       stopInertia();
       dragSamples.current = [];
     },
@@ -288,6 +289,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   };
   const finishView = () => {
     live.current.selfDriving = false;
+    setIsInteracting(false);
     if (frame.current !== null) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame.current);
       flush();
@@ -310,6 +312,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   useEffect(() => {
     if (!isActive || !visible || !appActive) {
       live.current.selfDriving = false;
+      setIsInteracting(false);
       stopInertia();
       if (frame.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(frame.current);
@@ -343,6 +346,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       if (!live.current.isActive || !live.current.visible) {
         inertiaFrame.current = null;
         live.current.selfDriving = false;
+        setIsInteracting(false);
         return;
       }
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -354,7 +358,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
       live.current.rotate = [l0 + vl * INERTIA_TAU_S * (1 - decay), Math.max(-89, Math.min(89, p0 + vp * INERTIA_TAU_S * (1 - decay)))];
       vl *= decay; vp *= decay;
       schedule();
-      if (Math.hypot(vl * cosPhi, vp) * pxPerDeg < 12) {
+      if (Math.hypot(vl * cosPhi, vp) * pxPerDeg < 6) {
         inertiaFrame.current = null;
         finishView();
         return;
@@ -368,11 +372,11 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
   const endGesture = () => {
     clearLongPress();
     useCelestialStore.getState().setGestureBlocked(false);
-    setIsInteracting(false);
     const wasPinch = initialPinchDist.current !== null;
     initialPinchDist.current = null;
     if (!live.current.isActive) {
       live.current.selfDriving = false;
+      setIsInteracting(false);
       dragSamples.current = [];
       return;
     }
@@ -497,6 +501,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
         gestureStartScale.current = live.current.scale;
       }
       live.current.selfDriving = true;
+      setIsInteracting(true);
       live.current.scale = Math.max(
         live.current.minRadius,
         Math.min(live.current.maxRadius, live.current.scale * factor),
@@ -513,6 +518,7 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
         gestureStartScale.current = live.current.scale;
       }
       live.current.selfDriving = true;
+      setIsInteracting(true);
       const [l0, p0] = live.current.rotate;
       live.current.rotate = [l0 + dLambda, Math.max(-89, Math.min(89, p0 + dPhi))];
       schedule();
@@ -643,7 +649,10 @@ export const MapGlobe = React.memo(React.forwardRef<MapGlobeHandle, MapGlobeProp
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
     return () => {
-      if (settleTimer) clearTimeout(settleTimer);
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        setIsInteracting(false);
+      }
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('gesturestart', onGestureStart);
