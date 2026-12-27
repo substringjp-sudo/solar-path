@@ -18,7 +18,6 @@ import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
 import { clearPaveUnderDecks, loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { loadTrafficSignals, type StreetPropInstances } from './streetProps';
-import { riversOn } from '../terrain/riverTrial';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
 
@@ -705,8 +704,8 @@ export async function fetchUrbanMask(
   if (!mask || opts.signal?.aborted) return mask;
   const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal).catch(() => null)) ?? undefined;
   const withSignals = signals && !mask.signals ? { ...mask, signals } : mask;
-  if (!riversOn() || opts.signal?.aborted) return withSignals;
-  return clearPaveUnderDecks(withSignals, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리는 상판으로 서므로 그 아래 도로 칠은 지움
+  if (opts.signal?.aborted) return withSignals;
+  return clearPaveUnderDecks(withSignals, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리·고가 상판 아래 도로 칠은 지움
 }
 
 async function buildUrbanMask(

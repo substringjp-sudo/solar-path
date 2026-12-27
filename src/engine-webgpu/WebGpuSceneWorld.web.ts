@@ -842,7 +842,7 @@ export class WebGpuSceneWorld {
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
     this.destroyBuildingBuffers();
-    this.bridgeDecks.setDecks(mesh?.bridges);
+    this.bridgeDecks.setDecks(mesh?.bridges, mesh?.tunnelPortals);
     this.streetLamps.setDecks(mesh?.bridges);
 
     const prevBldHeight = this.bldHeightTex;

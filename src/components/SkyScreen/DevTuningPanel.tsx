@@ -42,6 +42,9 @@ import {
   type TuningField,
 } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
+import { riversOn, setRiversOverride } from '../../utils/terrain/riverTrial';
+import { roads3dOn, setRoads3dOverride } from '../../utils/terrain/roadTrial';
+import { natureOn, nearDetailOn, setNatureOverride, setNearOverride } from '../../engine/scene/terrainLook';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -283,6 +286,18 @@ const VolumetricPerfRow: React.FC = () => {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => set({ volumetricIrradianceLogMu: !logMu })} style={chip(logMu)}>
           <Text style={styles.volChipText}>박명 조도</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setRiversOverride(!riversOn()); tick(n => n + 1); }} style={chip(riversOn())}>
+          <Text style={styles.volChipText}>river</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setRoads3dOverride(!roads3dOn()); tick(n => n + 1); }} style={chip(roads3dOn())}>
+          <Text style={styles.volChipText}>roads3d</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setNearOverride(!nearDetailOn()); tick(n => n + 1); }} style={chip(nearDetailOn())}>
+          <Text style={styles.volChipText}>near</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setNatureOverride(!natureOn()); tick(n => n + 1); }} style={chip(natureOn())}>
+          <Text style={styles.volChipText}>nature</Text>
         </TouchableOpacity>
       </View>
 

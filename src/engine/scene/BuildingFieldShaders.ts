@@ -38,12 +38,10 @@ bool bf_isBehindTerrain(float slantM, bool isBldLight) {
 }
 `;
 import { DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
-import { riversOn } from '../../utils/terrain/riverTrial';
-
 /** 상판 정점의 깊이만 앞으로(셰이더의 `d` 를 씁니다). */
-export const DECK_PULL = riversOn() ? ' - bf_deckPull(d)' : '';
-/** 물길 시험판의 다리 상판: 켰을 때만 셰이더 글자가 달라집니다. */
-export const deckElev = (g: string, eyeOffset: string): string => (riversOn() ? `bf_deckElev(${g}, g, ${eyeOffset})` : `bf_groundElev(${g})`);
+export const DECK_PULL = ' - bf_deckPull(d)';
+/** 다리·고가 상판 및 터널 포탈 높이. */
+export const deckElev = (g: string, eyeOffset: string): string => `bf_deckElev(${g}, g, ${eyeOffset})`;
 
 export const BUILDING_VERT = /* glsl */ `
 precision highp float;
@@ -109,7 +107,7 @@ float bf_groundElev(vec2 g) {
   if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
-${riversOn() ? DECK_ELEV_GLSL : ''}
+${DECK_ELEV_GLSL}
 float bf_ringRadius(float distM) {
   float t = log(max(distM, ${RADIUS_REF_NEAR_M.toFixed(1)}) / ${RADIUS_REF_NEAR_M.toFixed(1)})
           / log(${RADIUS_REF_FAR_M.toFixed(1)} / ${RADIUS_REF_NEAR_M.toFixed(1)});
@@ -118,7 +116,7 @@ float bf_ringRadius(float distM) {
 
 void main() {
   #ifdef TERRAIN_WINDOW_OUT
-  if (abs(normal.y) > 0.5${riversOn() ? ' && aStyle < 3.5' : ''}) {
+  if (abs(normal.y) > 0.5 && aStyle < 3.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }

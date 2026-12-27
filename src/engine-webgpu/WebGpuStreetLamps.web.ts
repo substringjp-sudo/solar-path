@@ -7,7 +7,6 @@ import {
   extractStreetTrees,
   type StreetPropInstances,
 } from '../utils/buildings/streetProps';
-import { riversOn } from '../utils/terrain/riverTrial';
 import { LAMP_GLOW_WGSL, LAMP_MESH_WGSL } from './shaders/streetLamps.wgsl';
 import {
   GPU_BUFFER_USAGE,
@@ -181,7 +180,7 @@ export class WebGpuStreetLamps {
 
   /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리고 나무를 제외하는 데 사용). */
   setDecks(decks: readonly BridgeDeck[] | null | undefined): void {
-    this.decks = riversOn() && decks && decks.length > 0 ? [...decks] : null;
+    this.decks = decks && decks.length > 0 ? [...decks] : null;
     this.rebuild();
     this.rebuildProps();
   }

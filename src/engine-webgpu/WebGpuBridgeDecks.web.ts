@@ -3,9 +3,8 @@
  *
  * `riversOn()` 이 꺼져 있거나 상판이 없으면 버퍼를 만들지 않고 `encode` 에서 바로 반환합니다.
  */
-import { buildDeckMesh, deckAt, DECK_LAMPS_MAX, type BridgeDeck, type DeckMesh } from '../utils/buildings/bridgeDecks';
+import { buildDeckMesh, deckAt, DECK_LAMPS_MAX, type BridgeDeck, type DeckMesh, type TunnelPortal } from '../utils/buildings/bridgeDecks';
 import { LAMP_ARM_REACH_M } from '../utils/buildings/roadLampAlign';
-import { riversOn } from '../utils/terrain/riverTrial';
 import { BRIDGE_DECKS_WGSL } from './shaders/bridgeDecks.wgsl';
 import {
   GPU_BUFFER_USAGE,
@@ -127,16 +126,18 @@ export class WebGpuBridgeDecks {
     });
   }
 
-  setDecks(decks: readonly BridgeDeck[] | null | undefined): void {
+  setDecks(decks: readonly BridgeDeck[] | null | undefined, portals?: readonly TunnelPortal[] | null): void {
     if (this.disposed) return;
     this.destroyVertexBuffer();
-    if (!riversOn() || !decks || decks.length === 0) {
+    const hasDecks = Boolean(decks && decks.length > 0);
+    const hasPortals = Boolean(portals && portals.length > 0);
+    if (!hasDecks && !hasPortals) {
       this.decks = null;
       this.refreshLampUniforms();
       return;
     }
-    this.decks = [...decks];
-    const mesh = buildDeckMesh(this.decks);
+    this.decks = hasDecks ? [...decks!] : [];
+    const mesh = buildDeckMesh(this.decks, portals ?? undefined);
     if (mesh && mesh.vertexCount > 0) {
       const interleaved = interleaveDeckVertices(mesh);
       const buf = this.device.createBuffer({
@@ -159,7 +160,7 @@ export class WebGpuBridgeDecks {
 
   private refreshLampUniforms(): void {
     this.lampData.fill(0);
-    if (riversOn() && this.decks && this.nearLamps) {
+    if (this.decks && this.nearLamps) {
       const { xz, dirs } = this.nearLamps;
       const found: { x: number; z: number; d: number }[] = [];
       for (let i = 0; i + 1 < xz.length; i += 2) {

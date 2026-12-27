@@ -116,7 +116,9 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
   let n = normalize(in.normal);
   let isRoadTop = n.y > 0.5 && in.wallCoord.z > 0.1;
   var albedo = vec3<f32>(0.15, 0.148, 0.142);
-  if (isRoadTop) {
+  if (in.wallCoord.z < -1.5) {
+    albedo = vec3<f32>(0.012, 0.012, 0.015);
+  } else if (isRoadTop) {
     albedo = deckTopAlbedo(in.wallCoord, in.distM, dkPx, dkPy);
   } else if (n.y < -0.5) {
     albedo *= 0.35;

@@ -18,6 +18,9 @@ import { ALGORITHM_CREDITS, API_DATA_ATTRIBUTIONS, OPEN_SOURCE_LICENSES, type At
 import { clearCachedStorage, formatStorageBytes, measureCachedStorage, type ClearCacheScope, type StorageCacheStats } from '../../utils/cache/storageCleanup';
 import { LAYER } from '../../theme/layers';
 import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
+import { riversOn, setRiversOverride } from '../../utils/terrain/riverTrial';
+import { roads3dOn, setRoads3dOverride } from '../../utils/terrain/roadTrial';
+import { natureOn, nearDetailOn, setNatureOverride, setNearOverride } from '../../engine/scene/terrainLook';
 import { mono as monoFont } from '../../theme/tokens';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -166,6 +169,10 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
   const [cacheStats, setCacheStats] = useState<StorageCacheStats | null>(null);
   const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null);
   const [webGpuCap, setWebGpuCap] = useState<WebGpuCapability | null>(() => getCachedWebGpuCapability());
+  const [devRivers, setDevRivers] = useState(() => riversOn());
+  const [devRoads3d, setDevRoads3d] = useState(() => roads3dOn());
+  const [devNear, setDevNear] = useState(() => nearDetailOn());
+  const [devNature, setDevNature] = useState(() => natureOn());
 
   useEffect(() => {
     if (!visible) return;
@@ -360,19 +367,38 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({ visible, onC
             {DEV_PANEL_ENABLED && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>{t('developerOptions', language)}</Text>
-                <TouchableOpacity
-                  activeOpacity={0.78}
-                  onPress={() => setDebugMode(!isDebugMode)}
-                  style={[styles.devBtn, isDebugMode && styles.devBtnActive]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Code2 size={15} color={isDebugMode ? '#38BDF8' : '#94A3B8'} />
-                    <Text style={[styles.rowLabel, isDebugMode && { color: '#7DD3FC' }]}>{t('simulationDebugMode', language)}</Text>
-                  </View>
-                  <View style={[styles.togglePill, isDebugMode && styles.togglePillOn]}>
-                    <View style={[styles.toggleThumb, isDebugMode && styles.toggleThumbOn]} />
-                  </View>
-                </TouchableOpacity>
+                <View style={{ gap: 8 }}>
+                  {([
+                    { label: t('simulationDebugMode', language), active: Boolean(isDebugMode), onToggle: () => setDebugMode(!isDebugMode) },
+                    { label: L3(language, '물길 · 강깎기 (river)', 'River carve (river)', '河川掘削 (river)'), active: devRivers, onToggle: () => { const n = !devRivers; setRiversOverride(n); setDevRivers(n); } },
+                    { label: L3(language, '입체 도로 (roads3d)', '3D roads (roads3d)', '立体道路 (roads3d)'), active: devRoads3d, onToggle: () => { const n = !devRoads3d; setRoads3dOverride(n); setDevRoads3d(n); } },
+                    { label: L3(language, '근경 정밀 (near)', 'Near detail (near)', '近景精細 (near)'), active: devNear, onToggle: () => { const n = !devNear; setNearOverride(n); setDevNear(n); } },
+                    { label: L3(language, '자연 지형 (nature)', 'Nature terrain (nature)', '自然地形 (nature)'), active: devNature, onToggle: () => { const n = !devNature; setNatureOverride(n); setDevNature(n); } },
+                  ] as const).map((item) => (
+                    <TouchableOpacity
+                      key={item.label}
+                      activeOpacity={0.78}
+                      onPress={item.onToggle}
+                      style={[styles.devBtn, item.active && styles.devBtnActive]}
+                    >
+                      <View style={styles.rowLeft}>
+                        <Code2 size={15} color={item.active ? '#38BDF8' : '#94A3B8'} />
+                        <Text style={[styles.rowLabel, item.active && { color: '#7DD3FC' }]}>{item.label}</Text>
+                      </View>
+                      <View style={[styles.togglePill, item.active && styles.togglePillOn]}>
+                        <View style={[styles.toggleThumb, item.active && styles.toggleThumbOn]} />
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                  <Text style={styles.hint}>
+                    {L3(
+                      language,
+                      'river · roads3d · near · nature 변경은 페이지 새로고침 후 완전히 반영됩니다.',
+                      'Changes to river, roads3d, near, and nature take full effect after reloading the page.',
+                      'river・roads3d・near・nature の変更はページ再読み込み後に反映されます。',
+                    )}
+                  </Text>
+                </View>
               </View>
             )}
           </ScrollView>

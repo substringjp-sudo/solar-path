@@ -18,7 +18,6 @@ import {
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
 import { appendDeckMesh, buildDeckMesh, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
-import { riversOn } from '../../utils/terrain/riverTrial';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
@@ -245,10 +244,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uTerrainDistTimewarpOn: { value: 0 }, uTerrainDistTimewarpH: { value: new THREE.Matrix3() },
   };
 
-  if (riversOn()) {
-    Object.assign(uniforms, { uDeckLamps: { value: Array.from({ length: DECK_LAMPS_MAX }, () => new THREE.Vector3()) }, uSkyTFlat: SKY_TINT.flat, uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },
-    });
-  }
+  Object.assign(uniforms, { uDeckLamps: { value: Array.from({ length: DECK_LAMPS_MAX }, () => new THREE.Vector3()) }, uSkyTFlat: SKY_TINT.flat, uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) } });
 
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -521,7 +517,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   /** 상판 위 가로등 가운데 가까운 것들을 셰이더로 — 밤에 상판도 땅 위 도로처럼 빛 웅덩이를 받게. */
   let deckLampEyeX = Number.NaN, deckLampEyeZ = Number.NaN;
   const syncDeckLampLights = (force: boolean) => {
-    if (!riversOn()) return;
     const eye = uniforms.uBldEyeOffset.value as THREE.Vector2;
     if (!force && Math.hypot(eye.x - deckLampEyeX, eye.y - deckLampEyeZ) < 25) return;
     deckLampEyeX = eye.x; deckLampEyeZ = eye.y;
@@ -549,7 +544,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     const nextGeo = rawBuildingData
       ? createBuildingThreeGeometry(refineNearWalls(rawBuildingData, { eyeEastM: eastM, eyeSouthM: southM, nearDetail: nearDetailOn() }))
       : new THREE.BufferGeometry();
-    if (riversOn() && rawBuildingData) appendDeckMesh(nextGeo, deckMesh);
+    if (rawBuildingData) appendDeckMesh(nextGeo, deckMesh);
     mesh.geometry = nextGeo;
     distMesh.geometry = nextGeo;
     litMesh.geometry = nextGeo;
@@ -602,7 +597,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         }
         instGeo.setAttribute('aLampXZ', new THREE.InstancedBufferAttribute(xzAttr, 2));
         instGeo.setAttribute('aLampDir', new THREE.InstancedBufferAttribute(dirAttr, 2));
-        if (riversOn()) {
+        {
           const dk = deckLampAttrs(m, (i) => [xzAttr[i * 2], xzAttr[i * 2 + 1], true]);
           instGeo.setAttribute('aDeckAB', new THREE.InstancedBufferAttribute(dk.ab, 4));
           instGeo.setAttribute('aDeckT', new THREE.InstancedBufferAttribute(dk.t, 1));
@@ -658,7 +653,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         }
         instGeo.setAttribute('aLampXZ', new THREE.InstancedBufferAttribute(xzAttr, 2));
         instGeo.setAttribute('aLampDir', new THREE.InstancedBufferAttribute(dirAttr, 2));
-        if (riversOn()) {
+        {
           instGeo.setAttribute('aDeckAB', new THREE.InstancedBufferAttribute(new Float32Array(kept * 4), 4));
           instGeo.setAttribute('aDeckT', new THREE.InstancedBufferAttribute(new Float32Array(kept), 1));
         }
@@ -716,7 +711,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (coords.length > 0) {
         geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coords), 3));
         geo.setAttribute('aLampFrame', new THREE.BufferAttribute(new Float32Array(frames), 1));
-        if (riversOn()) {
+        {
           const dk = deckLampAttrs(frames.length, (i) => [coords[i * 3], coords[i * 3 + 2], frames[i] === 0]);
           geo.setAttribute('aDeckAB', new THREE.BufferAttribute(dk.ab, 4));
           geo.setAttribute('aDeckT', new THREE.BufferAttribute(dk.t, 1));
@@ -731,7 +726,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   /** 상판이나 두 기준점의 차이가 바뀌면 가로등 높이를 다시 정합니다. */
   const refreshDeckLamps = (force: boolean) => {
-    if (!riversOn()) return;
     const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2, b = uniforms.uBldEyeOffset.value as THREE.Vector2;
     const dx = b.x - u.x, dz = b.y - u.y;
     if (!force && Math.hypot(dx - deckLampDx, dz - deckLampDz) < 1) { syncDeckLampLights(false); return; }
@@ -744,7 +738,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   /** 상판 위를 지나는 먼 도로 리본(땅에 붙어 그림)은 물 위에 또 그려지므로 뺍니다. */
   const farRoadIndices = (data: FarRoadMeshData): Uint32Array => {
     const decks = decksNow();
-    if (!riversOn() || decks.length === 0) return data.indices;
+    if (decks.length === 0) return data.indices;
     const keep: number[] = [];
     for (let s = 0; s < data.segCount; s++) {
       const o = s * 12, x = (data.positions[o] + data.positions[o + 6]) / 2, z = (data.positions[o + 2] + data.positions[o + 8]) / 2;
@@ -891,9 +885,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     setBuildings: (data) => {
       serial++;
       const decksBefore = rawBuildingData?.bridges;
+      const portalsBefore = rawBuildingData?.tunnelPortals;
       rawBuildingData = data;
-      if (data?.bridges !== decksBefore) {
-        deckMesh = data?.bridges ? buildDeckMesh(data.bridges) : null;
+      if (data?.bridges !== decksBefore || data?.tunnelPortals !== portalsBefore) {
+        deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);
         if (rawFarRoads) farRoadMesh.geometry.setIndex(new THREE.BufferAttribute(farRoadIndices(rawFarRoads), 1));
         if (rawUrbanMask) {

@@ -47,12 +47,28 @@ export interface TerrainLook {
   nature: number;
 }
 
-// 근경 정밀·자연 지형은 기본 켬(고성능 모드). 끄려면 웹 `?near=0`/`?nature=0`, 앱 빌드 `EXPO_PUBLIC_NEAR_DETAIL=0`/`EXPO_PUBLIC_NATURE=0` 또는 설정에서 최적화 모드 선택.
-const nearOff = (typeof window !== 'undefined' && /[?&]near=0/.test(window.location?.search ?? '')) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_NEAR_DETAIL === '0');
-const nearDefault = nearOff ? 0 : 1;
+// 근경 정밀·자연 지형은 기본 켬(고성능 모드). 끄려면 웹 `?near=0`/`?nature=0`, 개발자 옵션(`localStorage`), 앱 빌드 `EXPO_PUBLIC_NEAR_DETAIL=0`/`EXPO_PUBLIC_NATURE=0` 또는 설정에서 최적화 모드 선택.
+const NEAR_STORAGE_KEY = 'fs_dev_near';
+const NATURE_STORAGE_KEY = 'fs_dev_nature';
 
-const natureOff = (typeof window !== 'undefined' && /[?&]nature=0/.test(window.location?.search ?? '')) || (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_NATURE === '0');
-const natureDefault = natureOff ? 0 : 1;
+function readFlag(queryKey: string, storageKey: string, envVal: string | undefined, defaultVal: number): number {
+  if (typeof window !== 'undefined') {
+    const q = window.location?.search ?? '';
+    if (new RegExp(`[?&]${queryKey}=1`).test(q)) return 1;
+    if (new RegExp(`[?&]${queryKey}=0`).test(q)) return 0;
+    try {
+      const saved = window.localStorage?.getItem(storageKey);
+      if (saved === '1') return 1;
+      if (saved === '0') return 0;
+    } catch { /* ignore */ }
+  }
+  if (envVal === '0') return 0;
+  if (envVal === '1') return 1;
+  return defaultVal;
+}
+
+let nearDefault = readFlag('near', NEAR_STORAGE_KEY, typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_NEAR_DETAIL : undefined, 1);
+let natureDefault = readFlag('nature', NATURE_STORAGE_KEY, typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_NATURE : undefined, 1);
 
 export const TERRAIN_LOOK: TerrainLook = {
   ao: 0.85,
@@ -69,8 +85,26 @@ export const TERRAIN_LOOK: TerrainLook = {
 /** 설정의 그래픽 품질(고성능 / 최적화)에 맞춰 근경 정밀과 자연 지형 플래그를 동기화합니다. */
 export function syncTerrainLookQuality(quality: 'high' | 'low'): void {
   const high = quality === 'high';
-  TERRAIN_LOOK.near = high ? (nearOff ? 0 : 1) : 0;
-  TERRAIN_LOOK.nature = high ? (natureOff ? 0 : 1) : 0;
+  TERRAIN_LOOK.near = high ? nearDefault : 0;
+  TERRAIN_LOOK.nature = high ? natureDefault : 0;
+}
+
+/** 개발자 옵션 토글에서 근경 정밀(`near`) 기본값을 바꿉니다(셰이더 반영은 재진입/새로고침 필요). */
+export function setNearOverride(next: boolean): void {
+  nearDefault = next ? 1 : 0;
+  TERRAIN_LOOK.near = nearDefault;
+  if (typeof window !== 'undefined') {
+    try { window.localStorage?.setItem(NEAR_STORAGE_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+  }
+}
+
+/** 개발자 옵션 토글에서 자연 지형(`nature`) 기본값을 바꿉니다(셰이더 반영은 재진입/새로고침 필요). */
+export function setNatureOverride(next: boolean): void {
+  natureDefault = next ? 1 : 0;
+  TERRAIN_LOOK.nature = natureDefault;
+  if (typeof window !== 'undefined') {
+    try { window.localStorage?.setItem(NATURE_STORAGE_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+  }
 }
 
 /** 근경 정밀(실험)이 켜졌나. 셰이더 정의(`NEAR_DETAIL`)와 자료 굽기가 함께 봅니다. */

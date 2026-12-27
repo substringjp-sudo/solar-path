@@ -28,6 +28,9 @@ import {
   type StorageCacheStats,
 } from '../../utils/cache/storageCleanup';
 import { LAYER } from '../../theme/layers'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
+import { riversOn, setRiversOverride } from '../../utils/terrain/riverTrial';
+import { roads3dOn, setRoads3dOverride } from '../../utils/terrain/roadTrial';
+import { natureOn, nearDetailOn, setNatureOverride, setNearOverride } from '../../engine/scene/terrainLook';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -124,6 +127,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showLicenses, setShowLicenses] = useState(false);
   const [cacheStats, setCacheStats] = useState<StorageCacheStats | null>(null);
   const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null);
+  const [devRivers, setDevRivers] = useState(() => riversOn());
+  const [devRoads3d, setDevRoads3d] = useState(() => roads3dOn());
+  const [devNear, setDevNear] = useState(() => nearDetailOn());
+  const [devNature, setDevNature] = useState(() => natureOn());
 
   useEffect(() => {
     if (!visible) return;
@@ -680,14 +687,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {DEV_PANEL_ENABLED && (
                 <View style={styles.section}>
                   <Text style={[styles.sectionTitle, lbl, { color: color.textDim }]}>{t('developerOptions', language)}</Text>
-                  <OptionToggleTile
-                    label={t('simulationDebugMode', language)}
-                    Icon={Code2}
-                    tone={color.accent}
-                    fullWidth
-                    active={Boolean(isDebugMode)}
-                    onPress={() => setDebugMode(!isDebugMode)}
-                  />
+                  <View style={styles.tileGrid}>
+                    <OptionToggleTile
+                      label={t('simulationDebugMode', language)}
+                      Icon={Code2}
+                      tone={color.accent}
+                      fullWidth
+                      active={Boolean(isDebugMode)}
+                      onPress={() => setDebugMode(!isDebugMode)}
+                    />
+                    <OptionToggleTile
+                      label={L3(language, '물길 · 강깎기 (river)', 'River carve (river)', '河川掘削 (river)')}
+                      Icon={Code2}
+                      tone="#38BDF8"
+                      active={devRivers}
+                      onPress={() => { const next = !devRivers; setRiversOverride(next); setDevRivers(next); }}
+                    />
+                    <OptionToggleTile
+                      label={L3(language, '입체 도로 (roads3d)', '3D roads (roads3d)', '立体道路 (roads3d)')}
+                      Icon={Code2}
+                      tone="#38BDF8"
+                      active={devRoads3d}
+                      onPress={() => { const next = !devRoads3d; setRoads3dOverride(next); setDevRoads3d(next); }}
+                    />
+                    <OptionToggleTile
+                      label={L3(language, '근경 정밀 (near)', 'Near detail (near)', '近景精細 (near)')}
+                      Icon={Code2}
+                      tone="#10B981"
+                      active={devNear}
+                      onPress={() => { const next = !devNear; setNearOverride(next); setDevNear(next); }}
+                    />
+                    <OptionToggleTile
+                      label={L3(language, '자연 지형 (nature)', 'Nature terrain (nature)', '自然地形 (nature)')}
+                      Icon={Code2}
+                      tone="#10B981"
+                      active={devNature}
+                      onPress={() => { const next = !devNature; setNatureOverride(next); setDevNature(next); }}
+                    />
+                  </View>
+                  <Text style={[styles.modeHint, { color: color.textDim }]}>
+                    {L3(
+                      language,
+                      'river · roads3d · near · nature 전환은 지역 다시 불러오기 또는 앱 재시작 후 완전히 반영됩니다.',
+                      'Changes to river, roads3d, near, and nature take full effect after reloading the area or restarting.',
+                      'river・roads3d・near・nature の変更は地域の再読み込みまたは再起動後に反映されます。',
+                    )}
+                  </Text>
                 </View>
               )}
             </ScrollView>
