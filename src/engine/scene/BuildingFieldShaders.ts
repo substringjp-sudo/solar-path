@@ -6,7 +6,28 @@
 import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
+import { TERRAIN_DIST_GLSL } from './SceneComposerShaders';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
+
+/** 16비트 log2 지형 거리 판(rtLit.textures[2]) 기반 픽셀 단위 가림: GL_POINTS 스프라이트 반경 번짐·r 오프셋과 무관하게 앞 능선 뒤 불빛을 즉시 폐기. */
+export const TERRAIN_DIST_OCCLUDE_GLSL = /* glsl */ `
+${TERRAIN_DIST_GLSL}
+uniform sampler2D uTerrainDistTex;
+uniform float uTerrainDistOn;
+uniform vec2 uTerrainDistRes;
+bool bf_isBehindTerrain(float slantM, bool isBldLight) {
+  if (uTerrainDistOn < 0.5) return false;
+  vec2 uv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
+  vec4 td = texture2D(uTerrainDistTex, uv);
+  float terKm = terrainDistDecodeKm(td);
+  if (terKm > 1e8) return false;
+  float dKm = slantM * 0.001;
+  bool isBld = td.b > 0.25 && td.b < 0.55;
+  float tol = (isBldLight && isBld) ? 1.03 : 1.015;
+  float pad = (isBldLight && isBld) ? 0.04 : 0.015;
+  return dKm > terKm * tol + pad;
+}
+`;
 import { DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
 
@@ -180,6 +201,7 @@ void main() {
   if (uLampGlow <= 0.005 || d < 240.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
+    vSlantM = 0.0;
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
@@ -188,6 +210,8 @@ void main() {
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;
+  float dzM = h - eyeElevM - gp_drop(d);
+  vSlantM = sqrt(d * d + dzM * dzM);
   vElevSin = p.y / max(length(p), 0.001);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
@@ -210,10 +234,12 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
+${TERRAIN_DIST_OCCLUDE_GLSL}
+varying float vDistM, vSlantM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uLampGlow <= 0.005 || vDistM < 240.0 || vDistM > 30500.0) discard;
+  if (bf_isBehindTerrain(vSlantM, false)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.32, 0.72, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
@@ -347,6 +373,7 @@ void main() {
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < 900.0 || d > 30500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
+    vSlantM = 0.0;
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
@@ -355,6 +382,8 @@ void main() {
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y;
+  float dzM = h - eyeElevM - gp_drop(d);
+  vSlantM = sqrt(d * d + dzM * dzM);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
@@ -378,10 +407,12 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
+${TERRAIN_DIST_OCCLUDE_GLSL}
+varying float vDistM, vSlantM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
+  if (bf_isBehindTerrain(vSlantM, true)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.14, 0.30, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));

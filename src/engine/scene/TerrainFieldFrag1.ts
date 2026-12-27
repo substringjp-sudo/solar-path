@@ -396,11 +396,18 @@ void main() {
       return;
     }
 
-    // 급경사 산 사면과 고산 봉우리는 어둡게 비워두고 평지·분지·계곡에 빛알갱이를 집중 배치
+    // 급경사 산 사면·고산 봉우리·산림(uLandcoverTex.r)은 어둡게 비워두고 평지·분지·도시에 빛알갱이를 집중 배치
     vec3 nF = normalize(vNormal);
     float nyF = max(nF.y, 1e-3);
     float slopeF = sqrt(max(0.0, 1.0 - nyF * nyF)) / nyF;
-    float flatMask = (1.0 - smoothstep(0.10, 0.28, slopeF)) * (1.0 - smoothstep(260.0, 620.0, vElevM) * 0.82);
+    float flatMask = (1.0 - smoothstep(0.08, 0.20, slopeF)) * (1.0 - smoothstep(180.0, 480.0, vElevM) * 0.90);
+    if (uLandcoverValid > 0.5) {
+      vec2 lcUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
+      if (lcUv.x > 0.02 && lcUv.x < 0.98 && lcUv.y > 0.02 && lcUv.y < 0.98) {
+        float lcForest = texture2D(uLandcoverTex, lcUv).r;
+        flatMask *= 1.0 - smoothstep(0.15, 0.55, lcForest);
+      }
+    }
     if (flatMask <= 0.01) {
       if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
       gl_FragColor = vec4(nearCol, 1.0);

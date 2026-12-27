@@ -44,6 +44,14 @@ export function glStage4(k: GK4) {
       }
       if (buildingFieldRef.current) {
         (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
+        const bU = buildingFieldRef.current.material.uniforms;
+        if (bU.uTerrainDistTex) {
+          const distTex = volTex && !timewarpMat ? composerNow.terrainDistanceTexture() : null;
+          bU.uTerrainDistTex.value = distTex;
+          bU.uTerrainDistOn.value = distTex ? 1 : 0;
+          const rs = composerNow.renderSize();
+          (bU.uTerrainDistRes.value as THREE.Vector2).set(Math.max(1, rs.width), Math.max(1, rs.height));
+        }
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;

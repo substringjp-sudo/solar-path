@@ -4,7 +4,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityGlsl';
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
-import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
 
 /**
  * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
@@ -264,7 +264,9 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
+${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM;
+varying float vSlantM;
 varying float vSide;
 varying vec2 vBldPos;
 varying float vLocalY;
@@ -284,6 +286,7 @@ float farSilHash13(vec3 p) {
 
 void main() {
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < 900.0 || vDistM > 30500.0 || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
+  if (bf_isBehindTerrain(vSlantM, true)) discard;
   float eyeFade = 1.0 - smoothstep(1400.0, 1800.0, uEyeHeightM);
   if (eyeFade <= 0.001) discard;
 
@@ -498,6 +501,7 @@ void main() {
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002 || patchActive > 0.995) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
+    vSlantM = 0.0;
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
@@ -508,6 +512,8 @@ void main() {
   float r = aMid > 0.5 ? bf_ringRadius(d) - 0.10 : farR;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn * midPatchAmp;
+  float dzM = h - eyeElevM - gp_drop(d);
+  vSlantM = sqrt(d * d + dzM * dzM);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
@@ -530,10 +536,12 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-varying float vDistM, vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
+${TERRAIN_DIST_OCCLUDE_GLSL}
+varying float vDistM, vSlantM, vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uCityGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uCityGlow <= 0.001 || vAmp <= 0.002) discard;
+  if (bf_isBehindTerrain(vSlantM, false)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.32, 0.72, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));

@@ -8,7 +8,7 @@ import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { DECK_CITY_GLSL, DECK_LAMP_GLSL, DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
-import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
+import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
 import { NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
 const BLD_BUDGET = getDefaultEngineProfile().budget;
@@ -281,6 +281,7 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
+${TERRAIN_DIST_OCCLUDE_GLSL}
 uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 ${riversOn() ? `${DECK_LAMP_GLSL}uniform float uLampGlow; uniform vec3 uLampColor;\n` : ''}void main() {
 ${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩이(TERRAIN_LAMP_OUT 과 같은 식)
@@ -296,6 +297,7 @@ ${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩
   vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 30500.0 || eyeWinFade <= 0.001) discard;
+  if (bf_isBehindTerrain(vSlantM, true)) discard;
   if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
   float totalWin = vWallCoord.z * vWallCoord.w;
