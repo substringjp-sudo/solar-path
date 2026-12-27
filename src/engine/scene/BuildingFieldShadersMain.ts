@@ -9,7 +9,7 @@ import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { DECK_CITY_GLSL, DECK_LAMP_GLSL, DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
 import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
-import { nearSwitch, NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
+import { NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
 const BLD_BUDGET = getDefaultEngineProfile().budget;
 const BLD_SH_STEPS = BLD_BUDGET.bldShadowSteps;
@@ -110,27 +110,35 @@ float bf_hash13(vec3 p3) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// 건물별 점등률·세대/층 군집·계단실 공백을 반영해 모든 건물이 똑같은 격자로 보이지 않게 합니다.
+// 건물별 점등률·가로 구획별 층/세대 군집·다중 계단실 공백을 반영해 넓은 건물에서도 패턴 반복이 보이지 않게 합니다.
 bool bf_windowIsLit(float colIdx, float rowIdx, vec2 bSeed, float baseRate) {
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
   float bOcc = mix(0.32, 1.55, bf_hash13(vec3(bSeed, 11.3)));
   float effRate = clamp(baseRate * bOcc, 0.0, 0.96);
   if (effRate <= 0.002) return false;
-  // 폭이 넓은 건물은 1개 세로 코어(계단/엘리베이터)를 어둡게 비워 리듬감을 줍니다.
-  if (vWallCoord.z >= 5.0 && bf_hash13(vec3(bSeed, 23.7)) < 0.55) {
-    float coreCol = floor(bf_hash13(vec3(bSeed, 29.1)) * (vWallCoord.z - 2.0)) + 1.0;
-    if (abs(colIdx - coreCol) < 0.5 && bf_hash13(vec3(colIdx, rowIdx, seedZ + 17.0)) > 0.15) return false;
+  // 폭이 넓은 건물은 구획(wing)마다 어두운 계단/엘리베이터 코어를 불규칙하게 배치해 가로 리듬을 끊습니다.
+  float wingSpan = floor(mix(5.0, 9.0, bf_hash13(vec3(bSeed, 19.3))));
+  float wingShift = floor(bf_hash13(vec3(bSeed, 21.7)) * wingSpan);
+  float wingIdx = floor((colIdx + wingShift) / wingSpan);
+  if (vWallCoord.z >= 5.0 && bf_hash13(vec3(bSeed, wingIdx * 3.1 + 23.7)) < 0.52) {
+    float coreLocal = floor(bf_hash13(vec3(bSeed, wingIdx * 5.7 + 29.1)) * max(1.0, wingSpan - 2.0)) + 1.0;
+    float coreCol = wingIdx * wingSpan - wingShift + coreLocal;
+    if (abs(colIdx - coreCol) < 0.5 && bf_hash13(vec3(colIdx, rowIdx, seedZ + 17.0)) > 0.14) return false;
   }
-  float floorH = bf_hash13(vec3(rowIdx + 3.0, bSeed.x, bSeed.y * 1.13 + 7.0));
-  float floorBias = vStyle > 0.5 && vStyle < 1.5
+  // 같은 층이라도 가로 구획(wingIdx)마다 다른 점등 밀도를 써서 넓은 건물 가로 전체가 똑같이 켜지지 않게 합니다.
+  float floorH = bf_hash13(vec3(rowIdx + 3.0, bSeed.x + wingIdx * 7.3, bSeed.y * 1.13 + wingIdx * 11.9 + 7.0));
+  float wingOcc = mix(0.55, 1.45, bf_hash13(vec3(wingIdx + 5.0, bSeed.x * 1.7, bSeed.y * 0.9)));
+  float floorBias = (vStyle > 0.5 && vStyle < 1.5
     ? mix(0.18, 1.85, step(0.42, floorH))
-    : mix(0.58, 1.42, floorH);
-  float unitSpan = vStyle > 0.5 && vStyle < 1.5 ? 3.0 : (bf_hash13(vec3(bSeed, 41.9)) < 0.5 ? 2.0 : 3.0);
-  float colShift = floor(bf_hash13(vec3(bSeed, 53.1)) * unitSpan);
+    : mix(0.52, 1.48, floorH)) * wingOcc;
+  float unitSpan = vStyle > 0.5 && vStyle < 1.5
+    ? (bf_hash13(vec3(bSeed, wingIdx + 37.3)) < 0.45 ? 3.0 : 4.0)
+    : (2.0 + floor(bf_hash13(vec3(bSeed, wingIdx + 41.9)) * 2.5));
+  float colShift = floor(bf_hash13(vec3(bSeed, wingIdx + 53.1)) * unitSpan);
   float unitIdx = floor((colIdx + colShift) / unitSpan);
-  float unitH = bf_hash13(vec3(unitIdx + 1.0, rowIdx + 1.0, seedZ + 3.7));
+  float unitH = bf_hash13(vec3(unitIdx + 1.0, rowIdx + 1.0, seedZ + wingIdx * 1.9 + 3.7));
   float cellH = bf_hash13(vec3(colIdx + 1.0, rowIdx + 1.0, seedZ));
-  float clusterW = vStyle > 0.5 && vStyle < 1.5 ? 0.68 : 0.48;
+  float clusterW = vStyle > 0.5 && vStyle < 1.5 ? 0.64 : 0.44;
   float combinedH = mix(cellH, unitH, clusterW);
   return combinedH < clamp(effRate * floorBias, 0.0, 0.96);
 }
@@ -288,7 +296,7 @@ ${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩
   vec2 dwy = clamp(dFdy(wallXY), vec2(-6.0), vec2(6.0));
   float eyeWinFade = 1.0 - smoothstep(650.0, 950.0, uEyeHeightM);
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 30500.0 || eyeWinFade <= 0.001) discard;
-${nearSwitch('  if (wallXY.x < 0.0 || abs(vNormalW.y) > 0.5) discard;   // 비탈에서 드러난 아래층(음수 행)에도 창', '  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;')}
+  if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
   float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
   float totalWin = vWallCoord.z * vWallCoord.w;
   float rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
@@ -320,7 +328,7 @@ ${nearSwitch('  if (wallXY.x < 0.0 || abs(vNormalW.y) > 0.5) discard;   // 비�
     float cellU = nearWallXY.x / ${WINDOW_CELL_M.toFixed(1)};
     float cellV = nearWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
     float colIdx = floor(cellU), rowIdx = floor(cellV);
-${nearSwitch('    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx < vWallCoord.w;\n    if (rowIdx < 0.0) rowIdx += 211.0;', '    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w;')}
+    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w;
     if (nearInBounds && bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
       float uF = fract(cellU), vF = fract(cellV);
       vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
@@ -553,7 +561,7 @@ ${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5;
       if (litLod < 0.999) {
         float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
         float colIdx = floor(cellU), rowIdx = floor(cellV);
-${nearSwitch('        bool winRowOk = rowIdx < vWallCoord.w;\n        if (rowIdx < 0.0) rowIdx += 211.0;\n        if (colIdx >= 0.0 && colIdx < vWallCoord.z && winRowOk) {', '        if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {')}
+        if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {
           float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
           if (bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
             float uF = fract(cellU), vF = fract(cellV);

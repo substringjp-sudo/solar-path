@@ -94,7 +94,7 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   w.id = id;
   vec2 fw = clamp(fwM / ${CELL}, vec2(1e-3), vec2(1.0));
   if (vStyle < 0.5 || (vStyle > 1.5 && vStyle < 2.5)) w.slab = nd_box(f.y, 0.0, 0.025, fw.y);
-  if (id.x < 0.0 || id.x >= vWallCoord.z || id.y >= vWallCoord.w) return w;
+  if (id.x < 0.0 || id.x >= vWallCoord.z || id.y < 0.0 || id.y >= vWallCoord.w) return w;
   vec4 r = nd_paneRect(id.y);
   bool office = vStyle > 0.5 && vStyle < 1.5;
   vec3 ray = nd_wallRay();
