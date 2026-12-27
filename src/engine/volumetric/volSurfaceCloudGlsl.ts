@@ -17,7 +17,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
     ]
     : [
       // 경량 페넘브라 외곽 탭(우세 시트 1-fetch): 중심 매크로 운량(mCov)·시트 혼합 가중치(sheetW)·대규모 변조(lsExp)를 재사용해 텍스처 부하를 절반으로 줄이면서 경계를 흐립니다.
-      'float volSampleShadowFast(vec2 planeKm, int slot, float mCov, vec2 dKm, float sheetW, float lsExp) {',
+      'float volSampleShadowFast(vec2 planeKm, int slot, float mCov, vec2 dKm, float sheetW, float lsExp, float sinL) {',
       '  float tauV = slot == 0 ? farTauV.x : slot == 1 ? farTauV.y : slot == 2 ? farTauV.z : farTauV.w;',
       '  float dp = slot == 0 ? farDensPow.x : slot == 1 ? farDensPow.y : slot == 2 ? farDensPow.z : farDensPow.w;',
       '  float lCol = slot == 0 ? farLutCol.x : slot == 1 ? farLutCol.y : slot == 2 ? farLutCol.z : farLutCol.w;',
@@ -51,7 +51,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
       '    }',
       '  }',
       '  if (dens <= 0.005) return 1.0;',
-      '  return cloudGroundTrans(dens, tauV * growTauMul, dp, isIce);',
+      '  return cloudGroundTrans(dens, tauV * growTauMul, dp, isIce, sinL);',
       '}',
       // 지표·수면 구름 그림자 소프트 페넘브라(중심 1 full + 120° 대칭 3 fast): 텍스처 비용을 줄이면서 부드러운 반음영을 유지합니다.
       'float volEvalSurfaceCloudTransSoft(vec3 worldPosKm, vec3 upDir, vec3 lightDir) {',
@@ -73,7 +73,7 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
       '      float tKm = clamp((hCloudKm - hSurfKm) / muL, 0.0, 65.0);',
       '      vec3 dRel = (worldPosKm + lightDir * tKm) - farOriginKm;',
       '      vec2 planeKm = vec2(dot(dRel, farEast), dot(dRel, farNorth));',
-      '      float sC = volSampleCurtainSlot(planeKm, sl);',
+      '      float sC = volSampleCurtainSlot(planeKm, sl, muL);',
       '      if (farSoftShadow < 0.5 || distCamKm > 12.0) { tr *= sC; continue; }',
       '      float mCov = 1.0;',
       '      if (farMacroOn > 0.5) {',
@@ -86,9 +86,9 @@ export const VOL_SURFACE_CLOUD_SOFT_GLSL: string[] = [
       '      float sheetW = genusSheetW(planeKm + dKm);',
       '      float lsExp = farLsAmt > 0.0 ? exp(-farLsAmt * 0.85 * (2.0 * farLsField(planeKm + dKm) - 1.0)) : 1.0;',
       '      float rKm = clamp(0.20 + tKm * 0.05, 0.22, 1.35);',
-      '      float sS = (volSampleShadowFast(planeKm + vec2(rKm, 0.0), sl, mCov, dKm, sheetW, lsExp)',
-      '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, 0.866 * rKm), sl, mCov, dKm, sheetW, lsExp)',
-      '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, -0.866 * rKm), sl, mCov, dKm, sheetW, lsExp)) * 0.3333;',
+      '      float sS = (volSampleShadowFast(planeKm + vec2(rKm, 0.0), sl, mCov, dKm, sheetW, lsExp, muL)',
+      '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, 0.866 * rKm), sl, mCov, dKm, sheetW, lsExp, muL)',
+      '                + volSampleShadowFast(planeKm + vec2(-0.5 * rKm, -0.866 * rKm), sl, mCov, dKm, sheetW, lsExp, muL)) * 0.3333;',
       '      float trSl = sC * 0.34 + sS * 0.66;',
       '      trSl = mix(trSl, smoothstep(0.0, 1.0, trSl), 0.35);',
       '      tr *= trSl;',

@@ -8,7 +8,10 @@
  *   Reverse-Z (near = 1.0, far → 0.0, depthCompare = 'greater') — 1.5m 근거리 건물부터 65km 원거리 산까지 Z-파이팅 방지.
  */
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
 import { AIR_HAZE_FIELDS, airHazeWgsl } from './airHaze.wgsl';
 import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_GROUND } from './cloudWeather.generated';
@@ -315,7 +318,7 @@ fn computeBrunetonLightingBase(worldPos: vec3<f32>, elevM: f32) -> LightingPair 
   }
 
   // 야간 달빛 + 별빛/대기광 + 도심 광공해 바운스 (ACES + 노출 48.0 기준 실루엣·도심 가시성 확보)
-  let nightW = 1.0 - smoothstep(-0.18, 0.04, world.sun.w);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, world.sun.w);
   let moonUp = smoothstep(-0.02, 0.12, world.moon.y) * world.moon.w;
   let cityGlowW = clamp(world.building.y, 0.0, 1.0);
   let starAmb = vec3<f32>(0.0065, 0.0090, 0.0145);
@@ -457,7 +460,7 @@ fn applyAerialPerspective(surfaceRad: vec3<f32>, worldPos: vec3<f32>) -> vec3<f3
   let haze = airHaze(rd, sunDir, r0, h0, vec3<f32>(hazePathMass(h0, h1, dKm), tauFog), air, hazeNightE(world.sun.w, world.moon.y, world.moon.w), 0.0);
 
   // 밤에는 대기 표가 0 이라 공기빛을 조금 남김
-  let nightW = 1.0 - smoothstep(-0.18, 0.02, world.sun.w);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, world.sun.w);
   let nightTerm = vec3<f32>(0.00022, 0.00032, 0.00052) * nightW * (vec3<f32>(1.0) - trans);
   return (surfaceRad * trans + atmInScat + nightTerm) * haze.trans + haze.light;
 }

@@ -4,7 +4,10 @@
  */
 import { HAZE_EVAL_REGION_GLSL } from '../../engine/volumetric/airRegion';
 import { GROUND_FOG_GLSL } from '../../engine/volumetric/groundFog';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { FOG_G } from '../../utils/weather/sunVisibility';
+
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
 
 const T: Record<string, string> = { float: 'f32', vec2: 'vec2<f32>', vec3: 'vec3<f32>', vec4: 'vec4<f32>' };
 const topSplit = (s: string): string[] => {
@@ -114,7 +117,7 @@ fn airHaze(rd: vec3<f32>, sunDir: vec3<f32>, r0: f32, zE: f32, path: vec3<f32>, 
 }
 // 밤 공기빛 · 달빛이 연무에 주는 조도(하늘 셰이더의 밤하늘 밝기와 같은 값)
 fn hazeNightE(sunAlt: f32, moonY: f32, moonFrac: f32) -> vec3<f32> {
-  let nightW = 1.0 - smoothstep(-0.18, 0.02, sunAlt);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, sunAlt);
   let moonUp = smoothstep(-0.02, 0.08, moonY) * moonFrac;
   return PI * (vec3<f32>(0.00045, 0.00068, 0.00115) * (0.5 * nightW) + vec3<f32>(0.00095, 0.00130, 0.00200) * (0.6 * moonUp));
 }

@@ -12,16 +12,17 @@
 import { beamUnder, cloudColumnOf, cloudDiffuseOf } from './cloudBeam';
 import { GENUS } from './cloudGenusParams';
 import { hdrAutoExposure } from './exposureMeter';
+import { OPTICS_RATIOS, PHYSICAL_CONSTS } from './opticsRatios';
 import { horizontalIlluminance, NOON_SCENE_LUM, type VolumetricSceneInput } from './volumetricSceneCore';
 
 type Layers = VolumetricSceneInput['layers'];
 
 /** HDR 버퍼가 반정밀도에서 뭉개지지 않게 맞추는 최소 장면 휘도. */
-export const BUF_TARGET_LUM = 5e-4;
+export const BUF_TARGET_LUM = PHYSICAL_CONSTS.BUF_TARGET_LUM;
 /** cd/m² → 렌더 단위 */
-export const CD_TO_RENDER = 4.3e-6;
+export const CD_TO_RENDER = PHYSICAL_CONSTS.CD_TO_RENDER;
 /** 자연 야간 대기광(OH/O₂ airglow) + 별빛 하늘 기본 휘도(cd/m²) */
-export const STAR_SKY_CD = 0.00032;
+export const STAR_SKY_CD = PHYSICAL_CONSTS.STAR_SKY_CD;
 
 export interface PhysLighting { sunSkyLum: number; moonSkyLum: number; nightFloorLum: number; totalPhysLum: number; bufGain: number }
 
@@ -59,7 +60,7 @@ export function overcastGainOf(T: number, sunAlt: number): number {
   const wDir = sinSun / (sinSun + 0.015);
   const occ = Math.pow(Math.max(0, 1 - Math.max(0.05, Math.min(1, T))), 2.0);
   const tEff = Math.max(0.05, 1 - wDir * occ);
-  return Math.min(7, Math.pow(tEff, -0.78));
+  return Math.min(OPTICS_RATIOS.exposure.overcastMax, Math.pow(tEff, OPTICS_RATIOS.exposure.overcastExp));
 }
 
 /** 구름 아래 공기 그늘 = 1 − 땅에 닿는 직사광 몫(cloudBeam.ts). topKm · baseKm · repBaseKm(해발 km, 구름이 없으면 base 50). */
@@ -109,7 +110,7 @@ export function cityPeakArtCdOf(cityLight: number): number {
 export const TONE_CHROMA_ON = 0.5;
 
 /** 해를 크게 당겨 볼 때의 점측광 배율(1 → 0.3): 화각(18° → 4°) · 해와 시선의 각 · 해 고도 · 구름 투과율의 부드러운 함수. */
-const SPOT_MIN = 0.3;
+const SPOT_MIN = OPTICS_RATIOS.exposure.spotMin;
 export function sunSpotGainOf(fovDeg: number, sunViewAngleDeg: number, sunAltDeg: number, deckT: number): number {
   const tz = Math.max(0, Math.min(1, (18 - fovDeg) / 14));
   const t = tz * tz * (3 - 2 * tz);

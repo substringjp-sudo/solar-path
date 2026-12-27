@@ -3,7 +3,7 @@ import { snowFractionOf } from '../../utils/weather/precipPhase';
 import { getForecastWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
 import { type GenusKey } from './cloudGenus';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
-import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
+import { cloudOpticalDepthFromDni, dniSunConfidence } from '../../utils/weather/dniOpticalDepth';
 import type { HazeInput } from './hazeTypes';
 import { thermoAt, type ThermoInput } from './cloudPhysics';
 import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
@@ -11,6 +11,8 @@ import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
 import { LiveSceneArgs, smooth01 } from './liveSceneBase';
 import { drawnCoversOf } from './cloudWeather';
+import { OPTICS_RATIOS } from './opticsRatios';
+import { PIPELINE_THRESHOLDS } from './pipelineThresholds';
 
 /**
  * §146 예보의 에어로졸 → 연무 입력. 대기 표(legacy)에는 에어로졸이 거의 없으므로 모형의 기준(HAZE_BACKGROUND_AOD, 사진으로 맞춘 노출·색이
@@ -18,14 +20,14 @@ import { drawnCoversOf } from './cloudWeather';
  * 초미세먼지 비중(PM2.5/PM10)이 클수록 Ångström 지수가 크고(푸른빛 산란 → 해가 붉고 하늘이 누런 회색) 앞산란이 약하며,
  * 먼지·조대 입자가 많으면 지수가 작고(하얗게 흐림) 해 둘레가 넓게 번집니다.
  */
-export const HAZE_BACKGROUND_AOD = 0.06;
+export const HAZE_BACKGROUND_AOD = OPTICS_RATIOS.haze.backgroundAod;
 /** 습한 막 문턱: 역전층 아래 습도, 그 위 마른 공기, 막을 켜는 최소 연직 광학두께, 해 둘레 구름이 이미 해를 가린다고 볼 운량. */
 /** 적운 그리기 두께 상한(m) */
 export const CU_MAX_THICK_M = 1500;
 export const MIST_RH_MOIST = 75;
 export const MIST_RH_DRY = 50;
 export const MIST_MIN_TAU = 0.15;
-export const MIST_TAU_PER_DENSITY_KM = 670;
+export const MIST_TAU_PER_DENSITY_KM = OPTICS_RATIOS.cloud.mistTauPerDensityKm;
 /**
  * 역전층 아래 습한 층(지면 위 2.5 km 안) + 직달일사 감소 → 하늘을 덮는 얇은 층운 막. 없으면 null.
  * - 꼭대기: 지면 위 가장 낮은 기압면부터 습도 ≥ MIST_RH_MOIST 가 이어지다 습도 < MIST_RH_DRY 로 30 %p 넘게 뚝 떨어지는 곳(두 면 가운데).
@@ -88,7 +90,7 @@ export function mistLayerOf(
     effVis != null && Number.isFinite(effVis) && !obs.visibilityObsCapped ? smooth01(7500 - effVis, 0, 4500) : 0,
   );
   const thermoTau = Math.min(2.4, aodExcess * 1.10 + rhLowW * 0.42) * satVisGate;
-  const dniAvailW = tauSlant != null ? sunriseDniW : 0;
+  const dniAvailW = tauSlant != null ? sunriseDniW * dniSunConfidence(sunAltDeg) : 0;
   const rawTau = dniTau * dniAvailW + thermoTau * (1 - dniAvailW);
   const tauW = smooth01(rawTau, MIST_MIN_TAU * 0.8, MIST_MIN_TAU * 1.4);
   const weight = cloudGate * moistW * invW * tauW;
@@ -147,16 +149,17 @@ export function cirrusVeilKnobs(i: CirrusVeilInput) {
   //   옛 판은 운량만 보고 기본 τ ≈ 1.1(짙은 막)로 그려 해 빔이 7 % 로 막혔음(2026-12-02 수원 8:20: 실제는 햇빛 환한 옅은 줄무늬 권운, τ_DNI 0.0).
   //   운량 ≥ 0.9 인 막(베일) 에서만, τ_DNI 가 0.17(QR 89 % 사진으로 맞춘 값) 아래로 내려갈수록 기본 밀도를 최대 0.35 배까지 낮춤.
   //   (소운량 · τ_DNI ≥ 0.17 은 그대로 — 검증 스크립트의 기존 기준값 유지.)
+  const { thinDropMax, tauOffset, tauSlope, tauBase, csTauPerDensityKm } = OPTICS_RATIOS.cloud.cirrusDni;
   const dniKnown = i.tauDni != null && Number.isFinite(i.tauDni);
   const veilCover = clamp((cover - 0.25) / 0.55, 0, 1);
   const dniThin = dniKnown ? clamp(1 - Math.max(0, i.tauDni as number) / 0.35, 0, 1) : 0;
-  const thinFactor = 1 - 0.55 * veilCover * dniThin;
+  const thinFactor = 1 - thinDropMax * veilCover * dniThin;
   // 반투명 고층 권운(실제 연직 τ ≈ 0.06~0.22)의 하늘색 비침을 살리기 위해 기본 소광을 현실 권운 수준으로 낮추고,
   // 직달일사 감쇠(tauDni)가 실제로 뚜렷할 때(>0.30)만 두꺼운 권층운 베일(tauDensity)로 부드럽게 올립니다.
   const baseDensity = (0.00052 + 0.00058 * flowVeil + 0.00022 * windFeather * (1 - 0.6 * flowVeil)) * (800 / refThick) * thinFactor;
-  const tauEffective = tauDni != null && tauDni > 0.30 ? (tauDni - 0.30) * 0.62 + 0.08 : 0;
+  const tauEffective = tauDni != null && tauDni > tauOffset ? (tauDni - tauOffset) * tauSlope + tauBase : 0;
   const tauDensity = tauEffective > 0
-    ? ((tauEffective * highShare) / 57) * (1000 / (i.thicknessM ?? 1000))
+    ? ((tauEffective * highShare) / csTauPerDensityKm) * (1000 / (i.thicknessM ?? 1000))
     : 0;
   const densityScale = Math.round(Math.min(DNI_VEIL_MAX_DENSITY, Math.max(baseDensity, tauDensity)) * 1e4) / 1e4;
 
@@ -217,7 +220,10 @@ export function hazeFromObs(
   const particle = Math.max(0, mix.col - HAZE_BACKGROUND_AOD);
   const extra = particle + snowExtra + rainMistExtra + fogExtra;
   if (extra < 0.01 && !op.fog) return undefined;
-  const cap = precip >= 0.05 ? (0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive) : 3;
+  const H = PIPELINE_THRESHOLDS.weather.haze;
+  const precipCapW = smooth01(precip, H.precipRampMm[0], H.precipRampMm[1]);
+  const wetCap = 0.65 + 0.75 * coldSnowFrac + 0.25 * warmRainDrive;
+  const cap = H.clearCap + (wetCap - H.clearCap) * precipCapW;
   // 빗방울·눈송이·안개·구름 밑 수막(D >> λ)은 기하광학 Mie 산란이므로 파장 의존성(Ångström alpha)이 작아 하늘을 중성 회백색으로 뿌옇게 메웁니다.
   const alpha = op.alpha * (1 - 0.70 * hydrometeorW) + 0.20 * (0.70 * hydrometeorW);
   const g = op.g + (0.80 - op.g) * (0.65 * hydrometeorW);
@@ -422,7 +428,7 @@ export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: numb
   const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
   const t = Number.isFinite(tMidC) ? tMidC : -5;
   const rhEff = (rhMidPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
-  const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rhEff)) / (1 - 0.8), 0, 1));
+  const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rhEff)) / (1 - OPTICS_RATIOS.weather.midRhCrit), 0, 1));
   const k = clamp(gainMid, 0, 1);
   const localKeep = k + (1 - k) * support;
   // 원거리(80~260 km)로 갈수록 9점 700/500 hPa 성긴 열역학장만으로 NWP 중층 구름대를 단정해 삭제하지 않도록 유지율을 1로 완화합니다.

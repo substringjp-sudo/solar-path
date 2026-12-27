@@ -25,6 +25,11 @@ build-kr-osm-pmtiles.py — 한국 실제 도로·수계·공원·토지피복·
 
   5) 국토정보 SHP 폴더 일괄 변환 (`brew install gdal` 필요):
      python3 tools/geo/build-kr-osm-pmtiles.py --shp-dir ~/Downloads/kr_shp --out dist/web/geo --base-url /geo
+
+  6) 하이브리드 빌드 (OSM 도로·수계·공원 + GIS건물통합정보 SHP 건물 교체 + z14/z15 소형 건물 보존):
+     python3 tools/geo/build-kr-osm-pmtiles.py --pbf --download-pbf --region seoul \
+       --building-shp-dir ~/Downloads/gis_bldg_shp --preserve-small-buildings \
+       --out dist/web/geo --base-url /geo
 """
 from __future__ import annotations
 
@@ -52,6 +57,17 @@ REGION_PRESETS: Dict[str, Tuple[float, float, float, float]] = {
     "busan-central": (129.020, 35.090, 129.170, 35.190),
     "jeju-city": (126.450, 33.460, 126.580, 33.530),
     "kr": (124.50, 33.05, 131.05, 38.65),
+    "jp-kanto": (138.40, 34.80, 140.90, 36.60),
+    "jp-kansai": (134.80, 34.10, 136.30, 35.40),
+    "jp-kyushu": (129.40, 31.10, 132.10, 34.00),
+    "jp-chubu": (136.00, 34.50, 139.20, 37.60),
+    "jp-hokkaido": (139.30, 41.30, 145.90, 45.60),
+    "jp-tohoku": (139.50, 36.80, 142.10, 41.60),
+    "jp-chugoku": (130.80, 33.70, 134.50, 35.70),
+    "jp-shikoku": (132.00, 32.70, 134.80, 34.60),
+    "jp-okinawa": (123.60, 24.00, 128.40, 27.10),
+    "hk": (113.80, 22.14, 114.45, 22.58),
+    "tw": (119.90, 21.85, 122.05, 25.35),
 }
 
 OVERPASS_ENDPOINTS = [
@@ -139,22 +155,85 @@ def is_building_part_tags(tags: Dict[str, Any]) -> bool:
     return bool(bp) and bp != "no"
 
 
+def extract_overture_primary_name(names_val: Any) -> Optional[str]:
+    if isinstance(names_val, dict):
+        p = names_val.get("primary")
+        if isinstance(p, str) and p.strip():
+            return p.strip()
+    elif isinstance(names_val, str) and names_val.strip().startswith("{"):
+        try:
+            parsed = json.loads(names_val)
+            if isinstance(parsed, dict) and isinstance(parsed.get("primary"), str) and parsed["primary"].strip():
+                return parsed["primary"].strip()
+        except Exception:
+            pass
+    return None
+
+
 def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
     h = (
         parse_float(tags.get("render_height"))
         or parse_float(tags.get("height"))
         or parse_float(tags.get("building:height"))
+        # 한국 GIS건물통합정보 / 도로명주소
         or parse_float(tags.get("A16"))
         or parse_float(tags.get("HEIT"))
         or parse_float(tags.get("BLD_HGT"))
+        or parse_float(tags.get("BULD_HGT"))
+        or parse_float(tags.get("HEIGHT"))
+        # 일본 MLIT PLATEAU (CityGML / MVT / GeoJSON)
+        or parse_float(tags.get("bldg:measuredHeight"))
+        or parse_float(tags.get("measuredHeight"))
+        or parse_float(tags.get("measured_height"))
+        or parse_float(tags.get("高さ"))
+        # 홍콩 CSDI / LandsD iB1000
+        or parse_float(tags.get("BUILDINGHEIGHT"))
+        or parse_float(tags.get("BLDG_HGT"))
+        or parse_float(tags.get("MAXHEIGHT"))
+        # 대만 NLSC / TGOS 3D 건물
+        or parse_float(tags.get("BUILD_H"))
+        or parse_float(tags.get("BLDG_H"))
+        or parse_float(tags.get("B_HEIGHT"))
+        or parse_float(tags.get("高度"))
+        or parse_float(tags.get("建物高度"))
+        or parse_float(tags.get("屋頂高度"))
     )
+    # 홍콩 iB1000 (TOPHEIGHT - BASEHEIGHT, mPD 표고 차) 및 대만 표고 차 지원
+    if h is None or h <= 0:
+        for top_k, base_k in (("TOPHEIGHT", "BASEHEIGHT"), ("TOP_ELEV", "BASE_ELEV"), ("ROOF_ELEV", "BASE_ELEV")):
+            top_v = parse_float(tags.get(top_k))
+            base_v = parse_float(tags.get(base_k))
+            if top_v is not None and base_v is not None and top_v > base_v:
+                h = top_v - base_v
+                break
     if h is None or h <= 0:
         floors = (
             parse_float(tags.get("building:levels"))
             or parse_float(tags.get("levels"))
+            or parse_float(tags.get("num_floors"))  # Overture Maps
+            # 한국
             or parse_float(tags.get("GRO_FLO_CO"))
             or parse_float(tags.get("GRND_FLR"))
+            or parse_float(tags.get("GRND_FLR_CNT"))
             or parse_float(tags.get("A15"))
+            # 일본 PLATEAU
+            or parse_float(tags.get("bldg:storeysAboveGround"))
+            or parse_float(tags.get("storeysAboveGround"))
+            or parse_float(tags.get("storeys_above_ground"))
+            or parse_float(tags.get("地上階数"))
+            # 홍콩 iB1000
+            or parse_float(tags.get("NUM_OF_STOREY"))
+            or parse_float(tags.get("NO_OF_STOREY"))
+            or parse_float(tags.get("STOREY"))
+            or parse_float(tags.get("STOREYS"))
+            # 대만 NLSC / TGOS
+            or parse_float(tags.get("FLOOR"))
+            or parse_float(tags.get("FLOORS"))
+            or parse_float(tags.get("FLR"))
+            or parse_float(tags.get("BUILD_F"))
+            or parse_float(tags.get("樓層"))
+            or parse_float(tags.get("樓層數"))
+            or parse_float(tags.get("地上層數"))
         )
         if floors and floors > 0:
             roof_lv = parse_float(tags.get("roof:levels")) or 0.0
@@ -162,18 +241,30 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
         else:
             h = UNTAGGED_SENTINEL_HEIGHT_M
     h = max(2.0, min(900.0, round(h, 1)))
+    min_lv = tags.get("building:min_level")
+    if min_lv is None:
+        min_lv = tags.get("min_floor")
     min_h = (
         parse_float(tags.get("render_min_height"))
         or parse_float(tags.get("min_height"))
         or parse_float(tags.get("building:min_height"))
-        or (
-            (parse_float(tags.get("building:min_level")) or 0.0) * 3.2
-            if tags.get("building:min_level") is not None
-            else 0.0
-        )
+        or ((parse_float(min_lv) or 0.0) * 3.2 if min_lv is not None else 0.0)
     )
     mm = str(tags.get("man_made") or "").strip().lower()
-    raw_cat = tags.get("class") or tags.get("building") or tags.get("building:part") or tags.get("USABILITY")
+    raw_cat = (
+        tags.get("class")
+        or tags.get("subtype")
+        or tags.get("building")
+        or tags.get("building:part")
+        or tags.get("USABILITY")
+        or tags.get("bldg:usage")
+        or tags.get("usage")
+        or tags.get("用途")
+        or tags.get("BUILDINGSTRUCTURETYPE")
+        or tags.get("BLDG_TYPE")
+        or tags.get("USE_TYPE")
+        or tags.get("BUILD_USE")
+    )
     if not raw_cat and mm in MAN_MADE_TOWER_TYPES:
         raw_cat = "tower"
     cat = str(raw_cat or "building").strip()
@@ -184,17 +275,36 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
         "render_min_height": max(0.0, round(min_h or 0.0, 1)),
         "class": cat,
     }
-    roof_shape = str(tags.get("roof:shape") or "").strip().lower()
+    roof_shape = str(tags.get("roof:shape") or tags.get("roof_shape") or "").strip().lower()
     if roof_shape:
         props["roof:shape"] = roof_shape
-    roof_height = parse_float(tags.get("roof:height"))
+    roof_height = parse_float(tags.get("roof:height")) or parse_float(tags.get("roof_height"))
     if roof_height is not None and roof_height > 0:
         props["roof:height"] = round(roof_height, 1)
-    roof_orient = str(tags.get("roof:orientation") or "").strip().lower()
+    roof_orient = str(tags.get("roof:orientation") or tags.get("roof_orientation") or "").strip().lower()
     if roof_orient in ("across", "along"):
         props["roof:orientation"] = roof_orient
-    if tags.get("name"):
-        props["name"] = str(tags["name"])
+    bname = (
+        tags.get("name")
+        or extract_overture_primary_name(tags.get("names"))
+        or tags.get("BULD_NM")
+        or tags.get("BLD_NM")
+        or tags.get("BULD_NM_DC")
+        or tags.get("BD_NM")
+        or tags.get("gml:name")
+        or tags.get("建物名")
+        or tags.get("ENGLISHBUILDINGNAME")
+        or tags.get("CHINESEBUILDINGNAME")
+        or tags.get("ENG_NAME")
+        or tags.get("CHI_NAME")
+        or tags.get("BUILDINGNAME")
+        or tags.get("BLDG_NAME")
+        or tags.get("BUILD_NAME")
+        or tags.get("BNAME")
+        or tags.get("建物名稱")
+    )
+    if bname is not None and str(bname).strip():
+        props["name"] = str(bname).strip()
     return props
 
 
@@ -270,15 +380,24 @@ def classify_osm_feature(
 
 # ─────────────────────────── Overpass API Extractor ───────────────────────────
 
-def build_overpass_query(south: float, west: float, north: float, east: float) -> str:
+def build_overpass_query(
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    include_buildings: bool = True,
+) -> str:
     b = f"{south:.5f},{west:.5f},{north:.5f},{east:.5f}"
-    return (
-        f"[out:json][timeout:90];("
+    bldg_part = (
         f'way["building"]({b});'
         f'relation["building"]({b});'
         f'way["building:part"]({b});'
         f'relation["building:part"]({b});'
         f'way["man_made"~"^(tower|chimney|lighthouse)$"]({b});'
+    ) if include_buildings else ""
+    return (
+        f"[out:json][timeout:90];("
+        f"{bldg_part}"
         f'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street|service)$"]({b});'
         f'way["natural"="water"]({b});'
         f'relation["natural"="water"]({b});'
@@ -299,13 +418,15 @@ def fetch_overpass_chunk(
     north: float,
     east: float,
     cache_dir: Path,
+    include_buildings: bool = True,
 ) -> Dict[str, Any]:
-    key = f"ov_{south:.4f}_{west:.4f}_{north:.4f}_{east:.4f}.json"
+    prefix = "ov" if include_buildings else "ov_nobldg"
+    key = f"{prefix}_{south:.4f}_{west:.4f}_{north:.4f}_{east:.4f}.json"
     cache_path = cache_dir / key
     if cache_path.exists() and cache_path.stat().st_size > 16:
         return json.loads(cache_path.read_text(encoding="utf-8"))
 
-    query = build_overpass_query(south, west, north, east)
+    query = build_overpass_query(south, west, north, east, include_buildings=include_buildings)
     payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
 
     last_err: Optional[Exception] = None
@@ -680,11 +801,70 @@ def apply_hide_3d_to_buildings(raw_building_path: Path, final_building_path: Pat
     return part_count, hide_count
 
 
+PolygonGrid = Dict[Tuple[int, int], List[Tuple[float, float, float, float, List[List[float]]]]]
+BUILDING_GRID_SCALE = 500.0
+
+
+def ring_centroid(ring: Sequence[Sequence[float]]) -> Tuple[float, float]:
+    sx = 0.0
+    sy = 0.0
+    for pt in ring:
+        sx += pt[0]
+        sy += pt[1]
+    n = max(1, len(ring))
+    return sx / n, sy / n
+
+
+def build_polygon_grid(geojsonl_path: Path, grid_scale: float = BUILDING_GRID_SCALE) -> PolygonGrid:
+    grid: PolygonGrid = {}
+    if not geojsonl_path.exists():
+        return grid
+    with open(geojsonl_path, "r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                feat = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ring = outer_ring_of_geom(feat.get("geometry") or {})
+            if not ring:
+                continue
+            min_x = min(pt[0] for pt in ring)
+            max_x = max(pt[0] for pt in ring)
+            min_y = min(pt[1] for pt in ring)
+            max_y = max(pt[1] for pt in ring)
+            entry = (min_x, min_y, max_x, max_y, ring)
+            gx0 = int(math.floor(min_x * grid_scale))
+            gx1 = int(math.floor(max_x * grid_scale))
+            gy0 = int(math.floor(min_y * grid_scale))
+            gy1 = int(math.floor(max_y * grid_scale))
+            for gx in range(gx0, gx1 + 1):
+                for gy in range(gy0, gy1 + 1):
+                    grid.setdefault((gx, gy), []).append(entry)
+    return grid
+
+
+def point_in_polygon_grid(
+    px: float,
+    py: float,
+    grid: PolygonGrid,
+    grid_scale: float = BUILDING_GRID_SCALE,
+) -> bool:
+    key = (int(math.floor(px * grid_scale)), int(math.floor(py * grid_scale)))
+    candidates = grid.get(key)
+    if not candidates:
+        return False
+    for min_x, min_y, max_x, max_y, ring in candidates:
+        if min_x <= px <= max_x and min_y <= py <= max_y and point_in_ring(px, py, ring):
+            return True
+    return False
+
+
 def stream_geojsonseq_to_layers(
     geojsonseq_path: Path,
     layer_files: Dict[str, Any],
     counts: Dict[str, int],
     bbox_acc: List[float],
+    skip_layers: Optional[set] = None,
 ) -> None:
     def scan(coords: Any) -> None:
         if not coords:
@@ -716,6 +896,8 @@ def stream_geojsonseq_to_layers(
             if not classified:
                 continue
             lname, norm_props = classified
+            if skip_layers and lname in skip_layers:
+                continue
             scan(geom.get("coordinates"))
             layer_files[lname].write(
                 json.dumps({"type": "Feature", "properties": norm_props, "geometry": geom}, ensure_ascii=False) + "\n"
@@ -730,6 +912,7 @@ def extract_from_pbf(
     counts: Dict[str, int],
     bbox_acc: List[float],
     clip_bbox: Optional[Tuple[float, float, float, float]] = None,
+    include_buildings: bool = True,
 ) -> None:
     osmium = shutil.which("osmium")
     if not osmium:
@@ -748,18 +931,21 @@ def extract_from_pbf(
 
     filtered_pbf = tmp_dir / "filtered.osm.pbf"
     seq_path = tmp_dir / "osm.geojsonseq"
-    print(f"[pbf] osmium 태그 필터링 중: {src_pbf}")
-    subprocess.run(
-        [
-            osmium, "tags-filter", "--overwrite", str(src_pbf),
+    print(f"[pbf] osmium 태그 필터링 중 (buildings={'on' if include_buildings else 'off'}): {src_pbf}")
+    filter_exprs = []
+    if include_buildings:
+        filter_exprs.extend([
             "w/building", "r/building",
             "w/building:part", "r/building:part",
             "w/man_made=tower", "r/man_made=tower", "w/man_made=chimney", "w/man_made=lighthouse",
-            "w/highway",
-            "w/natural=water", "r/natural=water", "w/waterway",
-            "w/leisure", "r/leisure", "w/landuse", "r/landuse", "w/natural=wood", "r/natural=wood",
-            "-o", str(filtered_pbf),
-        ],
+        ])
+    filter_exprs.extend([
+        "w/highway",
+        "w/natural=water", "r/natural=water", "w/waterway",
+        "w/leisure", "r/leisure", "w/landuse", "r/landuse", "w/natural=wood", "r/natural=wood",
+    ])
+    subprocess.run(
+        [osmium, "tags-filter", "--overwrite", str(src_pbf), *filter_exprs, "-o", str(filtered_pbf)],
         check=True,
     )
     print("[pbf] GeoJSONSeq 변환 중...")
@@ -767,8 +953,80 @@ def extract_from_pbf(
         [osmium, "export", "--overwrite", "-f", "geojsonseq", str(filtered_pbf), "-o", str(seq_path)],
         check=True,
     )
-    print("[pbf] ForeScape 7개 레이어 정규화 중...")
-    stream_geojsonseq_to_layers(seq_path, layer_files, counts, bbox_acc)
+    print("[pbf] ForeScape 레이어 정규화 중...")
+    skip_layers = None if include_buildings else {"building"}
+    stream_geojsonseq_to_layers(seq_path, layer_files, counts, bbox_acc, skip_layers=skip_layers)
+
+
+VECTOR_FILE_EXTS = {".shp", ".gpkg", ".fgb", ".geojson", ".json", ".gml", ".parquet", ".geojsonl", ".ndjson"}
+PRESET_SHP_ENCODINGS = {
+    "kr": "CP949",
+    "jp": "CP932",
+    "tw": "CP950",
+    "hk": "UTF-8",
+    "overture": "UTF-8",
+}
+
+
+def discover_vector_sources(root: Path) -> List[Path]:
+    if root.is_file():
+        return [root]
+    if root.is_dir() and root.suffix.lower() == ".gdb":
+        return [root]
+    found: List[Path] = []
+    for p in sorted(root.rglob("*")):
+        if p.name.startswith("."):
+            continue
+        if p.is_dir() and p.suffix.lower() == ".gdb":
+            found.append(p)
+        elif p.is_file() and p.suffix.lower() in VECTOR_FILE_EXTS:
+            # .gdb 내부 파일은 상위 .gdb 단위로 읽으므로 건너뜀
+            if any(parent.suffix.lower() == ".gdb" for parent in p.parents):
+                continue
+            found.append(p)
+    return found
+
+
+def infer_source_preset(region: Optional[str], explicit: str) -> str:
+    if explicit and explicit != "auto":
+        return explicit
+    if not region:
+        return "auto"
+    if region.startswith("jp"):
+        return "jp"
+    if region == "hk":
+        return "hk"
+    if region == "tw":
+        return "tw"
+    if region in ("kr", "seoul", "seoul-central", "gangnam", "busan-central", "jeju-city"):
+        return "kr"
+    return "auto"
+
+
+def resolve_shp_encoding(src: Path, shp_encoding: str, source_preset: str) -> Optional[str]:
+    if src.suffix.lower() != ".shp":
+        return None
+    if shp_encoding and shp_encoding != "auto":
+        return shp_encoding
+    if src.with_suffix(".cpg").exists() or src.with_suffix(".CPG").exists():
+        return None
+    if source_preset in PRESET_SHP_ENCODINGS:
+        return PRESET_SHP_ENCODINGS[source_preset]
+    stem_lower = src.stem.lower()
+    if any(k in stem_lower for k in ("d010", "spbd", "buld", "bldg_kr")) or "건물" in src.stem:
+        return "CP949"
+    return None
+
+
+def geom_intersects_bbox(geom: Dict[str, Any], clip_bbox: Tuple[float, float, float, float]) -> bool:
+    ring = outer_ring_of_geom(geom)
+    if not ring:
+        return True
+    min_x = min(pt[0] for pt in ring)
+    max_x = max(pt[0] for pt in ring)
+    min_y = min(pt[1] for pt in ring)
+    max_y = max(pt[1] for pt in ring)
+    return not (max_x < clip_bbox[0] or min_x > clip_bbox[2] or max_y < clip_bbox[1] or min_y > clip_bbox[3])
 
 
 def extract_from_shp_dir(
@@ -777,24 +1035,49 @@ def extract_from_shp_dir(
     layer_files: Dict[str, Any],
     counts: Dict[str, int],
     bbox_acc: List[float],
-) -> None:
-    ogr2ogr = shutil.which("ogr2ogr")
-    if not ogr2ogr:
-        raise RuntimeError("SHP 변환에는 GDAL(ogr2ogr)이 필요합니다. 터미널에서 먼저 실행하세요: brew install gdal")
+    clip_bbox: Optional[Tuple[float, float, float, float]] = None,
+    only_layers: Optional[set] = None,
+    shp_encoding: str = "auto",
+    source_preset: str = "auto",
+    existing_building_grid: Optional[PolygonGrid] = None,
+) -> Tuple[int, int]:
+    sources = discover_vector_sources(shp_dir)
+    if not sources:
+        raise RuntimeError(f"벡터 데이터 파일(.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb)을 찾지 못했습니다: {shp_dir}")
 
-    shp_files = sorted(shp_dir.rglob("*.shp"))
-    if not shp_files:
-        raise RuntimeError(f"SHP 파일을 찾지 못했습니다: {shp_dir}")
+    needs_ogr = any(s.suffix.lower() not in (".geojsonl", ".ndjson") for s in sources)
+    ogr2ogr = shutil.which("ogr2ogr") if needs_ogr else None
+    if needs_ogr and not ogr2ogr:
+        raise RuntimeError("SHP/GPKG/FGB/GeoJSON/GML/Parquet 변환에는 GDAL(ogr2ogr)이 필요합니다. 터미널에서 먼저 실행하세요: brew install gdal")
 
-    for idx, shp in enumerate(shp_files):
-        out_seq = tmp_dir / f"shp_{idx}.geojsonseq"
-        print(f"[shp] WGS84 변환 중 ({idx + 1}/{len(shp_files)}): {shp.name}")
-        subprocess.run(
-            [ogr2ogr, "-f", "GeoJSONSeq", "-t_srs", "EPSG:4326", str(out_seq), str(shp)],
-            check=True,
-        )
-        # 파일명 힌트가 건물/도로/수계인 경우 속성이 없더라도 기본 태그 보강
-        stem_lower = shp.stem.lower()
+    building_only = only_layers == {"building"}
+    added = 0
+    skipped_dup = 0
+
+    for idx, src in enumerate(sources):
+        ext = src.suffix.lower()
+        if ext in (".geojsonl", ".ndjson"):
+            out_seq = src
+            print(f"[vec] NDJSON 직접 읽기 ({idx + 1}/{len(sources)}): {src.name}")
+        else:
+            out_seq = tmp_dir / f"vec_{idx}.geojsonseq"
+            print(f"[vec] WGS84 변환 중 ({idx + 1}/{len(sources)}): {src.name}")
+            cmd = [ogr2ogr, "-f", "GeoJSONSeq", "-t_srs", "EPSG:4326"]
+            if clip_bbox is not None:
+                cmd.extend([
+                    "-spat", str(clip_bbox[0]), str(clip_bbox[1]), str(clip_bbox[2]), str(clip_bbox[3]),
+                    "-spat_srs", "EPSG:4326",
+                ])
+            cmd.extend([str(out_seq), str(src)])
+
+            env = os.environ.copy()
+            enc = resolve_shp_encoding(src, shp_encoding, source_preset)
+            if enc:
+                env["SHAPE_ENCODING"] = enc
+
+            subprocess.run(cmd, check=True, env=env)
+
+        stem_lower = src.stem.lower()
         with open(out_seq, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip().lstrip("\x1e")
@@ -807,21 +1090,46 @@ def extract_from_shp_dir(
                 geom = feat.get("geometry")
                 if not geom or not geom.get("type"):
                     continue
+                if ext in (".geojsonl", ".ndjson") and clip_bbox is not None and not geom_intersects_bbox(geom, clip_bbox):
+                    continue
                 props = dict(feat.get("properties") or {})
-                if not props.get("building") and ("bldg" in stem_lower or "buld" in stem_lower or "d010" in stem_lower or "건물" in shp.stem):
-                    props["building"] = "yes"
-                elif not props.get("highway") and ("road" in stem_lower or "도로" in shp.stem):
-                    props["highway"] = str(props.get("ROAD_RANK") or "secondary")
-                elif not props.get("waterway") and not props.get("natural") and ("water" in stem_lower or "river" in stem_lower or "수계" in shp.stem or "하천" in shp.stem):
-                    if geom["type"] in ("Polygon", "MultiPolygon"):
-                        props["natural"] = "water"
-                    else:
-                        props["waterway"] = "river"
+                is_overture_part = str(props.get("type") or "").strip().lower() == "building_part"
+                if building_only:
+                    if geom["type"] not in ("Polygon", "MultiPolygon"):
+                        continue
+                    if is_overture_part and not props.get("building:part"):
+                        props["building:part"] = "yes"
+                    elif not props.get("building"):
+                        props["building"] = "yes"
+                else:
+                    if is_overture_part and not props.get("building:part"):
+                        props["building:part"] = "yes"
+                    elif not props.get("building") and (
+                        "bldg" in stem_lower or "buld" in stem_lower or "building" in stem_lower
+                        or "d010" in stem_lower or "spbd" in stem_lower or "ib1000" in stem_lower
+                        or "건물" in src.stem or "建物" in src.stem
+                    ):
+                        props["building"] = "yes"
+                    elif not props.get("highway") and ("road" in stem_lower or "도로" in src.stem):
+                        props["highway"] = str(props.get("ROAD_RANK") or "secondary")
+                    elif not props.get("waterway") and not props.get("natural") and ("water" in stem_lower or "river" in stem_lower or "수계" in src.stem or "하천" in src.stem):
+                        if geom["type"] in ("Polygon", "MultiPolygon"):
+                            props["natural"] = "water"
+                        else:
+                            props["waterway"] = "river"
                 classified = classify_osm_feature(props, geom["type"])
                 if not classified:
                     continue
                 lname, norm_props = classified
-                # scan bbox
+                if only_layers and lname not in only_layers:
+                    continue
+                if lname == "building" and existing_building_grid is not None:
+                    ring = outer_ring_of_geom(geom)
+                    if ring:
+                        cx, cy = ring_centroid(ring)
+                        if point_in_polygon_grid(cx, cy, existing_building_grid):
+                            skipped_dup += 1
+                            continue
                 stack = [geom.get("coordinates")]
                 while stack:
                     cur = stack.pop()
@@ -839,6 +1147,9 @@ def extract_from_shp_dir(
                     json.dumps({"type": "Feature", "properties": norm_props, "geometry": geom}, ensure_ascii=False) + "\n"
                 )
                 counts[lname] += 1
+                added += 1
+
+    return added, skipped_dup
 
 
 # ─────────────────────────── Manifest Merge & Tippecanoe ───────────────────────────
@@ -866,12 +1177,26 @@ def merge_manifest(manifest_path: Path, layer_entry: Dict[str, Any]) -> None:
 def main() -> int:
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
-    parser = argparse.ArgumentParser(description="ForeScape 한국 실제 도로·수계·공원·건물 통합 MVT PMTiles 빌더")
+    parser = argparse.ArgumentParser(description="ForeScape 도로·수계·공원·건물 통합 MVT PMTiles 빌더 (KR/JP/HK/TW/Overture)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--overpass", action="store_true", help="Overpass API로 OSM 실제 건물·도로·수계·공원 자동 추출 (추가 도구 불필요)")
     mode.add_argument("--pbf", nargs="?", const="__DOWNLOAD__", help="로컬 .osm.pbf 경로 (경로 생략 또는 --download-pbf 시 Geofabrik 한국 PBF 자동 다운로드)")
-    mode.add_argument("--shp-dir", type=str, help="국토정보 SHP 폴더 일괄 변환 (ogr2ogr 필요)")
+    mode.add_argument("--shp-dir", type=str, help="공공 공간정보 벡터 폴더/파일 일괄 변환 (.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb, ogr2ogr 필요)")
     mode.add_argument("--self-test", action="store_true", help="오프라인 내장 Overpass 샘플로 전체 파이프라인 검증")
+
+    parser.add_argument(
+        "--building-data-dir", "--building-shp-dir",
+        dest="building_data_dir",
+        type=str,
+        default=None,
+        help="하이브리드 모드: OSM 도로·수계·공원은 유지하고 building 레이어만 공공/Overture 건물 벡터 폴더·파일(.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb)로 교체·보강",
+    )
+    parser.add_argument("--building-merge-mode", choices=("replace", "supplement"), default="replace", help="--building-data-dir 병합 방식: replace(완전 교체, 기본) 또는 supplement(기존 OSM 건물에 없는 건물만 추가)")
+    parser.add_argument("--source-preset", choices=("auto", "kr", "jp", "hk", "tw", "overture"), default="auto", help="건물 데이터 소스 권역 프리셋 (SHP 기본 인코딩·속성 매핑: kr=CP949, jp=CP932, tw=CP950, hk/overture=UTF-8)")
+    parser.add_argument("--shp-encoding", type=str, default="auto", help="SHP DBF 문자 인코딩 (기본 auto: .cpg 없을 때 --source-preset에 맞춰 자동 적용)")
+    parser.add_argument("--preserve-small-buildings", action="store_true", help="z14/z15 소형 저층 건물 탈락 방지 프리셋 (--no-tiny-polygon-reduction, --no-feature-limit, 타일 용량 상한 3MB)")
+    parser.add_argument("--max-tile-bytes", type=int, default=None, help="tippecanoe 타일당 최대 바이트 (기본 1000000, --preserve-small-buildings 시 3000000)")
+    parser.add_argument("--no-tile-size-limit", action="store_true", help="tippecanoe 타일 용량 제한/밀집 탈락 완전 해제 (고밀도 도심 소형 건물 100%% 보존용)")
 
     parser.add_argument("--download-pbf", action="store_true", help="Geofabrik south-korea-latest.osm.pbf 자동 다운로드")
     parser.add_argument("--region", choices=sorted(REGION_PRESETS.keys()), default=None, help="권역 프리셋 (Overpass 기본 seoul-central, PBF 미지정 시 전국)")
@@ -887,6 +1212,10 @@ def main() -> int:
     parser.add_argument("--priority", type=int, default=100, help="manifest.json 레이어 우선순위 (기본 100)")
     args = parser.parse_args()
 
+    if args.shp_dir and args.building_data_dir:
+        print("ERROR: --shp-dir와 --building-data-dir(--building-shp-dir)는 함께 사용할 수 없습니다.", file=sys.stderr)
+        return 1
+
     tippecanoe = shutil.which("tippecanoe")
     if not tippecanoe:
         print("ERROR: tippecanoe가 필요합니다. (macOS: brew install tippecanoe)", file=sys.stderr)
@@ -895,6 +1224,14 @@ def main() -> int:
     layer_names = ("building", "transportation", "water", "waterway", "park", "landuse", "landcover")
     counts: Dict[str, int] = {k: 0 for k in layer_names}
     bbox_acc = [180.0, 90.0, -180.0, -90.0]
+    source_preset = infer_source_preset(args.region, args.source_preset)
+    hybrid_replace = bool(args.building_data_dir) and args.building_merge_mode == "replace"
+    hybrid_supplement = bool(args.building_data_dir) and args.building_merge_mode == "supplement"
+    clip_bbox: Optional[Tuple[float, float, float, float]] = None
+    if args.bbox:
+        clip_bbox = parse_bbox(args.bbox)
+    elif args.region and args.region != "kr":
+        clip_bbox = REGION_PRESETS[args.region]
 
     with tempfile.TemporaryDirectory(prefix="kr_osm_mvt_") as tmp_str:
         tmp_dir = Path(tmp_str)
@@ -906,12 +1243,15 @@ def main() -> int:
                 seen: set = set()
                 grouped = overpass_elements_to_features(payload["elements"], seen)
                 for lname, feats in grouped.items():
+                    if hybrid_replace and lname == "building":
+                        continue
                     for feat in feats:
                         layer_files[lname].write(json.dumps(feat, ensure_ascii=False) + "\n")
                         counts[lname] += 1
                 bbox_acc = [126.950, 37.515, 127.002, 37.576]
             elif args.overpass:
                 bbox = parse_bbox(args.bbox) if args.bbox else REGION_PRESETS[args.region or "seoul-central"]
+                clip_bbox = bbox
                 min_lon, min_lat, max_lon, max_lat = bbox
                 step = max(0.02, args.tile_deg)
                 nx = max(1, int(math.ceil((max_lon - min_lon) / step)))
@@ -927,9 +1267,11 @@ def main() -> int:
                     for ix in range(nx):
                         w = min_lon + ix * step
                         e = min(max_lon, w + step)
-                        data = fetch_overpass_chunk(s, w, n, e, cache_dir)
+                        data = fetch_overpass_chunk(s, w, n, e, cache_dir, include_buildings=not hybrid_replace)
                         grouped = overpass_elements_to_features(data.get("elements") or [], seen)
                         for lname, feats in grouped.items():
+                            if hybrid_replace and lname == "building":
+                                continue
                             for feat in feats:
                                 layer_files[lname].write(json.dumps(feat, ensure_ascii=False) + "\n")
                                 counts[lname] += 1
@@ -948,14 +1290,49 @@ def main() -> int:
                     pbf_path = pbf_cache
                 else:
                     pbf_path = Path(args.pbf)
-                clip_bbox: Optional[Tuple[float, float, float, float]] = None
-                if args.bbox:
-                    clip_bbox = parse_bbox(args.bbox)
-                elif args.region and args.region != "kr":
-                    clip_bbox = REGION_PRESETS[args.region]
-                extract_from_pbf(pbf_path, tmp_dir, layer_files, counts, bbox_acc, clip_bbox=clip_bbox)
+                extract_from_pbf(
+                    pbf_path,
+                    tmp_dir,
+                    layer_files,
+                    counts,
+                    bbox_acc,
+                    clip_bbox=clip_bbox,
+                    include_buildings=not hybrid_replace,
+                )
             else:
-                extract_from_shp_dir(Path(args.shp_dir), tmp_dir, layer_files, counts, bbox_acc)
+                extract_from_shp_dir(
+                    Path(args.shp_dir),
+                    tmp_dir,
+                    layer_files,
+                    counts,
+                    bbox_acc,
+                    clip_bbox=clip_bbox,
+                    shp_encoding=args.shp_encoding,
+                    source_preset=source_preset,
+                )
+
+            if args.building_data_dir:
+                existing_grid: Optional[PolygonGrid] = None
+                if hybrid_supplement and counts["building"] > 0:
+                    layer_files["building"].flush()
+                    print(f"[hybrid] 기존 OSM 건물 {counts['building']}개 공간 인덱스 생성 중...")
+                    existing_grid = build_polygon_grid(layer_paths["building"])
+                added_vec, skipped_vec = extract_from_shp_dir(
+                    Path(args.building_data_dir),
+                    tmp_dir,
+                    layer_files,
+                    counts,
+                    bbox_acc,
+                    clip_bbox=clip_bbox,
+                    only_layers={"building"},
+                    shp_encoding=args.shp_encoding,
+                    source_preset=source_preset,
+                    existing_building_grid=existing_grid,
+                )
+                print(
+                    f"[hybrid] 건물 데이터 병합 완료 (preset={source_preset}, mode={args.building_merge_mode}): "
+                    f"추가={added_vec}, OSM 중복 스킵={skipped_vec}, 총 building={counts['building']}"
+                )
         finally:
             for f in layer_files.values():
                 f.close()
@@ -981,11 +1358,21 @@ def main() -> int:
             "--read-parallel",
             f"-Z{args.min_zoom}",
             f"-z{args.max_zoom}",
-            "--maximum-tile-bytes=1000000",
-            "--drop-densest-as-needed",
-            "--extend-zooms-if-still-dropping",
-            "-o", str(pmtiles_path),
         ]
+        if args.preserve_small_buildings:
+            tipp_cmd.extend(["--no-tiny-polygon-reduction", "--no-feature-limit"])
+        if args.no_tile_size_limit:
+            tipp_cmd.append("--no-tile-size-limit")
+        else:
+            max_tile_bytes = args.max_tile_bytes if args.max_tile_bytes is not None else (
+                3000000 if args.preserve_small_buildings else 1000000
+            )
+            tipp_cmd.extend([
+                f"--maximum-tile-bytes={max_tile_bytes}",
+                "--drop-densest-as-needed",
+                "--extend-zooms-if-still-dropping",
+            ])
+        tipp_cmd.extend(["-o", str(pmtiles_path)])
         for lname in layer_names:
             if counts[lname] > 0:
                 tipp_cmd.extend(["-L", f"{lname}:{layer_paths[lname]}"])

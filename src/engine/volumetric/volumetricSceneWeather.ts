@@ -5,6 +5,8 @@
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
 import { columnTau } from './cloudBeam';
+import { OPTICS_RATIOS } from './opticsRatios';
+import { PIPELINE_THRESHOLDS, smoothRange01 } from './pipelineThresholds';
 import { ClampToEdgeWrapping, DataUtils, DataTexture, HalfFloatType, LinearFilter, Matrix4, NoColorSpace, RedFormat, RGBAFormat, Texture, Uniform, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import { packSpatialThermoRgba } from '../../utils/weather/spatialThermoField';
 import { groundBounceOf, newGroundBounce } from './groundBounce';
@@ -392,8 +394,9 @@ export function runVolStage2(c: VolC2) {
     const cityActive = hasCity && (!f || f.skyGlow > 1e-4 || f.maxPatch > 1e-4);
     const timeF = cityTimeF(date, p.lon);
     const peakArtCd = cityActive ? cityPeakArtCdOf(vst.cityLight) : 0;
+    const C = OPTICS_RATIOS.city;
     const refArtCd = peakArtCd * timeF;
-    const refBaseCd = 8 * refArtCd;
+    const refBaseCd = C.baseMul * refArtCd;
     const glowScale = cityActive ? (f ? f.skyGlow : 1) : 0;
     const cloudLocalScale = cityActive ? (f ? Math.min(1.25, Math.max(0, f.local / CITY_REF_LOCAL)) : 1) : 0;
     const artCd = refArtCd * glowScale;
@@ -412,26 +415,26 @@ export function runVolStage2(c: VolC2) {
     const scaleC = CD_TO_RENDER * curHdrBufGain;
     const tier3ArtCd = cityActive ? cityPeakArtCdOf(1) * timeF : 0;
     const userCityGain = f ? Math.min(1.2, Math.max(0, vst.cityLight / Math.max(0.08, f.pollution))) : 1;
-    const cloudCityBaseCd = f ? (8 * tier3ArtCd * userCityGain) : refBaseCd;
-    cityUpPure.copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * 0.45 * scaleC);
+    const cloudCityBaseCd = f ? (C.baseMul * tier3ArtCd * userCityGain) : refBaseCd;
+    cityUpPure.copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * C.cloudUpMul * scaleC);
     nightCloudAmb
-      .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * 6.5 * scaleC)
-      .addScaledVector(CITY_COLOR, artCd * 0.26 * scaleC);
+      .copy(STARLIGHT_SKY_COLOR).multiplyScalar(STAR_SKY_CD * C.starCloudMul * scaleC)
+      .addScaledVector(CITY_COLOR, artCd * C.artCloudAmbMul * scaleC);
     cityLocalFallback = cloudLocalScale;
     (cu.cityUp.value as Vector3).copy(cityUpPure).add(nightCloudAmb);
     (au.get('farCityUp')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * glowScale * 0.45 * scaleC)
+      .copy(CITY_COLOR).multiplyScalar(cloudCityBaseCd * glowScale * C.cloudUpMul * scaleC)
       .add(nightCloudAmb);
     (au.get('cityAir')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(artCd * 1.35 * scaleC)
+      .copy(CITY_COLOR).multiplyScalar(artCd * C.airMul * scaleC)
       .addScaledVector(STARLIGHT_SKY_COLOR, STAR_SKY_CD * scaleC);
     (au.get('cityTerrainIrr')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(artCd * 16.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
+      .copy(CITY_COLOR).multiplyScalar(artCd * C.terrainIrrMul * cloudBounce * vst.cityTerrainExpScale * scaleC);
     (au.get('nightAmbientIrr')!.value as Vector3)
-      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * 6.5 * scaleC);
+      .copy(STARLIGHT_TERRAIN_COLOR).multiplyScalar(STAR_TERRAIN_CD * C.starTerrainMul * scaleC);
     const localUplightCd = refArtCd * Math.pow(Math.max(0, cloudLocalScale), 1.35);
     (au.get('cityUplightIrr')!.value as Vector3)
-      .copy(CITY_COLOR).multiplyScalar(localUplightCd * 34.0 * cloudBounce * vst.cityTerrainExpScale * scaleC);
+      .copy(CITY_COLOR).multiplyScalar(localUplightCd * C.uplightIrrMul * cloudBounce * vst.cityTerrainExpScale * scaleC);
     au.get('hdrBufGain')!.value = curHdrBufGain;
     au.get('moonIrrRatio')!.value = rawMoonGain;
     au.get('cityAirOn')!.value = (pl.nightFloorLum / pl.totalPhysLum) > 1e-4 ? 1 : 0;
@@ -1057,25 +1060,37 @@ export function runVolStage2(c: VolC2) {
       convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
     }
 
-    // 구름 틈 빛내림 (God Rays): 태양 고도(1.5°..48°) + 조각/산재 구름(0.14..0.92)에서 자동 발현
+    // 구름 틈 빛내림 (God Rays): 태양 고도·운량·덱 투과율을 모두 연속 창으로 결합(하드 컷오프 제거)
     let godRayInt = 0;
     if (fx.godRays === 'auto') {
+      const GR = PIPELINE_THRESHOLDS.effects.godRays;
       const sa = vst.lastTrueSunAlt;
-      if (sa > 1.5 && sa < 48.0 && maxCover > 0.14 && maxCover < 0.92 && vst.lastDeckT > 0.10 && vst.lastDeckT < 0.95) {
-        const sunW = Math.min(1, (sa - 1.5) / 5.5) * Math.min(1, (48.0 - sa) / 16.0);
-        const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - 0.14) / 0.78)) * Math.PI);
+      const sunW = Math.min(1, Math.max(0, (sa - GR.sunMinDeg) / GR.sunRiseSpanDeg))
+        * Math.min(1, Math.max(0, (GR.sunMaxDeg - sa) / GR.sunFallSpanDeg));
+      const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - GR.coverMin) / (GR.coverMax - GR.coverMin))) * Math.PI);
+      const deckW = smoothRange01(vst.lastDeckT, GR.deckTLo[0], GR.deckTLo[1])
+        * (1 - smoothRange01(vst.lastDeckT, GR.deckTHi[0], GR.deckTHi[1]));
+      if (sunW * gapW * deckW > 1e-4) {
         const aod = Math.max(0, uFrame.hazeP.x);
         const hazeW = 0.72 + 0.48 * Math.min(1, Math.max(0, (aod - 0.03) / 0.32));
-        godRayInt = Math.min(0.85, 0.78 * sunW * gapW * hazeW);
+        godRayInt = Math.min(0.85, 0.78 * sunW * gapW * deckW * hazeW);
       }
     } else if (Number.isFinite(fx.godRays)) {
       godRayInt = Math.max(0, Math.min(2.0, fx.godRays));
     }
 
-    // 구름 아래 비기둥/미류운 (Rain Shafts / Virga)
+    // 구름 아래 비기둥/미류운 (Rain Shafts / Virga): 강수량 연속 램프 적용 (프리셋 등 precipMm 미제공 시 기존 층 기반 fallback 유지)
     let rainInt = 0;
     if (fx.rainShafts === 'auto') {
-      if (hasRainLayer) rainInt = ci.waveOn ? 0.32 : 0.38;
+      const RS = PIPELINE_THRESHOLDS.effects.rainShafts;
+      const maxInt = ci.waveOn ? RS.waveMax : RS.layerMax;
+      const rawPrecip = vst.lastInput.thermo?.precipMm;
+      if (rawPrecip != null && Number.isFinite(rawPrecip)) {
+        const pW = smoothRange01(Math.max(0, rawPrecip), RS.precipRampMm[0], RS.precipRampMm[1]);
+        rainInt = maxInt * pW;
+      } else if (hasRainLayer) {
+        rainInt = maxInt;
+      }
     } else if (Number.isFinite(fx.rainShafts)) {
       rainInt = Math.max(0, Math.min(2.0, fx.rainShafts));
     }
@@ -1251,7 +1266,8 @@ export function runVolStage2(c: VolC2) {
       const g = plan.useGenus ? plan.gl[i] : null;
       const baseKm = cl.altitude / 1000;
       const thickKm = cl.height / 1000;
-      const tauV = Math.min(8, columnTau(cl.densityScale, cl.height));
+      const isWaveLane = i === 0 && Number(clouds.uniforms.waveOn?.value ?? 0) > 0.5 && vst.lastWaveInfo?.tauUsed != null && Number.isFinite(vst.lastWaveInfo.tauUsed);
+      const tauV = Math.min(8, isWaveLane ? vst.lastWaveInfo!.tauUsed : columnTau(cl.densityScale, cl.height));
       const densPow = g ? (plan.flow && flowParam(g, 'flow', 0) > 0 ? flowParam(g, 'densPow', 0.7) : (GENUS[g.genus]?.domePow ?? 0.7)) : 0.7;
       const isIce = g && (g.genus === 'ci' || g.genus === 'cs' || g.genus === 'cbanvil') ? 1 : (!g && bandOfInput(inp) === 'high' ? 1 : 0);
       active.push({ lane: i, baseKm, thickKm, tauV, densPow, isIce, coverFb: inp.cover, lutCol: hasBandMacro ? i : -1, macroRow, macroOnly: false });

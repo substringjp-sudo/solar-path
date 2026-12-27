@@ -5,7 +5,10 @@
  * A(z) = 높이 z 위로 남은 기둥의 비율(땅에서 1). 시선 · 햇빛의 광학두께가 모두 A 의 차로 닫힌 식이라 표본 · 텍스처가 없습니다.
  */
 import type { HazeInput } from './hazeTypes';
+import { OPTICS_RATIOS } from './opticsRatios';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
+
+const H = OPTICS_RATIOS.haze;
 
 export interface HazeLayerParams {
   /** 혼합층 몫 ÷ 층 두께(km⁻¹) · 꼭대기(해발 km) · 꼭대기 번짐(km) · 위쪽 지수 높이(km) */
@@ -18,7 +21,7 @@ const softplus = (x: number) => Math.max(x, 0) + Math.log(1 + Math.exp(-Math.abs
 export function hazeLayerParams(h: HazeInput | undefined, fallbackGroundKm = 0): HazeLayerParams {
   const zG = h?.groundKm ?? fallbackGroundKm, H2 = h?.upperHKm ?? HAZE_SCALE_HEIGHT_KM, aod = h?.aod ?? 0;
   const f = aod > 0 && h?.mixKm ? Math.max(0, Math.min(1, (h.mixTau ?? 0) / aod)) : 0;
-  const top = zG + (h?.mixKm ?? 1), soft = Math.max(0.03, 0.12 * (h?.mixKm ?? 1));
+  const top = zG + (h?.mixKm ?? 1), soft = Math.max(0.03, H.layerSoftFrac * (h?.mixKm ?? 1));
   const per = f / (soft * softplus((top - zG) / soft));
   const surf = per / (1 + Math.exp((zG - top) / soft)) + (1 - f) / H2;
   return { l: [per, top, soft, H2], g: [1 - f, zG, aod * surf * HAZE_SCALE_HEIGHT_KM] };
@@ -91,30 +94,32 @@ export const HAZE_EVAL_GLSL = `
 void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, vec2 path, float a0, float dirScatterScale, out vec3 outT, out vec3 outL) {
   float rawSinV = max(dot(dir, upDir), 0.0);
   float cosS = dot(dir, sunDir);
-  float thickW = smoothstep(0.03, 0.28, hazeP.x);
-  float g = mix(min(0.84, hazeP.z + 0.14), hazeP.z, thickW);
+  float thickW = smoothstep(0.08, 0.75, hazeP.x);
+  float g = mix(min(0.86, hazeP.z + 0.14), min(0.78, hazeP.z + 0.06), thickW);
   g = mix(g, min(g, 0.68), moonLightW * 0.45);
   float phBody = (1.0 - g * g) / (12.5663706 * pow(max(1.0 + g * g - 2.0 * g * cosS, 1e-3), 1.5));
-  float gFwd = min(0.96, g + 0.25);
+  float gFwd = min(0.965, g + 0.22);
   float phFwd = (1.0 - gFwd * gFwd) / (12.5663706 * pow(max(1.0 + gFwd * gFwd - 2.0 * gFwd * cosS, 1e-3), 1.5));
   float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);
   float hOvercastIso = smoothstep(0.55, 0.95, shade) * smoothstep(0.65, 0.25, cloudSkyT);
-  float fwdMix = mix(0.28, 0.12, thickW) * (1.0 - hOvercastIso) * (1.0 - 0.32 * moonLightW);
-  float isoMix = mix(mix(0.04, 0.22, thickW), 1.0, hOvercastIso);
+  float fwdMix = mix(0.32, 0.16, thickW) * (1.0 - hOvercastIso) * (1.0 - 0.32 * moonLightW);
+  float isoMix = mix(mix(0.02, 0.09, thickW), 1.0, hOvercastIso);
   float dirScale = clamp(dirScatterScale, 0.0, 1.0);
   float phDir = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);
   float ph = mix(min(0.0795775, phDir), phDir, dirScale);
-  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-hazeP.y));
+  float alphaEff = min(hazeP.y * ${H.alphaScale.toFixed(2)}, ${H.alphaMax.toFixed(2)});
+  vec3 tau0 = hazeP.x * pow(vec3(640.0, 550.0, 460.0) / 550.0, vec3(-alphaEff));
   float rawSinS = max(dot(sunDir, upDir), 0.0);
   float mSun = 1.0 / (rawSinS + 0.055 * exp(-16.0 * rawSinS));
-  vec3 tauSun = tau0 * ((1.0 - 0.52 * hazeP.w * g * g) * mSun);
+  vec3 tauSun = tau0 * ((1.0 - ${H.deltaEddingtonK.toFixed(2)} * hazeP.w * g * g) * mSun);
   vec3 tauV = tau0 * path.x, s0 = tauSun * a0, x = tauV + tauSun * (path.y - a0);
   vec3 safeX = mix(x, vec3(1e-4), step(abs(x), vec3(1e-4)));
   vec3 direct = tauV * mix((exp(-s0) - exp(-s0 - x)) / safeX, exp(-s0 - 0.5 * x), step(abs(x), vec3(1e-4)));
   outT = exp(-tauV);
-  float msBoost = mix(0.28, 0.36, 1.0 - exp(-hazeP.x * 2.2));
-  float glowW = max(0.0, cosS) * dirScale * (1.0 - shade) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);
-  vec3 skyL = skyE * (mix(msBoost, 0.175, shade) + exp(-rawSinV / 0.22) * 0.10 * glowW) + sunE * (exp(-rawSinV / 0.18) * 0.045 * glowW);
+  float msBoost = mix(${H.msBoostLo.toFixed(2)}, ${H.msBoostHi.toFixed(2)}, 1.0 - exp(-hazeP.x * 2.2));
+  float glowAz = pow(max(0.0, cosS), 3.0);
+  float glowW = glowAz * dirScale * (1.0 - shade) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);
+  vec3 skyL = skyE * (mix(msBoost, ${H.msBoostShade.toFixed(3)}, shade) + exp(-rawSinV / 0.18) * 0.08 * glowW) + sunE * exp(-s0) * (exp(-rawSinV / 0.095) * 0.016 * glowW);
   outL = hazeP.w * (sunE * ph * direct + skyL * (vec3(1.0) - outT));
 }
 `;

@@ -5,7 +5,10 @@
  * - 3개 깊이 레이어로 원근감 있는 입체 강수 표현, 카메라 방위·고도각·바람 연동
  * - Bruneton 하늘·태양 조도 기반 선형 HDR 복사휘도 출력(가산 블렌딩)
  */
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
 
 export const PRECIPITATION_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
@@ -122,7 +125,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, botR + 0.05, muS) * atm.skyRadToLum.xyz;
   let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, botR + 0.05, muS)
              * atm.sunRadToLum.xyz * max(precip.sun.y, 0.0);
-  let nightW = 1.0 - smoothstep(-0.18, 0.04, precip.sun.w);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, precip.sun.w);
   let nightGlow = vec3<f32>(0.0016, 0.0020, 0.0028) * (0.4 + 0.6 * precip.wx.w) * nightW;
 
   let litBase = (skyIrr + sunIrr * 0.45) * (1.0 / PI) + nightGlow;

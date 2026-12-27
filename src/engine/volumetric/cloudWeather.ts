@@ -7,6 +7,7 @@
  * 순서: 관측 보정(observedWeather) → 여기(공기 · 운량) → 층 만들기 → 분포 → 빛. 뒤 단계는 날씨를 다시 해석하지 않습니다.
  */
 import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics';
+import { OPTICS_RATIOS } from './opticsRatios';
 import { overlapExponent } from '../../utils/weather/satelliteBias';
 import { mesoMoistureOf } from '../../utils/weather/spatialThermoField';
 
@@ -14,13 +15,13 @@ const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** 강수로 머리 위 기둥이 닫히는 정도(0~1). 1 − e^(−P/P0), P0 = 0.25 mm/h: 0.1 mm → 0.33, 0.5 → 0.86, 1 → 0.98. */
-export const RAIN_CLOSE_MM = 0.25;
+export const RAIN_CLOSE_MM = OPTICS_RATIOS.weather.rainCloseMm;
 export function rainColumnClosure(precipMm: number | undefined): number {
   return fin(precipMm) ? 1 - Math.exp(-Math.max(0, precipMm) / RAIN_CLOSE_MM) : 0;
 }
 
 /** 대류 세기(0~1): 상승 속도 w = √(2·CAPE) 에 비례, CAPE 1800 J/kg(≈ 60 m/s 상한)에서 1. CIN 억제 반영. CAPE 가 없으면 0. */
-export const CONVECTION_CAPE_REF = 1800;
+export const CONVECTION_CAPE_REF = OPTICS_RATIOS.weather.convectionCapeRef;
 export function convectionOf(capeJkg?: number | null, cinJkg?: number | null): number {
   return Math.min(1, Math.sqrt(effectiveCapeJkg(capeJkg, cinJkg) / CONVECTION_CAPE_REF));
 }

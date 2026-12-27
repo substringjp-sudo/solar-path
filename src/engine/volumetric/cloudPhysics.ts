@@ -23,6 +23,7 @@
  */
 import type { GenusKey } from './cloudGenusKey';
 import { clamp } from '../../utils/math';
+import { PIPELINE_THRESHOLDS } from './pipelineThresholds';
 
 const G = 9.80665, RD = 287.05, CP = 1004.6, EPS = 0.622, RHO_W = 1000, RHO_I = 917;
 const GAMMA_D = G / CP;
@@ -244,7 +245,8 @@ export function layerPhysics(genus: GenusKey, baseM: number, heightM: number, th
     riTop = effRadiusIce(tMid);
     tauI = betaIce(iwcTop, riTop) * H;
   } else {
-    const rFac = m.nCm3 >= 300 ? 1.14 : 1.08;
+    const P = PIPELINE_THRESHOLDS.weather.physics;
+    const rFac = P.dispLo + (P.dispHi - P.dispLo) * smooth(P.ncm3DispRamp[0], P.ncm3DispRamp[1], m.nCm3);
     let t = base.tC, p = base.pHPa, ql = 0, prev = { l: 0, i: 0 };
     const n = Math.max(1, Math.ceil(H / 25)), dz = H / n;
     for (let k = 1; k <= n; k++) {

@@ -9,8 +9,16 @@
  * - Bruneton 물리 조명 · 경계층 연무 · 공중 원근 적용
  */
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
+import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
+const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
+const BLD_SH_FADE = PIPELINE_THRESHOLDS.lod.buildingShadowFadeM;
+const BLD_SH_SUN = PIPELINE_THRESHOLDS.lod.buildingShadowSunY;
+const MIN_CLOUD_T = OPTICS_RATIOS.surface.minGlobalCloudTrans.toFixed(2);
+const INV_MIN_CLOUD_T = (1 - OPTICS_RATIOS.surface.minGlobalCloudTrans).toFixed(2);
 const NAT_EDGE = (0.5 / NATURE_SIZE).toFixed(6);
 const [NAT_L0, NAT_L1, NAT_L2] = NATURE_LEVELS.map((l) => l.halfM.toFixed(1));
 
@@ -65,7 +73,7 @@ fn sampleBuildingSunShadow(
   distM: f32,
   bldMeta: vec4<f32>,
 ) -> f32 {
-  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= -0.02 || sunDir.y > 0.85 || distM > 1500.0) {
+  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
     return 1.0;
   }
   let horizLen = length(sunDir.xz);
@@ -98,7 +106,7 @@ fn sampleBuildingSunShadow(
     }
   }
 
-  let distFade = 1.0 - smoothstep(1200.0, 1500.0, distM);
+  let distFade = 1.0 - smoothstep(${BLD_SH_FADE[0].toFixed(1)}, ${BLD_SH_FADE[1].toFixed(1)}, distM);
   let sunHighFade = 1.0 - smoothstep(0.75, 0.85, sunDir.y);
   return 1.0 - occ * distFade * sunHighFade;
 }
@@ -705,10 +713,10 @@ fn shadeWaterSurface(
   slope *= (0.35 + 1.3 * n3) * (1.0 - 0.35 * foamW);
   let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
-  let cloudSunTrans = clamp(1.0 - light.air.x, 0.16, 1.0);
+  let cloudSunTrans = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
   let globalSunIrr = light.sunIrr * cloudSunTrans;
   let directSunIrr = light.sunIrr * cloudShadow;
-  let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / 0.84, 0.0, 1.0));
+  let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / ${INV_MIN_CLOUD_T}, 0.0, 1.0));
 
   let V = -rd;
   let ndotv = max(dot(N, V), 0.001);
@@ -727,7 +735,7 @@ fn shadeWaterSurface(
   let reflMie = sampleScattering3D(atm, singleMieTex, linearSamp, r0, muR, muS, nuR, false);
   var skyRefl = (reflScat * rayleighPhase(nuR) + reflMie * miePhase(atm.radiiAndMieG.z, nuR)) * atm.skyRadToLum.xyz;
 
-  let nightW = 1.0 - smoothstep(-0.18, 0.02, world.sun.w);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, world.sun.w);
   skyRefl += vec3<f32>(0.0014, 0.0022, 0.0038) * (0.45 + 0.55 * pow(1.0 - abs(muR), 3.0)) * nightW;
 
   if (overcastW > 0.001) {
@@ -890,7 +898,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, curbCol, curbW * 0.75);
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
-    let cloudSunTransRoad = clamp(1.0 - light.air.x, 0.16, 1.0);
+    let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
     let roadWetness = select(
       0.0,
       clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
@@ -906,7 +914,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo *= mix(1.0, 0.62, wetShoreW);
 
     let ndotl = max(dot(N, sunDir), 0.0);
-    let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
+    let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
     var terrainShadow: f32 = 1.0;
     if (ndotl > 0.001 && sunUpGate > 0.001) {
       terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
@@ -923,8 +931,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
     if (wetShoreW > 0.01) {
-      let cloudSunTrans = clamp(1.0 - light.air.x, 0.16, 1.0);
-      let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / 0.84, 0.0, 1.0));
+      let cloudSunTrans = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
+      let overcastW = smoothstep(0.08, 0.88, clamp((1.0 - cloudSunTrans) / ${INV_MIN_CLOUD_T}, 0.0, 1.0));
       let Vwet = -rd;
       let ndotvWet = max(dot(N, Vwet), 0.02);
       let wetFresnel = (0.02 + 0.98 * pow(1.0 - ndotvWet, 5.0)) * mix(0.45, 0.25, overcastW);

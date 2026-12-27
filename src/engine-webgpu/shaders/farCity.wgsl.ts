@@ -4,7 +4,15 @@
  * 기존 `loadFarBuildings` / `buildFarBuildingLights` / `buildFarRoadMeshData`가 만든 버퍼를
  * 그대로 소비해 900m ~ 30km 원거리 스카이라인과 간선도로망을 Reverse-Z 깊이 버퍼 위에서 렌더링합니다.
  */
+import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
+
+const S = OPTICS_RATIOS.surface;
+const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
+const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
+const FAR_BLD = PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM;
+const FAR_ROAD = PIPELINE_THRESHOLDS.lod.farCityRoadDiscardM;
 
 /**
  * 1) 원거리 건물 세로 실루엣(900m ~ 30km) + 야간 층별 창문 발광
@@ -31,7 +39,7 @@ fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
   var out: FarSilVsOut;
   let g = vec2<f32>(in.position.x, in.position.z);
   let distM = length(g);
-  if (distM < 880.0 || distM > 30500.0) {
+  if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)}) {
     out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     return out;
   }
@@ -64,7 +72,7 @@ fn farHash21(p: vec2<f32>) -> f32 {
 @fragment
 fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let distM = length(in.groundXZ);
-  if (distM < 880.0 || distM > 30500.0 || abs(in.sideSign) > 0.92) {
+  if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)} || abs(in.sideSign) > 0.92) {
     discard;
   }
   let light = computeBrunetonLighting(in.worldPos, max(in.baseElevM, 0.0));
@@ -86,12 +94,12 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
   let hFrac = clamp(in.localY / 28.0, 0.0, 1.0);
 
-  let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
+  let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0);
   let directSun = light.sunIrr * ndotl * sunUpGate;
   let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
   let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), hFrac);
-  let warmBounceIrr = (light.skyIrr * 0.24 + directFlat * 0.14) * vec3<f32>(1.14, 0.98, 0.80) * (1.0 - 0.45 * hFrac);
+  let warmBounceIrr = (light.skyIrr * ${S.wallWarmBounce.sky.toFixed(2)} + directFlat * ${S.wallWarmBounce.sun.toFixed(2)}) * vec3<f32>(1.14, 0.98, 0.80) * (1.0 - 0.45 * hFrac);
   let skyVis = 0.56 + 0.18 * hFrac;
 
   let cosVS = clamp(dot(vec3<f32>(viewToBld.x, 0.0, viewToBld.y), sunDir), 0.0, 1.0);
@@ -101,7 +109,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   var surfaceRad = bldAlb * hGrad * (directSun + coolSkyIrr * skyVis + warmBounceIrr) * (1.0 / PI) + rimLight;
 
   // 야간 원거리 층별 창문 불빛 (태양 고도에 따른 연속 페이드 + 안개·연무 감쇠 정합)
-  let sunGlowFade = smoothstep(0.105, -0.065, world.sun.w);
+  let sunGlowFade = smoothstep(${FAR_GLOW[0].toFixed(3)}, ${FAR_GLOW[1].toFixed(3)}, world.sun.w);
   let effGlow = world.building.y * sunGlowFade;
   let winRate = world.building.x;
   if (effGlow > 0.0005 && winRate > 0.005 && in.localY >= 1.5) {
@@ -121,7 +129,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
       let coolC = vec3<f32>(0.84, 0.91, 1.0);
       var tempCol = mix(warmC, softC, smoothstep(0.0, 0.58, tTone));
       tempCol = mix(tempCol, coolC, smoothstep(0.62, 1.0, tTone));
-      let farFade = smoothstep(880.0, 1100.0, distM) * (1.0 - smoothstep(22000.0, 30500.0, distM));
+      let farFade = smoothstep(${FAR_BLD[0].toFixed(1)}, 1100.0, distM) * (1.0 - smoothstep(22000.0, ${FAR_BLD[1].toFixed(1)}, distM));
       let distFalloff = 1.0 / pow(1.0 + dKm / 5.5, 0.60);
       surfaceRad += tempCol * effGlow * band * farFade * distFalloff * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.019;
     }
@@ -156,7 +164,7 @@ fn vsMain(in: FarRoadVsIn) -> FarRoadVsOut {
   var out: FarRoadVsOut;
   let gCenter = vec2<f32>(in.position.x, in.position.z);
   let d = length(gCenter);
-  if (d < 800.0 || d > 26500.0) {
+  if (d < ${FAR_ROAD[0].toFixed(1)} || d > ${FAR_ROAD[1].toFixed(1)}) {
     out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     return out;
   }
@@ -179,12 +187,12 @@ fn vsMain(in: FarRoadVsIn) -> FarRoadVsOut {
 
 @fragment
 fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
-  if (in.distM < 800.0 || in.distM > 26500.0) {
+  if (in.distM < ${FAR_ROAD[0].toFixed(1)} || in.distM > ${FAR_ROAD[1].toFixed(1)}) {
     discard;
   }
   let absS = abs(in.sideSign);
   let edgeA = 1.0 - smoothstep(0.84, 1.0, absS);
-  let distFade = smoothstep(800.0, 1280.0, in.distM) * (1.0 - smoothstep(19500.0, 26000.0, in.distM));
+  let distFade = smoothstep(${FAR_ROAD[0].toFixed(1)}, 1280.0, in.distM) * (1.0 - smoothstep(19500.0, 26000.0, in.distM));
   let alpha = edgeA * distFade * 0.90;
   if (alpha <= 0.01) {
     discard;
@@ -194,11 +202,11 @@ fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
   let sunDir = normalize(world.sun.xyz);
   let curbBand = smoothstep(0.64, 0.78, absS);
   let roadAlb = mix(vec3<f32>(0.036, 0.038, 0.044), vec3<f32>(0.22, 0.225, 0.235), curbBand);
-  let directSun = light.sunIrr * max(sunDir.y, 0.0) * smoothstep(-0.03, 0.05, sunDir.y);
+  let directSun = light.sunIrr * max(sunDir.y, 0.0) * smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
   var surfaceRad = roadAlb * (directSun + light.skyIrr * 0.85) * (1.0 / PI);
 
   // 야간 간선도로 은은한 가로등 노면 반사 (태양 고도에 따른 연속 페이드)
-  let nightRoadFade = smoothstep(0.105, -0.065, world.sun.w);
+  let nightRoadFade = smoothstep(${FAR_GLOW[0].toFixed(3)}, ${FAR_GLOW[1].toFixed(3)}, world.sun.w);
   let effRoadGlow = world.building.y * nightRoadFade;
   if (effRoadGlow > 0.0005) {
     surfaceRad += vec3<f32>(1.0, 0.75, 0.40) * effRoadGlow * (1.0 - curbBand) * 0.0022;

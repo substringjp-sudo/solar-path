@@ -8,10 +8,21 @@
  * 맑은 하늘 DNI: Meinel 근사 1000·0.7^(AM^0.678)(해발 0, 보통 에어로졸) × 에어로졸 초과분 exp(−(AOD−0.12)·AM). 공기량 AM 은 Kasten–Young.
  * 구름 투과율 T = DNI / DNI_clear, τ = −ln T. DNI 는 산란광 바닥(수십 W/m²)이 있어 T < 0.03 이면 "τ ≥ 3.5(포화)" 로만 압니다.
  */
+import { PIPELINE_THRESHOLDS, smoothRange01 } from '../../engine/volumetric/pipelineThresholds';
+
 export const DNI_BACKGROUND_AOD = 0.12;
 /** DNI 바닥 아래(해가 완전히 가려짐) — 이 값 이상이라는 뜻으로 돌려줍니다. */
 export const DNI_TAU_SATURATED = 4;
 const DNI_FLOOR_T = 0.03;
+
+/**
+ * 태양 고도에 따른 DNI 광학두께 신뢰도(0~1): 4° 이하 0 → 10° 이상 1로 연속 전이.
+ * 일출·일몰 경계(기존 5° 하드 컷오프)에서 관측 τ 가 갑자기 null 로 떨어지며 생기는 밝기 튐을 방지합니다.
+ */
+export function dniSunConfidence(sunAltDeg: number): number {
+  const [lo, hi] = PIPELINE_THRESHOLDS.sun.dniSunRampDeg;
+  return smoothRange01(sunAltDeg, lo, hi);
+}
 
 export function kastenYoungAirmass(sunAltDeg: number): number {
   const h = Math.max(0.1, sunAltDeg);
@@ -27,10 +38,11 @@ export function clearSkyDni(sunAltDeg: number, aod550 = DNI_BACKGROUND_AOD): num
 }
 
 /**
- * 구름 광학두께(해 방향, 무차원). 해 5° 아래·DNI 없음이면 null. 0 = 맑음, DNI_TAU_SATURATED = 그 이상.
+ * 구름 광학두께(해 방향, 무차원). 해 4° 아래·DNI 없음이면 null. 0 = 맑음, DNI_TAU_SATURATED = 그 이상.
  */
 export function cloudOpticalDepthFromDni(dniWm2: number | undefined | null, sunAltDeg: number, aod550?: number): number | null {
-  if (dniWm2 == null || !Number.isFinite(dniWm2) || !(sunAltDeg >= 5)) return null;
+  const [minSunDeg] = PIPELINE_THRESHOLDS.sun.dniSunRampDeg;
+  if (dniWm2 == null || !Number.isFinite(dniWm2) || !(sunAltDeg > minSunDeg)) return null;
   const clear = clearSkyDni(sunAltDeg, aod550);
   if (!(clear > 1)) return null;
   const T = Math.max(0, dniWm2) / clear;

@@ -47,6 +47,10 @@ def main() -> int:
     parser.add_argument("--registry", type=str, default=str(DEFAULT_REGISTRY), help="regions.json 경로")
     parser.add_argument("--layers", type=str, default="all", help="빌드할 레이어 (all 또는 sat,dem,mvt 조합)")
     parser.add_argument("--out", type=str, default=None, help="출력 디렉토리 (기본: registry outDir)")
+    parser.add_argument("--building-data-dir", "--building-shp-dir", dest="building_data_dir", type=str, default=None, help="MVT 하이브리드 모드용 건물 벡터 폴더/파일 (KR SHP, JP PLATEAU, HK iB1000, TW NLSC, Overture)")
+    parser.add_argument("--building-merge-mode", choices=("replace", "supplement"), default=None, help="건물 병합 방식 (replace 또는 supplement)")
+    parser.add_argument("--source-preset", choices=("auto", "kr", "jp", "hk", "tw", "overture"), default=None, help="건물 데이터 권역 프리셋 (미지정 시 regions.json 또는 권역 키에서 자동 추론)")
+    parser.add_argument("--preserve-small-buildings", action="store_true", help="z14/z15 소형 저층 건물 탈락 방지 프리셋 적용")
     parser.add_argument("--upload", action="store_true", help="빌드 후 R2 업로드 실행")
     parser.add_argument("--bucket", type=str, default="forescape-geo", help="R2 버킷 이름")
     parser.add_argument("--prefix", type=str, default="geo", help="R2 경로 프리픽스")
@@ -59,7 +63,9 @@ def main() -> int:
         print("등록된 권역:")
         for key, cfg in regions.items():
             enabled = [k for k in ("sat", "dem", "mvt") if cfg.get(k, {}).get("enabled")]
-            print(f"  - {key:12s} [{','.join(enabled):11s}] p={cfg.get('priority', 100):3d}  {cfg.get('label', '')}")
+            if cfg.get("terrain"):
+                enabled.append("terrain")
+            print(f"  - {key:14s} [{','.join(enabled):15s}] p={cfg.get('priority', 100):3d}  {cfg.get('label', '')}")
         return 0 if args.list else 1
 
     if args.region not in regions:
@@ -106,7 +112,7 @@ def main() -> int:
     if "mvt" in wanted and cfg.get("mvt", {}).get("enabled"):
         m = cfg["mvt"]
         pbf_path = ensure_pbf(m["pbfUrl"], m.get("pbfFilename", f"{args.region}-latest.osm.pbf"))
-        run([
+        mvt_cmd = [
             sys.executable, str(GEO_DIR / "build-kr-osm-pmtiles.py"),
             "--pbf", str(pbf_path),
             "--bbox", bbox_str,
@@ -117,7 +123,21 @@ def main() -> int:
             "--filename", m["filename"],
             "--layer-id", m["layerId"],
             "--priority", str(m.get("priority", priority)),
-        ])
+        ]
+        source_preset = args.source_preset or m.get("sourcePreset")
+        if source_preset:
+            mvt_cmd.extend(["--source-preset", str(source_preset)])
+        bldg_data_dir = args.building_data_dir or m.get("buildingDataDir") or m.get("buildingShpDir")
+        if bldg_data_dir:
+            mvt_cmd.extend(["--building-data-dir", str(bldg_data_dir)])
+            merge_mode = args.building_merge_mode or m.get("buildingMergeMode")
+            if merge_mode:
+                mvt_cmd.extend(["--building-merge-mode", str(merge_mode)])
+        if args.preserve_small_buildings or m.get("preserveSmallBuildings"):
+            mvt_cmd.append("--preserve-small-buildings")
+        if m.get("maxTileBytes"):
+            mvt_cmd.extend(["--max-tile-bytes", str(m["maxTileBytes"])])
+        run(mvt_cmd)
         # OSM 은 바다를 도형으로 갖고 있지 않아 따로 채웁니다(안 하면 바다가 타일 네모대로 잘림)
         built = str(Path(out_dir) / m["filename"])
         run(["uv", "run", "--with", "pyogrio", "--with", "shapely", "--with", "numpy", "python", str(GEO_DIR / "add_sea.py"),

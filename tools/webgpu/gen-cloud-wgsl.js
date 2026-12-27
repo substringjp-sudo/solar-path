@@ -216,7 +216,7 @@ const LIGHT_FNS = ['cloudPhase', 'cloudSampleLit', 'cloudFarLit', 'cloudGroundSt
 
 /** 구름 아래 땅 · 연무가 받는 빛(customCloudLight 의 CLOUD_GROUND_GLSL) */
 const GROUND_LIB = `
-void main() { fragColor = vec4(cloudGroundSky(gl_FragCoord.xyz, 0.5, 0.5) + cloudUnderSky(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5), cloudGroundTrans(0.5, 1.0, 1.0, 0.0) + cloudGroundSkyMul(0.5) + cloudGroundFillMul(0.5) + volRegSeg(gl_FragCoord, gl_FragCoord.xy, 0.0, 1.0).x + volRegAz(gl_FragCoord.xy).x); }
+void main() { fragColor = vec4(cloudGroundSky(gl_FragCoord.xyz, 0.5, 0.5) + cloudUnderSky(gl_FragCoord.xyz, gl_FragCoord.xyz, 0.5, 0.5), cloudGroundTrans(0.5, 1.0, 1.0, 0.0, 0.5) + cloudGroundSkyMul(0.5) + cloudGroundFillMul(0.5) + volRegSeg(gl_FragCoord, gl_FragCoord.xy, 0.0, 1.0).x + volRegAz(gl_FragCoord.xy).x); }
 `;
 const GROUND_FNS = ['cloudGroundTrans', 'cloudGroundSky', 'cloudGroundSkyMul', 'cloudGroundFillMul', 'cloudUnderSky', 'volRegSeg', 'volRegAz'];
 

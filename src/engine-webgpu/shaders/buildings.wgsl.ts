@@ -7,7 +7,14 @@
  *   2) 벽 좌표계 시선 레이캐스트(`wgRoomInterior`)로 방 안쪽(천장·형광등·벽·바닥·블라인드/커튼) 입체 시차 표현
  *   3) 창문마다 미세하게 다른 유리 각도(±1.4°)로 Bruneton LUT 하늘 반사 + 프레넬 + 태양 정반사 글린트 합성
  */
+import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
+
+const S = OPTICS_RATIOS.surface;
+const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
+const BLD_SH_FADE = PIPELINE_THRESHOLDS.lod.buildingShadowFadeM;
+const BLD_SH_SUN = PIPELINE_THRESHOLDS.lod.buildingShadowSunY;
 
 export const BUILDINGS_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
@@ -25,7 +32,7 @@ fn sampleBuildingSunShadow(
   distM: f32,
   bldMeta: vec4<f32>,
 ) -> f32 {
-  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= -0.02 || sunDir.y > 0.85 || distM > 1500.0) {
+  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
     return 1.0;
   }
   let horizLen = length(sunDir.xz);
@@ -58,7 +65,7 @@ fn sampleBuildingSunShadow(
     }
   }
 
-  let distFade = 1.0 - smoothstep(1200.0, 1500.0, distM);
+  let distFade = 1.0 - smoothstep(${BLD_SH_FADE[0].toFixed(1)}, ${BLD_SH_FADE[1].toFixed(1)}, distM);
   let sunHighFade = 1.0 - smoothstep(0.75, 0.85, sunDir.y);
   return 1.0 - occ * distFade * sunHighFade;
 }
@@ -177,7 +184,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let highQ = world.render.w > 0.5;
   let light = computeBrunetonLightingBase(in.worldPos, max(in.baseElevM, 0.0));
   let cloudShadow = light.cloudT;
-  let globalCloudTrans = clamp(1.0 - light.air.x, 0.12, 1.0);
+  let globalCloudTrans = clamp(1.0 - light.air.x, ${S.minGlobalCloudTrans.toFixed(2)}, 1.0);
   let localSunIrr = light.sunIrr * cloudShadow;
   let globalSunIrr = light.sunIrr * globalCloudTrans;
 
@@ -328,7 +335,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
   // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
   let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
-  let sunUpGate = smoothstep(-0.03, 0.05, sunDir.y);
+  let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
   let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
   var terrainShadow: f32 = 1.0;
   if (sunUpGate > 0.001 && (ndotl > 0.001 || glassMask > 0.01)) {
@@ -358,13 +365,14 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
     let sunH = select(vec2<f32>(1.0, 0.0), normalize(sunDir.xz), dot(sunDir.xz, sunDir.xz) > 1e-8);
     let nXZDir = select(vec2<f32>(1.0, 0.0), normalize(N.xz), dot(N.xz, N.xz) > 1e-8);
-    let wallAz = 0.90 + 0.14 * dot(nXZDir, sunH) + 0.08 * dot(nXZDir, vec2<f32>(-sunH.y, sunH.x));
+    let rawWallAz = ${S.wallAzBase.toFixed(2)} + ${S.wallAzSunAmp.toFixed(2)} * dot(nXZDir, sunH) + ${S.wallAzPerpAmp.toFixed(2)} * dot(nXZDir, vec2<f32>(-sunH.y, sunH.x));
+    let wallAz = mix(1.0, rawWallAz, smoothstep(0.08, 0.72, cloudShadow));
     let hemi = clamp(0.66 * wallAz * verticalLift, 0.46, 1.08);
 
     let wallHFrac = clamp(wallY / 28.0, 0.0, 1.0);
     let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), wallHFrac);
-    let warmBounceIrr = (light.skyIrr * 0.26 + directFlat * 0.16) * vec3<f32>(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac);
-    let interRefl = (light.skyIrr * 0.10 + directFlat * 0.035) * vec3<f32>(1.04, 1.0, 0.94);
+    let warmBounceIrr = (light.skyIrr * ${S.wallWarmBounce.sky.toFixed(2)} + directFlat * ${S.wallWarmBounce.sun.toFixed(2)}) * vec3<f32>(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac);
+    let interRefl = (light.skyIrr * ${S.wallInterRefl.sky.toFixed(2)} + directFlat * ${S.wallInterRefl.sun.toFixed(3)}) * vec3<f32>(1.04, 1.0, 0.94);
 
     albedo *= (1.0 + 0.14 * parapetRim - 0.14 * corniceShadow);
     diffuseIrr = (directSun * clamp(verticalLift, 0.85, 1.08) + coolSkyIrr * hemi + warmBounceIrr + interRefl) * groundAo;

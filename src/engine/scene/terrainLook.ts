@@ -1,3 +1,5 @@
+import { OPTICS_RATIOS } from '../volumetric/opticsRatios';
+
 /**
  * **지형의 보임새 손잡이** (§157) — 볼륨 하늘 경로에서 땅을 하늘과 같은 빛으로 칠할 때 쓰는 값들.
  *
@@ -56,7 +58,7 @@ export const TERRAIN_LOOK: TerrainLook = {
   ao: 0.85,
   hemi: 0.65,
   ambGain: 1.15,
-  cloudFill: 0.5,
+  cloudFill: OPTICS_RATIOS.surface.cloudFill,
   sheen: 0.65,
   mottle: 0.0,
   micro: 0.0,

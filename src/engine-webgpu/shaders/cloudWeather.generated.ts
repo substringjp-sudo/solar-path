@@ -1,4 +1,4 @@
-/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 459f514201ea1682 */
+/** 자동으로 만든 파일 — 고치지 말 것. 앱 GLSL 에서 tools/webgpu/gen-cloud-wgsl.js 가 옮김. 원문 dd0b625bf45724cc */
 
 /** uniforms: 이름 → [vec4 칸, 성분 수]. stride: 레인마다 칸 수(레인 넷짜리만 count > stride). textures: 이름 → 바인딩(표본기는 +1). */
 export interface GeneratedPass {
@@ -6133,11 +6133,13 @@ fn volRegAz(en: vec2<f32>) -> vec2<f32> {
     return vec2<f32>((_e21 - (floor((_e21 / 8f)) * 8f)), smoothstep(0f, 1f, (_e29 - floor(_e30))));
 }
 
-fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32) -> f32 {
+fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32, sinSun: f32) -> f32 {
     var dens_1: f32;
     var tauV_1: f32;
     var densPow_1: f32;
     var isIce_1: f32;
+    var sinSun_1: f32;
+    var slant: f32;
     var tr: f32;
     var local_1: f32;
 
@@ -6145,21 +6147,25 @@ fn cloudGroundTrans(dens: f32, tauV: f32, densPow: f32, isIce: f32) -> f32 {
     tauV_1 = tauV;
     densPow_1 = densPow;
     isIce_1 = isIce;
-    let _e9 = tauV_1;
-    let _e10 = dens_1;
-    let _e11 = densPow_1;
-    let _e20 = isIce_1;
-    tr = exp(-(min(((_e9 * pow(_e10, clamp(_e11, 0.4f, 2f))) * mix(1.35f, 0.24f, step(0.5f, _e20))), 6f)));
-    let _e29 = isIce_1;
-    if (_e29 > 0.5f) {
-        let _e32 = tr;
-        local_1 = max(_e32, 0.72f);
+    sinSun_1 = sinSun;
+    let _e12 = sinSun_1;
+    slant = (1f / max(_e12, 0.18f));
+    let _e17 = tauV_1;
+    let _e18 = dens_1;
+    let _e19 = densPow_1;
+    let _e25 = slant;
+    let _e28 = isIce_1;
+    tr = exp(-(min(((_e17 * pow(_e18, clamp(_e19, 0.4f, 2f))) * mix(_e25, 0.24f, step(0.5f, _e28))), 6f)));
+    let _e37 = isIce_1;
+    if (_e37 > 0.5f) {
+        let _e40 = tr;
+        local_1 = max(_e40, 0.72f);
     } else {
-        let _e35 = tr;
-        local_1 = _e35;
+        let _e43 = tr;
+        local_1 = _e43;
     }
-    let _e37 = local_1;
-    return _e37;
+    let _e45 = local_1;
+    return _e45;
 }
 
 fn cloudGroundSky(skyE: vec3<f32>, cloudy: f32, airShade: f32) -> vec3<f32> {

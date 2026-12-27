@@ -437,7 +437,8 @@ export class WebGpuAtmosphereEffects {
       d.set([spanM, W.profBaseM, Math.max(1, W.profThickM), dist], CLOUD_WAVE_OFFSET + 4);
       d.set([W.tau, W.chi, W.edge, Math.max(0, Math.min(1, W.cover))], CLOUD_WAVE_OFFSET + 8);
       d.set([wrapM(kE), wrapM(kN), dist > 1e-3 ? kE / dist : 1, dist > 1e-3 ? kN / dist : 0], CLOUD_WAVE_OFFSET + 12);
-      d.set([W.ao, W.beamT, groundTauOf(W), 0], CLOUD_WAVE_OFFSET + 16);
+      const waveGroundTau = wx?.waveTau != null && Number.isFinite(wx.waveTau) ? Math.min(8, wx.waveTau) : groundTauOf(W);
+      d.set([W.ao, W.beamT, waveGroundTau, 0], CLOUD_WAVE_OFFSET + 16);
     } else d[CLOUD_WAVE_OFFSET + 3] = 0;
     return { midHighCount, hasLowLane, hasWave: Boolean(W) };
   }

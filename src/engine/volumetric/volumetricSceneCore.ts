@@ -14,6 +14,7 @@
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
 import type { GroundInput } from './groundBounce';
+import { PIPELINE_THRESHOLDS } from './pipelineThresholds';
 import {
   Camera,
   ClampToEdgeWrapping,
@@ -630,7 +631,7 @@ export const MANUAL_EXPOSURE_BASE = 7.2;
  * 칸 안 표본 자리는 화면 칸에 고정(시간에 따라 안 바뀜) — 땅은 이력 버퍼가 없어 바꾸면 끓습니다.
  */
 export { GROUND_GRAIN_GLSL } from './volumetricShaders';
-export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: 12, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, legacySun: 'auto', legacySunLite: 'auto', sunBake: false, distBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', gpuWeatherTile: 'auto', ...TSUN_OPTIONS_OFF };
+export const DEFAULT_VOLUMETRIC_OPTIONS: VolumetricOptions = { weatherPeriod: 16, weatherRamp: 2, shadowMinSunDeg: PIPELINE_THRESHOLDS.sun.shadowMinSunDeg, bufferType: 'half', frame: 'local', shadowMaxFar: null, atmosphereShadow: true, temporalUpscale: true, shadowTemporal: true, sunMarch: [6, 250, 1.6], genus: false, celestial: true, weatherLod: null, accurateSunBelowDeg: null, maxRayKm: 100, coverRemap: true, flow: false, flowDensity: true, flowUv: false, flowN: 64, flowSteps: 20, flowHours: 0.5, flowVrms: 2, flowPsiEvery: 2, flowQMode: 0, flowQN: 128, flowQH: 0.5, flowS90: 0, flowCamCell: false, physics: false, physicsIce: false, physicsRenderComp: true, iceHalo: false, icePowderOff: false, debugLightFloors: null, diffuse: 0, skeleton: 0, skeletonTiltScale: 1, profileBase: null, macro: 0, macroN: 128, macroGrad: false, morph: false, billow: false, cells: true, edgeRough: EDGE_ROUGH_DEFAULT, cloudLight: 'physical', farSun: true, cloudAirShade: true, moonLight: true, refineOnHit: 0, sunLowpass: 0, erodeCentered: 0, erodePixelAngleDeg: null, jitterMode: 0, debugDensityMul: 1, cloudAccum: CLOUD_ACCUM_DEFAULT, cloudDebugView: 0, cloudDiffuse3d: 0, debugSunTopN: null, legacySun: 'auto', legacySunLite: 'auto', sunBake: false, distBake: false, clampInscatter: false, irradianceLogMu: false, keepIceShaderLoaded: false, primaryStepScale: 1, cloudEngine: 'custom', gpuWeatherTile: 'auto', ...TSUN_OPTIONS_OFF };
 
 /** 자체 2패스 볼륨 구름 엔진 전용 확장 물리 효과 제어 옵션. */
 export interface CustomCloudFxOptions {

@@ -8,6 +8,7 @@
 import type { CloudData } from './weatherTypes';
 import type { MetarObs } from './metar';
 import { sunPosition } from '../astronomy/solarPosition';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 
 /** `dataAssimilation.ts` 의 `ObsTerm` 과 구조적으로 동일한 최소 인터페이스(순환 import 방지). */
 export interface VetoObsTerm {
@@ -79,23 +80,27 @@ export function appendClearSkyVetoTerms(args: ClearSkyVetoArgs): ClearSkyVetoRes
   );
   const irHighClear = Boolean(extraTerms?.high?.some(t => t.yLogit <= pctToLogit(5)));
 
-  // A) 주간 위성 직달일사(DNI) 쾌청 확정: 직달광이 이론치의 88% 이상이고 강수·차가운 IR 구름이 없으면 전 층 쾌청 지지
+  const CV = PIPELINE_THRESHOLDS.weather.clearSkyVeto;
+  // A) 주간 위성 직달일사(DNI) 쾌청 확정: 태양고도·DNI비율·강수량을 0-기점 연속 램프로 결합해 경계 점프 제거
   const satDni = obs.satDirectNormalIrradiance;
+  const sunW = smoothstep(CV.sunAltRampDeg[0], CV.sunAltRampDeg[1], sunAltDeg);
+  const dryW = 1 - smoothstep(CV.precipFadeMm[0], CV.precipFadeMm[1], Math.max(0, obs.precipitation ?? 0));
   if (
-    sunAltDeg >= 15 &&
+    sunW > 0.01 &&
+    dryW > 0.01 &&
     satDni != null &&
     Number.isFinite(satDni) &&
-    (obs.precipitation ?? 0) < 0.1 &&
     !irHasColdCloud
   ) {
     const clearDni = clearSkyDNIMean(
       sceneMs + 30 * 60_000,
       ms => Math.sin(sunPosition(new Date(ms), lat, lon).altitude),
     );
-    if (clearDni >= 350) {
+    if (clearDni >= CV.clearDniMinWm2) {
       const ratio = satDni / clearDni;
-      if (ratio >= 0.88) {
-        const w = 0.6 + 0.4 * smoothstep(0.88, 0.96, ratio);
+      const ratioW = smoothstep(CV.ratioRamp[0], CV.ratioRamp[1], ratio);
+      const w = ratioW * sunW * dryW;
+      if (w > 0.01) {
         const sigmaU = sigmaPctToLogit(0.14);
         const prec = w / (sigmaU * sigmaU);
         const mk = (): VetoObsTerm => ({ yLogit: zeroLogit, precision: prec, sigmaU, label: 'SAT-DNI' });
@@ -110,9 +115,9 @@ export function appendClearSkyVetoTerms(args: ClearSkyVetoArgs): ClearSkyVetoRes
   // B) 유인 METAR SKC(전 고도 쾌청) 또는 AUTO CLR/CAVOK + 위성 IR 상층 무구름 합동 판정
   for (const m of stations) {
     const dtH = Math.abs(sceneMs - m.timeMs) / 3600_000;
-    if (dtH > 3 || m.distanceKm > 60) continue;
-    const distW = Math.exp(-0.5 * (m.distanceKm / 45) ** 2) * Math.exp(-dtH / 3);
-    if (distW < 0.08) continue;
+    if (dtH > CV.metarMaxDtH || m.distanceKm > CV.metarMaxDistKm) continue;
+    const distW = Math.exp(-0.5 * (m.distanceKm / 45) ** 2) * Math.exp(-dtH / CV.metarMaxDtH);
+    if (distW < CV.metarMinWeight) continue;
 
     if (m.fullSkyClear && m.layers.length === 0) {
       const sigmaU = sigmaPctToLogit(0.16);
@@ -139,18 +144,25 @@ export function applyClearDeadZone(
   hasObservedCloudLayer: boolean,
   clearSignal: boolean,
 ): void {
-  if (hasObservedCloudLayer || (out.precipitation ?? 0) >= 0.1) return;
-  const cut = clearSignal ? 7 : 5;
+  if (hasObservedCloudLayer) return;
+  const CV = PIPELINE_THRESHOLDS.weather.clearSkyVeto;
+  const dryW = 1 - smoothstep(CV.precipFadeMm[0], CV.precipFadeMm[1], Math.max(0, out.precipitation ?? 0));
+  if (dryW <= 0.01) return;
+  const cut = (clearSignal ? CV.deadZoneClearCut : CV.deadZoneBaseCut) * dryW;
+  const span = CV.deadZoneSpan;
   const snap = (v: number): number => {
     if (!Number.isFinite(v) || v <= 0) return 0;
     if (v <= cut) return 0;
-    if (v >= cut + 5) return v;
-    return Math.round(v * smoothstep(cut, cut + 5, v) * 10) / 10;
+    if (v >= cut + span) return v;
+    return Math.round(v * smoothstep(cut, cut + span, v) * 10) / 10;
   };
   out.low = snap(out.low);
   out.mid = snap(out.mid);
   out.high = snap(out.high);
-  if (out.low === 0 && out.mid === 0 && out.high === 0 && out.total != null && out.total <= 10) {
-    out.total = 0;
+  if (out.low === 0 && out.mid === 0 && out.high === 0 && out.total != null && Number.isFinite(out.total)) {
+    const tLo = CV.totalSnapLo * dryW;
+    const tHi = CV.totalSnapHi * dryW;
+    if (out.total <= tLo) out.total = 0;
+    else if (out.total < tHi) out.total = Math.round(out.total * smoothstep(tLo, tHi, out.total) * 10) / 10;
   }
 }

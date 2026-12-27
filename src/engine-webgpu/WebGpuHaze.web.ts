@@ -4,6 +4,7 @@
  */
 import { hazeLayerParams } from '../engine/volumetric/hazeLayer';
 import type { HazeInput } from '../engine/volumetric/hazeTypes';
+import { OPTICS_RATIOS } from '../engine/volumetric/opticsRatios';
 import { HAZE_SCALE_HEIGHT_KM } from '../utils/weather/sunVisibility';
 
 export interface WebGpuHaze {
@@ -27,9 +28,9 @@ export function webGpuHazeOf(h: HazeInput | undefined, groundKm: number): WebGpu
   return {
     p: [aod, h?.alpha ?? 1.3, g, omega],
     l: L.l,
-    g: [L.g[0], zG, L.g[2], 1 - 0.52 * omega * g * g],
+    g: [L.g[0], zG, L.g[2], 1 - OPTICS_RATIOS.haze.deltaEddingtonK * omega * g * g],
     surfExtKm: L.g[2] / HAZE_SCALE_HEIGHT_KM,
-    f: [fogExtKm, fogTopKm, Math.max(0.005, 0.12 * fogDepth), fogExtKm * fogDepth],
+    f: [fogExtKm, fogTopKm, Math.max(0.005, OPTICS_RATIOS.haze.layerSoftFrac * fogDepth), fogExtKm * fogDepth],
     fogExtKm,
   };
 }

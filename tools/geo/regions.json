@@ -4,7 +4,12 @@
   "regions": {
     "global": {
       "label": "전 세계 저줌 베이스",
-      "bbox": [-180.0, -85.0, 180.0, 85.0],
+      "bbox": [
+        -180.0,
+        -85.0,
+        180.0,
+        85.0
+      ],
       "priority": 10,
       "sat": {
         "enabled": true,
@@ -16,7 +21,12 @@
     },
     "kr": {
       "label": "대한민국 전역",
-      "bbox": [124.50, 33.05, 131.05, 38.65],
+      "bbox": [
+        124.5,
+        33.05,
+        131.05,
+        38.65
+      ],
       "priority": 100,
       "sat": {
         "enabled": true,
@@ -39,6 +49,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
         "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "kr_buildings_v2.pmtiles",
@@ -46,18 +58,301 @@
       }
     },
     "kr-seoul": {
-      "label": "서울권 — 지형 다듬기",
-      "bbox": [126.60, 37.25, 127.60, 37.85],
-      "terrain": { "from": "kr" }
+      "label": "서울·인천·경기 중북부권",
+      "bbox": [
+        126.6,
+        37.25,
+        127.6,
+        37.85
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_seoul_mvt_v2.pmtiles",
+        "layerId": "kr-seoul-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
     },
     "kr-busan": {
-      "label": "부산권 — 지형 다듬기",
-      "bbox": [128.75, 34.95, 129.35, 35.45],
-      "terrain": { "from": "kr" }
+      "label": "부산·김해·양산권",
+      "bbox": [
+        128.75,
+        34.95,
+        129.35,
+        35.45
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_busan_mvt_v2.pmtiles",
+        "layerId": "kr-busan-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-daegu": {
+      "label": "대구·경산·구미권",
+      "bbox": [
+        128.3,
+        35.7,
+        128.9,
+        36.2
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_daegu_mvt_v2.pmtiles",
+        "layerId": "kr-daegu-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-daejeon": {
+      "label": "대전·세종·청주권",
+      "bbox": [
+        127.15,
+        36.2,
+        127.65,
+        36.75
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_daejeon_mvt_v2.pmtiles",
+        "layerId": "kr-daejeon-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-gwangju": {
+      "label": "광주·나주권",
+      "bbox": [
+        126.65,
+        34.95,
+        127.1,
+        35.3
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_gwangju_mvt_v2.pmtiles",
+        "layerId": "kr-gwangju-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-ulsan": {
+      "label": "울산·경주권",
+      "bbox": [
+        129.05,
+        35.4,
+        129.5,
+        35.9
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_ulsan_mvt_v2.pmtiles",
+        "layerId": "kr-ulsan-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-cheonan": {
+      "label": "천안·아산·평택권",
+      "bbox": [
+        126.85,
+        36.7,
+        127.35,
+        37.28
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_cheonan_mvt_v2.pmtiles",
+        "layerId": "kr-cheonan-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-changwon": {
+      "label": "창원·진주·거제권",
+      "bbox": [
+        128.0,
+        34.8,
+        128.8,
+        35.35
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_changwon_mvt_v2.pmtiles",
+        "layerId": "kr-changwon-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-jeonju": {
+      "label": "전주·군산·익산권",
+      "bbox": [
+        126.6,
+        35.7,
+        127.3,
+        36.05
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_jeonju_mvt_v2.pmtiles",
+        "layerId": "kr-jeonju-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-chuncheon": {
+      "label": "춘천·원주권",
+      "bbox": [
+        127.55,
+        37.25,
+        128.15,
+        37.98
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_chuncheon_mvt_v2.pmtiles",
+        "layerId": "kr-chuncheon-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-gangneung": {
+      "label": "강릉·속초·동해권",
+      "bbox": [
+        128.45,
+        37.45,
+        129.2,
+        38.25
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_gangneung_mvt_v2.pmtiles",
+        "layerId": "kr-gangneung-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
+    },
+    "kr-jeju": {
+      "label": "제주 전역",
+      "bbox": [
+        126.1,
+        33.15,
+        127.0,
+        33.6
+      ],
+      "priority": 120,
+      "mvt": {
+        "enabled": true,
+        "pbfUrl": "https://download.geofabrik.de/asia/south-korea-latest.osm.pbf",
+        "pbfFilename": "south-korea-latest.osm.pbf",
+        "sourcePreset": "kr",
+        "preserveSmallBuildings": true,
+        "minZoom": 12,
+        "maxZoom": 14,
+        "filename": "kr_jeju_mvt_v2.pmtiles",
+        "layerId": "kr-jeju-mvt"
+      },
+      "terrain": {
+        "from": "kr"
+      }
     },
     "jp": {
       "label": "일본 전역 (위성 베이스)",
-      "bbox": [122.90, 24.00, 145.90, 45.60],
+      "bbox": [
+        122.9,
+        24.0,
+        145.9,
+        45.6
+      ],
       "priority": 100,
       "sat": {
         "enabled": true,
@@ -69,7 +364,12 @@
     },
     "jp-kanto": {
       "label": "일본 간토(도쿄·요코하마·지바·사이타마)",
-      "bbox": [138.40, 34.80, 140.90, 36.60],
+      "bbox": [
+        138.4,
+        34.8,
+        140.9,
+        36.6
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -85,6 +385,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf",
         "pbfFilename": "jp-kanto-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_kanto_mvt_v2.pmtiles",
@@ -93,7 +395,12 @@
     },
     "jp-kansai": {
       "label": "일본 간사이(오사카·교토·고베)",
-      "bbox": [134.80, 34.10, 136.30, 35.40],
+      "bbox": [
+        134.8,
+        34.1,
+        136.3,
+        35.4
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -109,6 +416,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/kansai-latest.osm.pbf",
         "pbfFilename": "jp-kansai-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_kansai_mvt_v2.pmtiles",
@@ -117,7 +426,12 @@
     },
     "jp-kyushu": {
       "label": "일본 규슈(후쿠오카·나가사키·구마모토)",
-      "bbox": [129.40, 31.10, 132.10, 34.00],
+      "bbox": [
+        129.4,
+        31.1,
+        132.1,
+        34.0
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -133,6 +447,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/kyushu-latest.osm.pbf",
         "pbfFilename": "jp-kyushu-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_kyushu_mvt_v2.pmtiles",
@@ -141,7 +457,12 @@
     },
     "jp-chubu": {
       "label": "일본 주부(나고야·후지산·시즈오카·나가노·가나자와)",
-      "bbox": [136.00, 34.50, 139.20, 37.60],
+      "bbox": [
+        136.0,
+        34.5,
+        139.2,
+        37.6
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -157,6 +478,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/chubu-latest.osm.pbf",
         "pbfFilename": "jp-chubu-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_chubu_mvt_v2.pmtiles",
@@ -165,7 +488,12 @@
     },
     "jp-hokkaido": {
       "label": "일본 홋카이도(삿포로·오타루·하코다테)",
-      "bbox": [139.30, 41.30, 145.90, 45.60],
+      "bbox": [
+        139.3,
+        41.3,
+        145.9,
+        45.6
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -181,6 +509,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf",
         "pbfFilename": "jp-hokkaido-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_hokkaido_mvt_v2.pmtiles",
@@ -189,7 +519,12 @@
     },
     "jp-tohoku": {
       "label": "일본 도호쿠(센다이·아오모리)",
-      "bbox": [139.50, 36.80, 142.10, 41.60],
+      "bbox": [
+        139.5,
+        36.8,
+        142.1,
+        41.6
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -205,6 +540,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/tohoku-latest.osm.pbf",
         "pbfFilename": "jp-tohoku-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_tohoku_mvt_v2.pmtiles",
@@ -213,7 +550,12 @@
     },
     "jp-chugoku": {
       "label": "일본 주고쿠(히로시마·오카야마)",
-      "bbox": [130.80, 33.70, 134.50, 35.70],
+      "bbox": [
+        130.8,
+        33.7,
+        134.5,
+        35.7
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -229,6 +571,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/chugoku-latest.osm.pbf",
         "pbfFilename": "jp-chugoku-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_chugoku_mvt_v2.pmtiles",
@@ -237,7 +581,12 @@
     },
     "jp-shikoku": {
       "label": "일본 시코쿠(다카마쓰·마쓰야마)",
-      "bbox": [132.00, 32.70, 134.80, 34.60],
+      "bbox": [
+        132.0,
+        32.7,
+        134.8,
+        34.6
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -253,6 +602,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/shikoku-latest.osm.pbf",
         "pbfFilename": "jp-shikoku-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_shikoku_mvt_v2.pmtiles",
@@ -261,7 +612,12 @@
     },
     "jp-okinawa": {
       "label": "일본 오키나와(나하·미야코지마·이시가키)",
-      "bbox": [123.60, 24.00, 128.40, 27.10],
+      "bbox": [
+        123.6,
+        24.0,
+        128.4,
+        27.1
+      ],
       "priority": 120,
       "dem": {
         "enabled": true,
@@ -277,6 +633,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/japan/kyushu-latest.osm.pbf",
         "pbfFilename": "jp-kyushu-latest.osm.pbf",
+        "sourcePreset": "jp",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "jp_okinawa_mvt_v2.pmtiles",
@@ -285,7 +643,12 @@
     },
     "hk": {
       "label": "홍콩(빅토리아 피크·구룡·홍콩섬)",
-      "bbox": [113.80, 22.14, 114.45, 22.58],
+      "bbox": [
+        113.8,
+        22.14,
+        114.45,
+        22.58
+      ],
       "priority": 120,
       "sat": {
         "enabled": true,
@@ -308,6 +671,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/china/hong-kong-latest.osm.pbf",
         "pbfFilename": "hk-latest.osm.pbf",
+        "sourcePreset": "hk",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "hk_mvt_v2.pmtiles",
@@ -316,7 +681,12 @@
     },
     "tw": {
       "label": "대만 전역(타이베이·가오슝·타이중·아리산)",
-      "bbox": [119.90, 21.85, 122.05, 25.35],
+      "bbox": [
+        119.9,
+        21.85,
+        122.05,
+        25.35
+      ],
       "priority": 100,
       "sat": {
         "enabled": true,
@@ -339,6 +709,8 @@
         "enabled": true,
         "pbfUrl": "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf",
         "pbfFilename": "tw-latest.osm.pbf",
+        "sourcePreset": "tw",
+        "preserveSmallBuildings": true,
         "minZoom": 12,
         "maxZoom": 14,
         "filename": "tw_mvt_v2.pmtiles",

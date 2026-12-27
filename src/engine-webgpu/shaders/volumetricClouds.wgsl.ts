@@ -8,10 +8,13 @@
  * - 표본 하나의 빛(해 · 확산 · 하늘 · 땅)은 앱과 같은 식(`cloudSampleLit` · `cloudFarLit`, customCloudLight.ts 를 자동으로 옮긴 CLOUD_LIGHT). 여기에 빛 식을 따로 쓰지 말 것.
  * - 선형 HDR 복사휘도(`rgb`)와 투과율(`a = T`)을 출력해 `L_out = L_cloud + T * L_sky`로 물리 합성
  */
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { AIR_HAZE_FIELDS, airHazeWgsl } from './airHaze.wgsl';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
 import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_DIST_READ, CLOUD_GROUND, CLOUD_LIGHT } from './cloudWeather.generated';
+
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
 
 /** 구름 그림자 지도의 자리 ↔ 땅 거리(m). 가까운 곳은 촘촘히(가운데 한 칸 약 23 m), 멀수록 성기게. 굽는 쪽과 읽는 쪽(worldCommon)이 함께 씀. */
 export const CLOUD_SHADOW_N = 1024;
@@ -791,7 +794,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let windVec = vec2<f32>(cloud.wind.x, -cloud.wind.y) * tDrift;
 
   // 야간 달빛·대기광 구름 바닥 조도
-  let nightW = 1.0 - smoothstep(-0.18, 0.04, cloud.sun.w);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, cloud.sun.w);
   let urbanW = clamp(cloud.lifeParams.z, 0.0, 1.0) * nightW;
   let hazeExt = max(cloud.lifeParams.w, 0.0);
   let moonUp = smoothstep(-0.02, 0.10, moonDir.y) * cloud.moon.w;
@@ -986,12 +989,12 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
 // ── 땅에 지는 구름 그림자(앱 volEvalSurfaceCloudTrans) ──
 // 눈높이 평면의 한 점에서 해 쪽으로 각 층의 밑에서 35 % 높이까지 가, 그 자리 운량으로 직사광 몫을 곱함. r: 직사광 몫, g: 값 있음
-fn groundLaneTrans(L: CloudLane, xzKm: vec2<f32>, lean: vec2<f32>, footM: f32) -> f32 {
+fn groundLaneTrans(L: CloudLane, xzKm: vec2<f32>, lean: vec2<f32>, footM: f32, sinSun: f32) -> f32 {
   let t = L.geom.x + 0.35 * max(L.geom.y - L.geom.x, 0.2) - cloud.camFwd.w;
   if (t < 0.03 || L.light.z <= 1e-4) { return 1.0; }
   let q = xzKm + lean * min(t, 65.0 * max(cloud.sun.y, 0.045));
   let cov = cloudCov(vec2<f32>(q.x, -q.y) * 1000.0, i32(L.geom.w), footM);
-  return select(cloudGroundTrans(cov, L.light.z, L.shape.w, L.shape.x), 1.0, cov <= 0.005);
+  return select(cloudGroundTrans(cov, L.light.z, L.shape.w, L.shape.x, sinSun), 1.0, cov <= 0.005);
 }
 
 @fragment
@@ -999,22 +1002,26 @@ fn fsShadow(in: VsOut) -> @location(0) vec4<f32> {
   let uv = vec2<f32>(in.ndc.x, -in.ndc.y) * 0.5 + 0.5;
   let u = abs(uv * 2.0 - 1.0);
   let xz = shadowXzOf(uv) * 0.001;
-  let lean = shadowSunLean(normalize(cloud.sun.xyz));
+  let sunDirN = normalize(cloud.sun.xyz);
+  let sinSun = sunDirN.y;
+  let lean = shadowSunLean(sunDirN);
   // 지도 한 칸의 크기보다 잔 무늬는 평균으로
   let w = 1.0 - SHADOW_BEND * max(u.x, u.y);
   let footM = 2.0 * SHADOW_NEAR_M / (${CLOUD_SHADOW_N}.0 * w * w);
   var tr = 1.0;
-  if (cloud.lifeParams.y > 0.5) { tr *= groundLaneTrans(cloud.lowLane, xz, lean, footM); }
-  for (var i = 0; i < i32(cloud.wind.z); i++) { tr *= groundLaneTrans(cloud.lanes[i], xz, lean, footM); }
+  if (cloud.lifeParams.y > 0.5) { tr *= groundLaneTrans(cloud.lowLane, xz, lean, footM, sinSun); }
+  for (var i = 0; i < i32(cloud.wind.z); i++) { tr *= groundLaneTrans(cloud.lanes[i], xz, lean, footM, sinSun); }
   if (cloud.waveGeom.w > 0.5) {
-    // 채우기 덱: 세 높이에서 잰 덮임의 평균
+    // 채우기 덱: 코어 단면(waveBox.y..waveBox.y+waveBox.z) 내 세 높이에서 잰 덮임의 평균
+    let wBaseKm = cloud.waveBox.y * 0.001;
+    let wTopKm = (cloud.waveBox.y + cloud.waveBox.z) * 0.001;
     var c = 0.0;
     for (var k = 0; k < 3; k++) {
-      let h = mix(cloud.waveGeom.x, cloud.waveGeom.y, 0.25 + 0.2 * f32(k));
+      let h = mix(wBaseKm, wTopKm, 0.25 + 0.2 * f32(k));
       let q = xz + lean * max(h - cloud.camFwd.w, 0.0);
       c += waveDensity(vec2<f32>(q.x, -q.y) * 1000.0, h, -1.0).y / 3.0;
     }
-    tr *= cloudGroundTrans(c, cloud.waveLight.z, 1.0, 0.0);
+    tr *= cloudGroundTrans(c, cloud.waveLight.z, 1.0, 0.0, sinSun);
   }
   return vec4<f32>(tr, 1.0, 0.0, 1.0);
 }

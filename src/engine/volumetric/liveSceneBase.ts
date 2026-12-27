@@ -13,6 +13,7 @@ import { effectiveCapeJkg, type ThermoInput } from './cloudPhysics';
 import { clamp } from '../../utils/math';
 import { type CloudAir } from './cloudWeather';
 import { profileOf } from '../../utils/weather/derivedWeather';
+import { PIPELINE_THRESHOLDS } from './pipelineThresholds';
 
 
 /**
@@ -84,18 +85,21 @@ export const FILL_DENSITY_SCALE = 0.03;
  * GHI 는 위성 관측이 있으면 그것, 없으면(미래 시각) **예보 GHI**(2026-11-27 — 전에는 기본 밀도로 떨어져 예보 시각의 덱이 τ 58~64 로
  * 해가 맑다는 예보 직달일사와 어긋나게 짙었음). 둘 다 없거나 해가 10° 아래면 null — 기본 밀도 그대로. τ 는 5~150 으로 자름.
  */
-export function deckTauFromGhi(obs: CloudData, date: Date, lat: number, lon: number): { tau: number; T: number; source: 'sat' | 'fc' } | null {
+export function deckTauFromGhi(obs: CloudData, date: Date, lat: number, lon: number): { tau: number; T: number; source: 'sat' | 'fc'; weight: number } | null {
   const sat = obs.satShortwaveRadiation;
   const source: 'sat' | 'fc' = sat != null && Number.isFinite(sat) ? 'sat' : 'fc';
   const ghi = source === 'sat' ? sat : obs.shortwaveRadiation;
   if (ghi == null || !Number.isFinite(ghi)) return null;
   const cosZAt = (ms: number) => Math.sin(sunPosition(new Date(ms), lat, lon).altitude);
-  if (cosZAt(date.getTime()) < Math.sin((10 * Math.PI) / 180)) return null;
+  const sunAltDeg = (Math.asin(clamp(cosZAt(date.getTime()), -1, 1)) * 180) / Math.PI;
+  const [ghiLo, ghiHi] = PIPELINE_THRESHOLDS.sun.ghiSunRampDeg;
+  const weight = smooth01(sunAltDeg, ghiLo, ghiHi);
+  if (weight <= 0.01) return null;
   const clear = clearSkyGHIMean(date.getTime() + 30 * 60_000, cosZAt);
   if (!(clear > 50)) return null;
   const T = clamp(ghi / clear, 0.05, 0.9);
   const tau = clamp((1 / T - 1) / (DIFFUSE_K * (1 - DIFFUSE_G)), 5, 150);
-  return { tau: Math.round(tau * 10) / 10, T: Math.round(T * 1000) / 1000, source };
+  return { tau: Math.round(tau * 10) / 10, T: Math.round(T * 1000) / 1000, source, weight: Math.round(weight * 100) / 100 };
 }
 
 /**
@@ -114,7 +118,7 @@ export function rainRoughness(obs: CloudData, windLowKmh: [number, number], air:
   const r = c01(1 - (1 - conv) * (1 - 0.7 * wind) * (1 - 0.4 * dry));
   return { r, conv, wind, dry };
 }
-export const FILL_RULE = { maxZ: 7500, peak: 80, wetPct: 50, wetLevels: 2, capeMax: 300 } as const;
+export const FILL_RULE = PIPELINE_THRESHOLDS.weather.fillRule;
 
 export const smooth01 = (v: number, e0: number, e1: number) => {
   const t = Math.min(1, Math.max(0, (v - e0) / Math.max(1e-6, e1 - e0)));

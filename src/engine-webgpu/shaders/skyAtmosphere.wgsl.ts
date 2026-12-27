@@ -4,10 +4,13 @@
  * ForeScape 표준 오른손 좌표계(+X = 동, +Y = 천정, +Z = 남 / -Z = 북)로 통일해
  * Phase 2 DEM 지형·해수면·3D 건물과 1:1 정렬됩니다.
  */
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { AIR_HAZE_FIELDS, airHazeWgsl } from './airHaze.wgsl';
 import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_GROUND } from './cloudWeather.generated';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
+
+const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
 
 export const SKY_ATMOSPHERE_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
@@ -170,7 +173,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r, mu, muS, nu, hitsGround);
   var skyRad = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
-  let nightW = 1.0 - smoothstep(-0.18, 0.02, sunAlt);
+  let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, sunAlt);
   let airglow = vec3<f32>(0.00045, 0.00068, 0.00115) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
   let moonAlt = asin(clamp(moonDir.y, -1.0, 1.0));
   let moonUp = smoothstep(-0.02, 0.08, moonAlt) * frame.moon.w;

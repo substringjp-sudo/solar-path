@@ -13,7 +13,7 @@ import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
 import { flowSeedOf, GENUS_FLOW } from './cloudFlow';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
-import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
+import { cloudOpticalDepthFromDni, dniSunConfidence } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { correctRingPoints, observerAnchorWeight, observerCorrectionOf, satNightWeight } from '../../utils/weather/observedWeather';
@@ -299,16 +299,17 @@ function dniStage(c: C6) {
   // §160 관측 덮어쓰기 2 — 위성 관측 DNI 가 그 시각에 있으면 예보 DNI 대신(관측 없는 시각·밤·미래는 예보).
   const dniPick = pickDni(obs);
   const effAodForDni = effectiveAodOf(obs);
-  const tauDni = cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni);
+  const dniConf = dniSunConfidence(sunAltDeg);
+  const tauDni = dniConf > 0.01 ? cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni) : null;
   // 2026-12-03 일사 보정: 땅에 닿은 직달(DNI/맑은 날 DNI = e^−τ_DNI)은 해 쪽 광선이 모든 높이를 지나온 값이므로, 어느 층 꼭대기에 닿는 빔도 이보다 작을 수 없음.
   //   단, METAR 관측이 저·중층을 짙은 흐림으로 덮어쓴 상태에서 예보(비위성) DNI 는 구 예보의 맑은 직달일 수 있으므로 관측 운량에 따라 연속 감쇠합니다.
   if (tauDni != null) {
     const obsBlockW = metarOv && dniPick.source !== 'sat' ? smooth01(Math.max(obs.low ?? 0, obs.mid ?? 0), 75, 94) : 0;
-    const tDni = Math.exp(-Math.max(0, tauDni)) * (1 - obsBlockW);
+    const tDni = Math.exp(-Math.max(0, tauDni)) * (1 - obsBlockW) * dniConf;
     const bt = macro.beamTransmittance;
     bt.low = Math.max(bt.low, tDni); bt.mid = Math.max(bt.mid, tDni); bt.high = Math.max(bt.high, tDni);
   }
-  const thickVeil = tauDni != null && tauDni >= DNI_VEIL_TAU;
+  const thickVeil = tauDni != null && dniConf >= 0.5 && tauDni >= DNI_VEIL_TAU;
   const promoteHigh = thickVeil && forecast.high === 'ci' && obs.high >= 80;
   // 상층이 두꺼운 시트를 다 맡으면 중층은 그대로; 상층이 모자라면(80 % 미만) 중층 50 % 이상을 고층운으로.
   const promoteMid = thickVeil && tauDni! >= DNI_SHEET_TAU && forecast.mid === 'ac' && obs.mid >= 50 && !(promoteHigh && obs.high >= 95);
@@ -325,7 +326,7 @@ function dniStage(c: C6) {
     return t * t * (3 - 2 * t);
   };
   const q05 = (x: number) => Math.round(x * 20) / 20;
-  return { dniPick, effAodForDni, tauDni, thickVeil, promoteHigh, promoteMid, lclKm, inMountainCloud, smoothStep01, q05 };
+  return { dniPick, effAodForDni, dniConf, tauDni, thickVeil, promoteHigh, promoteMid, lclKm, inMountainCloud, smoothStep01, q05 };
 }
 
 /** 저층 레이어(cb 모루 · cg · 층적운/적운/층운 연속 보간). */
@@ -469,14 +470,14 @@ function deckThickStage(c: C8) {
 
 /** 중층 레이어(ac ↔ as 연속 보간). */
 function midLayerStage(c: C9) {
-  const { a, obs, forecast, renderForecast, pStateMid, flowOpts, layers, farOnlyLayer, tauDni, promoteHigh, promoteMid, cover, smoothStep01, q05, midThicknessM } = c;
+  const { a, obs, forecast, renderForecast, pStateMid, flowOpts, layers, farOnlyLayer, dniConf, tauDni, promoteHigh, promoteMid, cover, smoothStep01, q05, midThicknessM } = c;
   if (obs.mid > 0) {
     const centerKm = obs.layerAltMidKm ?? FALLBACK_ALT_KM.mid;
     const midGenus = (promoteMid ? 'as' : renderGenusFor(forecast.mid ?? renderForecast.mid ?? 'ac')) ?? 'ac';
     const baseKm = Math.max(a.heightM / 1000 + 0.5, 2.2, forecast.midBaseKm ?? (centerKm - 0.3));
     // ── 확장 2: 중층 고적운(ac) ↔ 고층운(as) 전환 경계의 연속 형태·광학 블렌딩 ──
     const highClearW = promoteHigh ? 1 - smoothStep01(obs.high, 80, 98) : 1;
-    const tauMidW = tauDni != null ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW : 0;
+    const tauMidW = tauDni != null ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW * dniConf : 0;
     const coverMidW = smoothStep01(obs.mid, 45, 92);
     const totalMidW = smoothStep01(obs.total ?? obs.mid, 65, 98);
     const iceMidW = clamp(pStateMid.snowFlakeFrac * 0.85 + pStateMid.iceCrystalFrac * 0.45, 0, 1);
@@ -540,13 +541,13 @@ function midLayerStage(c: C9) {
 
 /** 상층 레이어(권운 · 권층운 · 베일). */
 function highLayerStage(c: C10) {
-  const { obs, cover, forecast, renderForecast, dayHighMeanPct, Wpat, thermo, pStateHigh, flowOpts, layers, farOnlyLayer, tauDni, smoothStep01, highThicknessM } = c;
+  const { obs, cover, forecast, renderForecast, dayHighMeanPct, Wpat, thermo, pStateHigh, flowOpts, layers, farOnlyLayer, dniConf, tauDni, smoothStep01, highThicknessM } = c;
   if (obs.high > 0) {
     const centerKm = obs.layerAltHighKm ?? FALLBACK_ALT_KM.high;
     const baseKm = Math.max(7.2, forecast.highBaseKm ?? (centerKm - 0.2));
     const highGenus = (renderGenusFor(forecast.high ?? renderForecast.high ?? 'ci')) ?? 'ci';
     const baseOpts = flowOpts('high');
-    const veilPromoteW = tauDni != null && forecast.high === 'ci' ? smoothStep01(tauDni, DNI_VEIL_TAU * 0.7, DNI_VEIL_TAU * 1.3) * smoothStep01(obs.high, 65, 90) : 0;
+    const veilPromoteW = tauDni != null && forecast.high === 'ci' ? smoothStep01(tauDni, DNI_VEIL_TAU * 0.7, DNI_VEIL_TAU * 1.3) * smoothStep01(obs.high, 65, 90) * dniConf : 0;
     // 300–200 hPa 성긴 기압면 간격이 얇은 권운을 2~3 km 두꺼운 슬래브로 늘리지 않도록 상한(520~900 m) 적용
     const highCapM = Math.round((520 + 380 * Math.max(veilPromoteW, highGenus === 'cs' ? 0.85 : smoothStep01(obs.high, 55, 95) * 0.65)) / 25) * 25;
     const effHighThickM = highThicknessM != null ? Math.min(highThicknessM, highCapM) : Math.min(highCapM, highGenus === 'cs' ? 700 : 550);
@@ -573,7 +574,7 @@ function fillStage(c: C11) {
   const fillProf = a.fill !== false && !anvil ? fillProfileOf(obs, air) : null;
   let fillOn = false;
   let fillRough = 0;
-  let deckTau: { tau: number; T: number; source: 'sat' | 'fc' } | null = null;
+  let deckTau: ReturnType<typeof deckTauFromGhi> = null;
   if (fillProf) {
     const rr = rainRoughness(obs, Wpat.low, air);
     const rEff = hasDayWind ? Math.round(rr.r * 4) / 4 : rr.r;
@@ -629,10 +630,15 @@ function fillStage(c: C11) {
       const waveSmoothM = Math.round(clamp((450 - 300 * rEff) + 380 * snowCurtainW, 120, 850) / 25) * 25;
       const waveChi = q05((0.1 + 0.5 * rEff) * (1 - 0.55 * snowCurtainW));
       const waveBaseBump = q2(rEff * (1 - 0.65 * snowCurtainW));
+      const waveThickM = Math.max(300, zHi - zLo);
+      const tauModelEst = FILL_DENSITY_SCALE * waveThickM * 0.45;
+      const blendedTauTarget = deckTau
+        ? (deckTau.weight >= 0.99 ? deckTau.tau : Math.round((tauModelEst + (deckTau.tau - tauModelEst) * deckTau.weight) * 10) / 10)
+        : undefined;
       const wave = {
-        ziM: 3200, baseM: zLo, thickM: Math.max(300, zHi - zLo), cover: Math.max(...on.map(q => q.cover)), chi: waveChi,
+        ziM: 3200, baseM: zLo, thickM: waveThickM, cover: Math.max(...on.map(q => q.cover)), chi: waveChi,
         shear: Math.round(shear * 1e3) / 1e3, shearDeg, edge: waveEdge, spec: 1.6, vstretch: 1.5, mix3d: q05(0.55 + 0.35 * rEff),
-        fillM: 1500, smoothM: waveSmoothM, smoothZ: (rEff > 0.5 && snowCurtainW < 0.35) ? 1 : 2, profile: prof, baseBump: waveBaseBump, tauTarget: deckTau?.tau,
+        fillM: 1500, smoothM: waveSmoothM, smoothZ: (rEff > 0.5 && snowCurtainW < 0.35) ? 1 : 2, profile: prof, baseBump: waveBaseBump, tauTarget: blendedTauTarget,
         seed: flowSeed % 997, nxy: 96, nz: 24,
       };
       const minFillM = inMountainCloud ? Math.max(0, a.heightM - 50) : a.heightM + 350;
@@ -704,9 +710,10 @@ function adjustStage(c: C13) {
       const wv = (L?.opts as { wave?: { thickM?: number; cover?: number } } | undefined)?.wave;
       if (!L || !L.genus || !wv) continue;
       const bt = L.opts?.beamTransmittance ?? 1;
-      const tauEst = deckTau?.tau ?? (FILL_DENSITY_SCALE * (wv.thickM ?? L.thicknessM ?? 2000) * 0.45);
+      const tauModel = FILL_DENSITY_SCALE * (wv.thickM ?? L.thicknessM ?? 2000) * 0.45;
       const cov = clamp(wv.cover ?? L.cover, 0, 1);
-      const tDeckCap = deckTau ? deckTau.T : ((1 - cov) + cov * Math.exp(-Math.min(20, tauEst / sinAlt)));
+      const tModelCap = (1 - cov) + cov * Math.exp(-Math.min(20, tauModel / sinAlt));
+      const tDeckCap = deckTau ? (tModelCap + (deckTau.T - tModelCap) * deckTau.weight) : tModelCap;
       const cap = Math.min(1, Math.max(0, tDeckCap));
       // 덱 꼭대기 빔(beamTop)은 남겨 둠: 덱 확산장의 광원은 꼭대기에 닿는 빛이고, 덱 투과(≈T)는 확산장 식이 셈.
       if (bt > cap) {

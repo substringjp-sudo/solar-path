@@ -8,12 +8,13 @@
  *   diffuse  여러 번 흩어져 내려온 빛까지 합친 몫(두-흐름)
  */
 import { GENUS } from './cloudGenus';
+import { OPTICS_RATIOS } from './opticsRatios';
 import type { VolumetricLayerInput } from './volumetricSceneCore';
 
 /** 층 평균 밀도 ÷ 층 최대 밀도: 광학두께 = densityScale(1/m) × 두께(m) × 이 값 */
-export const COLUMN_FILL = 0.04;
+export const COLUMN_FILL = OPTICS_RATIOS.cloud.columnFill;
 /** 그림자 식의 상수(GLSL cloudGroundTrans 에도 같은 값이 들어감). water: 비스듬한 길 몫, ice: 앞으로 흩은 빛을 뺀 몫, iceMin: 얼음 구름 그늘의 바닥 */
-export const BEAM = { water: 1.35, ice: 0.24, iceMin: 0.72, tauMax: 6 } as const;
+export const BEAM = OPTICS_RATIOS.cloud.beam;
 
 type Layer = Pick<VolumetricLayerInput, 'genus' | 'cover' | 'opts' | 'thicknessM'>;
 type Layers = readonly (Layer | null | undefined)[];
