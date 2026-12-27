@@ -96,13 +96,12 @@ void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, vec2 p
   float cosS = dot(dir, sunDir);
   float thickW = smoothstep(0.08, 0.75, hazeP.x);
   float g = mix(min(0.86, hazeP.z + 0.14), min(0.78, hazeP.z + 0.06), thickW);
-  g = mix(g, min(g, 0.68), moonLightW * 0.45);
   float phBody = (1.0 - g * g) / (12.5663706 * pow(max(1.0 + g * g - 2.0 * g * cosS, 1e-3), 1.5));
   float gFwd = min(0.965, g + 0.22);
   float phFwd = (1.0 - gFwd * gFwd) / (12.5663706 * pow(max(1.0 + gFwd * gFwd - 2.0 * gFwd * cosS, 1e-3), 1.5));
   float shade = clamp(max(cloudAirShade, farAirShade), 0.0, 1.0);
   float hOvercastIso = smoothstep(0.55, 0.95, shade) * smoothstep(0.65, 0.25, cloudSkyT);
-  float fwdMix = mix(0.32, 0.16, thickW) * (1.0 - hOvercastIso) * (1.0 - 0.32 * moonLightW);
+  float fwdMix = mix(0.32, 0.16, thickW) * (1.0 - hOvercastIso);
   float isoMix = mix(mix(0.02, 0.09, thickW), 1.0, hOvercastIso);
   float dirScale = clamp(dirScatterScale, 0.0, 1.0);
   float phDir = mix((1.0 - fwdMix) * phBody + fwdMix * phFwd, 0.0795775, isoMix);
@@ -118,7 +117,7 @@ void volEvalHaze(vec3 dir, vec3 upDir, vec3 sunDir, vec3 sunE, vec3 skyE, vec2 p
   outT = exp(-tauV);
   float msBoost = mix(${H.msBoostLo.toFixed(2)}, ${H.msBoostHi.toFixed(2)}, 1.0 - exp(-hazeP.x * 2.2));
   float glowAz = pow(max(0.0, cosS), 3.0);
-  float glowW = glowAz * dirScale * (1.0 - shade) * (1.0 - 0.35 * moonLightW) * hdKeep(3.0);
+  float glowW = glowAz * dirScale * (1.0 - shade) * hdKeep(3.0);
   vec3 skyL = skyE * (mix(msBoost, ${H.msBoostShade.toFixed(3)}, shade) + exp(-rawSinV / 0.18) * 0.08 * glowW) + sunE * exp(-s0) * (exp(-rawSinV / 0.095) * 0.016 * glowW);
   outL = hazeP.w * (sunE * ph * direct + skyL * (vec3(1.0) - outT));
 }

@@ -376,7 +376,7 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
     mediump vec3 mCam = sampleScattering4D(tSingleMieScattering, rCam, mu, muS, cosTheta, groundHit);
     mediump vec3 mHit = sampleScattering4D(tSingleMieScattering, rHit, muHit, muSHit, cosTheta, groundHit);
     mediump vec3 inR = max(vec3(0.0), sCam - tSeg * sHit);
-    mediump vec3 inM = max(vec3(0.0), mCam - tSeg * mHit);
+    mediump vec3 inM = max(vec3(0.0), mCam - tSeg * mHit) * smoothstep(0.0, 0.01, muS);
     mediump vec3 lutInscatter = (inR * phaseR + inM * phaseM * (1.0 - 0.65 * cloudSunConeOcc)) * uSkyRadToLum;
 
     // 추가 에어로졸 연무 감쇠(uHazeP.x) 반영

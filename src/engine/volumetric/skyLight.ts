@@ -92,7 +92,9 @@ export function moonIrrRatioOf(elongDeg: number, distKm: number, moonAltDeg: num
   const ruDeg = Math.max(0.1, earthR * 1.02 - 0.267), rpDeg = earthR + 0.267 + moonR;
   const ecT = Math.max(0, Math.min(1, (a - ruDeg) / Math.max(0.1, rpDeg - ruDeg)));
   const rawGain = 2.5e-6 * Math.pow(10, -0.4 * (0.026 * a + 4e-9 * a ** 4)) * distScale * (0.004 + 0.996 * ecT * ecT * (3 - 2 * ecT));
-  const horT = Math.max(0, Math.min(1, (moonAltDeg + horizonDipDeg + 1.5) / 1.4));
+  // 지평선 감쇠는 Bruneton 대기(GetSkyRadiance · horizontalIlluminance)가 고도별로 연속 계산합니다.
+  // 여기서는 달이 지평선 아래 6°~12° 로 깊게 진 구간에서만 GPU 연산을 자연스럽게 끄도록 둡니다(월출 전후 각도 문턱 제거).
+  const horT = Math.max(0, Math.min(1, (moonAltDeg + horizonDipDeg + 12.0) / 6.0));
   const horVis = horT * horT * (3 - 2 * horT);
   const phT = Math.max(0, Math.min(1, (150 - a) / 25));
   const phaseVis = phT * phT * (3 - 2 * phT);
