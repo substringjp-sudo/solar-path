@@ -173,14 +173,16 @@ ${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
 #ifdef TERRAIN_DIST_OUT
   vNormal = vec3(0.0, 1.0, 0.0);
 #else
-#ifndef TERRAIN_LIT_OUT
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_LAMP_OUT)
   if (uDepthOnly > 0.5) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif
+#ifndef TERRAIN_LAMP_OUT
   if (${ROAD3D_FLAT}uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
+#endif
   {
     float e = max(8.0, d * 0.03);
 #ifdef WEB_LIGHT_VERT
@@ -421,14 +423,17 @@ ${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vDistM = d;
   vGround = g;
 
-#ifndef TERRAIN_LIT_OUT
+#if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_LAMP_OUT)
   if (uDepthOnly > 0.5) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif
+#ifndef TERRAIN_LAMP_OUT
   if (${ROAD3D_FLAT}uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
-  } else {
+  } else
+#endif
+  {
     float e = max(8.0, d * 0.03);
     float hx = fieldElev(g + vec2(e, 0.0)) - h;
     float hz = fieldElev(g + vec2(0.0, e)) - h;
