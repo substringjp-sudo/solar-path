@@ -1061,13 +1061,12 @@ export function runVolStage2(c: VolC2) {
       convPhase = Math.max(0, Math.min(1, fx.convectionPhase));
     }
 
-    // 구름 틈 빛내림 (God Rays): 태양 고도·운량·덱 투과율을 모두 연속 창으로 결합(하드 컷오프 제거)
+    // 구름 틈 빛내림 (God Rays): 임의 태양 고도 컷오프(1.5°~48°) 대신 물리 태양 원반 가시성(±0.27°) × 저고도 경사 기하((1-sinA)^1.5)로 연속 결합
     let godRayInt = 0;
     if (fx.godRays === 'auto') {
       const GR = PIPELINE_THRESHOLDS.effects.godRays;
-      const sa = vst.lastTrueSunAlt;
-      const sunW = Math.min(1, Math.max(0, (sa - GR.sunMinDeg) / GR.sunRiseSpanDeg))
-        * Math.min(1, Math.max(0, (GR.sunMaxDeg - sa) / GR.sunFallSpanDeg));
+      const sinA = Math.sin((vst.lastTrueSunAlt * Math.PI) / 180);
+      const sunW = smoothRange01(sinA, -0.00468, 0.00468) * Math.pow(1 - Math.max(0, sinA), 1.5);
       const gapW = Math.sin(Math.min(1, Math.max(0, (maxCover - GR.coverMin) / (GR.coverMax - GR.coverMin))) * Math.PI);
       const deckW = smoothRange01(vst.lastDeckT, GR.deckTLo[0], GR.deckTLo[1])
         * (1 - smoothRange01(vst.lastDeckT, GR.deckTHi[0], GR.deckTHi[1]));

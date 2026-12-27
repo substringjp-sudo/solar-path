@@ -117,7 +117,8 @@ export function sunSpotGainOf(fovDeg: number, sunViewAngleDeg: number, sunAltDeg
   const tz = Math.max(0, Math.min(1, (18 - fovDeg) / 14));
   const t = tz * tz * (3 - 2 * tz);
   const wAng = Math.exp(-0.5 * Math.pow(sunViewAngleDeg / Math.max(0.5, 0.5 * fovDeg), 2));
-  const wSun = Math.max(0, Math.min(1, (sunAltDeg + 2) / 4));
+  const sT = Math.max(0, Math.min(1, (sunAltDeg + 0.27) / 0.54));
+  const wSun = sT * sT * (3 - 2 * sT);
   const wClearSky = Math.max(0, Math.min(1, (deckT - 0.15) / 0.55));
   return Math.exp(Math.log(SPOT_MIN) * t * wAng * wSun * wClearSky);
 }
