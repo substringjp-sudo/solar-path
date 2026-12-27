@@ -24,7 +24,7 @@ import { ISO_STEPS, SHUTTER_STEPS, shutterLabel } from '../../utils/photo/exposu
 import { ASTRO_DURATION_CHIPS_SEC, formatDurationLabel, nearestDurationChip } from '../../utils/photo/astroCameraUi';
 import { DURATION_MIN_CHOICES, VIDEO_SEC_CHOICES, durationLabel } from '../AstroCamera/TimelapsePanel';
 import { L3 } from '../../utils/ui/i18n';
-import { buildStageDialTicks, DEFAULT_STAGE_TELEMETRY, type StageDialParamId } from '../../utils/scene/stageDialConfig';
+import { buildStageDialTicks, DEFAULT_STAGE_TELEMETRY, SAT_ALT_RANGE, SAT_ZOOM_RANGE, type StageDialParamId } from '../../utils/scene/stageDialConfig';
 import { buildStageParamTabs, formatStageHeadline, handleStageDialMove, handleStageDialRelease, initialStageDragVal, resetStageParam } from '../../utils/scene/stageDialHandlers';
 import { ALL_DIAL_PARAMS, ASTRO_SUB_STEPS_SEC, DAY_MS, DialTickItem, EYE_MAJOR_MARKS, HOUR_MS, LABEL_DROP, MIN_MS, SEL_WEIGHT, SandboxDialParam, SandboxMasterDialProps, TRACK_H, ZOOM_DIAL_RANGE, ZOOM_MAJOR_MARKS } from './SandboxMasterDialBase';
 import { DialTab, DialTabItem, buildDiscreteTicks, nearestStepIndex, projectCylinderTick } from './SandboxMasterDialHelpers';
@@ -1058,6 +1058,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
 
   const edgeAction = useMemo(() => {
     if (activeParam === 'height' && onEnterSpace) {
+      if (valueToT(eyeHeightM, EYE_RANGE) < 0.98) return null;
       return {
         testID: 'dial-enter-satellite',
         side: { right: 4 },
@@ -1068,19 +1069,35 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
         },
       };
     }
-    if ((activeParam === 'satAlt' || activeParam === 'satZoom') && onEnterSpaceFromSatellite) {
-      return {
-        testID: 'dial-enter-globe',
-        side: { right: Math.round(width / 2) + 12 },
-        label: L3(language, '← 지구본으로', '← Globe', '← 地球儀へ'),
-        onPress: () => {
-          hapticTickMajor();
-          onEnterSpaceFromSatellite();
-        },
-      };
+    if (activeParam === 'satAlt' || activeParam === 'satZoom') {
+      const satT = activeParam === 'satAlt'
+        ? valueToT(stageTelemetry.satAltKm, SAT_ALT_RANGE)
+        : valueToT(stageTelemetry.satZoomX, SAT_ZOOM_RANGE);
+      if (satT >= 0.98 && onEnterSpaceFromSatellite) {
+        return {
+          testID: 'dial-enter-globe',
+          side: { right: Math.round(width / 2) + 12 },
+          label: L3(language, '← 지구본으로', '← Globe', '← 地球儀へ'),
+          onPress: () => {
+            hapticTickMajor();
+            onEnterSpaceFromSatellite();
+          },
+        };
+      }
+      if (satT <= 0.02 && onLandToGround) {
+        return {
+          testID: 'dial-enter-ground',
+          side: { right: 4 },
+          label: L3(language, '천체로 →', 'Sky →', '空へ →'),
+          onPress: () => {
+            hapticTickMajor();
+            onLandToGround();
+          },
+        };
+      }
     }
     return null;
-  }, [activeParam, onEnterSpace, onEnterSpaceFromSatellite, width, language]);
+  }, [activeParam, eyeHeightM, stageTelemetry.satAltKm, stageTelemetry.satZoomX, onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, width, language]);
 
   return (
     <View
