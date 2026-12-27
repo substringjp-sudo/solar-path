@@ -42,26 +42,8 @@ export function glStage4(k: GK4) {
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
-      const distTexNow = volTex ? composerNow.terrainDistanceTexture() : null;
-      const rSizeNow = composerNow.renderSize();
-      const twOnNow = volTex && timewarpMat ? 1 : 0;
-      for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
-        if (!h) continue;
-        const u = h.material.uniforms;
-        if (u.uTerrainDistTex) u.uTerrainDistTex.value = distTexNow ?? u.uTerrainDistTex.value;
-        if (u.uTerrainDistOn) u.uTerrainDistOn.value = distTexNow ? 1 : 0;
-        if (u.uTerrainDistRes) (u.uTerrainDistRes.value as THREE.Vector2).set(Math.max(1, rSizeNow.width), Math.max(1, rSizeNow.height));
-        if (u.uTimewarpOn) u.uTimewarpOn.value = twOnNow;
-        if (u.uTimewarpH && timewarpMat) (u.uTimewarpH.value as THREE.Matrix3).copy(timewarpMat);
-      }
       if (buildingFieldRef.current) {
-        const bf = buildingFieldRef.current;
-        (bf.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
-        // 거리 판이 켜져 있으면 중간거리 실루엣에 먹히지 않도록 farLightPoints 만 depthTest 를 끕니다.
-        // 근거리 가로등(lampPoints)과 원거리 도시 점(cityLightPoints)은 depthTest 를 유지해 지형 경계 투과를 막습니다.
-        (bf.farLightPoints.material as THREE.ShaderMaterial).depthTest = !distTexNow;
-        (bf.cityLightPoints.material as THREE.ShaderMaterial).depthTest = true;
-        (bf.lampPoints.material as THREE.ShaderMaterial).depthTest = true;
+        (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;

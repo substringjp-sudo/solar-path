@@ -160,13 +160,6 @@ uniform vec2  uCityDirXZ;
 #if defined(TERRAIN_LAMP_OUT) || defined(TERRAIN_LIT_OUT)
 uniform sampler2D uCityPatchTex;
 #endif
-#ifdef TERRAIN_LAMP_OUT
-uniform sampler2D uTerrainDistTex;
-uniform float uTerrainDistOn;
-uniform vec2 uTerrainDistRes;
-uniform float uTimewarpOn;
-uniform mat3 uTimewarpH;
-#endif
 uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;   // 옛 지도(건물 벽 · 노출 · 하늘빛)와 눈금 맞춤
@@ -344,15 +337,6 @@ void main() {
     vec2 dgx = clamp(gdxFar, vec2(-8.0), vec2(8.0));
     vec2 dgy = clamp(gdyFar, vec2(-8.0), vec2(8.0));
     if (uLampGlow < 0.001) discard;
-    if (uTerrainDistOn > 0.5) {
-      vec2 tdUv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
-      if (uTimewarpOn > 0.5) {
-        vec3 twH = uTimewarpH * vec3(tdUv * 2.0 - 1.0, 1.0);
-        if (twH.z > 1e-4) tdUv = clamp((twH.xy / twH.z) * 0.5 + 0.5, 0.001, 0.999);
-      }
-      float terKm = terrainDistDecodeKm(texture2D(uTerrainDistTex, tdUv));
-      if (terKm < 1e8 && vDistM * 0.001 > terKm * 1.02 + 0.02) discard;
-    }
 
     vec3 nearCol = vec3(0.0);
     if (vDistM <= 1580.0) {

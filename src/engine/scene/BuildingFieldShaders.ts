@@ -6,30 +6,7 @@
 import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
-import { TERRAIN_DIST_GLSL, TIMEWARP_UV_GLSL } from './SceneComposerShaders';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
-
-/** 16비트 log2 지형 거리 판 기반 가림: Android expo-gl 등 depthBuffer 가림이 깨질 때도 앞 능선 뒤 불빛·도로를 즉시 폐기. */
-export const TERRAIN_DIST_OCCLUDE_GLSL = /* glsl */ `
-${TERRAIN_DIST_GLSL}
-${TIMEWARP_UV_GLSL}
-uniform sampler2D uTerrainDistTex;
-uniform float uTerrainDistOn;
-uniform vec2 uTerrainDistRes;
-bool bf_isBehindTerrain(float distM, bool isBldLight) {
-  if (uTerrainDistOn < 0.5) return false;
-  vec2 rawUv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
-  vec2 uv = timewarpUv(rawUv);
-  vec4 td = texture2D(uTerrainDistTex, uv);
-  float terKm = terrainDistDecodeKm(td);
-  if (terKm > 1e8) return false;
-  float dKm = distM * 0.001;
-  bool isBld = td.b > 0.25 && td.b < 0.55;
-  float tol = (isBldLight && isBld) ? 1.025 : 1.015;
-  float pad = (isBldLight && isBld) ? 0.015 : 0.008;
-  return dKm > terKm * tol + pad;
-}
-`;
 import { DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
 
@@ -233,12 +210,10 @@ precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uLampGlow <= 0.005 || vDistM < 240.0 || vDistM > 30500.0) discard;
-  if (bf_isBehindTerrain(vDistM, true)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.32, 0.72, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
@@ -289,9 +264,9 @@ void main() {
   float effHalfW = max(abs(aRoadOffset.z), d * 0.00185);
   vec2 g = gCenter + aRoadOffset.xy * (sideSign * effHalfW);
   float dV = max(length(g), 0.1);
-  // 지형 삼각형 보간 오차만 피하도록 +0.35 m, r - 0.015 로 최소화(camera.near=1.0 정밀도 확보)
-  float r = bf_ringRadius(dV) - 0.015;
-  float h = bf_groundElev(g) + 0.35;
+  // 지형 삼각형 보간 오차에 파묻히지 않도록 +0.85 m, r - 0.05 로 띄우되 건물 실루엣(r - 0.08) 뒤 순서는 유지
+  float r = bf_ringRadius(dV) - 0.05;
+  float h = bf_groundElev(g) + 0.85;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = dV;
@@ -303,7 +278,6 @@ export const FAR_ROAD_FRAG = /* glsl */ `
 precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
-${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM;
 varying float vRoadSide;
 uniform vec3 uSurfaceIrr;
@@ -319,7 +293,6 @@ void main() {
   float surfLum = dot(uSurfaceIrr * uExposure, vec3(0.2126, 0.7152, 0.0722));
   float dayVis = smoothstep(0.015, 0.14, surfLum);
   if (dayVis <= 0.005 || vDistM < 820.0 || vDistM > 26500.0) discard;
-  if (bf_isBehindTerrain(vDistM, false)) discard;
   float absS = abs(vRoadSide);
   float edgeA = 1.0 - smoothstep(0.88, 1.0, absS);
   if (edgeA <= 0.01) discard;
@@ -377,8 +350,7 @@ void main() {
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
-  // 실루엣(r - 0.025)보다 최소 3 LSB(r=470에서 ~0.04) 앞에 배치해 자기 건물에 가려지지 않게 합니다.
-  float r = bf_ringRadius(d) - 0.065;
+  float r = bf_ringRadius(d) - 0.14;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -406,12 +378,10 @@ ${ATMOSPHERE_GLSL}
 ${LIGHT_TINT_GLSL}
 ${GRAIN_JITTER_GLSL}
 ${LIGHT_HAZE_FRAG_GLSL}
-${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
   if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
-  if (bf_isBehindTerrain(vDistM, true)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
     float distR = mix(0.14, 0.30, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
