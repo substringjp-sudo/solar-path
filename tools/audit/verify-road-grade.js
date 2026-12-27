@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, buildSolidRoadMesh } from '${ROOT}/src/utils/terrain/solidRoads';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, SOLID_ROAD_LAYER, buildSolidRoadMesh } from '${ROOT}/src/utils/terrain/solidRoads';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, buildSolidRoadMesh } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, SOLID_ROAD_LAYER, buildSolidRoadMesh } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -101,7 +101,10 @@ const N = 256, T = 15, C = N / 2;
     assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(steep <= 0.13, `기울기 ${steep}`);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const e = (x + 0.5 - C) * T, s = (y + 0.5 - C) * T; if (Math.min(Math.abs(e), Math.abs(s)) > 60) assert(r.heights[y * N + x] === plain.heights[y * N + x], `${x},${y}`); }
     const m = buildSolidRoadMesh(v), nv = m.vertices.length / SOLID_ROAD_FLOATS;
-    assert(m.vertices.every(Number.isFinite) && m.indices.every((i) => i < nv), '메시'); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
+    assert(m.vertices.every(Number.isFinite) && m.indices.every((i) => i < nv), '메시');
+    // 교차로에서 겹치는 두 줄은 깊이 층이 달라야 가로등 빛이 두 번 더해지지 않음
+    const layerNear = (e, s) => { let best = 1e9, l = -1; for (let i = 0; i < m.vertices.length; i += SOLID_ROAD_FLOATS) { const d = Math.hypot(m.vertices[i] - e, m.vertices[i + 1] - s); if (d < best) { best = d; l = Math.floor(m.vertices[i + 3] / SOLID_ROAD_LAYER); } } return l; };
+    assert(layerNear(-400, 5) !== layerNear(7, -400), '겹치는 줄의 깊이 층이 같음'); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

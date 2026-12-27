@@ -18,19 +18,48 @@ const FINE_M = 6;
 const STEP_M = 10;
 /** 노면 줄 한 점: 동, 남, 높이, 반폭(음수 = 끝점) */
 const REC = 4;
-/** 정점 한 개: 동, 남, 높이, 조각 크기(m, 깊이를 당기는 양에 씀 · 늘 0 보다 큼) */
+/** 정점 한 개: 동, 남, 높이, 조각 크기(m, 깊이를 당기는 양에 씀 · 늘 0 보다 큼) + 깊이 층 × SOLID_ROAD_LAYER */
 export const SOLID_ROAD_FLOATS = 4;
+export const SOLID_ROAD_LAYER = 1024;
 
 /** 도로 묶음(packRoads) 앞에 붙이는 요청 기록 */
 export const SOLID_ROAD_HEADER: readonly number[] = [0, CUT_M, REACH_M, ROAD_SIDEWALK_M];
 
 export interface SolidRoadMesh { vertices: Float32Array; indices: Uint32Array }
 
+/**
+ * 줄마다 깊이 층(0 ~ 7) — 겹치는 줄끼리는 다르게. 같은 깊이로 겹치면 더하기로 그리는 가로등 빛이 두 번 더해져 자글거립니다.
+ * 돌려주는 값은 점마다(한 줄의 점은 모두 같음).
+ */
+function depthLayers(pts: Float32Array, n: number): Uint8Array {
+  const CELL = 40, layer = new Uint8Array(n), cells = new Map<number, number[]>();
+  for (let a = 0; a < n;) {
+    let b = a, used = 0, l = 0;
+    while (b < n - 1 && pts[b * REC + 3] >= 0) b++;
+    for (let i = a; i <= b; i++) {
+      const e = pts[i * REC], s = pts[i * REC + 1], w = Math.abs(pts[i * REC + 3]), cx = Math.floor(e / CELL), cy = Math.floor(s / CELL);
+      for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) for (const j of cells.get(y * 4096 + x) ?? []) {
+        if (Math.hypot(pts[j * REC] - e, pts[j * REC + 1] - s) < w + Math.abs(pts[j * REC + 3]) + STEP_M / 2) used |= 1 << layer[j];
+      }
+    }
+    while (l < 7 && used & (1 << l)) l++;
+    for (let i = a; i <= b; i++) {
+      layer[i] = l;
+      const key = Math.floor(pts[i * REC + 1] / CELL) * 4096 + Math.floor(pts[i * REC] / CELL), c = cells.get(key);
+      if (c) c.push(i); else cells.set(key, [i]);
+    }
+    a = b + 1;
+  }
+  return layer;
+}
+
 export function buildSolidRoadMesh(pts: Float32Array | null | undefined): SolidRoadMesh | null {
   const n = pts ? Math.floor(pts.length / REC) : 0;
   if (!pts || n < 2) return null;
   const vert: number[] = [], indices: number[] = [];
   const quad = (a: number, b: number, c: number, d: number) => { indices.push(a, b, c, b, d, c); };
+
+  const layer = depthLayers(pts, n);
 
   // 점마다 옆으로 벌릴 벡터(왼쪽 끝 → 가운데 → 오른쪽 끝): 앞뒤 방향의 평균에 직각, 꺾인 만큼 늘려 폭을 지킴
   const side = new Float32Array(n * 2);
@@ -74,7 +103,7 @@ export function buildSolidRoadMesh(pts: Float32Array | null | undefined): SolidR
     const o = i * REC, p = o + REC, w = Math.abs(pts[o + 3]), len = Math.hypot(pts[p] - pts[o], pts[p + 1] - pts[o + 1]);
     const fine = Math.hypot(pts[o], pts[o + 1]) < FINE_REACH_M;
     const m = fine ? Math.max(1, Math.ceil((2 * w) / FINE_M)) : 1, k = fine ? Math.max(1, Math.ceil(len / FINE_M)) : 1;
-    const size = Math.hypot(fine ? FINE_M : STEP_M, (2 * w) / m);
+    const size = Math.hypot(fine ? FINE_M : STEP_M, (2 * w) / m) + layer[i] * SOLID_ROAD_LAYER;
     // 앞 마디와 이어지면 그 끝 줄을 함께 씀
     const joined = !isStart(i) && lastM === m;
     let prev = joined ? last : -1;

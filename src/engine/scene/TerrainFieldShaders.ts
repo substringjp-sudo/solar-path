@@ -10,6 +10,7 @@ import {
   EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M, TERRAIN_NOISE_GLSL,
 } from './groundProjection';
 import { roads3dOn } from '../../utils/terrain/roadTrial';
+import { SOLID_ROAD_LAYER } from '../../utils/terrain/solidRoads';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
@@ -22,7 +23,7 @@ export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
 /**
  * 입체 도로(시험판 `roadTrial.ts`) — 땅 격자 뒤에 붙는 정점(`solidRoads.ts`). 끄면 모두 빈 글자라 셰이더가 예전과 같습니다.
- * aRoad = (높이 m, 조각 크기 m). 조각 크기가 0 이면 땅 격자입니다. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
+ * aRoad = (높이 m, 조각 크기 m + 층 × SOLID_ROAD_LAYER). 조각 크기가 0 이면 땅 격자입니다. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
  */
 const R3D = roads3dOn();
 const ROAD3D_HEAD = R3D ? `attribute vec2 aRoad;
@@ -34,8 +35,9 @@ const ROAD3D_MOVE = R3D ? '  if (aRoad.y > 0.0) g -= uUrbanEyeOffset;\n' : '';
 const ROAD3D_PULL = R3D ? `  if (aRoad.y > 0.0) {
     float rk = ${((RADIUS_FAR - RADIUS_NEAR) / Math.log(RADIUS_REF_FAR_M / RADIUS_REF_NEAR_M)).toFixed(3)};
     r = clamp(${RADIUS_NEAR.toFixed(1)} + rk * log(max(d, ${RADIUS_REF_NEAR_M.toFixed(2)}) / ${RADIUS_REF_NEAR_M.toFixed(2)}), ${RADIUS_NEAR.toFixed(1)}, ${RADIUS_FAR.toFixed(1)});
-    float rs = aRoad.y / d;
-    r -= min(0.5 * r, 0.2 + rk * 0.125 * rs * rs);
+    float rl = floor(aRoad.y / ${SOLID_ROAD_LAYER.toFixed(1)});   // 겹치는 도로끼리의 층
+    float rs = (aRoad.y - rl * ${SOLID_ROAD_LAYER.toFixed(1)}) / d;
+    r -= min(0.5 * r, 0.2 + 0.1 * rl + rk * 0.125 * rs * rs);
   }
 ` : '';
 const ROAD3D_ELEV = R3D ? '(aRoad.y > 0.0 ? aRoad.x : fieldElev(g))' : 'fieldElev(g)';
