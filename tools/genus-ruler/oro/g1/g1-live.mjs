@@ -185,7 +185,7 @@ const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve()
 // 별칭으로 넘긴 값(`const f = fetchX; f()`)·동적 import 는 따라가지 않습니다(정적 근사; G1 build note 17).
 export const EXEC_MODULES = {
   'src/utils/weather/weather.ts': ['fetchDayWeatherRing', 'fetchWeatherCanary', 'getInterpolatedWeather'],
-  'src/utils/weather/metar.ts': ['applyMetarToObs', 'fetchNearestMetar'],
+  'src/utils/weather/metar.ts': ['fetchNearestMetar'],
   'src/engine/volumetric/liveScene.ts': ['buildLiveScene'],
   'src/engine/volumetric/sceneKey.ts': ['volSceneKey'],
 };

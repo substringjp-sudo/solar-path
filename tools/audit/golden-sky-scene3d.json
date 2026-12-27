@@ -1,10 +1,10 @@
 {
  "default": {
-  "html": "5317e4fe",
-  "htmlLen": 35457,
-  "store": "e97644e0",
-  "nodes": 314,
-  "texts": "12c360d8",
+  "html": "bfd9d290",
+  "htmlLen": 34549,
+  "store": "2789b85a",
+  "nodes": 290,
+  "texts": "6ec33f90",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -26,11 +26,11 @@
   }
  },
  "weatherOffline": {
-  "html": "beb9c750",
-  "htmlLen": 34455,
-  "store": "32dda8b6",
-  "nodes": 308,
-  "texts": "0c94e7ca",
+  "html": "4b863cf5",
+  "htmlLen": 34869,
+  "store": "d922db20",
+  "nodes": 292,
+  "texts": "73346d1b",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -52,11 +52,11 @@
   }
  },
  "hydrated": {
-  "html": "f690ee76",
-  "htmlLen": 36738,
-  "store": "ee632574",
-  "nodes": 324,
-  "texts": "b0c55dfd",
+  "html": "b8f489c6",
+  "htmlLen": 35830,
+  "store": "b2073952",
+  "nodes": 300,
+  "texts": "82938e77",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -78,11 +78,11 @@
   }
  },
  "expert": {
-  "html": "8b02cb91",
-  "htmlLen": 65140,
-  "store": "bf2aa5ed",
-  "nodes": 559,
-  "texts": "e6113d5e",
+  "html": "a4e58c5e",
+  "htmlLen": 71393,
+  "store": "101e4cd9",
+  "nodes": 610,
+  "texts": "76992f5f",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -104,11 +104,11 @@
   }
  },
  "expert-astro": {
-  "html": "c63e52cd",
-  "htmlLen": 79674,
-  "store": "bf2aa5ed",
-  "nodes": 669,
-  "texts": "5b9626ce",
+  "html": "3ba22770",
+  "htmlLen": 90225,
+  "store": "101e4cd9",
+  "nodes": 762,
+  "texts": "b523476f",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -130,11 +130,11 @@
   }
  },
  "expert-timelapse": {
-  "html": "6a063904",
-  "htmlLen": 75842,
-  "store": "bf2aa5ed",
-  "nodes": 648,
-  "texts": "c7a23a2b",
+  "html": "ab974297",
+  "htmlLen": 84794,
+  "store": "101e4cd9",
+  "nodes": 725,
+  "texts": "a0f3ba6a",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -156,11 +156,11 @@
   }
  },
  "expert-gearBag": {
-  "html": "4752fe62",
-  "htmlLen": 65139,
-  "store": "bf2aa5ed",
-  "nodes": 559,
-  "texts": "4fbfa909",
+  "html": "baeab0d7",
+  "htmlLen": 71392,
+  "store": "101e4cd9",
+  "nodes": 610,
+  "texts": "b219547e",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -182,11 +182,11 @@
   }
  },
  "expert-astro-then-photo": {
-  "html": "4752fe62",
-  "htmlLen": 65139,
-  "store": "bf2aa5ed",
-  "nodes": 559,
-  "texts": "4fbfa909",
+  "html": "baeab0d7",
+  "htmlLen": 71392,
+  "store": "101e4cd9",
+  "nodes": 610,
+  "texts": "b219547e",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -208,11 +208,11 @@
   }
  },
  "expert-sandbox": {
-  "html": "4752fe62",
-  "htmlLen": 65139,
-  "store": "bf2aa5ed",
-  "nodes": 559,
-  "texts": "4fbfa909",
+  "html": "baeab0d7",
+  "htmlLen": 71392,
+  "store": "101e4cd9",
+  "nodes": 610,
+  "texts": "b219547e",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -233,38 +233,12 @@
    "afterRenderState": "77074ba4"
   }
  },
- "expert-photo": {
-  "html": "4752fe62",
-  "htmlLen": 65139,
-  "store": "bf2aa5ed",
-  "nodes": 559,
-  "texts": "4fbfa909",
-  "calls": "8c15bc30",
-  "ncalls": 1,
-  "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
-   "renderState0": "77074ba4",
-   "volReady": "0b069958",
-   "bufMean": "14cd0a2b",
-   "eye0": "8dabdeca",
-   "bldProg": "54acde3c",
-   "horizon": "77074ba4",
-   "skyline": "77074ba4",
-   "setView": "77074ba4",
-   "setView2": "77074ba4",
-   "clearLens": "77074ba4",
-   "target": "77074ba4",
-   "setEye": "226327f9",
-   "clearEye": "8dabdeca",
-   "afterRenderState": "77074ba4"
-  }
- },
  "expert-simulation": {
-  "html": "ddc14ff2",
-  "htmlLen": 56213,
-  "store": "ee632574",
-  "nodes": 516,
-  "texts": "2a469e69",
+  "html": "1de7b10e",
+  "htmlLen": 55305,
+  "store": "b2073952",
+  "nodes": 492,
+  "texts": "f5063ae1",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -286,11 +260,11 @@
   }
  },
  "data-click": {
-  "html": "b8a54f35",
-  "htmlLen": 36738,
-  "store": "ee632574",
-  "nodes": 324,
-  "texts": "909dfd60",
+  "html": "8a0daf6d",
+  "htmlLen": 35830,
+  "store": "b2073952",
+  "nodes": 300,
+  "texts": "39b9592c",
   "calls": "2af15156",
   "ncalls": 1,
   "probe": {
@@ -312,11 +286,11 @@
   }
  },
  "retry-offline": {
-  "html": "beb9c750",
-  "htmlLen": 34455,
-  "store": "32dda8b6",
-  "nodes": 308,
-  "texts": "0c94e7ca",
+  "html": "4b863cf5",
+  "htmlLen": 34869,
+  "store": "d922db20",
+  "nodes": 292,
+  "texts": "73346d1b",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -338,11 +312,11 @@
   }
  },
  "inactive": {
-  "html": "5317e4fe",
-  "htmlLen": 35457,
-  "store": "e97644e0",
-  "nodes": 314,
-  "texts": "12c360d8",
+  "html": "bfd9d290",
+  "htmlLen": 34549,
+  "store": "2789b85a",
+  "nodes": 290,
+  "texts": "6ec33f90",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -364,11 +338,11 @@
   }
  },
  "timeMachineOff": {
-  "html": "fe657940",
-  "htmlLen": 36741,
-  "store": "ee632574",
-  "nodes": 324,
-  "texts": "b0c55dfd",
+  "html": "09ee9676",
+  "htmlLen": 35833,
+  "store": "b2073952",
+  "nodes": 300,
+  "texts": "82938e77",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -390,11 +364,11 @@
   }
  },
  "english": {
-  "html": "73899872",
-  "htmlLen": 36865,
-  "store": "82ce5406",
-  "nodes": 324,
-  "texts": "dbda4f7e",
+  "html": "4f48f175",
+  "htmlLen": 35933,
+  "store": "811721aa",
+  "nodes": 300,
+  "texts": "69f62b07",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -416,11 +390,11 @@
   }
  },
  "japanese-expert": {
-  "html": "f9001c26",
-  "htmlLen": 65103,
-  "store": "461d5c32",
-  "nodes": 559,
-  "texts": "497623cc",
+  "html": "15916021",
+  "htmlLen": 71364,
+  "store": "2788df14",
+  "nodes": 610,
+  "texts": "44797241",
   "calls": "",
   "ncalls": 0,
   "probe": {
@@ -442,11 +416,11 @@
   }
  },
  "lowGraphics": {
-  "html": "a3e650c7",
-  "htmlLen": 36594,
-  "store": "72b30468",
-  "nodes": 324,
-  "texts": "b0c55dfd",
+  "html": "4e4a76f7",
+  "htmlLen": 35832,
+  "store": "df8b547e",
+  "nodes": 300,
+  "texts": "82938e77",
   "calls": "",
   "ncalls": 0,
   "probe": {

@@ -19,7 +19,6 @@ const scenarios: Scenario[] = [
   { name: 'expert-gearBag', store: EXP, steps: [click('상세 가방')] },
   { name: 'expert-astro-then-photo', store: EXP, steps: [click('천체', 0), click('일반', 0)] },
   { name: 'expert-sandbox', store: EXP, steps: [click('샌드박스')] },
-  { name: 'expert-photo', store: EXP, steps: [click('사진')] },
   { name: 'expert-simulation', store: EXP, steps: [click('시뮬레이션')] },
   { name: 'data-click', store: { isCacheHydrated: true }, steps: [click('데이터')] },
   { name: 'retry-offline', store: { isCacheHydrated: true, ...BUSAN }, offline: true, steps: [click('다시 시도')] },

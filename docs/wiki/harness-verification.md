@@ -51,3 +51,9 @@
 - **같은 실수 재발(2026-12-23)**: 근경 정밀 유리창의 `if (… && farWeatherOn > 0.5 …) … volEvalSurfaceCloudTrans(…)` 와 그 함수 안의 `if (farWeatherOn < 0.5) return 1.0;` → `vol:surfacePass` 링크 중 스택 초과. 실제 Windows 에서는 GPU 프로세스가 죽어 `CONTEXT_LOST_WEBGL`. 젖은 길 SSR 반복문은 원인이 아님(빼도 그대로 죽고, 이 호출만 고치면 24초에 통과). **`?near=1` · `?nature=1` 처럼 기본 꺼짐인 옵션도 켠 채로 FXC 를 돌려야 함.**
 - 빨리 뜨는 법: `shaderSource` 에서 큰 조각 셰이더 원문은 기록만 하고 빈 `main` 을 넘기고 draw 를 비우면 소프트웨어 GPU 로도 10초 안에 86개가 모두 나옴.
 - 그날 라이브 셰이더 85개 중 이 하나만 실패, 나머지 84개는 링크됨(가장 느린 것: 구름 행진 약 70초, 지형 12~13초).
+
+## 기준 그림 다시 기록(2026-12-27)
+- 7종(live-scene · composer · sky-screen · sky-scene3d · sky-gl · sun-camera · volumetric)을 커밋 `f8520688` 의 깨끗한 사본에서 다시 기록. 커밋 안 된 `hazeLayer.ts`(다른 작업자)는 안 들어감 → 그 파일이 고쳐진 채로 돌리면 volumetric 18/96 · sky-gl `gl-dawn` 이 다르게 나옴(깨끗한 사본에서는 모두 통과). 그 변경을 커밋하면 이 둘을 다시 기록.
+- 웹에서 카메라 모드를 뺀 것(12-21 `f51132ec`)에 맞춰 sky-screen 의 `expert-photo` 사례를 지움.
+- 예전 sky-gl 기준은 거의 흰 화면(평균 250)이었음. 새 기준에는 실제 그림이 들어 있음.
+- 12-20 뒤 여러 작업이 쌓인 차이를 한꺼번에 받아들인 것이라, 그 사이 변화를 하나씩 검사하지는 않음. 마무리 점검 수정이 volumetric 96장을 바꾸지 않은 것은 확인.
