@@ -133,6 +133,32 @@ export function glStage4(k: GK4) {
           useCelestialStore.getState().setAppReady(true);
         }
       }
+      if (volTex && buildingFieldRef.current && !(gst as { _depthDiagDone?: boolean })._depthDiagDone) {
+        const bf = buildingFieldRef.current;
+        const farSilN = bf.farLightSilhouettes.geometry.getAttribute('position')?.count ?? 0;
+        const farPtN = bf.farLightPoints.geometry.getAttribute('position')?.count ?? 0;
+        const cityPtN = bf.cityLightPoints.geometry.getAttribute('position')?.count ?? 0;
+        if (farSilN > 0 || cityPtN > 0) {
+          (gst as { _depthDiagDone?: boolean })._depthDiagDone = true;
+          const tfm = terrainFieldRef.current?.material;
+          console.log('[DepthDiag]', {
+            depthBits: gl.getParameter(gl.DEPTH_BITS),
+            hasVol: !!volTex,
+            near: camera.near,
+            far: camera.far,
+            tw: !!timewarpMat,
+            tf: tfm ? { vis: terrainFieldRef.current?.mesh.visible, cw: tfm.colorWrite, dw: tfm.depthWrite, dOnly: tfm.uniforms.uDepthOnly?.value } : null,
+            farSil: { vis: bf.farLightSilhouettes.visible, dt: (bf.farLightSilhouettes.material as THREE.ShaderMaterial).depthTest, cw: (bf.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite, n: farSilN },
+            farPt: { vis: bf.farLightPoints.visible, dt: (bf.farLightPoints.material as THREE.ShaderMaterial).depthTest, n: farPtN },
+            cityPt: { vis: bf.cityLightPoints.visible, dt: (bf.cityLightPoints.material as THREE.ShaderMaterial).depthTest, n: cityPtN },
+            farRoad: { vis: bf.farRoadMesh.visible, n: bf.farRoadMesh.geometry.getAttribute('position')?.count ?? 0 },
+            lampPt: { vis: bf.lampPoints.visible, n: bf.lampPoints.geometry.getAttribute('position')?.count ?? 0 },
+            uWinGlow: bf.material.uniforms.uWinGlow?.value,
+            uCityGlow: bf.material.uniforms.uCityGlow?.value,
+            uLampGlow: bf.material.uniforms.uLampGlow?.value,
+          });
+        }
+      }
     };
 
     const refreshCelestialLabels = (frameDate: Date, isInteracting = false) => {
