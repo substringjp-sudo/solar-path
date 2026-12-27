@@ -394,7 +394,9 @@ void main() {
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
   float r2Core = r2 * vHazeSpread * vHazeSpread;
-  float core = exp(-r2Core * mix(10.5, 4.2, hz.hazeAmt)) * mix(1.0, 0.48, hz.hazeAmt);
+  float edgeBlur = smoothstep(10000.0, 14500.0, vDistM);
+  float coreExp = mix(mix(10.5, 4.2, hz.hazeAmt), mix(7.8, 3.6, hz.hazeAmt), edgeBlur);
+  float core = exp(-r2Core * coreExp) * mix(1.0, 0.48, hz.hazeAmt);
   float halo = exp(-r2Core * mix(3.6, 1.35, hz.hazeAmt)) * (0.50 + 0.38 * hz.hazeAmt);
   float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.34;
   vec3 Tsum = (core + halo) * hz.Tdirect + scHalo * hz.Tscatter;

@@ -69,11 +69,30 @@ fn farHash21(p: vec2<f32>) -> f32 {
   return fract(q.x * q.y);
 }
 
+fn farBldBayer4(p: vec2<f32>) -> f32 {
+  let q = floor(p) - floor(floor(p) * 0.25) * 4.0;
+  let b0 = q - floor(q * 0.5) * 2.0;
+  let b1 = floor(q * 0.5);
+  let raw0 = b0.x * 2.0 + b0.y * 3.0;
+  let raw1 = b1.x * 2.0 + b1.y * 3.0;
+  let t0 = raw0 - floor(raw0 * 0.25) * 4.0;
+  let t1 = raw1 - floor(raw1 * 0.25) * 4.0;
+  return (t0 * 4.0 + t1 + 0.5) / 16.0;
+}
+
 @fragment
 fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let distM = length(in.groundXZ);
   if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)} || abs(in.sideSign) > 0.92) {
     discard;
+  }
+  let edgeSoft = smoothstep(8500.0, 14500.0, distM) * (1.0 - smoothstep(42.0, 75.0, in.localY));
+  if (edgeSoft > 0.005) {
+    let edgeFringe = smoothstep(0.28, 0.80, abs(in.sideSign));
+    let keepProb = 1.0 - edgeSoft * (0.20 + 0.65 * edgeFringe);
+    if (farBldBayer4(in.pos.xy) > keepProb) {
+      discard;
+    }
   }
   let light = computeBrunetonLighting(in.worldPos, max(in.baseElevM, 0.0));
   let sunDir = normalize(world.sun.xyz);
@@ -90,17 +109,24 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let tone = farHash21(bSeed);
   let warm = farHash21(bSeed + vec2<f32>(29.3, 71.7));
   // 근거리 3D 건물(buildings.wgsl.ts) 평균 외벽 밝기와 정합해 근·원경 전환 팝 방지
-  let bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
-  let hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
+  var bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
+  var hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
   let hFrac = clamp(in.localY / 28.0, 0.0, 1.0);
 
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
-  let ndotl = max(dot(N, sunDir), 0.0);
+  var ndotl = max(dot(N, sunDir), 0.0);
+  var skyVis = 0.56 + 0.18 * hFrac;
+  if (edgeSoft > 0.005) {
+    let ndlFwd = max(dot(vec3<f32>(faceFwd.x, 0.0, faceFwd.y), sunDir), 0.0);
+    bldAlb = mix(bldAlb, vec3<f32>(0.230, 0.230, 0.233), edgeSoft * 0.60);
+    hGrad = mix(hGrad, 0.86, edgeSoft * 0.60);
+    ndotl = mix(ndotl, ndlFwd * 0.72, edgeSoft * 0.60);
+    skyVis = mix(skyVis, 0.54, edgeSoft * 0.60);
+  }
   let directSun = light.sunIrr * ndotl * sunUpGate;
   let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
   let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), hFrac);
   let warmBounceIrr = (light.skyIrr * ${S.wallWarmBounce.sky.toFixed(2)} + directFlat * ${S.wallWarmBounce.sun.toFixed(2)}) * vec3<f32>(1.14, 0.98, 0.80) * (1.0 - 0.45 * hFrac);
-  let skyVis = 0.56 + 0.18 * hFrac;
 
   let cosVS = clamp(dot(vec3<f32>(viewToBld.x, 0.0, viewToBld.y), sunDir), 0.0, 1.0);
   let rimEdge = smoothstep(0.30, 0.78, abs(in.sideSign));
