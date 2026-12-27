@@ -1195,6 +1195,8 @@ export function runVolStage2(c: VolC2) {
     syncSsrMatrix();
     stepSunBake();
     stepSunSpot(dt);
+    // 톤맵이 실제로 곱하는 노출 — 물에 비친 창문을 화면의 창문과 같은 밝기로 맞출 때 씀(GPU 측광이면 배율은 마지막으로 읽은 값).
+    (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms.get('toneExpNow')!.value = renderer.toneMappingExposure * (c.meterGainOn.value > 0.5 ? vst.meterGain : 1);
     stepGpuWeather(dt);
     stepGpuCloudGrowth(dt);
     stepGpuFarSun();

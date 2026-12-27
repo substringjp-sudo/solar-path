@@ -565,6 +565,7 @@ export default function App() {
           ...(Q.volq ? { volumetricQuality: Q.volq } : {}), ...(Q.grain != null ? { volumetricGroundGrain: Q.grain } : {}), ...(Q.expo ? { volumetricExposureMode: Q.expo } : {}), ...(Q.cspeed != null ? { volumetricCloudSpeed: Q.cspeed } : {}), ...(Q.clife != null ? { volumetricCloudLife: Q.clife } : {}), ...(Q.manual != null ? { sandboxManualExposure: true, sandboxExposureEv: Q.manual } : {}), ...(Q.volres != null ? { volumetricRes: Q.volres, volumetricAutoRes: false } : {}), ...(Q.twave ? { terrainWaveLift: true } : {}), ...(Q.cenv ? { cloudEnvTexture: true } : {}) }}
         // tele:N · lens:1 — 샌드박스 망원 배율과 렌즈 정보 배지(2026-11-19). lens:1 이면 눈금 HUD 를 켭니다.
         telephotoX={Q.tele ?? 1}
+        exposureScale={Q.expScale ?? 1}
         showLensInfo={!!Q.lens}
         eyeHeightM={Q.eyeH}
         pickEnabled={!!Q.pick}

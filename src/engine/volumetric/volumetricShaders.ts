@@ -81,7 +81,7 @@ export function patchAerialAtmosphereEffect(
       'uniform sampler2D terrainLit;', 'uniform sampler2D terrainLit2;', 'uniform float terrainLitOn; uniform vec3 skyTintA; uniform vec3 skyTintB; uniform float skyTintFlat;',
       ...(IS_WEB ? ['uniform sampler2D surfaceShadingTex;', 'uniform sampler2D surfaceLitTex;', 'uniform float surfaceShadingOn;'] : []),
       'uniform sampler2D sunRidgeTex;', 'uniform float sunRidgeOn;', 'uniform float seaSlopeVar;', 'uniform vec4 waterWind;',
-      'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;',
+      'uniform mat4 ssrViewProjKm;', 'uniform float ssrOn;', 'uniform float toneExpNow;',
       'float volTerrainLitHit = 0.0;',
       'float volSurfaceT = 1.0;',
       'float volTerrainCloudT = 1.0;',
@@ -633,7 +633,7 @@ export function patchAerialAtmosphereEffect(
       '            if (ssrOn > 0.5 && terrainLitOn > 0.5 && vtKm <= ssrMaxDistKm) {',
       '              vec3 nSsr = normalize(mix(vtUp, nWave, 0.45));',
       '              vec3 ssrDir = reflect(rayDirection, nSsr);',
-      '              float ssrUp = dot(ssrDir, vtUp); if (ssrUp < 0.015) ssrDir = normalize(ssrDir + vtUp * (0.015 - ssrUp));',
+      '              float ssrFloor = max(-dot(rayDirection, vtUp), 2e-4), ssrUp = dot(ssrDir, vtUp); if (ssrUp < ssrFloor) ssrDir = normalize(ssrDir + vtUp * (ssrFloor - ssrUp));',
       '              vec3 surfRelKm = rayDirection * vtKm;',
       `              float ssrRangeKm = farSoftShadow > 0.5 ? ${IS_WEB ? '36.0 : 22.0' : '20.0 : 14.0'};`,
       `              int ssrSteps = farSoftShadow > 0.5 ? ${IS_WEB ? '12 : 8' : '10 : 8'};`,
@@ -1182,7 +1182,7 @@ export function patchAerialAtmosphereEffect(
     fx.uniforms.set('seaSlopeVar', new Uniform(0.03));
     fx.uniforms.set('waterWind', new Uniform(new Vector4(0.866, 0.5, 3.0, 0.0)));
     fx.uniforms.set('ssrViewProjKm', new Uniform(new Matrix4()));
-    fx.uniforms.set('ssrOn', new Uniform(1));
+    fx.uniforms.set('ssrOn', new Uniform(1)); fx.uniforms.set('toneExpNow', new Uniform(1));
     fx.uniforms.set('farWeatherTex', new Uniform(null));
     fx.uniforms.set('farWeatherOn', new Uniform(0));
     fx.uniforms.set('farHorizonOn', new Uniform(1));

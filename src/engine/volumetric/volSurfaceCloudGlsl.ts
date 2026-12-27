@@ -217,6 +217,9 @@ export const VOL_WATER_BODY_GLINT_GLSL: string[] = [
   '            if (foamW > 0.002) { vec3 foamCol = (vtSun * vtSunH * seaDirectSun + vtSky) * (0.58 / 3.14159265); vtRad = mix(vtRad, foamCol, foamW * 0.52); }',
 ];
 
+/** 거리 판에 적힌 창 불빛(bldWinEmit) → 화면에 더해지는 창 밝기(lh_toneLuminance × midMatch × paneGain × 가운데 창 채움 비) */
+const WINDOW_EMIT_TO_DISPLAY = 3.05;
+
 export const VOL_WATER_SSR_BLD_LIGHT_GLSL: string[] = [
   '                if (hIsBld > 0.5) {',
   '                  hitRad += hAlb * albedoScale * cityUplightIrr * mix(0.30, 1.0, hSpatialCity) * 0.65;',
@@ -228,13 +231,14 @@ export const VOL_WATER_SSR_BLD_LIGHT_GLSL: string[] = [
   '                  vec4 hDDn = textureLod(terrainDist, clamp(ssrHitUv + vec2(0.0, -ssrTexel.y * vSpread), vec2(0.001), vec2(0.999)), 0.0);',
   '                  float hWinUp = (hDUp.b > 0.25 && hDUp.b <= 0.5) ? hDUp.a : 0.0;',
   '                  float hWinDn = (hDDn.b > 0.25 && hDDn.b <= 0.5) ? hDDn.a : 0.0;',
-  '                  float hWinEff = max(hWin, (hWinUp + hWinDn) * 0.55) * 0.60 + (hWin * 0.52 + (hWinUp + hWinDn) * 0.24) * 0.40;',
+  '                  float hWinEff = hWin * 0.52 + (hWinUp + hWinDn) * 0.24;',
   '                  if (hWinEff > 0.003) {',
   '                    float wTone = fract(sin(dot(floor(ssrHitUv * ssrTexSz * 0.5), vec2(127.1, 311.7))) * 43758.5453);',
   '                    vec3 wCol = wTone < 0.62 ? mix(vec3(1.00, 0.70, 0.34), vec3(1.00, 0.88, 0.66), wTone / 0.62) : mix(vec3(1.00, 0.88, 0.66), vec3(0.86, 0.92, 1.00), ((wTone - 0.62) / 0.38) * 0.70);',
-  '                    float ssrReflLum = dot(refl, vec3(0.2126, 0.7152, 0.0722));',
-  '                    float winRadScale = max(2.8e-5 * hdrBufGain, ssrReflLum * 3.6);',
-  '                    hitRad += wCol * (hWinEff * winRadScale);',
+  // 창문은 톤맵 뒤 화면에 바로 더해지므로(BuildingField WINDOW), 비친 창문도 화면에서 같은 밝기가 되도록 sRGB → ACES → 노출을 거꾸로 풀어 넣음. 노출(ISO · 셔터 · EV)을 바꿔도 실제 창문보다 밝아지지 않음.
+  `                    vec3 wDisp = min(wCol * (hWinEff * ${WINDOW_EMIT_TO_DISPLAY.toFixed(2)} / pow(1.0 + (vtKm + ssrHitT) / 3.2, 0.88)), vec3(0.98));`,
+  '                    vec3 wLin = pow(wDisp, vec3(2.2)), wB = 0.4329510 * wLin - 0.0245786, wA = 1.0 - 0.983729 * wLin;',
+  '                    hitRad += (wB + sqrt(wB * wB + 4.0 * wA * (0.238081 * wLin + 0.000090537))) / (2.0 * wA) * (0.6 / max(toneExpNow, 1e-6));',
   '                  }',
   '                }',
 ];
