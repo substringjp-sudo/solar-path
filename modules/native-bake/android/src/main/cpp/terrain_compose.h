@@ -39,7 +39,8 @@ static DemFlattenStats composeTerrainHeightsRgba(
     const float* roads,
     size_t roadFloats,
     uint8_t* rgbaOut,
-    const CancelToken& cancel = CancelToken::none()) {
+    const CancelToken& cancel = CancelToken::none(),
+    std::vector<float>* solidOut = nullptr) {   // 입체 도로를 달라고 했을 때의 노면 줄(road_grade_bake.h)
   DemFlattenStats stats{};
   auto aborted = [&]() -> DemFlattenStats {
     stats.cancelled = true;
@@ -76,9 +77,12 @@ static DemFlattenStats composeTerrainHeightsRgba(
 
   // Pass 3: 도로
   std::vector<uint8_t> bed;
+  RoadSolid solid;
+  const bool wantSolid = solidOut && roads && roadFloats > 4 && roads[0] == 0.0f && roads[1] > 0.0f;
+  if (wantSolid) { solid.cutM = roads[1]; solid.reachM = roads[2]; solid.walkM = roads[3]; }
   if (roads && roadFloats > 0) {
     if (!gradeRoadsPass(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D,
-                        roads, roadFloats, waterMask, bed, stats, cancel)) return aborted();
+                        roads, roadFloats, waterMask, bed, stats, cancel, wantSolid ? &solid : nullptr)) return aborted();
   } else if (!flattenTransportPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
       paveSize, paveHalfM, paveData, waterMask,
@@ -88,6 +92,11 @@ static DemFlattenStats composeTerrainHeightsRgba(
   if (!flattenBuildingFootprintsPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
       fpCount, fpLens, fpCoords, waterMask, bed, stats, cancel)) return aborted();
+
+  if (wantSolid) {
+    if (!cutUnderRoads(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D, solid, stats, cancel)) return aborted();
+    solidOut->swap(solid.pts);
+  }
 
   // Terrarium RGBA 재인코딩
   if (cancel.isCancelled()) return aborted();

@@ -238,6 +238,10 @@ export class WebGpuSkyEngine {
     this.world.setBuildings(mesh);
   }
 
+  setSolidRoads(pts: Float32Array | null | undefined): void {
+    if (!this.disposed) this.world.setSolidRoads(pts);
+  }
+
   setUrbanMask(mask: UrbanMaskResult | null): void {
     if (this.disposed) return;
     this.world.setUrbanMask(mask);

@@ -25,6 +25,8 @@ import { smoothstep } from '../math';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch } from '../../../modules/native-bake';
 import { packRoads, type RoadLine } from './roadGrade';
+import { roads3dOn } from './roadTrial';
+import { SOLID_ROAD_HEADER } from './solidRoads';
 import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
 import {
   decodeTbk1TileIntoRgba,
@@ -510,8 +512,9 @@ function footprintsToGrid(grid: DemGrid, footprints: Float32Array[]): Float32Arr
  */
 export async function shapeTerrainRgba(
   rgba: Uint8Array, grid: DemGrid, cover: BuildingCover, shouldAbort?: () => boolean,
-): Promise<{ rgba: Uint8Array; stats: FlattenStats } | null> {
+): Promise<{ rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array } | null> {
   const n = DEM_TILE_SIZE_PX * grid.blockTiles;
+  const roads = cover.roads?.length ? packRoads(cover.roads, roads3dOn() ? SOLID_ROAD_HEADER : []) : null;
   const res = await nativeFlattenDemPatch({
     rgba, n, tileSpanM: grid.tileSpanM, observerU: grid.observerU, observerV: grid.observerV,
     coverSize: cover.size, coverHalfM: cover.halfM, coverData: cover.data,
@@ -519,7 +522,7 @@ export async function shapeTerrainRgba(
     water: stripOceanFromWaterGrids(rgba, n, grid, cover.water),
     footprints: cover.footprints,
     pave: cover.pave,
-    roads: cover.roads?.length ? packRoads(cover.roads) : null,
+    roads,
   });
   return shouldAbort?.() ? null : res;
 }
@@ -813,17 +816,17 @@ function stripOceanFromWaterGrids(
 }
 
 const DEM_FLAT_MEM_MAX = 3;
-const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats }>();
+const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array }>();
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v6_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v6_${roads3dOn() ? 's_' : ''}${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}_${cover.roads ? 1 : 0}`
   );
 }
 
-function applyFlattenedBytes(patch: DemPatch, cover: BuildingCover, out: Uint8Array, n: number): void {
+function applyFlattenedBytes(patch: DemPatch, cover: BuildingCover, out: Uint8Array, n: number, solidRoads?: Float32Array): void {
   const tex = new THREE.DataTexture(out, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.colorSpace = THREE.NoColorSpace;
   tex.minFilter = THREE.NearestFilter;
@@ -836,6 +839,7 @@ function applyFlattenedBytes(patch: DemPatch, cover: BuildingCover, out: Uint8Ar
   patch.flattenedTexture?.dispose();
   patch.flattenedTexture = tex;
   patch.texture = tex;
+  patch.solidRoads = solidRoads;
   patch.flattenedBy = cover;
 }
 
@@ -862,14 +866,15 @@ export async function flattenDemPatchUnderBuildingsAsync(
   if (memHit) {
     demFlatMemCache.delete(cacheKey);
     demFlatMemCache.set(cacheKey, memHit);
-    if (memHit.stats.touched > 0) applyFlattenedBytes(patch, cover, memHit.rgba, n);
+    if (memHit.stats.touched > 0) applyFlattenedBytes(patch, cover, memHit.rgba, n, memHit.solidRoads);
     else patch.flattenedBy = cover;
     return memHit.stats;
   }
 
   // 1) 타일 단위 TBK1 캐시 조회: 관측자가 같은 동네 안에서 이동해도 덮개 영역 타일이 모두 구워져 있으면 즉시 조립
   const tTbk = perfStart('DEM', `readTbk1Tiles(${patch.zoom}/${patch.originTileX}/${patch.originTileY})`);
-  const needTiles = selectCoveredBlockTiles({
+  // 저장된 타일에는 노면 줄이 없어 입체 도로 시험판에서는 늘 새로 다듬습니다.
+  const needTiles = roads3dOn() ? [] : selectCoveredBlockTiles({
     blockTiles: patch.blockTiles,
     originTileX: patch.originTileX,
     originTileY: patch.originTileY,
@@ -929,8 +934,8 @@ export async function flattenDemPatchUnderBuildingsAsync(
   }
   const out = shaped.rgba;
   const stats = shaped.stats;
-  applyFlattenedBytes(patch, cover, out, n);
-  demFlatMemCache.set(cacheKey, { rgba: out, stats });
+  applyFlattenedBytes(patch, cover, out, n, shaped.solidRoads);
+  demFlatMemCache.set(cacheKey, { rgba: out, stats, solidRoads: shaped.solidRoads });
   while (demFlatMemCache.size > DEM_FLAT_MEM_MAX) {
     const oldest = demFlatMemCache.keys().next().value;
     if (oldest !== undefined) demFlatMemCache.delete(oldest);
@@ -949,7 +954,7 @@ export async function flattenDemPatchUnderBuildingsAsync(
     minOverlap: 0.95,
   });
 
-  if (saveTiles.length > 0 && cover.roads) {   // 도로를 못 받은 판은 저장하지 않음
+  if (saveTiles.length > 0 && cover.roads && !roads3dOn()) {   // 도로를 못 받은 판은 저장하지 않음
     setTimeout(() => {
       void (async () => {
         for (const tile of saveTiles) {

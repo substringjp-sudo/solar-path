@@ -204,6 +204,7 @@ WASM_EXPORT uint32_t wasm_flatten_dem_patch(
 
   size_t rgbaBytesLen = (size_t)n * n * 4;
   g_out.resize(rgbaBytesLen + (roads.empty() ? 16 : 20));
+  std::vector<float> solid;   // 입체 도로 노면 줄 — 달라고 했을 때만 채워져 메타 뒤에 붙음
   auto stats = bake::flattenDemPatchRgba(
       rgbaIn, n, tileSpanM, obsU, obsV,
       (coverSize > 0 && coverIn) ? coverSize : 0, coverHalfM, (coverSize > 0 && coverIn) ? coverIn : nullptr,
@@ -211,12 +212,16 @@ WASM_EXPORT uint32_t wasm_flatten_dem_patch(
       fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
       (paveSize > 0 && paveIn) ? paveSize : 0, paveHalfM, (paveSize > 0 && paveIn) ? paveIn : nullptr,
       roads.data(), roads.size(),
-      g_out.data());
+      g_out.data(), bake::CancelToken::none(), &solid);
   std::memcpy(g_out.data() + rgbaBytesLen + 0, &stats.touched, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
   std::memcpy(g_out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
   if (!roads.empty()) std::memcpy(g_out.data() + rgbaBytesLen + 16, &stats.roadNodes, 4);
+  if (!solid.empty()) {
+    const auto* p = reinterpret_cast<const uint8_t*>(solid.data());
+    g_out.insert(g_out.end(), p, p + solid.size() * 4);
+  }
   return (uint32_t)g_out.size();
 }
 

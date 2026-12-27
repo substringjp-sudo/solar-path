@@ -17,6 +17,7 @@ import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuBridgeDecks } from './WebGpuBridgeDecks.web';
+import { WebGpuSolidRoads } from './WebGpuSolidRoads.web';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import {
@@ -338,6 +339,7 @@ export class WebGpuSceneWorld {
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private farRoadBuffers: FarRoadGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
+  private readonly solidRoads: WebGpuSolidRoads;
   private readonly streetLamps: WebGpuStreetLamps;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
@@ -445,6 +447,8 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BuildingPipelineLayout',
       bindGroupLayouts: [this.bindGroupLayout, this.buildingShadowBindGroupLayout],
     });
+
+    this.solidRoads = new WebGpuSolidRoads(device, format, terrainPipelineLayout);
 
     // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
     const terrainModule = device.createShaderModule({
@@ -715,6 +719,11 @@ export class WebGpuSceneWorld {
     try { prevNear.destroy(); } catch { /* ignore */ }
     try { prevFar.destroy(); } catch { /* ignore */ }
     try { prevSea.destroy(); } catch { /* ignore */ }
+  }
+
+  /** 입체 도로 시험판의 노면 줄(`solidRoads.ts`). */
+  setSolidRoads(pts: Float32Array | null | undefined): void {
+    if (!this.disposed) this.solidRoads.setRoads(pts);
   }
 
   setUrbanMask(mask: UrbanMaskResult | null): void {
@@ -1039,6 +1048,7 @@ export class WebGpuSceneWorld {
 
     // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
+      this.solidRoads.encode(pass, this.worldBindGroup, this.terrainBindGroup);   // 먼저 그려 밑의 땅을 깊이로 거름
       pass.setPipeline(this.terrainPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.terrainBindGroup);
@@ -1129,6 +1139,7 @@ export class WebGpuSceneWorld {
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();
+    this.solidRoads.dispose();
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }

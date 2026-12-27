@@ -755,6 +755,8 @@ const EMPTY_U8 = new Uint8Array(0);
 export interface NativeDemFlattenOut {
   rgba: Uint8Array;
   stats: { touched: number; meanDropM: number; maxDropM: number; maxRaiseM: number };
+  /** 입체 도로 노면 줄(`solidRoads.ts`) — roads 앞에 요청 기록을 붙였을 때만. 옛 네이티브면 없음. */
+  solidRoads?: Float32Array;
 }
 
 /** DEM 건물/수면/발자국/도로 평탄화(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
@@ -815,7 +817,9 @@ export async function nativeFlattenDemPatch(args: {
       roads ? new Uint8Array(roads.buffer, roads.byteOffset, roads.byteLength) : pave?.data ?? EMPTY_U8,
     );
     if (activeGen > 0 && jsChannelGen.dem !== activeGen) return null;
-    const raw = toBytes(res, n * n * 4 + (roads ? 20 : 16));
+    const base = n * n * 4 + (roads ? 20 : 16);
+    const extra = roads && roads[0] === 0 ? Math.max(0, ((res as Uint8Array | null)?.byteLength ?? 0) - base) : 0;
+    const raw = toBytes(res, base + extra);
     if (!raw && roads && toBytes(res, n * n * 4 + 16)) return nativeFlattenDemPatch({ ...args, roads: null });
     if (!raw) return null;
     const rgbaLen = n * n * 4;
@@ -828,6 +832,7 @@ export async function nativeFlattenDemPatch(args: {
     return {
       rgba: outRgba,
       stats: { touched: u32[0], meanDropM: f32[1], maxDropM: f32[2], maxRaiseM: f32[3] },
+      ...(extra > 0 && extra % 16 === 0 ? { solidRoads: new Float32Array(raw.slice(base).buffer) } : null),
     };
   } catch {
     return null;

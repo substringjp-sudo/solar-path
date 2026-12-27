@@ -35,13 +35,14 @@ static inline DemFlattenStats flattenDemPatchRgba(
     const float* roads,
     size_t roadFloats,
     uint8_t* rgbaOut,
-    const CancelToken& cancel = CancelToken::none()) {
+    const CancelToken& cancel = CancelToken::none(),
+    std::vector<float>* solidOut = nullptr) {
   return composeTerrainHeightsRgba(
       rgbaIn, n, tileSpanM, observerU, observerV,
       coverSize, coverHalfM, coverData,
       waterGrids, fpCount, fpLens, fpCoords,
       paveSize, paveHalfM, paveData, roads, roadFloats,
-      rgbaOut, cancel);
+      rgbaOut, cancel, solidOut);
 }
 
 // Terrarium DEM 쌍선형 샘플러 (demSampler.ts 와 동일).

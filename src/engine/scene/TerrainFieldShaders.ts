@@ -6,7 +6,10 @@ import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosp
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { LIT2_ENCODE_GLSL } from './terrainLook';
-import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';
+import {
+  EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M, TERRAIN_NOISE_GLSL,
+} from './groundProjection';
+import { roads3dOn } from '../../utils/terrain/roadTrial';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
@@ -17,6 +20,29 @@ import { FIELD_FRAG_3 } from './TerrainFieldFrag3';
 import { FIELD_FRAG_4 } from './TerrainFieldFrag4';
 export { SUN_SHADOW_RANGE_M };
 /** 격자 정점을 실제로 보이는 각도에 놓는 버텍스 셰이더. */
+/**
+ * 입체 도로(시험판 `roadTrial.ts`) — 땅 격자 뒤에 붙는 정점(`solidRoads.ts`). 끄면 모두 빈 글자라 셰이더가 예전과 같습니다.
+ * aRoad = (높이 m, 조각 크기 m). 조각 크기가 0 이면 땅 격자입니다. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
+ */
+const R3D = roads3dOn();
+const ROAD3D_HEAD = R3D ? `attribute vec2 aRoad;
+uniform vec2 uUrbanEyeOffset;
+invariant gl_Position;
+` : '';
+const ROAD3D_MOVE = R3D ? '  if (aRoad.y > 0.0) g -= uUrbanEyeOffset;\n' : '';
+// 깊이는 거리의 로그라, 큰 삼각형 가운데는 실제보다 멀게 잡힙니다. 그 오차 상한(반경 폭/8 · (크기/거리)²)만큼 앞으로 당깁니다.
+const ROAD3D_PULL = R3D ? `  if (aRoad.y > 0.0) {
+    float rk = ${((RADIUS_FAR - RADIUS_NEAR) / Math.log(RADIUS_REF_FAR_M / RADIUS_REF_NEAR_M)).toFixed(3)};
+    r = clamp(${RADIUS_NEAR.toFixed(1)} + rk * log(max(d, ${RADIUS_REF_NEAR_M.toFixed(2)}) / ${RADIUS_REF_NEAR_M.toFixed(2)}), ${RADIUS_NEAR.toFixed(1)}, ${RADIUS_FAR.toFixed(1)});
+    float rs = aRoad.y / d;
+    r -= min(0.5 * r, 0.2 + rk * 0.125 * rs * rs);
+  }
+` : '';
+const ROAD3D_ELEV = R3D ? '(aRoad.y > 0.0 ? aRoad.x : fieldElev(g))' : 'fieldElev(g)';
+const ROAD3D_FLAT = R3D ? 'aRoad.y > 0.0 || ' : '';
+// 큰 삼각형에서도 자리(vGround)가 원근대로 이어지게 w 를 실제 거리로 — 화면 자리와 깊이는 그대로입니다.
+const ROAD3D_PERSP = R3D ? '  if (aRoad.y > 0.0) gl_Position *= vSlantM / r;\n' : '';
+
 export const FIELD_VERT = /* glsl */ `
 precision highp float;
 #ifdef WEB_LIGHT_VERT
@@ -130,12 +156,12 @@ float fieldElevFast(vec2 g) {
 #endif
 #endif
 
-void main() {
+${ROAD3D_HEAD}void main() {
   vec2  g = vec2(position.x, position.z);   // (동, 남) m
   float r = position.y;                     // 깊이 순서용 반경
-  float d = max(length(g), 0.001);
+${ROAD3D_MOVE}  float d = max(length(g), 0.001);
 
-  float h = fieldElev(g);
+${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vElevM = h;
   vDistM = d;
   vGround = g;
@@ -150,7 +176,7 @@ void main() {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif
-  if (uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
+  if (${ROAD3D_FLAT}uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
   {
@@ -178,7 +204,7 @@ void main() {
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
-}
+${ROAD3D_PERSP}}
 `;
 
 /**
@@ -287,11 +313,11 @@ float fieldElev(vec2 g) {
   return res;
 }
 
-void main() {
+${ROAD3D_HEAD}void main() {
   vec2  g = vec2(position.x, position.z);
   float r = position.y;
-  float d = max(length(g), 0.001);
-  float h = fieldElev(g);
+${ROAD3D_MOVE}  float d = max(length(g), 0.001);
+${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vElevM = h;
   vDistM = d;
   vGround = g;
@@ -301,7 +327,7 @@ void main() {
   vSlantM = sqrt(d * d + dzM * dzM);
   vSeaDeep = (uDemFarValid > 0.5 && demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g))) <= -3.0) ? 1.0 : 0.0;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
-}
+${ROAD3D_PERSP}}
 `;
 
 /** 웹 전용 거리 판(terrainField:dist) 경량 프래그먼트 셰이더 (~35줄). */
@@ -384,11 +410,11 @@ float fieldElev(vec2 g) {
   return res;
 }
 
-void main() {
+${ROAD3D_HEAD}void main() {
   vec2  g = vec2(position.x, position.z);
   float r = position.y;
-  float d = max(length(g), 0.001);
-  float h = fieldElev(g);
+${ROAD3D_MOVE}  float d = max(length(g), 0.001);
+${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vElevM = h;
   vDistM = d;
   vGround = g;
@@ -398,7 +424,7 @@ void main() {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif
-  if (uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
+  if (${ROAD3D_FLAT}uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else {
     float e = max(8.0, d * 0.03);
@@ -414,7 +440,7 @@ void main() {
   vSeaDeep = (uDemFarValid > 0.5 && demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g))) <= -3.0) ? 1.0 : 0.0;
   vViewDir = normalize(p);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
-}
+${ROAD3D_PERSP}}
 `;
 
 /** 웹 전용 Frame 0 폴백(terrainField:main) 경량 프래그먼트 셰이더 (~45줄). */

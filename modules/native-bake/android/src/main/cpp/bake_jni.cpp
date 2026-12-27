@@ -399,6 +399,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
 
   size_t rgbaBytesLen = (size_t)n * n * 4;
   std::vector<uint8_t> out(rgbaBytesLen + (roads.empty() ? 16 : 20));
+  std::vector<float> solid;   // 입체 도로 노면 줄 — 달라고 했을 때만 채워져 메타 뒤에 붙음
   auto stats = bake::flattenDemPatchRgba(
       rgbaIn.data(), n, tileSpanM, obsU, obsV,
       coverIn.empty() ? 0 : coverSize, coverHalfM, coverIn.empty() ? nullptr : coverIn.data(),
@@ -406,13 +407,17 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFlattenDemPatch(
       fpLens.empty() ? 0 : fpCount, fpLens.empty() ? nullptr : fpLens.data(), fpCoords.empty() ? nullptr : fpCoords.data(),
       paveIn.empty() ? 0 : paveSize, paveHalfM, paveIn.empty() ? nullptr : paveIn.data(),
       roads.data(), roads.size(),
-      out.data(), cancel);
+      out.data(), cancel, &solid);
   if (stats.cancelled || cancel.isCancelled()) return nullptr;
   std::memcpy(out.data() + rgbaBytesLen + 0, &stats.touched, 4);
   std::memcpy(out.data() + rgbaBytesLen + 4, &stats.meanDropM, 4);
   std::memcpy(out.data() + rgbaBytesLen + 8, &stats.maxDropM, 4);
   std::memcpy(out.data() + rgbaBytesLen + 12, &stats.maxRaiseM, 4);
   if (!roads.empty()) std::memcpy(out.data() + rgbaBytesLen + 16, &stats.roadNodes, 4);
+  if (!solid.empty()) {
+    const auto* p = reinterpret_cast<const uint8_t*>(solid.data());
+    out.insert(out.end(), p, p + solid.size() * 4);
+  }
 
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));

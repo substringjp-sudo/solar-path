@@ -572,6 +572,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current || !shaped || shaped.stats.touched === 0) return;
         near.rgba = shaped.rgba;
         engineRef.current.setDemPatches(near, far);
+        engineRef.current.setSolidRoads(shaped.solidRoads);
         const ground = sampleWebGpuDemElevM(near, 0, 0);
         if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
       })

@@ -4,7 +4,7 @@
  *   1. 앞뒤: 다듬은 노면을 따라 잰 기울기가 도로 종류의 한계를 넘지 않음(봉우리 · 구덩이 · 가파른 산비탈)
  *   2. 좌우: 노면 폭 안 높이 차가 작음(산허리 길)
  *   3. 옆 땅은 비탈 한계 안 · 물 칸은 도로가 아니면 그대로 · 평평한 땅과 먼 땅은 그대로
- *   4. 교차로 · 나란한 차도의 높이가 이어짐
+ *   4. 교차로 · 나란한 차도의 높이가 이어짐 · 5. 입체 도로 시험판(노면이 땅 위로)
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
 const { execFileSync } = require('child_process');
@@ -14,16 +14,16 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, buildSolidRoadMesh } from '${ROOT}/src/utils/terrain/solidRoads';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, buildSolidRoadMesh } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
-  const gradeRoads = async (h, roads, water) => {
+  const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
     h.forEach((v, k) => { const q = Math.round((v + 32768) * 256); rgba[4 * k] = q >> 16; rgba[4 * k + 1] = (q >> 8) & 255; rgba[4 * k + 2] = q & 255; rgba[4 * k + 3] = 255; });
     const half = (N * T) / 2;
-    const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: half, coverData: new Uint8Array(64), water: water ? [{ size: N, halfM: half, data: water.map((v) => v * 255) }] : [], roads: packRoads(roads) });
-    return { heights: Float32Array.from(h, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768), stats: r.stats };
+    const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: half, coverData: new Uint8Array(64), water: water ? [{ size: N, halfM: half, data: water.map((v) => v * 255) }] : [], roads: packRoads(roads, head) });
+    return { heights: Float32Array.from(h, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768), stats: r.stats, solid: r.solidRoads };
   };
   const grid = (f) => { const h = new Float32Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) h[y * N + x] = f((x + 0.5 - C) * T, (y + 0.5 - C) * T); return h; };
   const at = (h, e, s) => { const x = e / T + C - 0.5, y = s / T + C - 0.5, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, g = (a, b) => h[b * N + a]; return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
@@ -83,6 +83,25 @@ const N = 256, T = 15, C = N / 2;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if ((y + 0.5 - C) * T > 20) water[y * N + x] = 1;
     const r = await gradeRoads(h, [{ ...road(ln, 20, 0.08), bridge: true }], water), b = measure(r.heights, ln, 20);
     assert(b.along <= 0.085 && b.across <= 0.04 && at(r.heights, 700, 36.7) > 9, JSON.stringify(b)); return `노면 ${at(r.heights, 700, 36.7).toFixed(1)} m`;
+  });
+  await check('입체 도로 시험판: 노면 밑 땅은 노면보다 낮고, 먼 땅은 그대로', async () => {
+    const h = grid(scenes['거친 땅']), roads = [road([-800, 5, 800, 5], 16, 0.08), road([7, -800, 7, 800], 10, 0.12)];
+    const plain = await gradeRoads(h, roads), r = await gradeRoads(h, roads, undefined, SOLID_ROAD_HEADER), v = r.solid;
+    assert(!plain.solid, '끄면 노면 줄이 없어야 함'); assert(v && v.length > 400 && v.every(Number.isFinite), '노면 줄');
+    let over = -Infinity, ends = 0, steep = 0;
+    for (let o = 0; o + 8 <= v.length; o += 4) {
+      if (v[o + 3] < 0) { ends++; continue; }
+      const ex = v[o + 4] - v[o], ey = v[o + 5] - v[o + 1], l = Math.hypot(ex, ey), w = v[o + 3]; if (l < 1) continue;
+      steep = Math.max(steep, Math.abs(v[o + 6] - v[o + 2]) / l);
+      for (const t of [0, 0.5, 1]) for (const c of [-1, -0.5, 0, 0.5, 1]) {
+        const e = v[o] + ex * t - (ey / l) * w * c, s = v[o + 1] + ey * t + (ex / l) * w * c;
+        if (Math.abs(e) < 1900 && Math.abs(s) < 1900) over = Math.max(over, at(r.heights, e, s) - (v[o + 2] + (v[o + 6] - v[o + 2]) * t));
+      }
+    }
+    assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(steep <= 0.13, `기울기 ${steep}`);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const e = (x + 0.5 - C) * T, s = (y + 0.5 - C) * T; if (Math.min(Math.abs(e), Math.abs(s)) > 60) assert(r.heights[y * N + x] === plain.heights[y * N + x], `${x},${y}`); }
+    const m = buildSolidRoadMesh(v), nv = m.vertices.length / SOLID_ROAD_FLOATS;
+    assert(m.vertices.every(Number.isFinite) && m.indices.every((i) => i < nv), '메시'); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });
