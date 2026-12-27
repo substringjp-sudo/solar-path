@@ -530,13 +530,14 @@ float bf_deckPool(vec2 p) {
 /** 밤 바탕빛: 땅 위 도로(TerrainFieldFrag3 의 spatialCity)와 같은 도시 불빛 지도 · 같은 식. g 는 관찰자 기준 동 · 남 m. */
 export const DECK_CITY_GLSL = /* glsl */ `
 uniform sampler2D uCityPatchTex;
+uniform float uCityPatchScale;
 uniform float uCityPatchValid, uCityPatchHalfM, uFarUrban;
 float bf_deckCity(vec2 g, float pool) {
   vec2 c = vec2(g.x, -g.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
   float city = uFarUrban;
   if (uCityPatchValid > 0.5 && c.x > 0.01 && c.x < 0.99 && c.y > 0.01 && c.y < 0.99) {
     vec2 e = abs(c * 2.0 - 1.0);
-    city = mix(uFarUrban, texture2D(uCityPatchTex, c).r * 1.25, 1.0 - smoothstep(0.85, 0.99, max(e.x, e.y)));
+    city = mix(uFarUrban, texture2D(uCityPatchTex, c).r * 1.25 * uCityPatchScale, 1.0 - smoothstep(0.85, 0.99, max(e.x, e.y)));
   }
   float street = clamp(pool * 0.70 + 0.38, 0.0, 1.0) * smoothstep(0.02, 0.25, city);   // 포장(paveAny) = 1
   return clamp(clamp(city, 0.0, 1.2) * 0.90 + street * 0.48, 0.0, 1.0);

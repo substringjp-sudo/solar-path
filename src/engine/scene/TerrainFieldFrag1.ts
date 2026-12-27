@@ -162,7 +162,9 @@ uniform sampler2D uCityPatchTex;
 #endif
 uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
-uniform float uCityPatchScale;
+uniform float uCityPatchScale;   // 옛 지도(건물 벽 · 노출 · 하늘빛)와 눈금 맞춤
+// 땅이 받는 도시 불빛: 위성 불빛 × 그 안의 몫(cityStructure.ts)
+float tf_cityLight(vec2 uv) { vec2 t = texture2D(uCityPatchTex, uv).rg; return t.r * t.g * 3.75 * uCityPatchScale; }
 uniform float uCityTimeScale;
 #if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uBldShadeTex;
@@ -383,7 +385,11 @@ void main() {
       gl_FragColor = vec4(nearCol, 1.0);
       return;
     }
-    float cityL = texture2D(uCityPatchTex, cUv).r * 1.25;
+    // R 위성 불빛, G 그 안의 몫(도심 ↑ · 주택가 ↓), B 간선도로 빛줄기 (cityStructure.ts)
+    vec3 cityTx = texture2D(uCityPatchTex, cUv).rgb;
+    float cityR = cityTx.r * 1.25;
+    float roadL = cityTx.b * smoothstep(0.02, 0.30, cityR);
+    float cityL = cityR * cityTx.g * 3.0;
     if (cityL < 0.014) {
       if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
       gl_FragColor = vec4(nearCol, 1.0);
@@ -449,7 +455,7 @@ void main() {
     float uT0 = dot(dCell0, ROT_L0 * tHat) / 0.20;
     float uR0 = dot(dCell0, ROT_L0 * rHat) / (0.20 * radAniso);
     float d0Sq = uT0 * uT0 + uR0 * uR0;
-    float prob0 = clamp(pow(cityL, 0.62) * 1.18, 0.0, 0.96);
+    float prob0 = 1.0 - exp(-0.9 * cityL - 0.9 * roadL);
     float on0 = step(r0, prob0);
     float core0 = exp(-d0Sq * mix(9.5, 3.0, hz.hazeAmt)) * on0 * (0.55 + 0.65 * h0.x);
     float halo0 = exp(-d0Sq * mix(2.1, 0.95, hz.hazeAmt)) * on0 * 0.40;
@@ -466,7 +472,7 @@ void main() {
     float uT1 = dot(dCell1, ROT_L1 * tHat) / 0.22;
     float uR1 = dot(dCell1, ROT_L1 * rHat) / (0.22 * radAniso);
     float d1Sq = uT1 * uT1 + uR1 * uR1;
-    float prob1 = clamp(pow(cityL, 0.72) * 0.95, 0.0, 0.90);
+    float prob1 = 1.0 - exp(-0.75 * cityL - 0.9 * roadL);
     float on1 = step(r1, prob1);
     float core1 = exp(-d1Sq * mix(8.6, 2.7, hz.hazeAmt)) * on1 * (0.65 + 0.65 * h1.y);
     float halo1 = exp(-d1Sq * mix(1.9, 0.90, hz.hazeAmt)) * on1 * 0.45;
@@ -483,7 +489,7 @@ void main() {
     float bedN1 = tn_noise((ROT_L1 * wCity) / 1450.0 + vec2(17.2, 23.6));
     float bedNoise = 0.45 + 0.55 * bedN0 + 0.35 * bedN1;
     float anisoGlow = mix(1.0, 1.0 + 1.35 * hz.hazeAmt, 1.0 - sparkleVis);
-    float softBed = pow(cityL, 1.05) * 0.085 * bedNoise * anisoGlow * mix(0.38, 1.0, hz.hazeAmt);
+    float softBed = (pow(cityL, 1.05) * 0.030 + roadL * 0.055) * bedNoise * anisoGlow * mix(0.38, 1.0, hz.hazeAmt);
 
     float tone = mix(t0, t1, step(core0 * w0, core1 * w1));
     vec3 grainTint = lh_lightTint(tone);
@@ -511,7 +517,8 @@ void main() {
       float cs = max(1.0, uGroundGrainCell);
       gLum = clamp(1.0 + (tn_hash(floor(gl_FragCoord.xy / cs) + vec2(17.3, 41.9)) - 0.5) * 0.16, 0.90, 1.10);
     }
-    float cityScale = clamp(pow(cityL, 0.55) * 1.15, 0.05, 1.25);
+    // 점 개수(위 확률)와 밝기를 합치면 실제 복사량에 거의 비례: 도심은 촘촘하고 밝게, 주택가는 성기고 어둡게
+    float cityScale = clamp(sqrt(cityL + 0.6 * roadL), 0.05, 1.7);
     float baseIntensity = cityScale * farFade * distGain * flatMask * cityNight * gLum;
     vec3 outCol = nearCol + (sparkCol * lh_toneLuminance(tone) + bedCol * 1.74) * baseIntensity;
     if (dot(outCol, vec3(1.0)) <= 0.0001) discard;

@@ -229,7 +229,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uSurfaceWeatherTex: { value: emptyBldHeightTex },
     uSurfaceWeatherValid: { value: 0 },
     // 밤 불빛 지도 — 값은 땅 재질에서 프레임마다 옮김(skyScene3DGlFrame). 먼 도시 점이 늘 읽으므로 물길 시험판과 무관하게 둠.
-    uCityPatchTex: { value: null }, uCityPatchValid: { value: 0 }, uCityPatchHalfM: { value: 60000 }, uFarUrban: { value: 0 },
+    uCityPatchTex: { value: null }, uCityPatchValid: { value: 0 }, uCityPatchHalfM: { value: 60000 }, uCityPatchScale: { value: 1 }, uFarUrban: { value: 0 },
   };
 
   if (riversOn()) {

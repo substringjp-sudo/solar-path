@@ -1,4 +1,5 @@
 import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
+import { ensureNightPatch, getNightPatch, patchScaleTo, type NightPatch } from '../../utils/buildings/nightRadiance';
 import type React from 'react';
 import { PixelRatio, Platform } from 'react-native';
 import * as THREE from 'three';
@@ -239,7 +240,6 @@ export function syncDemAndSeaUniformsImpl(
   const cityTimeScale = cityTimeScaleOf(localHour);
   const baseCityTerrainGain = cityLightsOn ? 0.008 * cloudBounce * nightFade * expComp * cityTimeScale : 0;
   const cityTerrainGain = baseCityTerrainGain * skyGlow;
-  const cityPatchScale = 0;
   const cityWallGain = cityLightsOn ? 0.045 * Math.pow(Math.max(0, localNorm), 1.45) * cloudBounce * nightFade * expComp * cityTimeScale : 0;
 
   // §대기통합2: 지면(지형 · 바다 · 먼 수평선 · 건물) 공기원근 LUT A/B(기본 끔). LUT 는 볼륨 하늘 엔진이 만든 것을 구워 읽음.
@@ -264,15 +264,17 @@ export function syncDemAndSeaUniformsImpl(
 
   if (terrainFieldRef.current) {
     const tf = terrainFieldRef.current;
-    const nextPatch = cityField?.patch ?? null;
+    // 땅의 불빛은 촘촘한 지도로(없으면 거친 지도). 하늘 · 구름이 받는 넓은 빛은 그대로 거친 지도.
+    const groundCity: NightPatch | null = locCoords ? nightPatchOrFetch(locCoords.latitude, locCoords.longitude, ctx) ?? cityField : cityField;
+    const nextPatch = groundCity?.patch ?? null;
     if (lastCityPatchRef.current?.field !== tf || lastCityPatchRef.current?.patch !== nextPatch) {
-      tf.setCityPatch(nextPatch, cityField?.n ?? 0, cityField?.halfKm ?? 0);
+      tf.setCityPatch(nextPatch, groundCity?.n ?? 0, groundCity?.halfKm ?? 0, groundCity?.detail);
+      if (tf.material.uniforms.uCityPatchScale) tf.material.uniforms.uCityPatchScale.value = patchScaleTo(cityField, groundCity);
       lastCityPatchRef.current = { field: tf, patch: nextPatch };
       demSerialRef.current += 1;
     }
     const tu = tf.material.uniforms;
     if (tu.uCityTerrainGain) tu.uCityTerrainGain.value = cityTerrainGain;
-    if (tu.uCityPatchScale) tu.uCityPatchScale.value = cityPatchScale;
     if (tu.uCityTimeScale) tu.uCityTimeScale.value = cityTimeScale;
     if (tu.uCityDirXZ?.value) (tu.uCityDirXZ.value as THREE.Vector2).set(cityDir.x, cityDir.z);
     if (tu.uObsElevM) tu.uObsElevM.value = simRef.current?.terrain?.observerElevation ?? 0; for (const su of [tu, farHorizonFieldRef.current?.material.uniforms]) if (su) updateTerrainSkyDir(su, sunAltRef.current, sunAzRef.current, 1 - diffT, atmosphere);
@@ -361,6 +363,13 @@ export function markFarLightsForceRefresh(key = '*'): void {
 
 /** 먼 땅 높이를 기다리는 한도(ms). 넘으면 가까운 자료만으로 그리되 저장하지 않아 다음에 다시 받습니다. */
 const FAR_DEM_WAIT_MS = 20000;
+
+/** 촘촘한 밤 불빛 지도. 아직 없으면 받기 시작하고, 오면 한 번 다시 그립니다. */
+function nightPatchOrFetch(lat: number, lon: number, ctx: Pick<SkySurfaceUniformsContext, 'sceneDirtyRef' | 'requestRender'>): NightPatch | null {
+  const p = getNightPatch(lat, lon);
+  if (!p) void ensureNightPatch(lat, lon).then((got) => { if (got) { ctx.sceneDirtyRef.current = true; ctx.requestRender(4); } });
+  return p;
+}
 
 function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn: boolean): void {
   const {
@@ -556,7 +565,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
       const promoted = promotedFarMesh(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
       if (promoted) applyPromoted(promoted);
-      if (!fullLightMap() && !ctx.getCachedCityField(cLat, cLng)) {
+      const nightPatch = await ensureNightPatch(cLat, cLng);   // 받은 뒤엔 바로 돌아옴
+      if (!nightPatch && !fullLightMap() && !ctx.getCachedCityField(cLat, cLng)) {
         await ensureNightLightsForLocation(cLat, cLng).catch(() => null);
       }
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
@@ -567,7 +577,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       applyEye();
       requestRender(4);
       // 일부 타일이 실패하거나 잘린 결과는 디스크 캐시에 쓰지 않아 깨진 도시가 영구 고정되는 것을 막습니다.
-      if (loadRes.failed === 0 && !loadRes.truncated && planComplete) {
+      if (loadRes.failed === 0 && !loadRes.truncated && planComplete && nightPatch) {
         void (async () => {
           const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
           try {

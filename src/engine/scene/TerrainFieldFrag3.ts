@@ -386,14 +386,14 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
     vec2 citySlopeDir = normalize(uCityDirXZ + vec2(1e-5));
     if (uCityPatchValid > 0.5 && cUv.x > 0.01 && cUv.x < 0.99 && cUv.y > 0.01 && cUv.y < 0.99) {
       float du = 1.0 / 48.0;
-      float cC = texture2D(uCityPatchTex, cUv).r * 1.25;
-      float cE = texture2D(uCityPatchTex, clamp(cUv + vec2(du, 0.0), 0.005, 0.995)).r * 1.25;
-      float cW = texture2D(uCityPatchTex, clamp(cUv - vec2(du, 0.0), 0.005, 0.995)).r * 1.25;
-      float cN = texture2D(uCityPatchTex, clamp(cUv + vec2(0.0, du), 0.005, 0.995)).r * 1.25;
-      float cS = texture2D(uCityPatchTex, clamp(cUv - vec2(0.0, du), 0.005, 0.995)).r * 1.25;
+      float cC = tf_cityLight(cUv);
+      float cE = tf_cityLight(clamp(cUv + vec2(du, 0.0), 0.005, 0.995));
+      float cW = tf_cityLight(clamp(cUv - vec2(du, 0.0), 0.005, 0.995));
+      float cN = tf_cityLight(clamp(cUv + vec2(0.0, du), 0.005, 0.995));
+      float cS = tf_cityLight(clamp(cUv - vec2(0.0, du), 0.005, 0.995));
       float cEdge = 1.0 - smoothstep(0.85, 0.99, max(abs(cUv.x * 2.0 - 1.0), abs(cUv.y * 2.0 - 1.0)));
       float cNbr = 0.25 * (cE + cW + cN + cS);
-      localCity = mix(uFarUrban, max(cC, cNbr * 0.95), cEdge);
+      localCity = mix(uFarUrban, mix(cNbr, cC, 0.2), cEdge);   // 간접광은 둘레 몇 km 의 불빛이 만듦 — 제자리 불빛은 일부만
       vec2 cGrad = vec2(cE - cW, -(cN - cS));
       float cGradLen = length(cGrad);
       if (cGradLen > 0.015) {

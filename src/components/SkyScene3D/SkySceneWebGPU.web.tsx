@@ -7,6 +7,7 @@
  * - Phase 4: ResizeObserver 무-리플로우 크기 추적 · 백그라운드 탭 절전 정지 · 롤링 FPS 진단 배지
  */
 import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
+import { ensureNightPatch } from '../../utils/buildings/nightRadiance';
 import { loadGroundAlbedo } from '../../utils/terrain/groundAlbedoAsset';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -522,6 +523,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         const ground0 = groundElevRef.current;
         const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
         const profile = buildHorizonProfile(sample, eyeM, { maxDistM: 30000 });
+        const nightPatchPromise = ensureNightPatch(latDeg, lonDeg);
         const nlFieldPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
         try {
           const res = await loadFarBuildings({
@@ -538,7 +540,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             forceRefresh,
           });
           if (!active || !engineRef.current) return;
-          const cityField = await nlFieldPromise;
+          const nightPatch = await nightPatchPromise;
+          const cityField = nightPatch ?? (await nlFieldPromise);
           if (!active || !engineRef.current) return;
           const nl = getCachedNightLights();
           const nightLights = nl && nl.data.length > 0 ? nl : null;
@@ -551,7 +554,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           engineRef.current.setFarCity(lights, roads);
           engineRef.current.setFarLamps(lamps);
           setFarBldCount(lights?.silCount ?? 0);
-          void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, roads);
+          if (nightPatch) void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, roads);
         } catch { /* ignore */ }
       })
       .catch(() => {});

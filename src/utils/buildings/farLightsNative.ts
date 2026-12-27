@@ -6,12 +6,11 @@ import {
   buildFarBuildingLights,
   buildFarRoadLamps,
   buildFarRoadMeshData,
-  buildSyntheticFarCityBlocks,
   type FarBuildingLightData,
   type FarRoadMeshData,
   type FarTileData,
-  type SyntheticFarCityOpts,
 } from './farBuildingsLoad';
+import { buildSyntheticFarCityBlocks, type SyntheticFarCityOpts } from './farCitySynth';
 
 export async function buildFarLightsAndLampsAsync(
   tiles: Iterable<FarTileData>,

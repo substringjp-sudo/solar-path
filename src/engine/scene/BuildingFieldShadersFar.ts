@@ -1,7 +1,7 @@
 /** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { FAR_CITY_ALB_GLSL } from './farCityGlsl';
+import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityGlsl';
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL } from './BuildingFieldShaders';
@@ -9,10 +9,11 @@ import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL 
 /**
  * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
  */
-export const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+export const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + /* glsl */ `
 attribute float aSide;
 uniform float uWinGlow;
 varying float vSide;
+varying float vAxis;
 varying vec2 vBldPos;
 varying float vLocalY;
 void main() {
@@ -28,7 +29,8 @@ void main() {
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
-  float halfWidthM = abs(aSide) > 0.01 ? abs(aSide) : 12.0;
+  float halfWidthM = sil_halfWidthM(aSide);
+  vAxis = sil_axis(aSide);
   float pxDiam = clamp(3400.0 / max(d, 900.0), 2.0, 5.4);
   float minPxScale = smoothstep(0.0, 4.0, halfWidthM);
   float zoomInv = 1.0 / max(1.0, projectionMatrix[1][1] / 1.73205);
@@ -54,6 +56,7 @@ ${GRAIN_JITTER_GLSL}
 varying float vDistM;
 varying float vSlantM;
 varying float vSide;
+varying float vAxis;
 varying vec2 vGroundRel;
 varying vec2 vBldPos;
 varying float vLocalY;
@@ -73,6 +76,7 @@ uniform float uSunAltDeg;
 uniform vec3 uSunRadiance;
 uniform vec3 uSurfaceIrr;
 uniform float uOvercast;
+${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
@@ -91,7 +95,6 @@ void main() {
   }
   float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
   float coreEdge = 1.0 - smoothstep(0.32, 0.74, abs(sideSample));
-  float edgeSoft = smoothstep(8500.0, 14500.0, vDistM) * (1.0 - smoothstep(42.0, 75.0, vLocalY));
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
   float effKm = dKm * (1.1 + fogExcess * 6.0);
@@ -109,19 +112,14 @@ void main() {
   vec2 viewToBld = normalize(vGroundRel + vec2(1e-5));
   vec2 faceFwd = -viewToBld;
   vec2 faceRight = vec2(-viewToBld.y, viewToBld.x);
-  float sideAngle = clamp(sideSample, -0.72, 0.72) * 0.78;
-  vec2 nHoriz = normalize(faceFwd * cos(sideAngle) + faceRight * sin(sideAngle));
+  vec2 nHoriz = sil_faceNormal(sideSample / 0.74, vAxis, faceFwd, faceRight);
   float ndl = max(0.0, dot(vec3(nHoriz.x, 0.0, nHoriz.y), sun)) * cloudT;
-  float ndlFlat = max(0.0, dot(vec3(faceFwd.x, 0.0, faceFwd.y), sun)) * cloudT;
-  ndl = mix(ndl, ndlFlat * 0.72, edgeSoft * 0.65);
 
   vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
   vec3 bldAlb = mix(vec3(0.145, 0.142, 0.138), vec3(0.118, 0.124, 0.134), bWarm) * (0.88 + 0.24 * bTone);
-  bldAlb = mix(bldAlb, vec3(0.132, 0.134, 0.137), edgeSoft * 0.55);
   float hGrad = 0.74 + 0.30 * smoothstep(0.0, 32.0, vLocalY);
-  hGrad = mix(hGrad, 0.88, edgeSoft * 0.55);
   vec3 coolSky = skyIrr * vec3(0.90, 0.96, 1.08) * 0.62;
   vec3 warmBounce = (skyIrr * 0.14 + directFlat * 0.08) * vec3(1.12, 0.98, 0.82);
   vec3 directLit = (uSunRadiance * ndl) / 3.14159265;
@@ -141,10 +139,9 @@ void main() {
   vec3 nightHazeSrgb = mix(vec3(0.022, 0.023, 0.028), vec3(0.046, 0.038, 0.030), cityWarm * 0.80);
   vec3 nightSrgb = mix(nightSurfSrgb, nightHazeSrgb, hazeMix * 0.65);
   vec3 finalSrgb = mix(daySrgb, nightSrgb, nightPhase) * clamp(1.0 + dNoise * 0.05, 0.95, 1.05);
-  // 헤이즈 때문에 건물을 투명하게 만들지 않고 실루엣은 그대로 존재하되(색만 헤이즈로 수렴), 코어 가장자리와 8.5~14.5/25~30km 경계만 페이드합니다.
+  // 헤이즈 때문에 건물을 투명하게 만들지 않고 실루엣은 그대로 존재하되(색만 헤이즈로 수렴), 코어 가장자리와 25~30km 경계만 페이드합니다.
   float baseAlpha = mix(0.88 * stippleW, 0.92 * clamp(1.0 + dNoise * 0.08, 0.92, 1.08), nightPhase);
-  float edgeAlpha = mix(1.0, mix(0.62, 0.86, coreEdge), edgeSoft);
-  float alpha = clamp(baseAlpha, 0.0, 1.0) * coreEdge * fade * edgeAlpha;
+  float alpha = clamp(baseAlpha, 0.0, 1.0) * coreEdge * fade;
   gl_FragColor = vec4(finalSrgb, alpha);
 }
 `;
@@ -162,6 +159,7 @@ ${GRAIN_JITTER_GLSL}
 varying float vDistM;
 varying float vSlantM;
 varying float vSide;
+varying float vAxis;
 varying vec2 vGroundRel;
 varying vec2 vBldPos;
 varying float vLocalY;
@@ -180,15 +178,7 @@ uniform float uWinGlow;
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
 
-float farBldBayer4(vec2 p) {
-  vec2 q = mod(floor(p), 4.0);
-  vec2 b0 = mod(q, 2.0);
-  vec2 b1 = floor(q * 0.5);
-  float t0 = mod(b0.x * 2.0 + b0.y * 3.0, 4.0);
-  float t1 = mod(b1.x * 2.0 + b1.y * 3.0, 4.0);
-  return (t0 * 4.0 + t1 + 0.5) / 16.0;
-}
-
+${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
@@ -200,18 +190,10 @@ void main() {
     sideSample = vSide + dSideX * dPx.x + dSideY * dPx.y;
   }
   if (abs(sideSample) > 0.74) discard;
-  float edgeSoft = smoothstep(8500.0, 14500.0, vDistM) * (1.0 - smoothstep(42.0, 75.0, vLocalY));
-  if (edgeSoft > 0.005) {
-    float edgeFringe = smoothstep(0.28, 0.74, abs(sideSample));
-    float keepProb = 1.0 - edgeSoft * (0.20 + 0.65 * edgeFringe);
-    if (farBldBayer4(gl_FragCoord.xy) > keepProb) discard;
-  }
-
   vec2 viewToBld = normalize(vGroundRel + vec2(1e-5));
   vec2 faceFwd = -viewToBld;
   vec2 faceRight = vec2(-viewToBld.y, viewToBld.x);
-  float sideAngle = clamp(sideSample, -0.72, 0.72) * 0.78;
-  vec2 nXZ = normalize(faceFwd * cos(sideAngle) + faceRight * sin(sideAngle));
+  vec2 nXZ = sil_faceNormal(sideSample / 0.74, vAxis, faceFwd, faceRight);
   vec3 n = vec3(nXZ.x, 0.0, nXZ.y);
 
   float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
@@ -247,16 +229,6 @@ void main() {
   float bldSpatial = clamp(0.42 + 0.24 * clamp(wallAz - 0.5, 0.0, 0.9), 0.0, 1.0);
   fill = mix(fill, bldSpatial, nightW);
 
-  if (edgeSoft > 0.005) {
-    vec3 fcMeanAlb = mix(FC_WALL_WARM, FC_WALL_COOL, 0.5) * 0.9;
-    litAlb = mix(litAlb, fcMeanAlb, edgeSoft * 0.60);
-    float ndlFwd = max(0.0, dot(vec3(faceFwd.x, 0.0, faceFwd.y), sun));
-    float ndlMoonFwd = max(0.0, dot(vec3(faceFwd.x, 0.0, faceFwd.y), moon)) * moonAltFade;
-    float flatDirect = clamp(mix(ndlFwd, ndlMoonFwd, moonShare), 0.0, 1.0) * 0.72;
-    litDirect = mix(litDirect, flatDirect, edgeSoft * 0.60);
-    skyHemi = mix(skyHemi, 0.50, edgeSoft * 0.65);
-  }
-
   gl_FragColor = vec4(sqrt(clamp(litAlb, 0.0, 1.0)), litDirect);
   pc_fragColor1 = lit2Encode(skyHemi, bldHeightCode, fill);
   vec4 bldDist = terrainDistEncode(vSlantM / 1000.0);
@@ -287,7 +259,7 @@ void main() {
  * DEM 경사면 보정 투영(y / tan(alt))하고, LAYER_TERRAIN_LIT MRT 의 Attachment 0 알파(litDirect)만
  * CustomBlending(dstA *= 1 - shadow)으로 감쇠해 하늘 확산광·구름 그림자·Bruneton 공기원근이 지형과 1:1로 유지됩니다.
  */
-export const FAR_BLD_SHADOW_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
+export const FAR_BLD_SHADOW_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + /* glsl */ `
 attribute float aSide;
 uniform float uSunAzRad;
 uniform float uSunAltRad;
@@ -343,7 +315,7 @@ void main() {
   }
 
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
-  float halfW = abs(aSide) > 0.01 ? abs(aSide) : 10.0;
+  float halfW = sil_halfWidthM(aSide);
   vec2 g = g0 + shDir * shLen + shPerp * (sideSign * halfW * 0.78);
   float d = max(length(g), 0.1);
   // 지형(r)보다 앞(-0.025), 원거리 건물 실루엣(-0.08)보다 뒤에 배치해 자기 건물이나 앞산을 덮지 않음
@@ -375,8 +347,7 @@ void main() {
   if (vDistM < 900.0 || vDistM > 26000.0 || vShadowVis <= 0.005) discard;
   float edgeSoft = 1.0 - smoothstep(0.55, 1.0, abs(vSide));
   if (edgeSoft <= 0.005) discard;
-  float edgeShadowFade = mix(1.0, 0.25, smoothstep(8500.0, 14500.0, vDistM));
-  float distFade = smoothstep(900.0, 1020.0, vDistM) * edgeShadowFade * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
+  float distFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
   float penumbraFade = exp(-vShLen / 190.0);
   float shadow = clamp(0.82 * vShadowVis * edgeSoft * distFade * penumbraFade, 0.0, 0.85);
   if (shadow <= 0.005) discard;

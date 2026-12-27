@@ -32,6 +32,7 @@ struct FarSilVsOut {
   @location(2) sideSign: f32,
   @location(3) localY: f32,
   @location(4) baseElevM: f32,
+  @location(5) axis: f32,
 };
 
 @vertex
@@ -47,7 +48,9 @@ fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
   let baseElevM = sampleDemElevM(g);
   let curv = earthCurvatureDrop(g);
   let sideSign = select(1.0, -1.0, in.side < 0.0);
-  let halfWidthM = max(abs(in.side), 6.0);
+  // 정수부 = 반폭 × 10, 소수부 = 건물 방향(farBuildingsLoad.ts packSilSide)
+  let halfWidthM = max(floor(abs(in.side)) * 0.1, 6.0);
+  out.axis = fract(abs(in.side)) / 0.98;
   // 카메라를 향해 수평으로 펼침
   let viewXZ = g / max(distM, 1.0);
   let rightXZ = vec2<f32>(-viewXZ.y, viewXZ.x);
@@ -69,15 +72,19 @@ fn farHash21(p: vec2<f32>) -> f32 {
   return fract(q.x * q.y);
 }
 
-fn farBldBayer4(p: vec2<f32>) -> f32 {
-  let q = floor(p) - floor(floor(p) * 0.25) * 4.0;
-  let b0 = q - floor(q * 0.5) * 2.0;
-  let b1 = floor(q * 0.5);
-  let raw0 = b0.x * 2.0 + b0.y * 3.0;
-  let raw1 = b1.x * 2.0 + b1.y * 3.0;
-  let t0 = raw0 - floor(raw0 * 0.25) * 4.0;
-  let t1 = raw1 - floor(raw1 * 0.25) * 4.0;
-  return (t0 * 4.0 + t1 + 0.5) / 16.0;
+// 보이는 두 벽면의 너비 비율과 법선(앱 farCityGlsl.ts SIL_FACE_GLSL 과 같은 식)
+fn silFaceNormal(x: f32, axis: f32, toEye: vec2<f32>, right: vec2<f32>) -> vec2<f32> {
+  let th = axis * 1.5707963;
+  var u = vec2<f32>(cos(th), sin(th));
+  var v = vec2<f32>(-u.y, u.x);
+  let du = dot(u, toEye);
+  let dv = dot(v, toEye);
+  u *= select(1.0, -1.0, du < 0.0);
+  v *= select(1.0, -1.0, dv < 0.0);
+  let wu = abs(du) / max(abs(du) + abs(dv), 1e-4);
+  let uLeft = dot(u, right) < dot(v, right);
+  let edge = -1.0 + 2.0 * select(1.0 - wu, wu, uLeft);
+  return select(v, u, (x < edge) == uLeft);
 }
 
 @fragment
@@ -86,14 +93,6 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)} || abs(in.sideSign) > 0.92) {
     discard;
   }
-  let edgeSoft = smoothstep(8500.0, 14500.0, distM) * (1.0 - smoothstep(42.0, 75.0, in.localY));
-  if (edgeSoft > 0.005) {
-    let edgeFringe = smoothstep(0.28, 0.80, abs(in.sideSign));
-    let keepProb = 1.0 - edgeSoft * (0.20 + 0.65 * edgeFringe);
-    if (farBldBayer4(in.pos.xy) > keepProb) {
-      discard;
-    }
-  }
   let light = computeBrunetonLighting(in.worldPos, max(in.baseElevM, 0.0));
   let sunDir = normalize(world.sun.xyz);
 
@@ -101,28 +100,20 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let viewToBld = in.groundXZ / max(distM, 1.0);
   let faceFwd = -viewToBld;
   let faceRight = vec2<f32>(-viewToBld.y, viewToBld.x);
-  let ang = clamp(in.sideSign, -0.8, 0.8) * 0.72;
-  let nXZ = normalize(faceFwd * cos(ang) + faceRight * sin(ang));
+  let nXZ = silFaceNormal(in.sideSign / 0.92, in.axis, faceFwd, faceRight);
   let N = vec3<f32>(nXZ.x, 0.0, nXZ.y);
 
   let bSeed = floor(in.groundXZ * 0.05);
   let tone = farHash21(bSeed);
   let warm = farHash21(bSeed + vec2<f32>(29.3, 71.7));
   // 근거리 3D 건물(buildings.wgsl.ts) 평균 외벽 밝기와 정합해 근·원경 전환 팝 방지
-  var bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
-  var hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
+  let bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
+  let hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
   let hFrac = clamp(in.localY / 28.0, 0.0, 1.0);
 
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
-  var ndotl = max(dot(N, sunDir), 0.0);
-  var skyVis = 0.56 + 0.18 * hFrac;
-  if (edgeSoft > 0.005) {
-    let ndlFwd = max(dot(vec3<f32>(faceFwd.x, 0.0, faceFwd.y), sunDir), 0.0);
-    bldAlb = mix(bldAlb, vec3<f32>(0.230, 0.230, 0.233), edgeSoft * 0.60);
-    hGrad = mix(hGrad, 0.86, edgeSoft * 0.60);
-    ndotl = mix(ndotl, ndlFwd * 0.72, edgeSoft * 0.60);
-    skyVis = mix(skyVis, 0.54, edgeSoft * 0.60);
-  }
+  let ndotl = max(dot(N, sunDir), 0.0);
+  let skyVis = 0.56 + 0.18 * hFrac;
   let directSun = light.sunIrr * ndotl * sunUpGate;
   let directFlat = light.sunIrr * max(sunDir.y, 0.0) * sunUpGate;
   let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), hFrac);

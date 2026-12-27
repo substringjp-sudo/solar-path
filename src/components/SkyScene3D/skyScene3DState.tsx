@@ -5,6 +5,7 @@
  * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js --real3d (GL 그리기 경로는 못 봄 — tsc 와 글자 그대로 옮김이 보증).
  */
 import { perfBegin, perfEnd, perfSpan } from '../../utils/perf/appPerf';
+import { getNightPatch } from '../../utils/buildings/nightRadiance';
 import { useRef, useCallback, useEffect, useState } from 'react';
 import { useWindowDimensions, Animated, PixelRatio, Platform } from 'react-native';
 import { ExpoWebGLRenderingContext } from 'expo-gl';
@@ -172,11 +173,11 @@ export function useSky3D0(c: C0) {
     const seq = ++farLightBuildSeqRef.current;
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
-    let synthetic: import('../../utils/buildings/farBuildingsLoad').SyntheticFarCityOpts | undefined;
+    let synthetic: import('../../utils/buildings/farCitySynth').SyntheticFarCityOpts | undefined;
     if (!opts?.skipSynthetic && rendererRef.current && demPatchRef.current) {
       const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
       const nightLights = fullLightMap();
-      const cityField = getCachedCityField(lat, lng)?.field ?? getPrehydratedCityLightField(lat, lng);
+      const cityField = getNightPatch(lat, lng) ?? getCachedCityField(lat, lng)?.field ?? getPrehydratedCityLightField(lat, lng);
       if (sample && (nightLights || cityField)) {
         const ground0 = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
         const eyeM = ground0 + (eyeHeightRef.current ?? 1.6);

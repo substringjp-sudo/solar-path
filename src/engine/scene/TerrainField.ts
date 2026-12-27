@@ -34,6 +34,7 @@
  * 원점에 있으면 눈높이 1.6 만큼 어긋나, 가장 가까운 고리에서 각도가 0.9°
  * 까지 틀립니다. `updateTerrainFieldEye` 로 매 프레임 맞춥니다.
  */
+import { packCityPatch, type CityDetail } from '../../utils/buildings/cityStructure';
 import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
@@ -221,7 +222,7 @@ export interface TerrainFieldHandle {
   /** 빛지도 등 거시 도시 밀도(0~1)를 전달해 원경(3km 밖) 및 로드 전 바닥 회색 톤을 조절합니다. */
   setFarUrban: (farUrban: number) => void;
   /** 관측점 중심 ±halfKm 공간별 빛지도 격자(n×n)를 텍스처로 전달합니다. */
-  setCityPatch: (patch: Float32Array | null, n: number, halfKm: number) => void;
+  setCityPatch: (patch: Float32Array | null, n: number, halfKm: number, detail?: CityDetail | null) => void;
   /**
    * 해 방위의 지평선 능선을 굽습니다(SUN_SHADOW_BAKE_FRAG). 해 방위(uSunAzRad)·지형·눈높이가
    * 그대로면 아무것도 안 합니다 — 매 프레임 불러도 됩니다. 그리기 전에 부릅니다.
@@ -353,7 +354,7 @@ export function createTerrainField(opts: {
       uCityPatchTex: { value: emptyUrbanTex },
       uCityPatchValid: { value: 0 },
       uCityPatchHalfM: { value: 60000 },
-      uCityPatchScale: { value: 0.0 },
+      uCityPatchScale: { value: 1.0 },
       uCityTimeScale: { value: 1.0 },
       uDemDespike: { value: opts.despike ? 1 : 0 },
       uOvercast: { value: 0.0 },
@@ -769,7 +770,7 @@ export function createTerrainField(opts: {
     setFarUrban: (farUrban) => {
       material.uniforms.uFarUrban.value = Math.max(0, Math.min(1, Number.isFinite(farUrban) ? farUrban : 0));
     },
-    setCityPatch: (patch, n, halfKm) => {
+    setCityPatch: (patch, n, halfKm, detail) => {
       if (!patch || n <= 0 || patch.length < n * n || halfKm <= 0) {
         material.uniforms.uCityPatchValid.value = 0;
         material.uniforms.uCityPatchTex.value = emptyUrbanTex;
@@ -777,16 +778,9 @@ export function createTerrainField(opts: {
         activeCityPatchTex = null;
         return;
       }
-      const rgba = new Uint8Array(n * n * 4);
-      for (let i = 0; i < n * n; i++) {
-        const q = Math.round(Math.max(0, Math.min(1, patch[i] / 1.25)) * 255);
-        rgba[i * 4] = q;
-        rgba[i * 4 + 1] = q;
-        rgba[i * 4 + 2] = q;
-        rgba[i * 4 + 3] = 255;
-      }
       activeCityPatchTex?.dispose();
-      activeCityPatchTex = new THREE.DataTexture(rgba, n, n, THREE.RGBAFormat);
+      const tex = packCityPatch(patch, n, detail);
+      activeCityPatchTex = new THREE.DataTexture(tex.rgba, tex.n, tex.n, THREE.RGBAFormat);
       activeCityPatchTex.colorSpace = THREE.NoColorSpace;
       activeCityPatchTex.minFilter = THREE.LinearFilter;
       activeCityPatchTex.magFilter = THREE.LinearFilter;

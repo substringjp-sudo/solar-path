@@ -281,7 +281,7 @@ export function glStage1(k: GK1) {
         {
           // 다리 상판(물길 시험판)의 밤 바탕빛 — 땅과 같은 도시 불빛 지도를 읽게
           const bu = buildingFieldRef.current.material.uniforms, tu = terrainFieldRef.current?.material.uniforms;
-          if (bu.uCityPatchTex && tu) for (const k2 of ['uCityPatchTex', 'uCityPatchValid', 'uCityPatchHalfM', 'uFarUrban']) bu[k2].value = tu[k2].value;
+          if (bu.uCityPatchTex && tu) for (const k2 of ['uCityPatchTex', 'uCityPatchValid', 'uCityPatchHalfM', 'uCityPatchScale', 'uFarUrban']) bu[k2].value = tu[k2].value;
         }
       }
       if (seaPlaneRef.current) {
