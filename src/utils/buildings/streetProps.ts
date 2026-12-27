@@ -391,8 +391,8 @@ export async function loadTrafficSignals(
   await Promise.all(
     tiles.map(async (tc) => {
       try {
-        const raw = await loader.fetchMvtTileRaw(tc, { signal });
-        if (signal?.aborted) return;
+        const raw = await loader.fetchMvtTileRaw(tc);
+        if (!raw || signal?.aborted) return;
         const layers = loader.decodeMvtTile(raw, SIGNAL_LAYERS);
         const tr = layers.transportation;
         if (!tr) return;
@@ -409,7 +409,7 @@ export async function loadTrafficSignals(
             if (line.length < 2) continue;
             const pts: { x: number; z: number }[] = [];
             for (let i = 0; i < line.length; i++) {
-              const ll = loader.tilePointToLonLat(tc.x, tc.y, tc.z, line[i].x, line[i].y, tr.extent);
+              const ll = loader.tilePointToLonLat(tc.x, tc.y, tc.z, line[i].x, line[i].y, tr.extent ?? 4096);
               pts.push({
                 x: (ll.lon - lon) * mPerDegLon,
                 z: -(ll.lat - lat) * mPerDegLat,

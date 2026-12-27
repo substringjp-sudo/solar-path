@@ -530,7 +530,7 @@ export function deckLampEncoding(hit: DeckHit, dx = 0, dz = 0): { ab: [number, n
 }
 
 /** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율(도심 고가도로는 중심선 자리와 띄움 높이). */
-export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
+export function deckAt(decks: readonly BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
   for (const deck of decks) {
     const r = deck.widthM * 0.5 + padM;
     for (let k = 1; k < deck.pts.length; k++) {
