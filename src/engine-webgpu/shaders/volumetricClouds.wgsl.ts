@@ -8,6 +8,7 @@
  * - 표본 하나의 빛(해 · 확산 · 하늘 · 땅)은 앱과 같은 식(`cloudSampleLit` · `cloudFarLit`, customCloudLight.ts 를 자동으로 옮긴 CLOUD_LIGHT). 여기에 빛 식을 따로 쓰지 말 것.
  * - 선형 HDR 복사휘도(`rgb`)와 투과율(`a = T`)을 출력해 `L_out = L_cloud + T * L_sky`로 물리 합성
  */
+import { AIR_HAZE_FIELDS, airHazeWgsl } from './airHaze.wgsl';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
 import { airRegionWgsl } from './airRegion.wgsl';
 import { CLOUD_DIST_READ, CLOUD_GROUND, CLOUD_LIGHT } from './cloudWeather.generated';
@@ -93,6 +94,7 @@ struct CloudUniforms {
   // 구름 아래 땅의 반사율(groundBounce.ts). ground0.x = 관측점, ground[k] = 방위 k × 45° 의 거리별 값
   ground0: vec4<f32>,
   ground: array<vec4<f32>, 8>,
+${AIR_HAZE_FIELDS}
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -473,6 +475,7 @@ fn laneLit(L: CloudLane, R: LaneRay, sun: SunAt, sky2pi: vec3<f32>, ph: Phases, 
 
 // 눈 ~ 구름 사이 공기가 더하는 빛(앱 computeBrunetonAerial): 두 자리 산란 표의 차이 × 구름 밑 공기 그늘
 ${airRegionWgsl('cloud', 'vec2<f32>(cloud.altTime.z, cloud.cover.y)')}
+${airHazeWgsl('cloud')}
 struct Air { trans: vec3<f32>, light: vec3<f32> };
 fn airOf(R: LaneRay, altKm: f32, dKm: f32) -> Air {
   var o: Air;
@@ -488,6 +491,10 @@ fn airOf(R: LaneRay, altKm: f32, dKm: f32) -> Air {
   let topT = getTransmittanceToTop(atm, transmittanceTex, linearSamp, R.r0, R.mu);
   let inFrac = clamp((vec3<f32>(1.0) - o.trans) / max(vec3<f32>(1.0) - topT, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
   o.light = (inR * rayleighPhase(R.nu) + inM * miePhase(0.8, R.nu)) * atm.skyRadToLum.xyz * mix(1.0, air.y, air.x) + R.nightAir * inFrac;
+  let zE = R.r0 - atm.radiiAndMieG.x;
+  let haze = airHaze(R.rd, R.sunDir, R.r0, zE, hazePathUp(zE, R.rd.y, altKm), air, hazeNightE(cloud.sun.w, cloud.moon.y, cloud.moon.w), 1.0);
+  o.trans *= haze.trans;
+  o.light = o.light * haze.trans + haze.light;
   return o;
 }
 

@@ -1,4 +1,5 @@
 /** liveScene.ts 분할 조각 — 계산 그대로, 파일만 나눔. */
+import { snowFractionOf } from '../../utils/weather/precipPhase';
 import { getForecastWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
 import { type GenusKey } from './cloudGenus';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
@@ -201,17 +202,8 @@ export function hazeFromObs(
   const fogOut = op.fog ? { fogExtKm: op.fog.extKm, fogTopKm: (groundM + op.fog.depthM) / 1000, fogDepthKm: op.fog.depthM / 1000 } : {};
   const rh = clamp(hazeLayerRh(o) ?? o.humidity ?? 50, 0, 98);
   const precip = Math.max(0, o.precipitation ?? 0);
-  // 1) 눈·진눈깨비(지상 기온 <= 2.5°C 또는 영하고도 <= 650m): 낙하하는 눈송이·빙정의 기하광학 산란
-  const coldSnowFrac = precip > 0
-    ? clamp(
-        Math.max(
-          o.t2mC != null && Number.isFinite(o.t2mC) ? (2.5 - o.t2mC) / 4.5 : 0,
-          o.freezingLevelM != null && Number.isFinite(o.freezingLevelM) ? (650 - o.freezingLevelM) / 550 : 0,
-        ),
-        0,
-        1,
-      ) * (1 - Math.exp(-precip / 0.15))
-    : 0;
+  // 1) 눈·진눈깨비(비/눈 비율은 precipPhase 한 곳): 낙하하는 눈송이·빙정의 기하광학 산란
+  const coldSnowFrac = precip > 0 ? snowFractionOf(o, groundM) * (1 - Math.exp(-precip / 0.15)) : 0;
   const snowExtra = coldSnowFrac * clamp(precip / 0.8, 0.15, 1.0) * 0.75;
   // 2) 액체 강수 샤프트(Marshall-Palmer β_rain ∝ R^0.75) 및 구름 밑 증발 포화 수막(Virga / Pannus / Sub-cloud mist):
   //    비는 미세먼지 에어로졸을 세정하지만, 동시에 낙하 빗방울과 포화된 하층 습윤 수막이 파장 중립(회백색) 소광을 더해 구름 틈의 파란 하늘 노출을 가립니다.

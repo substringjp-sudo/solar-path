@@ -5,6 +5,8 @@
  * 실제 사용하는 WebGPU API 표면만 선언합니다.
  */
 
+import type { PrecipitationState } from '../engine/scene/precipitationState';
+import type { HazeInput } from '../engine/volumetric/hazeTypes';
 import type { GroundInput } from '../engine/volumetric/groundBounce';
 import type { WeatherTileChannel } from '../engine/volumetric/gpuWeatherTile';
 import type { CloudDistLayers, CloudDistMacro } from './WebGpuCloudDistValues.web';
@@ -75,14 +77,13 @@ export interface WebGpuSkyFrameInput {
   cloudMid: number;
   cloudHigh: number;
   cloudAltLowKm: number;
+  /** 저층 바람(m/s, 동 · 북) — 구름 장면이 오기 전 임시 저층 구름이 흐르는 방향 */
   windU: number;
   windV: number;
-  precipMmH: number;
-  tempC: number;
-  // 대기 연무 · 시정 · 경계층 안개
-  betaMie: number;
-  fogExtKm: number;
-  hazeTopKm: number;
+  /** 비 · 눈 세기 · 비율 · 지표 바람 — 앱 입자와 같은 식 */
+  precip: PrecipitationState;
+  /** 공기 뿌염 — 앱과 같은 hazeFromObs. 구름 장면이 준비되면 그 장면의 값이 우선 */
+  haze: HazeInput | undefined;
   shadowLift?: number;
   /** 설정 "톤 색 유지" */
   toneChroma: boolean;
@@ -312,6 +313,8 @@ export interface WebGpuCloudWeatherData {
   macro: CloudDistMacro | null;
   dist: CloudDistLayers;
   sky: WebGpuCloudSky;
+  /** 이 장면의 공기 뿌염(없으면 맑음) */
+  haze: HazeInput | undefined;
   /** 채우기 덱의 기둥 광학두께(없으면 undefined) */
   waveTau?: number;
 }

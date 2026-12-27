@@ -192,55 +192,6 @@ export function metarSky(m: MetarObs): MetarSky {
 
 export interface MetarOverride { obs: CloudData; note: string; sky: MetarSky }
 
-/**
- * 장면 시각이 보고 ±maxAgeMin 안이고 공항이 maxKm 안일 때만 저층(중층)·밑면·강수를 관측으로 바꿉니다. 아니면 null(예보 그대로).
- * 바뀐 obs 는 복사본입니다.
- */
-export function applyMetarToObs(obs: CloudData, m: MetarObs | null | undefined, sceneMs: number, groundM: number,
-  opts: { maxAgeMin?: number; maxKm?: number; /** 여러 공항을 모은 하늘(`fusedSkyFromReports`) — 있으면 `m` 한 곳의 구름 대신 이것을 씀(`m` 은 시각 · 거리 무게와 강수 문장용). */ sky?: MetarSky } = {}): MetarOverride | null {
-  if (!m) return null;
-  // 창 안(±90 분 · 60 km)은 무게 1 — 예전과 똑같이 덮어씀. 창 밖은 무게가 0 까지 서서히 줄고, 숫자(운량)는 무게만큼만 섞음(밑면 높이 · 강수 문장은 무게 ≥ ½ 일 때).
-  const w = metarWindowWeight((sceneMs - m.timeMs) / 60_000, m.distanceKm, opts.maxAgeMin ?? METAR_MAX_AGE_MIN, opts.maxKm ?? METAR_MAX_KM);
-  if (!(w > 0)) return null;
-  const sky = opts.sky ?? metarSky(m);
-  const out: CloudData = { ...obs };
-  const parts: string[] = [];
-  const mixPct = (cur: number | undefined, target: number) => (w >= 1 || cur == null || !Number.isFinite(cur) ? target : cur + (target - cur) * w);
-  if (sky.lowCoverPct != null) {
-    // 비·눈 관측과 함께 공항 METAR 가 BKN(5~7 옥타 = 62.5~87.5%)이고 원 예보가 이미 흐림(>= 85% / 총운량 >= 90%)이면
-    // 최대 60 km 떨어진 공항의 BKN 대푯값 75%로 내려 비구름 채우기가 깨지지 않도록 하한(88%)을 유지합니다.
-    const keepOvercastRain =
-      (sky.raining || sky.snowing) &&
-      sky.lowCoverPct === OKTA_PCT.BKN &&
-      (obs.low ?? 0) >= 85 &&
-      (obs.total ?? obs.low ?? 0) >= 90;
-    const effectiveLow = keepOvercastRain ? Math.max(88, Math.min(95, obs.low)) : sky.lowCoverPct;
-    out.low = mixPct(obs.low, effectiveLow); parts.push(`저 ${Math.round(out.low)}%`);
-    if (w >= 0.5 && sky.lowBaseKmAgl != null && effectiveLow > 0) {
-      const base = groundM / 1000 + sky.lowBaseKmAgl;
-      const oldThick = obs.lowDeckBaseKm != null && obs.lowDeckTopKm != null ? obs.lowDeckTopKm - obs.lowDeckBaseKm : NaN;
-      out.lowDeckBaseKm = base;
-      out.lowDeckTopKm = base + (Number.isFinite(oldThick) ? Math.max(0.3, oldThick) : 0.8);
-      parts.push(`밑면 ${Math.round(sky.lowBaseKmAgl * 1000)} m`);
-    }
-    // 단면 운량은 예보 것이라 METAR 와 어긋날 수 있음 — 저층이 0 이면 2 km 아래 단면도 비움(lowDeck 이 다시 생기지 않게)
-    if (w >= 0.5 && sky.lowCoverPct === 0 && out.profileHeightM && out.profileCoverPct) {
-      out.profileCoverPct = out.profileCoverPct.map((c, i) => (out.profileHeightM![i] - groundM < LOW_TOP_M ? 0 : c));
-      out.lowDeckBaseKm = undefined; out.lowDeckTopKm = undefined;
-    }
-  }
-  if (sky.midCoverPct != null) { out.mid = mixPct(obs.mid, sky.midCoverPct); parts.push(`중 ${Math.round(out.mid)}%`); }
-  if (w >= 0.5 && (sky.lowBaseKmAgl != null || sky.midBaseKmAgl != null)) { out.metarBaseKm = { low: sky.lowBaseKmAgl != null ? groundM / 1000 + sky.lowBaseKmAgl : undefined, mid: sky.midBaseKmAgl != null ? groundM / 1000 + sky.midBaseKmAgl : undefined }; remapProfileToBases(out); }
-  if (w < 0.5) { /* 약한 무게에서는 강수 문장은 건드리지 않음 */ }
-  else if (sky.raining || sky.snowing) { out.precipitation = Math.max(obs.precipitation ?? 0, 0.5); parts.push(sky.snowing ? '눈' : '비'); }
-  else if (out.precipitation != null && out.precipitation >= 0.3 && m.wx == null && sky.lowCoverPct != null) {
-    // 보고에 날씨가 없으면 지금 비는 안 옴 — 예보 강수를 0.1 아래로 내려 ns 가 되지 않게
-    out.precipitation = Math.min(out.precipitation, 0.05); parts.push('강수 없음');
-  }
-  const hhmm = new Date(m.timeMs).toISOString().slice(11, 16) + 'Z';
-  return { obs: out, sky, note: `METAR ${m.icao} ${Math.round(m.distanceKm)} km ${hhmm}${w < 1 ? ` (${Math.round(w * 100)}%)` : ''}: ${parts.join(' · ')}` };
-}
-
 const reportsCache = new Map<string, { at: number; reports: MetarObs[] }>();
 const CACHE_MS = 10 * 60_000;
 

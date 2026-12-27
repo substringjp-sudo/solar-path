@@ -14,7 +14,14 @@ const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 let version = 0;
 
-const sigOf = (r: readonly MetarObs[]) => `${r.length}|${r.reduce((a, m) => Math.max(a, m.timeMs), 0)}`;
+/** 보고 묶음의 내용 서명 — 공항마다 시각과 원문을 모두 봄(2026-12-27: 개수와 가장 늦은 시각만 봐서 한 공항만 바뀐 보고를 버리던 것). */
+const sigOf = (r: readonly MetarObs[]) => {
+  let h = 2166136261;
+  for (const line of r.map((m) => `${m.icao}@${m.timeMs}:${m.raw ?? JSON.stringify(m.layers)}`).sort()) {
+    for (let i = 0; i < line.length; i++) h = Math.imul(h ^ line.charCodeAt(i), 16777619);
+  }
+  return `${r.length}|${(h >>> 0).toString(36)}`;
+};
 
 /** 관측이 바뀔 때마다 1 씩 커집니다(화면이 다시 계산할지 보는 값). */
 export const observationVersion = (): number => version;

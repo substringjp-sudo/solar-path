@@ -6,8 +6,9 @@
  * (수원 2026-10-26 07:27 카드의 틈 원인 후보). 이제 τ 구간(없음·< 1.5·< 3·≥ 3)과 비 0.3 플래그, 중·상층 덱(0.5 km 눈금)이 키에 들어갑니다.
  */
 import { sunPosition } from '../../utils/astronomy/solarPosition';
-import type { CloudData } from '../../utils/weather/weather';
-import { applyMetarToObs, METAR_MAX_AGE_MIN, type MetarObs } from '../../utils/weather/metar';
+import type { CloudData, CloudPathData } from '../../utils/weather/weather';
+import { observerCorrectionOf } from '../../utils/weather/observedWeather';
+import { METAR_MAX_AGE_MIN, type MetarObs } from '../../utils/weather/metar';
 import { LAYER_BAND_KM, bandDeck } from '../../utils/weather/cloudProfile';
 import { GENUS_THRESHOLDS } from '../../utils/weather/cloudGenusForecast';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
@@ -74,17 +75,14 @@ export function volSceneKey(i: SceneKeyInput): string {
 }
 
 /**
- * 실제 관측 덮어쓰기(applyMetarToObs)를 반영해 실질적으로 시각 장면이 달라질 때만 METAR 식별을 키에 포함합니다.
- * 진입 직후 비동기 METAR 가 도착해도 창(±90분) 밖이거나 저·중층/강수 버킷이 그대로면 키를 유지해 불필요한 2차 재계산을 막습니다.
+ * 앱이 쓰는 키: **그리는 값과 같은 보정**(`observedWeather`)을 거친 관측점으로 만듭니다. 보정한 값의 칸이 달라질 때만 다시 만들고,
+ * 관측이 새로 와도 값이 그대로면 키를 유지합니다(진입 직후 2차 재계산 방지). 2026-12-27 전에는 공항 한 곳으로 덮어쓴 값을 따로 셈해
+ * 그리는 저층 50 % 를 키는 100 % 로 봤고, 나머지 공항이 바뀐 것은 몰랐습니다. `sample` 은 보정된 고리(`getInterpolatedWeather`)의 점을 넣으세요.
  */
-export function effectiveVolSceneKey(i: SceneKeyInput & { metar?: MetarObs | null }): string {
-  const base = volSceneKey({ ...i, metarId: '', metarTimeMs: null });
-  const m = i.metar;
-  const o = i.obs;
-  if (!m || !o) return base;
-  const applied = applyMetarToObs(o, m, i.sceneMs, i.elevM);
-  if (!applied) return base;
-  const withMetar = volSceneKey({ ...i, obs: applied.obs, metarId: '', metarTimeMs: null });
-  if (withMetar === base) return base;
-  return `${withMetar}|M:${m.icao}@${m.timeMs}`;
+export function effectiveVolSceneKey(i: SceneKeyInput & { path?: CloudPathData[] | null; metar?: MetarObs | null; metars?: readonly MetarObs[] | null }): string {
+  const fix = observerCorrectionOf({
+    path: i.path, obs: i.obs, lat: i.lat, lon: i.lon, groundM: i.elevM, sceneMs: i.sceneMs,
+    sunAltDeg: (sunPosition(new Date(i.sceneMs), i.lat, i.lon).altitude * 180) / Math.PI, metars: i.metars, nearestMetar: i.metar,
+  });
+  return volSceneKey({ ...i, obs: fix?.obs ?? i.obs, metarId: '', metarTimeMs: null });
 }

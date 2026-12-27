@@ -27,6 +27,14 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
     `export { aerosolOpticsFromObs } from '${ROOT}/src/utils/weather/sunVisibility';`,
     `export { starWeatherOf } from '${ROOT}/src/utils/astronomy/starTonight';`,
     `export { aerosolBeta } from '${ROOT}/src/utils/weather/sunsetPhysics';`,
+    `export { effectiveVolSceneKey } from '${ROOT}/src/engine/volumetric/sceneKey';`,
+    `export { observationsFor } from '${ROOT}/src/utils/weather/observationStore';`,
+    `export { snowFractionOf } from '${ROOT}/src/utils/weather/precipPhase';`,
+    `export { computePrecipitationState } from '${ROOT}/src/engine/scene/precipitationState';`,
+    `export { hazeFromObs } from '${ROOT}/src/engine/volumetric/liveSceneHaze';`,
+    `export { webGpuHazeOf } from '${ROOT}/src/engine-webgpu/WebGpuHaze.web';`,
+    `export { airHazeWgsl } from '${ROOT}/src/engine-webgpu/shaders/airHaze.wgsl';`,
+    `export { buildMacroWeatherField } from '${ROOT}/src/utils/weather/macroWeatherField';`,
   ].join('\n'));
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${stub}`, `--alias:expo-file-system/legacy=${stub}`, '--loader:.png=dataurl', '--loader:.json=json', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
   const M = await import('file://' + out);
@@ -68,6 +76,27 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
     return `AOD 예보 ${o.aod550} → 쓰는 값 ${aod.toFixed(2)}, 총운량 ${M.totalCoverOf(o).toFixed(0)} %`;
   });
 
+  // 2026-12-27 마무리 점검 ①~⑤
+  const wide = [...metars, report('RJTO', -0.1, -0.8, [{ cover: 'OVC', base: 2500 }])].filter(Boolean);
+  const keyOf = (o) => M.effectiveVolSceneKey({ sceneMs: now, lat, lon, elevM: groundM, metarId: '', obs: fc[0], sample: wx[4], satSig: '', ...o });
+  check('다시 만들기 키 = 그리는 값', () => { const k = keyOf({ path: obsPath }); assert.strictEqual(k, keyOf({ metars, metar: nearest })); assert.strictEqual(k, keyOf({ obs: wx[0] })); assert.notStrictEqual(k, keyOf({})); });
+  check('해 쪽 빛 · 기울기가 보정된 둘레를 봄', () => { const az = 232, alt = 9.9, a = M.buildMacroWeatherField(wx, az, alt), b = M.buildMacroWeatherField(fc, az, alt); assert(a.sunGap < b.sunGap - 0.01, `${b.sunGap} → ${a.sunGap}`); return `틈 ${b.sunGap.toFixed(2)} → ${a.sunGap.toFixed(2)}`; });
+  check('비 · 눈 비율은 한 식(입자 · 연무 · Windows)', () => {
+    for (const [t2mC, td2mC, freezingLevelM] of [[3, -4, 700], [0.8, 0.5, 900], [1, -3, 300], [-1, -2, 0], [12, 8, 2500]]) {
+      const o = { ...wx[0], t2mC, td2mC, freezingLevelM, precipitation: 1.5, snowfallCm: null };
+      assert.strictEqual(M.computePrecipitationState(o, 2, groundM).snowFrac, M.snowFractionOf(o, groundM, 2));
+    }
+    assert.strictEqual(M.snowFractionOf({}), 0);
+  });
+  check('Windows 공기 뿌염 = 앱 뿌염', () => {
+    for (const w of [{}, { precipitation: 8, humidity: 96 }, { precipitation: 1, t2mC: -3, td2mC: -4, freezingLevelM: 0 }, { visibilityObs: null, visibility: 400, humidity: 99 }]) {
+      const h = M.hazeFromObs({ ...wx[0], ...w }, 2, groundM), g = M.webGpuHazeOf(h, groundM / 1000);
+      assert.strictEqual(g.p[0], h?.aod ?? 0); assert.strictEqual(g.fogExtKm, h?.fogExtKm ?? 0); assert.strictEqual(g.p[1], h?.alpha ?? 1.3);
+    }
+  });
+
+  check('앱 연무 · 안개 식이 Windows 셰이더로 그대로 옮겨짐', () => { const w = M.airHazeWgsl('x'); for (const n of ['fn volEvalHaze(', 'fn volFogF(', 'fn volFogFlux(']) assert(w.includes(n), n); assert(!/\b(float|vec3 |highp|hdKeep|hazeP\b(?<!x\.hazeP)|fogP)\b/.test(w), '안 옮겨진 GLSL 이 남음'); });
+
   const far = new Date(now + 30 * 3600e3);
   check('먼 시각은 예보 그대로', () => { assert.strictEqual(strip(M.getInterpolatedWeather(obsPath, far)), strip(M.getForecastWeather(ring, far))); });
   check('관측이 없으면 예보 그대로', () => { assert.strictEqual(strip(plainWx), strip(fc)); });
@@ -81,6 +110,12 @@ const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m
   only('모형 AOD 를 직접 읽는 곳은 정해진 곳뿐', /\.aod550\b/, ['utils/weather/derivedWeather.ts', 'utils/weather/sunVisibility.ts', 'utils/weather/weather.ts', 'utils/weather/weatherInterp.ts', 'utils/weather/weatherTypes.ts', 'utils/weather/regionalAir.ts', 'utils/weather/skyTimeline.ts', 'utils/astronomy/starVisibility.ts', 'utils/astronomy/starTonight.ts', 'utils/learn/learnNoteData.ts', 'utils/learn/timeBriefing.ts', 'components/SkyScene3D/SkySceneWebGPU.web.tsx', 'components/SkyScene3D/skyScene3DUpdBase.tsx', 'components/LearnScreen/DataSection.tsx', 'components/LearnScreen/RawSamplesPanel.tsx', 'engine/volumetric/liveSceneBase.ts', 'engine/volumetric/liveSceneHaze.ts', 'engine/volumetric/cloudEnvTexture.ts']);
   only('구름 종류를 가르는 곳은 derivedWeather 를 거침', /\bclassifyGenus\(/, ['utils/weather/cloudGenusForecast.ts', 'utils/weather/derivedWeather.ts', 'components/LearnScreen/SkyCloudLayersTable.tsx']);
   only('METAR 를 받는 곳은 observationStore 뿐', /\bfetchMetarReports\(/, ['utils/weather/metar.ts', 'utils/weather/observationStore.ts']);
+  only('비 · 눈 비율 식은 precipPhase 뿐', /coldSnowFrac = precip > 0\s*\?\s*clamp|tempC <= |wetBulbApprox\) \/ /, []);
+  check('한 공항만 새로 보고해도 보관함이 바뀜', () => {
+    const b = { ...wide[1], raw: `${wide[1].raw} X`, layers: [{ cover: 'OVC', baseFtAgl: 2500 }] };
+    M.putObservations(lat, lon, wide); M.putObservations(lat, lon, [wide[0], b, wide[2]]);
+    assert(M.observationsFor(lat, lon).some((m) => m.icao === b.icao && m.layers[0].cover === 'OVC'), '옛 보고가 남음');
+  });
   fs.rmSync(dir, { recursive: true, force: true });
   process.exit(bad ? 1 : 0);
 })();

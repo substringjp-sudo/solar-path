@@ -389,7 +389,7 @@ export function useSky3D0(c: C0) {
   const simRef = useRef(sim);
   const weatherRef = useRef(interpolatedWeather);
   /** 볼륨 구름 배치용 그 시간(정시 + 30 분)의 날씨 — 시간 버킷·경로 자료·보간 날씨가 바뀔 때만 다시 계산. */
-  const volBucketWxRef = useRef<{ ms: number; path: CloudPathData[]; live: unknown; wx: any[] } | null>(null);
+  const volBucketWxRef = useRef<{ ms: number; path: CloudPathData[]; live: unknown; wx: any[]; seen: any[] } | null>(null);
   const layersRef = useRef(layers);
   const skySettingsRef = useRef(skySettings);
   // §126.7 볼륨 하늘 — 장면·생성 중 표시·마지막 층 키(층은 바뀔 때만 다시 만듦)·실패 표시

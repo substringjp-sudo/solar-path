@@ -16,7 +16,7 @@ import { resolveLayerWinds } from '../../utils/weather/skyColumn';
 import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
-import { correctObserver, observerAnchorWeight, observerCorrectionAt, satNightWeight } from '../../utils/weather/observedWeather';
+import { correctRingPoints, observerAnchorWeight, observerCorrectionOf, satNightWeight } from '../../utils/weather/observedWeather';
 import { withHazeRegion } from './hazeRegion';
 import { groundInputOf } from './groundBounce';
 import { assimilateMacroRing } from '../../utils/weather/dataAssimilation'; import { assimilateSatRing } from '../../utils/weather/satelliteCloud'; import { getSatCloudFor } from '../../utils/weather/satelliteCloudStore';
@@ -73,7 +73,7 @@ function observeScene(a: LiveSceneArgs) {
   // 관측 보정은 `observedWeather` 한 곳에서만 합니다. 고리에 보정이 매달려 있으면(앱 화면) 다른 화면이 읽는 바로 그 값을, 없으면(하네스 · 시험) 같은 식으로 여기서 구합니다.
   const obsRaw = a.obs ?? (a.interpolatedWeather?.[0] ?? (a.pathData?.length ? getForecastWeather(a.pathData, a.date)[0] ?? null : null));
   const sat = a.satCloud === undefined ? getSatCloudFor(a.lat, a.lon, ms) : a.satCloud;
-  const fix = observerCorrectionAt(a.pathData, ms) ?? (obsRaw ? correctObserver({ obs: obsRaw, lat: a.lat, lon: a.lon, groundM: a.heightM, sceneMs: ms, sunAltDeg, metars: a.metars, nearestMetar: a.metar, sat }) : null);
+  const fix = observerCorrectionOf({ path: a.pathData, obs: obsRaw, lat: a.lat, lon: a.lon, groundM: a.heightM, sceneMs: ms, sunAltDeg, metars: a.metars, nearestMetar: a.metar, sat });
   const metarOv = fix?.assim.assimilated ? { obs: fix.assim.obs, note: fix.assim.diagnostics.note } : null;
   const assimilation = fix?.assim.diagnostics ?? null;
   const visFix = fix?.visFix ?? null;
@@ -86,23 +86,25 @@ function observeScene(a: LiveSceneArgs) {
     layers: [],
     ground: groundInputOf(a, obs, a.metar),
   };
-  return { sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base, sat };
+  return { fix, sun, sunAz, sunAltDeg, obsRaw, metarOv, assimilation, visFix, obs0, obs, base, sat };
 }
 
 /** 거시 상태장 · 층별 종류 판정(forecast · renderForecast). */
 function weatherStage(c: C1) {
-  const { a, sunAz, sunAltDeg, metarOv, obs } = c;
+  const { a, fix, sat, sunAz, sunAltDeg, obs } = c;
   // §132 거시 상태장: 주변 10여개 좌표로부터 동서/남북 1차 운량 기울기와 해 방향 직달광 차폐율 계산
   const interpolatedList = (a.interpolatedWeather && a.interpolatedWeather.length > 1)
     ? a.interpolatedWeather
     : (a.pathData?.length ? getForecastWeather(a.pathData, a.date) : [obs]);
-  const macro = buildMacroWeatherField(dropSeamCopies(interpolatedList), sunAz, sunAltDeg, metarOv ? { low: obs.low, mid: obs.mid, high: obs.high } : undefined);
+  // 보정된 둘레(다른 화면이 읽는 것과 같은 식) — 해 쪽 빔 · 기울기 · 먼 구름 판정이 봅니다. `interpolatedList` 는 거시 격자(macroRingStage)가 매듭 시각에 따로 보정하므로 예보 그대로.
+  const ringNow = fix ? correctRingPoints(interpolatedList, fix, { lat: a.lat, lon: a.lon, groundM: a.heightM }, a.metars, sat, a.date.getTime()) : interpolatedList;
+  const macro = buildMacroWeatherField(dropSeamCopies(ringNow), sunAz, sunAltDeg);
 
   const forecast = genusForecastOf(obs, a.heightM, sunAltDeg);
   // 0 < 운량 < 20% 구간에서 classifyGenus 기본 문턱(minCover=20) 때문에 genus 가 null(legacy 기본 잡음)로 빠져
   // 20% 경계를 넘을 때 구름 형태가 통째로 튀는 현상을 막기 위해 렌더용 보조 분류는 최소 운량 바닥을 20%로 올려 판정합니다.
   const renderForecast = genusForecastOf(obs, a.heightM, sunAltDeg, 20);
-  return { interpolatedList, macro, forecast, renderForecast };
+  return { interpolatedList, ringNow, macro, forecast, renderForecast };
 }
 
 /** 층별 바람 · 하루 경로 통계 · 전단 · 흐름 시드 · 드리프트. */
@@ -247,13 +249,13 @@ function flowOptsStage(c: C4) {
 
 /** 층 목록 · 먼 구름 전용 레인(farOnlyLayer). */
 function layerSeedStage(c: C5) {
-  const { a, obs, interpolatedList, forecast, dayFairLowGenus, dayHighMeanPct, tileCoverEnvelope, flowOpts } = c;
+  const { a, obs, ringNow, forecast, dayFairLowGenus, dayHighMeanPct, tileCoverEnvelope, flowOpts } = c;
   const groundKm = a.heightM / 1000;
   const layers: VolumetricLayerInput[] = [];
   // 2026-11-19 먼 구름만 있는 층(서울 일출: 관측점 저층 0~11 %, 동쪽 70~130 km 저층 47~76 %). 관측점 운량이 0 이면 레인이 없어
   // 테두리 덱(50~385 km)이 그 층을 아예 그리지 못했음 → 고리 400 km 안 상위 분위수(p90)가 15 % 이상이거나 하루 중 그 띠에 구름이 있으면 작은 운량 레인을 유지합니다.
   // 타일 운량은 volumetricScene 의 macroTileCover 가 고리 값으로 올리고, 가까운 하늘은 거시 문턱이 관측점 운량(≈0)으로 깎습니다.
-  const farRing = interpolatedList.filter(q => Number.isFinite(q.distance) && (q.distance ?? 0) > 0 && (q.distance ?? 0) <= 400);
+  const farRing = ringNow.filter(q => Number.isFinite(q.distance) && (q.distance ?? 0) > 0 && (q.distance ?? 0) <= 400);
   // 하루 중 잠깐이라도 구름이 있었다는 이유(tileCoverEnvelope = 0.96)만으로 관측점 0%인 맑은 시각에도 farOnlyLayer가 상시 켜지지 않도록 하되,
   // 해질녘 서쪽 지평선처럼 특정 방위에만 원거리 구름대가 몰린 경우(예: 180~360km 56~65%)가 전체 p90 문턱에서 탈락하지 않도록
   // 주변 고리 p90 ≥ 15% 또는 단일 방위 최대치 ≥ 25% 이면 먼 구름 전용 레인을 활성화합니다.

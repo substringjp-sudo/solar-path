@@ -44,27 +44,6 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   ok(ovc.lowCoverPct === 100 && ovc.midCoverPct === null, `OVC005: 저 100 %, 중층 알 수 없음`);
   const cav = M.metarSky(i);
   ok(cav.lowCoverPct === 0 && cav.midCoverPct === null && cav.lowBaseKmAgl === null, `CAVOK: 저 0 %, 중층 모름`);
-  console.log('[3] 덮어쓰기 창');
-  const obs = { low: 24, mid: 50, high: 100, lowDeckBaseKm: 1.2, lowDeckTopKm: 1.9, precipitation: 0, distance: 0, azimuthOffset: 0, directNormalIrradiance: 400 };
-  const ov = M.applyMetarToObs(obs, { ...k, distanceKm: 30 }, T0 - 60 * 60_000, 100);
-  ok(ov && ov.obs.low === 75 && near(ov.obs.lowDeckBaseKm, 0.557, 0.001) && near(ov.obs.lowDeckTopKm, 0.557 + 0.7, 0.001) && ov.obs.precipitation === 0.5, `60 분 전·30 km → 저 ${ov?.obs.low}% 밑면 ${ov?.obs.lowDeckBaseKm?.toFixed(3)} km 윗면 ${ov?.obs.lowDeckTopKm?.toFixed(3)} 강수 ${ov?.obs.precipitation}`);
-  ok(obs.low === 24 && obs.lowDeckBaseKm === 1.2, '원본 obs 불변');
-  // 2026-11-27: 창 밖은 한 번에 끊기지 않고 서서히 — 보고 ±90 분 · 60 km 는 무게 1, 240 분 · 120 km 에서 0. 숫자(운량)는 무게만큼 섞임.
-  const late = M.applyMetarToObs(obs, { ...k, distanceKm: 30 }, T0 + 2 * 3600_000, 100);
-  ok(late && late.obs.low > 24 && late.obs.low < 75 && near(late.obs.low, 24 + (75 - 24) * 0.8, 0.01), `2 시간 뒤 → 무게 0.8 로 섞임(저 ${late?.obs.low?.toFixed(1)}%)`);
-  ok(M.applyMetarToObs(obs, { ...k, distanceKm: 30 }, T0 + 4 * 3600_000, 100) === null, '4 시간 뒤 → 무게 0 → 무시');
-  const far = M.applyMetarToObs(obs, { ...k, distanceKm: 80 }, T0, 100);
-  ok(far && near(far.obs.low, 24 + (75 - 24) * (40 / 60), 0.01), `80 km → 무게 0.67 로 섞임(저 ${far?.obs.low?.toFixed(1)}%)`);
-  ok(M.applyMetarToObs(obs, { ...k, distanceKm: 130 }, T0, 100) === null, '130 km → 무게 0 → 무시');
-  ok(M.applyMetarToObs(obs, null, T0, 100) === null, 'METAR 없음 → null');
-  const ovRain = M.applyMetarToObs({ ...obs, low: 94.3, total: 98.8, precipitation: 0.45 }, { ...k, distanceKm: 39 }, T0, 4);
-  ok(ovRain && ovRain.obs.low >= 88 && near(ovRain.obs.lowDeckBaseKm, 0.461, 0.01) && /METAR RJNK/.test(ovRain.note),
-    `강수+만운 예보 유지: 공항 BKN 도 저 ${ovRain?.obs.low}%·밑면 ${ovRain?.obs.lowDeckBaseKm?.toFixed(3)} km 유지`);
-  console.log('[4] CAVOK·강수');
-  const obs2 = { ...obs, low: 60, precipitation: 0.5, profileHeightM: [200, 800, 1500, 3000, 5000], profileCoverPct: [10, 60, 40, 30, 0] };
-  const ov2 = M.applyMetarToObs(obs2, { ...i, distanceKm: 10 }, T0, 50);
-  ok(ov2 && ov2.obs.low === 0 && ov2.obs.lowDeckBaseKm === undefined && ov2.obs.profileCoverPct.join() === '0,0,0,30,0' && ov2.obs.precipitation === 0.05, `CAVOK: 저 ${ov2?.obs.low}%, 단면 ${ov2?.obs.profileCoverPct.join()}, 강수 ${ov2?.obs.precipitation}`);
-  ok(ov2 && /METAR RKSI 10 km 14:00Z/.test(ov2.note), `요약: ${ov2?.note}`);
   console.log('[5] 위성 DNI');
   ok(S.pickDni({ directNormalIrradiance: 400, satDirectNormalIrradiance: 29 }).dni === 29 && S.pickDni({ directNormalIrradiance: 400, satDirectNormalIrradiance: 29 }).source === 'sat', '관측 있으면 관측');
   ok(S.pickDni({ directNormalIrradiance: 400 }).source === 'fc' && S.pickDni({ directNormalIrradiance: 400, satDirectNormalIrradiance: null }).dni === 400, '관측 없으면 예보');

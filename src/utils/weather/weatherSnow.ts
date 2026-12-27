@@ -1,4 +1,5 @@
 /** 시간별 적설 깊이 — weather.ts 에서 분리. */
+import { snowFractionOf } from './precipPhase';
 import type { HourlyCloudData } from './weatherTypes';
 /**
  * 열역학 시계열을 관측점 시각 **문자열**에 맞춰 붙입니다. 짝이 없는 시각은 NaN — 바람처럼 앞 시각을 물려받지 않습니다
@@ -20,7 +21,7 @@ export function computeHourlySnowDepthCm(
       ? (tempC! * 0.65 + tdC! * 0.35)
       : (Number.isFinite(tempC) ? tempC! : 5);
     const precipMm = Math.max(0, hourly.precipitation?.[i] ?? 0);
-    const snowFrac = Math.max(0, Math.min(1, (1.2 - wetBulbApprox) / 2.0));
+    const snowFrac = snowFractionOf({ t2mC: tempC, td2mC: tdC });
     const stepSnowCm = sfCm && Number.isFinite(sfCm[i])
       ? Math.max(0, sfCm[i])
       : precipMm * snowFrac * (wetBulbApprox < -2 ? 1.15 : 0.95);

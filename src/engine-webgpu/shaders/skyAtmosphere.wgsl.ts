@@ -4,10 +4,15 @@
  * ForeScape 표준 오른손 좌표계(+X = 동, +Y = 천정, +Z = 남 / -Z = 북)로 통일해
  * Phase 2 DEM 지형·해수면·3D 건물과 1:1 정렬됩니다.
  */
+import { AIR_HAZE_FIELDS, airHazeWgsl } from './airHaze.wgsl';
+import { airRegionWgsl } from './airRegion.wgsl';
+import { CLOUD_GROUND } from './cloudWeather.generated';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
 
 export const SKY_ATMOSPHERE_WGSL = /* wgsl */ `
 ${BRUNETON_COMMON_WGSL}
+
+${CLOUD_GROUND.wgsl}
 
 struct FrameUniforms {
   // x: camAzRad, y: camElRad, z: tanHalfFovY, w: aspect
@@ -18,8 +23,13 @@ struct FrameUniforms {
   moon: vec4<f32>,
   // x: eyeAltitudeKm, y: urbanGlow (0..1), z: starBrightness, w: lstRad (지방항성시)
   obs: vec4<f32>,
-  // x: latRad, y: showFlags (bit0:sun, bit1:moon, bit2:stars, bit3:milkyway), z: timeSec, w: horizonHazeExt
+  // x: latRad, y: showFlags (bit0:sun, bit1:moon, bit2:stars, bit3:milkyway), z: timeSec, w: 지표 소광(연무 + 안개, 1/km)
   flags: vec4<f32>,
+  // x: 구름 그늘, y: 구름을 지난 확산광 몫, z: 구름 밑면(해발 km)
+  airObs: vec4<f32>,
+  airOn: vec4<f32>,
+  air: array<vec4<f32>, 8>,
+${AIR_HAZE_FIELDS}
 };
 
 @group(0) @binding(0) var<uniform> atm: AtmosphereParams;
@@ -30,6 +40,8 @@ struct FrameUniforms {
 @group(0) @binding(5) var irradianceTex: texture_2d<f32>;
 @group(0) @binding(6) var linearSamp: sampler;
 
+${airRegionWgsl('frame', 'frame.airObs.xy')}
+${airHazeWgsl('frame')}
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) ndc: vec2<f32>,
@@ -202,51 +214,16 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     skyRad += (twSolarArch + beltOfVenus) * (twWindow * twClearSky * horFade);
   }
 
-  var discHazeT = vec3<f32>(1.0);
-  var horizonGlow = vec3<f32>(0.0);
-  var horizonFogBlend: f32 = 0.0;
-  if (hazeExt > 0.015) {
-    let sinV = max(rd.y, 0.0);
-    let viewMass = 1.0 / (sinV + 0.065 * exp(-14.0 * sinV));
-    let aeroPart = min(hazeExt, 0.45);
-    let fogPart = max(hazeExt - 0.45, 0.0);
-    let tauVert = aeroPart * 0.32 + fogPart * 0.14;
-    let tauSky = min(tauVert * viewMass * exp(-sinV * 6.0), 4.0);
-    let hazeT = exp(-tauSky);
-
-    let rawSinS = max(sunDir.y, 0.0);
-    let mSun = 1.0 / (rawSinS + 0.055 * exp(-16.0 * rawSinS));
-    let tauAeroVert = min(hazeExt, 0.50) * 0.55;
-    let tauFogVert = max(hazeExt - 0.50, 0.0) * 0.15;
-    let tauSunHaze = vec3<f32>(0.88, 1.0, 1.18) * (tauAeroVert * 0.68 * mSun) + vec3<f32>(0.2604 * tauFogVert * mSun);
-    let sunHazeT = exp(-min(tauSunHaze, vec3<f32>(40.0)));
-    discHazeT = exp(-min(vec3<f32>(0.88, 1.0, 1.18) * (tauAeroVert * mSun) + vec3<f32>(tauFogVert * mSun), vec3<f32>(40.0)));
-
-    let sunIrrH = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, r, muS)
-                * sunHazeT * atm.sunRadToLum.xyz * smoothstep(-0.04, 0.06, sunDir.y);
-    let skyIrrH = sampleIrradiance2D(atm, irradianceTex, linearSamp, r, muS) * atm.skyRadToLum.xyz;
-
-    let fogIso = smoothstep(0.45, 2.5, hazeExt);
-    let isoPhase = 1.0 / (4.0 * PI);
-    let phaseH = mix(min(miePhase(0.68, nu), 0.65), isoPhase, fogIso * 0.85);
-    let twoStreamDamp = 1.0 / (1.0 + 0.105 * tauFogVert);
-    let hazeGlow = (sunIrrH * (0.035 + 0.26 * phaseH) + skyIrrH * (0.26 * twoStreamDamp)) * (1.0 / PI);
-    horizonGlow = hazeGlow;
-    horizonFogBlend = clamp(1.0 - exp(-hazeExt * 0.55), 0.0, 0.92);
-
-    let horizonTarget = mix(skyRad * 0.35 + hazeGlow * 0.65, hazeGlow, fogIso * 0.85);
-    skyRad = mix(horizonTarget, skyRad, hazeT);
-  }
-
   // 야간 도시 하늘빛(Urban Skyglow Dome) — 지평선 근처 연무에 번지는 따뜻한 인공광 산란 돔
   let urbanW = clamp(frame.obs.y, 0.0, 1.0) * nightW;
   var urbanDomeMask: f32 = 0.0;
+  var urbanDome = vec3<f32>(0.0);
   if (urbanW > 0.001 && rd.y > -0.04) {
     let el = max(rd.y, 0.0);
     let aboveHor = smoothstep(-0.04, 0.015, rd.y);
     let hazeBoost = 1.0 + clamp(hazeExt * 1.4, 0.0, 1.6);
     let domeProf = exp(-el * 6.5) + 0.08 * exp(-el * 1.8);
-    skyRad += vec3<f32>(1.00, 0.62, 0.34) * (0.0016 * urbanW * hazeBoost * domeProf * aboveHor);
+    urbanDome = vec3<f32>(1.00, 0.62, 0.34) * (0.0016 * urbanW * hazeBoost * domeProf * aboveHor);
     urbanDomeMask = clamp(urbanW * hazeBoost * exp(-el * 5.0) * aboveHor, 0.0, 1.0);
   }
 
@@ -262,7 +239,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
         let discEdge = 1.0 - smoothstep(0.92, 1.06, angDist);
         let limb = 0.62 + 0.38 * sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
         let solarRad = (atm.solarAndRadius.xyz / (PI * sunAngR * sunAngR)) * atm.sunRadToLum.xyz;
-        radiance += solarRad * transmittance * discHazeT * discEdge * limb * 0.00045;
+        radiance += solarRad * transmittance * discEdge * limb * 0.00045;
       }
     }
 
@@ -307,15 +284,18 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     // 원거리 수평선 너머 배경 지면 (65km DEM 메쉬 바깥쪽을 자연스럽게 연결)
     let skyIrr = sampleIrradiance2D(atm, irradianceTex, linearSamp, botR, muS) * atm.skyRadToLum.xyz;
     let sunIrr = atm.solarAndRadius.xyz * getTransmittanceToSun(atm, transmittanceTex, linearSamp, botR, muS)
-               * discHazeT * max(sunDir.y, 0.0) * atm.sunRadToLum.xyz;
+               * max(sunDir.y, 0.0) * atm.sunRadToLum.xyz;
     let groundAlbedo = vec3<f32>(0.055, 0.062, 0.068);
-    var groundLit = groundAlbedo * (skyIrr + sunIrr) * (1.0 / PI) + vec3<f32>(0.00008, 0.00011, 0.00016);
-    if (hazeExt > 0.015) {
-      groundLit = mix(groundLit, horizonGlow, horizonFogBlend);
-    }
+    let groundLit = groundAlbedo * (skyIrr + sunIrr) * (1.0 / PI) + vec3<f32>(0.00008, 0.00011, 0.00016);
     let distFade = exp(min(mu, 0.0) * 18.0);
     radiance = mix(groundLit, skyRad, distFade);
   }
+
+  // 눈앞 연무 · 안개(앱과 같은 식) — 하늘 · 해 · 별을 모두 같은 두께로 가림. 구름 앞 몫은 구름 셰이더가 셈
+  let airS = max(rd.y, 0.0);
+  let shellKm = (sqrt(airS * airS + 2.0 * max(frame.airObs.z - frame.obs.x, 0.02) / 6360.0) - airS) * 6360.0;
+  let haze = airHaze(rd, sunDir, r, frame.obs.x, hazePathUp(frame.obs.x, rd.y, 1e4), regionalAir(rd, 0.0, clamp(shellKm, 0.05, 120.0)), hazeNightE(sunAlt, moonDir.y, frame.moon.w), 1.0);
+  radiance = radiance * haze.trans + haze.light + urbanDome;
 
   // Phase 3: 선형 HDR 출력 (노출 · Bloom · ACES · sRGB 변환은 Post-Process 패스에서 일괄 처리)
   return vec4<f32>(max(radiance, vec3<f32>(0.0)), 1.0);

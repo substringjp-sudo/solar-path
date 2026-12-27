@@ -57,13 +57,13 @@ const ok = (cond, msg) => {
   ok(kNoMetar === kMetarClear, '창(±90m) 내여도 METAR 저·중층 변화가 없으면 effectiveVolSceneKey 동일 (재계산 0회)');
 
   const metarChanged = {
-    icao: 'RJGG', lat: 34.85, lon: 136.8, distanceKm: 18, timeMs: t0 - 15 * 60_000,
+    icao: 'RJNH', lat: 34.85, lon: 137.24, distanceKm: 4, timeMs: t0 - 15 * 60_000,
     raw: 'BKN035', layers: [{ cover: 'BKN', baseFtAgl: 3500 }], clearBelowM: null, wx: null,
   };
   const kMetarLow = M.effectiveVolSceneKey({
     sceneMs: t0, lat: 34.8155, lon: 137.2331, elevM: 4, metarId: '', metar: metarChanged, obs: baseObs, sample: { low: 0, mid: 0, high: 80 },
   });
-  ok(kMetarLow !== kNoMetar, 'METAR 가 저층 BKN 75% 를 실제 관측하면 키 변경됨');
+  ok(kMetarLow !== kNoMetar, '4 km 공항이 저층 BKN 을 보고하면 키 변경됨');
 
   const kOutWindow = M.effectiveVolSceneKey({
     sceneMs: t0 + 180 * 60_000, lat: 34.8155, lon: 137.2331, elevM: 4, metarId: '', metar: metarChanged, obs: baseObs, sample: { low: 0, mid: 0, high: 80 },

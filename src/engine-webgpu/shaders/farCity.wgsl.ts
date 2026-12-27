@@ -111,7 +111,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
     if (wHash < winRate) {
       let fy = fract(in.localY / 4.0);
       let dKm = distM * 0.001;
-      let hazeExtEst = max(world.haze.y, 0.0) + max(0.0, world.haze.x - 0.015) * 1.35;
+      let hazeExtEst = world.haze.y + world.haze.x;
       let hazeSoft = clamp(1.0 - exp(-hazeExtEst * dKm * 0.45), 0.0, 0.85);
       let rawBand = mix(smoothstep(0.15, 0.30, fy) * (1.0 - smoothstep(0.72, 0.88, fy)), 0.72, smoothstep(2500.0, 7500.0, distM));
       let band = mix(rawBand, 0.62, hazeSoft);

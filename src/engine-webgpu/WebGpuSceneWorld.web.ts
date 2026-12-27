@@ -29,10 +29,12 @@ import {
   type MinimalGPUTexture,
   type WebGpuDemPatchData,
 } from './webgpuTypes';
+import { HAZE_FLOATS, writeHaze, type WebGpuHaze } from './WebGpuHaze.web';
 
 // WorldUniforms: 12 x vec4<f32> = 48 floats = 192 bytes
 const WORLD_AIR_OFFSET = 48;
-const WORLD_UNIFORM_FLOATS = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
+const WORLD_HAZE_OFFSET = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
+const WORLD_UNIFORM_FLOATS = WORLD_HAZE_OFFSET + HAZE_FLOATS;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
 // TerrainExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (landcoverMeta + bldHeightMeta)
 const TERRAIN_EXTRA_FLOATS = 8;
@@ -280,9 +282,7 @@ export interface WorldFrameParams {
   airRegion: readonly number[] | null;
   /** 구름층을 지난 확산광 몫(앱 cloudSkyT) */
   cloudSkyT: number;
-  betaMie: number;
-  fogExtKm: number;
-  hazeTopKm: number;
+  haze: WebGpuHaze;
   eyeHeightM: number;
   viewportHeight: number;
   dpr: number;
@@ -995,9 +995,11 @@ export class WebGpuSceneWorld {
     d[38] = params.cloudSunTrans;
     d[39] = params.dpr;
     // haze
-    d[40] = params.betaMie;
-    d[41] = params.fogExtKm;
-    d[42] = params.hazeTopKm;
+    const hz = params.haze;
+    d[40] = hz.surfExtKm;
+    d[41] = hz.fogExtKm;
+    d[42] = hz.f[1];
+    writeHaze(d, WORLD_HAZE_OFFSET, hz);
     d[43] = params.viewportHeight;
     // urbanMeta
     d[44] = this.urbanMeta.halfM;

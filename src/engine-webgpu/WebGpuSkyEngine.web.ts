@@ -9,6 +9,10 @@ import { groundBounceOf, newGroundBounce } from '../engine/volumetric/groundBoun
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
+import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
+import type { HazeInput } from '../engine/volumetric/hazeTypes';
+import { HAZE_FLOATS, webGpuHazeOf, writeHaze } from './WebGpuHaze.web';
+import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
 import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
@@ -29,7 +33,10 @@ import {
 } from './webgpuTypes';
 
 const DEG2RAD = Math.PI / 180;
-const FRAME_UNIFORM_FLOATS = 20;
+// 앞 20칸 + 관측점 공기 4 + 둘레 공기 36 + 연무 16
+const FRAME_AIR_OFFSET = 24;
+const FRAME_HAZE_OFFSET = FRAME_AIR_OFFSET + AIR_REGION_FLOATS;
+const FRAME_UNIFORM_FLOATS = FRAME_HAZE_OFFSET + HAZE_FLOATS;
 const FRAME_UNIFORM_BYTES = FRAME_UNIFORM_FLOATS * 4;
 
 /** UTC ms + 경도(deg) → 지방 항성시(Local Sidereal Time, rad) */
@@ -74,6 +81,8 @@ export class WebGpuSkyEngine {
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
   private readonly frameData = new Float32Array(FRAME_UNIFORM_FLOATS);
+  /** 구름 장면의 공기 뿌염(장면이 있을 때만; value 가 undefined 면 맑은 공기) */
+  private sceneHaze: { value: HazeInput | undefined } | null = null;
 
   private depthTexture: MinimalGPUTexture | null = null;
   private disposed = false;
@@ -248,6 +257,7 @@ export class WebGpuSkyEngine {
     if (this.disposed) return;
     this.effects.setCloudWeather(weather);
     this.light.setCloudSky(weather?.sky ?? null);
+    this.sceneHaze = weather ? { value: weather.haze } : null;
   }
 
   getBuildingCount(): number {
@@ -342,7 +352,9 @@ export class WebGpuSkyEngine {
     const lowCov = input.showClouds ? Math.max(0, Math.min(1, input.cloudLow)) : 0;
 
     // 1) 하늘 유니폼 갱신
-    const horizonHazeExt = Math.max(0, input.fogExtKm + Math.max(0, input.betaMie - 0.015) * 1.15);
+    // 구름 장면이 있으면 앱과 같은 장면의 연무(습한 막이 맡은 몫을 뺀 값), 없으면 관측점 날씨에서 바로
+    const haze = webGpuHazeOf(this.sceneHaze ? this.sceneHaze.value : input.haze, input.observerGroundElevM * 0.001);
+    const horizonHazeExt = haze.surfExtKm + haze.fogExtKm;
     const nearBlds = this.world.getBuildingCount();
     const farBlds = this.world.getFarBuildingCount();
     const urbanDensity = Math.max(
@@ -372,6 +384,11 @@ export class WebGpuSkyEngine {
     f[17] = flagBits;
     f[18] = input.timeSec;
     f[19] = horizonHazeExt;
+    f[20] = light.sky.shade;
+    f[21] = Math.max(0.05, light.sky.deckT);
+    f[22] = input.cloudAltLowKm;
+    writeAirRegion(f, FRAME_AIR_OFFSET, light.sky.region);
+    writeHaze(f, FRAME_HAZE_OFFSET, haze);
     this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
 
     // 2) 지형·바다·건물·원거리 도시 월드 유니폼 갱신
@@ -395,9 +412,7 @@ export class WebGpuSkyEngine {
       cloudSunTrans,
       airRegion: light.sky.region,
       cloudSkyT: Math.max(0.05, light.sky.deckT),
-      betaMie: input.betaMie,
-      fogExtKm: input.fogExtKm,
-      hazeTopKm: input.hazeTopKm,
+      haze,
       eyeHeightM: input.eyeHeightM,
       viewportHeight: pixelH,
       dpr: input.dpr,
@@ -427,6 +442,7 @@ export class WebGpuSkyEngine {
           windV: input.windV,
           urbanGlow,
           hazeExt: horizonHazeExt,
+          haze,
           airShade: light.sky.shade,
           airRegion: light.sky.region,
           ground: groundBounceOf(light.sky.ground, sunAltRad, light.sky.shade, light.sky.region, this.groundNow),
@@ -465,11 +481,11 @@ export class WebGpuSkyEngine {
 
     this.world.encodeIntoPass(pass, input.showBuildings);
 
-    if (input.precipMmH > 0.02) {
-      const precipIntensity = Math.max(0, Math.min(1, Math.sqrt(input.precipMmH / 6.0)));
-      const snowFactor = input.tempC <= 0.5 ? 1.0 : input.tempC >= 2.5 ? 0.0 : (2.5 - input.tempC) / 2.0;
-      const windSpeed = Math.hypot(input.windU, input.windV);
-      const windSlant = Math.max(-0.45, Math.min(0.45, (input.windU * rightX - input.windV * rightZ) * 0.015 + Math.min(0.18, windSpeed * 0.006)));
+    if (input.precip.active) {
+      const pr = input.precip;
+      // 화면에서 보이는 기울기 = 가로 바람 ÷ 떨어지는 속도(비 10.5 · 눈 1.35 m/s)
+      const fall = RAIN_FALL_MPS + (SNOW_FALL_MPS - RAIN_FALL_MPS) * pr.snowFrac;
+      const windSlant = Math.max(-0.45, Math.min(0.45, (pr.windX * rightX + pr.windZ * rightZ) / fall));
       this.effects.encodePrecipitation(pass, {
         camAzRad,
         camElRad,
@@ -477,8 +493,8 @@ export class WebGpuSkyEngine {
         timeSec: input.timeSec,
         sunDir: [sunX, sunY, sunZ],
         sunAltRad,
-        precipIntensity,
-        snowFactor,
+        precipIntensity: pr.intensity,
+        snowFactor: pr.snowFrac,
         windSlant,
         moonFraction: Math.max(0, Math.min(1, input.moonFraction)),
       });

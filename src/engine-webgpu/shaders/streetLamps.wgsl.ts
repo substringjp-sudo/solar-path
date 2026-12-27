@@ -124,7 +124,7 @@ fn vsMain(
   let size = clamp(raw, 1.5 * px, 8.5 * px * clamp(sqrt(max(1.0, zoom)), 1.0, 1.85));
   let area = pow(min(1.0, raw / size), 1.75);
   let distGain = 1.0 / pow(1.0 + d * 0.001 / 3.2, 0.88);
-  let extKm = max(world.haze.y, 0.0) + max(0.0, world.haze.x - 0.015) * 1.35 + 0.035;
+  let extKm = world.haze.y + world.haze.x;
   let haze = exp(-extKm * d * 0.001 * 0.8);
   let fade = (1.0 - smoothstep(26000.0, 30500.0, d)) * smoothstep(240.0, 330.0, d);
 

@@ -743,7 +743,7 @@ fn shadeWaterSurface(
   let cloudRefl = sampleReflectedCloud(R);
   skyRefl = skyRefl * cloudRefl.a + cloudRefl.rgb;
 
-  let hazeExt = max(world.haze.y + max(world.haze.x - 0.015, 0.0) * 1.15, 0.0);
+  let hazeExt = world.haze.y + world.haze.x;
   if (hazeExt > 0.02) {
     let horizonFogRefl = (light.skyIrr * 0.26 + globalSunIrr * 0.06) * (1.0 / PI);
     let hazeReflW = clamp(1.0 - exp(-hazeExt * 0.55), 0.0, 0.85) * (1.0 - smoothstep(0.0, 0.35, R.y));

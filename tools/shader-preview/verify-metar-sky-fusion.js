@@ -54,7 +54,4 @@ console.log('[6] 없음');
 ok(B.fusedSkyFromReports([], T, LAT, LON) === null, '보고 없으면 null');
 ok(B.fusedSkyFromReports([rep('FAR', 33.5, 126.5, [{ cover: 'BKN', base: 3000 }])], T, LAT, LON) === null, '먼 공항뿐이면 null');
 ok(B.fusedSkyFromReports([RKSM, RKSS], T + 9 * 3600e3, LAT, LON) === null, '9 시간 지난 보고뿐이면 null');
-console.log('[7] 연결');
-const src = fs.readFileSync(path.join(ROOT, 'src/engine/volumetric/liveScene.ts'), 'utf8');
-ok(/fusedSkyFromReports\(a\.metars/.test(src) && /applyMetarToObs\(obsRaw, a\.metar, a\.date\.getTime\(\), a\.heightM, skyFix \? \{ sky: skyFix\.sky \} : \{\}\)/.test(src), '장면이 모은 하늘을 덮어쓰기에 넘김');
 console.log(`\n${pass} PASS / ${fail} FAIL`); process.exit(fail ? 1 : 0);

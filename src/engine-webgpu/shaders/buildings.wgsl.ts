@@ -382,7 +382,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     let fresnel = (0.045 + 0.955 * pow(1.0 - ndotv, 5.0)) * glassReflect;
 
     let clearSkyW = smoothstep(0.16, 0.92, globalCloudTrans);
-    let fogReflDamp = exp(-max(world.haze.y, 0.0) * 0.45 - max(0.0, world.haze.x - 0.02) * 0.65);
+    let fogReflDamp = exp(-max(world.haze.y, 0.0) * 0.45 - world.haze.x * 0.48);
 
     let R = reflect(rd, gN);
     let botR = atm.radiiAndMieG.x;

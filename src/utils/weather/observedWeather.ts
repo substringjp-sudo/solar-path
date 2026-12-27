@@ -91,20 +91,20 @@ export function observerCorrectionAt(path: CloudPathData[] | null | undefined, m
 
 const BANDS = ['low', 'mid', 'high'] as const;
 
+/** 관측점 보정을 구하는 공용 입구: 고리에 매달린 보정이 있으면 그것(다른 화면과 같은 값), 없으면(하네스 · 시험) 받은 보고로 같은 식. */
+export function observerCorrectionOf(a: Omit<ObserverCorrectionArgs, 'obs'> & { obs: CloudData | null | undefined; path?: CloudPathData[] | null }): ObserverCorrection | null {
+  return observerCorrectionAt(a.path, a.sceneMs) ?? (a.obs ? correctObserver({ ...a, obs: a.obs }) : null);
+}
+
 /** 보간된 고리 전체의 보정: 바깥 점은 주변 공항 · 위성으로, 가까운 점은 관측점이 바뀐 만큼 함께 움직입니다. 관측이 없으면 입력 그대로. */
-function correctRing(raw: CloudData[], path: CloudPathData[], ms: number): CloudData[] {
-  const c = observerCorrectionAt(path, ms);
-  const b = bindings.get(path);
-  if (!c || !b) return raw;
-  const { site, reports } = b;
+export function correctRingPoints(raw: CloudData[], c: ObserverCorrection, site: WeatherSite, reports: readonly MetarObs[] | null | undefined, sat: SatCloudGrid | null | undefined, ms: number): CloudData[] {
   const bandOf = (k: (typeof BANDS)[number]): MacroRingBand => raw.map((p) => ({ distance: p.distance, azimuthOffset: p.azimuthOffset, cover: clamp((p[k] ?? 0) / 100, 0, 1) }));
   let ring: MacroRing | null = null;
-  if (raw.length > 1 && reports.length) {
-    const r = assimilateMacroRing({ low: bandOf('low'), mid: bandOf('mid') }, reports, ms, site.lat, site.lon, c.obs, site.groundM);
+  if (raw.length > 1 && reports?.length) {
+    const r = assimilateMacroRing({ low: bandOf('low'), mid: bandOf('mid') }, reports as MetarObs[], ms, site.lat, site.lon, c.obs, site.groundM);
     if (r.used > 0) ring = r.ring;
   }
-  const sat = raw.length > 1 ? getSatCloudFor(site.lat, site.lon, ms) : null;
-  if (sat) ring = assimilateSatRing({ low: ring?.low ?? bandOf('low'), mid: ring?.mid ?? bandOf('mid'), high: bandOf('high') }, sat, c.obs, site.groundM, ms, satNightWeight(sunAltAt(ms, site))).ring;
+  if (sat && raw.length > 1) ring = assimilateSatRing({ low: ring?.low ?? bandOf('low'), mid: ring?.mid ?? bandOf('mid'), high: bandOf('high') }, sat, c.obs, site.groundM, ms, satNightWeight(sunAltAt(ms, site))).ring;
   // 관측점은 엔진이 쓰는 값 통째로(운량만이 아니라 강수 · 기온 · 밑면 · 시정까지).
   const iObs = Math.max(0, raw.findIndex((p) => p.distance === 0));
   return raw.map((p, i) => {
@@ -120,6 +120,11 @@ function correctRing(raw: CloudData[], path: CloudPathData[], ms: number): Cloud
     if (moved < 0.05) return p;
     return { ...p, ...next, total: totalAfterLayers(p, p.total, next.low, next.mid, next.high) };
   });
+}
+
+function correctRing(raw: CloudData[], path: CloudPathData[], ms: number): CloudData[] {
+  const c = observerCorrectionAt(path, ms), b = bindings.get(path);
+  return c && b ? correctRingPoints(raw, c, b.site, b.reports, getSatCloudFor(b.site.lat, b.site.lon, ms), ms) : raw;
 }
 
 /**

@@ -19,7 +19,7 @@ import { setSceneExportProvider } from '../../engine';
 import { CLOUD_DIFFUSE_3D_APP, resolveVolumetricCloudEngine } from './SkyScene3DTypes';
 import { buildDayPrewarmBuckets, isStartupPrewarmBoost, nextPrewarmBucket } from '../../utils/time/sliderSettle';
 import { P_FOV_END, glVisibleForProgress } from '../../utils/navigation/zoomContinuum';
-import { getForecastWeather, type CloudPathData } from '../../utils/weather/weather';
+import { getForecastWeather, getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
 import { applyTuningUniforms, setSceneCityLight } from '../../utils/weather/atmosphere';
 import { DEFAULT_TUNING, getTuning } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -136,14 +136,14 @@ export function glStage2(k: GK2) {
         const vPath: CloudPathData[] = simRef.current?.pathData ?? [];
         const vBucketMs = overrideStartBucketMsRef.current ?? (Math.floor(renderedTimeMsRef.current / 3600000) * 3600000 + 1800000);
         if (!volBucketWxRef.current || volBucketWxRef.current.ms !== vBucketMs || volBucketWxRef.current.path !== vPath || volBucketWxRef.current.live !== weatherRef.current) {
-          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getForecastWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
+          volBucketWxRef.current = { ms: vBucketMs, path: vPath, live: weatherRef.current, wx: vPath.length ? getForecastWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []), seen: vPath.length ? getInterpolatedWeather(vPath, new Date(vBucketMs)) : (weatherRef.current ?? []) };
         }
         const vWx = volBucketWxRef.current.wx;
         const vObs = vWx?.[0] ?? null;
-        const wSample = vWx?.[Math.min(4, Math.max(0, (vWx?.length ?? 0) - 1))];
+        const seenWx = volBucketWxRef.current.seen, wSample = seenWx[Math.min(4, Math.max(0, seenWx.length - 1))]; // 키는 보정된 둘레를 봄
         const key = sceneKeyMod.effectiveVolSceneKey({
           sceneMs: vBucketMs, lat: vLat, lon: vLon, elevM: vElev,
-          metarId: '', metar: metarRef.current, obs: vObs, sample: wSample, satSig: satCloudSigFor(vLat, vLon),
+          metarId: '', path: vPath, metar: metarRef.current, metars: metarsRef.current, obs: vObs, sample: wSample, satSig: satCloudSigFor(vLat, vLon),
         });
         if (key === volPrewarmBakeKeyRef.current) return;
         volPrewarmBakeKeyRef.current = key;

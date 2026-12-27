@@ -17,6 +17,9 @@ import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-w
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import type { WebGpuCloudWeatherData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
+import { computePrecipitationState } from '../../engine/scene/precipitationState';
+import { hazeFromObs } from '../../engine/volumetric/liveSceneHaze';
+import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import type { LiveSceneArgs } from '../../engine/volumetric/liveSceneBase';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
@@ -52,56 +55,19 @@ function extractWeatherSnapshot(
   latDeg: number,
   groundElevM: number,
   eyeHeightM: number,
-): {
-  cloudLow: number;
-  cloudMid: number;
-  cloudHigh: number;
-  cloudAltLowKm: number;
-  windU: number;
-  windV: number;
-  precipMmH: number;
-  tempC: number;
-  betaMie: number;
-  fogExtKm: number;
-  hazeTopKm: number;
-} {
-  const obs: Partial<CloudData> | undefined = Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined;
+) {
+  const obs = Array.isArray(interpolatedWeather) ? (interpolatedWeather[0] as CloudData | undefined) : undefined;
   const pct = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 0);
-  const num = (v: unknown, fb: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
-
-  // km/h → m/s 변환
-  const windU = num(obs?.windULow, 12) / 3.6;
-  const windV = num(obs?.windVLow, 4) / 3.6;
-
-  const aer = obs ? aerosolOpticsFromObs(obs, eyeHeightM, groundElevM) : null;
-  const atm = makeAtmosphereParams({
-    visibilityM: obs?.visibilityObs ?? obs?.visibility,
-    humidityPct: obs?.humidity,
-    pm25: obs?.pm25,
-    aod550: aer?.aod ?? obs?.aod550,
-    dustUgM3: obs?.dust,
-    pm10: obs?.pm10,
-    observerElevM: groundElevM + eyeHeightM,
-    latitude: latDeg,
-  });
-  const betaMie = Math.max(0.015, Math.min(1.5, aer?.aod ?? atm.betaMie));
-  const fogExtKm = Math.max(0, aer?.fog?.extKm ?? 0);
-  const hazeTopKm = aer?.fog
-    ? Math.max(0.08, Math.min(0.6, aer.fog.depthM / 1000))
-    : Math.max(0.25, Math.min(3.0, aer?.mix?.mixKm ?? 1.5));
-
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   return {
     cloudLow: pct(obs?.low),
     cloudMid: pct(obs?.mid),
     cloudHigh: pct(obs?.high),
-    cloudAltLowKm: num(obs?.layerAltLowKm, 1.5),
-    windU,
-    windV,
-    precipMmH: Math.max(0, num(obs?.precipitation, 0)),
-    tempC: num(obs?.t2mC, 12),
-    betaMie,
-    fogExtKm,
-    hazeTopKm,
+    cloudAltLowKm: obs?.layerAltLowKm != null && Number.isFinite(obs.layerAltLowKm) ? obs.layerAltLowKm : FALLBACK_ALT_KM.low,
+    windU: num(obs?.windULow) / 3.6,
+    windV: num(obs?.windVLow) / 3.6,
+    precip: computePrecipitationState(obs, eyeHeightM, groundElevM),
+    haze: obs ? hazeFromObs(obs, eyeHeightM, groundElevM) : undefined,
   };
 }
 
@@ -411,11 +377,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       cloudAltLowKm: L.wx.cloudAltLowKm,
       windU: L.wx.windU,
       windV: L.wx.windV,
-      precipMmH: L.wx.precipMmH,
-      tempC: L.wx.tempC,
-      betaMie: L.wx.betaMie,
-      fogExtKm: L.wx.fogExtKm,
-      hazeTopKm: L.wx.hazeTopKm,
+      precip: L.wx.precip,
+      haze: L.wx.haze,
       shadowLift: overrides?.shadowLift ?? 0,
       toneChroma: L.toneChroma,
       interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
@@ -832,7 +795,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     urbanReady ? 'URB' : null,
     bldCount > 0 ? `BLD ${bldCount}` : null,
     farBldCount > 0 ? `FAR ${farBldCount}` : null,
-    wx.precipMmH > 0.02 ? (wx.tempC <= 1.5 ? 'SNOW' : 'RAIN') : null,
+    wx.precip.active ? (wx.precip.snowFrac >= 0.5 ? 'SNOW' : 'RAIN') : null,
     adapterLabel,
   ].filter(Boolean).join(' · ');
 

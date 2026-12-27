@@ -7,6 +7,7 @@
  */
 import { columnTau } from '../engine/volumetric/cloudBeam';
 import type { GroundBounce } from '../engine/volumetric/groundBounce';
+import { HAZE_FLOATS, writeHaze, type WebGpuHaze } from './WebGpuHaze.web';
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { CLOUD_DIFFUSE_3D_APP } from '../engine/volumetric/customCloudLight';
 import { TONE_CHROMA_ON } from '../engine/volumetric/skyLight';
@@ -39,7 +40,8 @@ const CLOUD_LANES_OFFSET = CLOUD_HEADER_FLOATS + CLOUD_LANE_FLOATS;
 const CLOUD_WAVE_OFFSET = CLOUD_LANES_OFFSET + WEBGPU_CLOUD_LANES * CLOUD_LANE_FLOATS;
 const CLOUD_AIR_OFFSET = CLOUD_WAVE_OFFSET + 20;
 const CLOUD_GROUND_OFFSET = CLOUD_AIR_OFFSET + AIR_REGION_FLOATS;
-const CLOUD_UNIFORM_FLOATS = CLOUD_GROUND_OFFSET + 36;
+const CLOUD_HAZE_OFFSET = CLOUD_GROUND_OFFSET + 36;
+const CLOUD_UNIFORM_FLOATS = CLOUD_HAZE_OFFSET + HAZE_FLOATS;
 /** 구름 분포가 처음 도착했을 때 서서히 나타나는 시간(초) */
 const CLOUD_FADE_IN_SEC = 1.5;
 // PrecipUniforms: 3 x vec4<f32> = 12 floats = 48 bytes
@@ -78,6 +80,7 @@ export interface CloudFrameParams {
   windV: number;
   urbanGlow: number;
   hazeExt: number;
+  haze: WebGpuHaze;
   /** 구름 밑 공기 그늘 · 그 공기에 남는 하늘빛 몫(앱 cloudAirShade · cloudSkyT) */
   airShade: number;
   cloudSkyT: number;
@@ -569,6 +572,7 @@ export class WebGpuAtmosphereEffects {
 
     writeAirRegion(d, CLOUD_AIR_OFFSET, p.airRegion);
     d[CLOUD_GROUND_OFFSET] = p.ground.a0; d.set(p.ground.q, CLOUD_GROUND_OFFSET + 4);
+    writeHaze(d, CLOUD_HAZE_OFFSET, p.haze);
     this.device.queue.writeBuffer(this.cloudUniformBuffer, 0, this.cloudData);
     this.encodeCloudShadow(encoder, p, hasLowLane || hasWave || midHighCount > 0);
     const pass = encoder.beginRenderPass({

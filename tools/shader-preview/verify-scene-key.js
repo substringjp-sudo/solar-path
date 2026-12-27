@@ -14,7 +14,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
 (async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skey-'));
   const out = path.join(outDir, 'skey.mjs');
-  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/sceneKey.ts'), '--bundle', '--format=esm', '--platform=node', '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
+  execFileSync('npx', ['esbuild', path.join(ROOT, 'src/engine/volumetric/sceneKey.ts'), '--bundle', '--format=esm', '--platform=node', '--define:__DEV__=false', '--loader:.png=dataurl', '--alias:react-native=' + path.join(ROOT, 'tools/audit/rn-stub.cjs'), '--alias:expo-file-system/legacy=' + path.join(ROOT, 'tools/audit/rn-stub.cjs'), '--outfile=' + out], { cwd: ROOT, stdio: 'ignore' });
   const K = await import('file://' + out);
   const H = [110, 320, 540, 760, 990, 1460, 1950, 2470, 3010, 4200, 5570, 7180, 9160, 10360, 11780];
   const prof = (midAt) => H.map(h => (h >= midAt && h < midAt + 700 ? 85 : (h >= 1400 && h < 2000 ? 90 : 0)));
