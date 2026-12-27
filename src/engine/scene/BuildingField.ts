@@ -226,6 +226,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uTerrainDistTex: { value: emptyBldHeightTex },
     uTerrainDistOn: { value: 0 },
     uTerrainDistRes: { value: new THREE.Vector2(1, 1) },
+    uTimewarpOn: { value: 0 },
+    uTimewarpH: { value: new THREE.Matrix3() },
     uSnowCover: { value: 0 },
     uSnowLineM: { value: 6000 },
     uSnowBeltM: { value: 180 },

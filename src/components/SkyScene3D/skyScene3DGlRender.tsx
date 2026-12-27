@@ -44,15 +44,24 @@ export function glStage4(k: GK4) {
       }
       const distTexNow = volTex ? composerNow.terrainDistanceTexture() : null;
       const rSizeNow = composerNow.renderSize();
+      const twOnNow = volTex && timewarpMat ? 1 : 0;
       for (const h of [terrainFieldRef.current, buildingFieldRef.current]) {
         if (!h) continue;
         const u = h.material.uniforms;
         if (u.uTerrainDistTex) u.uTerrainDistTex.value = distTexNow ?? u.uTerrainDistTex.value;
         if (u.uTerrainDistOn) u.uTerrainDistOn.value = distTexNow ? 1 : 0;
         if (u.uTerrainDistRes) (u.uTerrainDistRes.value as THREE.Vector2).set(Math.max(1, rSizeNow.width), Math.max(1, rSizeNow.height));
+        if (u.uTimewarpOn) u.uTimewarpOn.value = twOnNow;
+        if (u.uTimewarpH && timewarpMat) (u.uTimewarpH.value as THREE.Matrix3).copy(timewarpMat);
       }
       if (buildingFieldRef.current) {
-        (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
+        const bf = buildingFieldRef.current;
+        (bf.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
+        // 거리 판이 켜져 있으면 16비트 깊이 버퍼에서 자기 실루엣에 먹히지 않도록 불빛 점의 depthTest 를 끕니다.
+        const ptDepth = !distTexNow;
+        (bf.farLightPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
+        (bf.cityLightPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
+        (bf.lampPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;

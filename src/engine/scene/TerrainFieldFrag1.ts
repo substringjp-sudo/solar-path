@@ -164,6 +164,8 @@ uniform sampler2D uCityPatchTex;
 uniform sampler2D uTerrainDistTex;
 uniform float uTerrainDistOn;
 uniform vec2 uTerrainDistRes;
+uniform float uTimewarpOn;
+uniform mat3 uTimewarpH;
 #endif
 uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
@@ -344,6 +346,10 @@ void main() {
     if (uLampGlow < 0.001) discard;
     if (uTerrainDistOn > 0.5) {
       vec2 tdUv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
+      if (uTimewarpOn > 0.5) {
+        vec3 twH = uTimewarpH * vec3(tdUv * 2.0 - 1.0, 1.0);
+        if (twH.z > 1e-4) tdUv = clamp((twH.xy / twH.z) * 0.5 + 0.5, 0.001, 0.999);
+      }
       float terKm = terrainDistDecodeKm(texture2D(uTerrainDistTex, tdUv));
       if (terKm < 1e8 && vDistM * 0.001 > terKm * 1.02 + 0.02) discard;
     }

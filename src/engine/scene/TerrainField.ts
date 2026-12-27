@@ -402,6 +402,8 @@ export function createTerrainField(opts: {
       uTerrainDistTex: { value: emptyUrbanTex },
       uTerrainDistOn: { value: 0 },
       uTerrainDistRes: { value: new THREE.Vector2(1, 1) },
+      uTimewarpOn: { value: 0 },
+      uTimewarpH: { value: new THREE.Matrix3() },
       // 가로등 빛(LED 4000 K 안팎, 약간 따뜻한 흰빛) × 바닥 웅덩이 가운데 밝기(화면 값).
       uLampColor: { value: new THREE.Vector3(0.30, 0.26, 0.20) },
       uFarUrban: { value: 0 },

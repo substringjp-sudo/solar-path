@@ -6,18 +6,20 @@
 import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
-import { TERRAIN_DIST_GLSL } from './SceneComposerShaders';
+import { TERRAIN_DIST_GLSL, TIMEWARP_UV_GLSL } from './SceneComposerShaders';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 
 /** 16비트 log2 지형 거리 판 기반 가림: Android expo-gl 등 depthBuffer 가림이 깨질 때도 앞 능선 뒤 불빛·도로를 즉시 폐기. */
 export const TERRAIN_DIST_OCCLUDE_GLSL = /* glsl */ `
 ${TERRAIN_DIST_GLSL}
+${TIMEWARP_UV_GLSL}
 uniform sampler2D uTerrainDistTex;
 uniform float uTerrainDistOn;
 uniform vec2 uTerrainDistRes;
 bool bf_isBehindTerrain(float distM, bool isBldLight) {
   if (uTerrainDistOn < 0.5) return false;
-  vec2 uv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
+  vec2 rawUv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
+  vec2 uv = timewarpUv(rawUv);
   vec4 td = texture2D(uTerrainDistTex, uv);
   float terKm = terrainDistDecodeKm(td);
   if (terKm > 1e8) return false;
