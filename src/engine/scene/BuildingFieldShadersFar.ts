@@ -402,7 +402,9 @@ void main() {
   }
   // 불빛 지도(땅)가 같은 구간을 고르게 그리므로 틈 메우기 점은 물러남 — 남기면 건물 자료가 끝나는 14 km 바로 바깥에만 큰 점이 한 줄로 섬.
   float midPatchAmp = 1.0 - patchActive;
-  float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : 471.0;
+  // 원거리(52km~) 불빛은 FarHorizonField 능선 밴드(474/476/478) 뒤(475/477/479)에 놓아 산맥에 정상 가려지게 합니다.
+  float farR = d < 52000.0 ? 471.0 : (d < 115000.0 ? 475.0 : (d < 215000.0 ? 477.0 : 479.0));
+  float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : farR;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn * midPatchAmp;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
