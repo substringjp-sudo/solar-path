@@ -36,6 +36,8 @@ import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import type { HeightSampler } from '../../utils/terrain/demPick';
+import { buildHorizonProfile } from '../../utils/terrain/horizon';
+import { ensureNightLightsForLocation, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
@@ -517,13 +519,17 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
         const sample: HeightSampler = (eastM, southM) =>
           sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
-        const eyeM = groundElevRef.current + Math.max(1.6, liveRef.current.eyeHeightM);
+        const ground0 = groundElevRef.current;
+        const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
+        const profile = buildHorizonProfile(sample, eyeM, { maxDistM: 30000 });
+        const nlFieldPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
         try {
           const res = await loadFarBuildings({
             lat: latDeg,
             lon: lonDeg,
             eyeM,
             sample,
+            profile,
             signal: ctl.signal,
             ...FAR_CITY_LOAD,
             maxTiles: 128,
@@ -532,7 +538,15 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             forceRefresh,
           });
           if (!active || !engineRef.current) return;
-          const { lights, lamps, roads } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg);
+          const cityField = await nlFieldPromise;
+          if (!active || !engineRef.current) return;
+          const nl = getCachedNightLights();
+          const nightLights = nl && nl.data.length > 0 ? nl : null;
+          const { lights, lamps, roads } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg, {
+            synthetic: nightLights || cityField
+              ? { sample, eyeM, ground0, profile, nightLights, cityField }
+              : undefined,
+          });
           if (!active || !engineRef.current) return;
           engineRef.current.setFarCity(lights, roads);
           engineRef.current.setFarLamps(lamps);

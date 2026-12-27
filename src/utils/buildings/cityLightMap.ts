@@ -309,3 +309,31 @@ export function cityGlowDirection(azGain: Float32Array): { x: number; z: number 
   if (len < 1e-4) return { x: 0, z: -1 };
   return { x: sx / len, z: sz / len };
 }
+
+/**
+ * CityLightField.patch(±halfKm, n×n, 행=남→북, 열=서→동)에서 지상 좌표(eastM, southM)의
+ * 정규화 도시 밝기(0..1.25)를 쌍선형으로 읽습니다.
+ */
+export function sampleCityLightPatch(
+  field: Pick<CityLightField, 'patch' | 'n' | 'halfKm'>,
+  eastM: number,
+  southM: number,
+): number {
+  const halfM = field.halfKm * 1000;
+  if (halfM <= 0 || field.n <= 0 || field.patch.length < field.n * field.n) return 0;
+  const u = (eastM + halfM) / (2 * halfM);
+  const v = (-southM + halfM) / (2 * halfM);
+  if (u <= 0 || u >= 1 || v <= 0 || v >= 1) return 0;
+  const fx = u * field.n - 0.5;
+  const fy = v * field.n - 0.5;
+  const x0 = Math.max(0, Math.min(field.n - 1, Math.floor(fx)));
+  const y0 = Math.max(0, Math.min(field.n - 1, Math.floor(fy)));
+  const x1 = Math.min(field.n - 1, x0 + 1);
+  const y1 = Math.min(field.n - 1, y0 + 1);
+  const tx = Math.max(0, Math.min(1, fx - x0));
+  const ty = Math.max(0, Math.min(1, fy - y0));
+  const p = field.patch;
+  const a = p[y0 * field.n + x0] * (1 - tx) + p[y0 * field.n + x1] * tx;
+  const b = p[y1 * field.n + x0] * (1 - tx) + p[y1 * field.n + x1] * tx;
+  return a * (1 - ty) + b * ty;
+}

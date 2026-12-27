@@ -36,6 +36,7 @@ import {
   type CityLightField,
   type NightLights,
 } from '../../utils/buildings/cityLightMap';
+import { ensureNightLightsForLocation } from '../../utils/buildings/nightLightsAsset';
 import type { VolumetricScene } from '../../engine';
 import { autoExposure } from '../../engine';
 import type { MetarObs } from '../../utils/weather/metar';
@@ -92,7 +93,7 @@ export interface SkySurfaceUniformsContext {
   getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
-  applyFarBuildingLights: (lat: number, lng: number) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }>;
+  applyFarBuildingLights: (lat: number, lng: number, opts?: { skipSynthetic?: boolean }) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }>;
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -124,6 +125,7 @@ export function syncDemAndSeaUniformsImpl(
     simRef,
     demPatchRef,
     demMaskPatchRef,
+    demSerialRef,
     weatherRef,
     metarRef,
     terrainFieldRef,
@@ -220,7 +222,7 @@ export function syncDemAndSeaUniformsImpl(
 
   const cityLightsOn = currentLayers.cityLights !== false;
   const locCoords = locationRef.current?.coords;
-  const cachedCity = cityLightsOn && locCoords
+  const cachedCity = locCoords
     ? getCachedCityField(locCoords.latitude, locCoords.longitude)
     : null;
   const cityField = cachedCity?.field ?? null;
@@ -266,6 +268,7 @@ export function syncDemAndSeaUniformsImpl(
     if (lastCityPatchRef.current?.field !== tf || lastCityPatchRef.current?.patch !== nextPatch) {
       tf.setCityPatch(nextPatch, cityField?.n ?? 0, cityField?.halfKm ?? 0);
       lastCityPatchRef.current = { field: tf, patch: nextPatch };
+      demSerialRef.current += 1;
     }
     const tu = tf.material.uniforms;
     if (tu.uCityTerrainGain) tu.uCityTerrainGain.value = cityTerrainGain;
@@ -411,7 +414,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   if (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
-    void applyFarBuildingLights(cLat, cLng);
+    void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true });
   }
   /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 반영합니다. */
   const applyPromoted = (promoted: FarPromoted) => {
@@ -510,7 +513,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
             farLightApplyAtRef.current = now;
             waveApplying = true;
             const pWave = perfBegin(`원거리불빛:점진반영(${p.tilesDone}/${p.tilesTotal})`);
-            void applyFarBuildingLights(cLat, cLng).then(() => {
+            void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true }).then(() => {
               if (ctl.signal.aborted || !buildingFieldRef.current) return;
               applyCityLights(cLat, cLng);
               applyEye();
@@ -553,6 +556,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
       const promoted = promotedFarMesh(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
       if (promoted) applyPromoted(promoted);
+      if (!fullLightMap() && !ctx.getCachedCityField(cLat, cLng)) {
+        await ensureNightLightsForLocation(cLat, cLng).catch(() => null);
+      }
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
       const built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;

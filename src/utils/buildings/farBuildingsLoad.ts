@@ -22,7 +22,7 @@ import {
   type TileCoord,
 } from './mvtTiles';
 import type { HeightSampler } from '../terrain/demPick';
-import { buildHorizonProfile, type HorizonProfile } from '../terrain/horizon';
+import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 import { concatPickIndex } from './buildingPick';
@@ -39,10 +39,18 @@ import {
   lonLatToEastSouth,
   planFarTiles,
   selectVisibleFar,
+  visibleAngleDeg,
   type FarCandidate,
   type FarPick,
   type FarTilePlan,
 } from './farBuildings';
+import {
+  CITY_REF_LOCAL,
+  lightAt,
+  sampleCityLightPatch,
+  type CityLightField,
+  type NightLights,
+} from './cityLightMap';
 
 /** 한 번 부를 때 받는 바이트 한도(압축 전 타일 크기 합) — 갯수/바이트 제한 해제. */
 export const FAR_MAX_BYTES = Number.POSITIVE_INFINITY;
@@ -587,12 +595,184 @@ function hash01(a: number, b: number, c: number): number {
   return x - Math.floor(x);
 }
 
+export interface SyntheticFarCityOpts {
+  sample: HeightSampler;
+  eyeM: number;
+  /** 관측자 지면 해발(m) — 고지대 도시(멕시코시티 등) 허용 + 저지대 인근 산꼭대기 빛번짐 차단용 */
+  ground0?: number;
+  /** 최소 30 km까지 스캔된 지평선 프로필(미지정·부족 시 내부에서 30 km 프로필 생성) */
+  profile?: HorizonProfile | null;
+  /** 3600×1800 원본 밤 불빛 지도(우선 사용, 100% 월드 고정) */
+  nightLights?: NightLights | null;
+  /** 프리하이드레이션 ±60 km 패치 폴백(원본 PNG 디코드 전에도 동작) */
+  cityField?: Pick<CityLightField, 'patch' | 'n' | 'halfKm'> | null;
+  innerM?: number;
+  outerM?: number;
+  maxBlocks?: number;
+}
+
+const SYNTH_RAD = Math.PI / 180;
+const SYNTH_STEP_LAT_DEG = 0.0042; // ≈ 464 m (전역 월드 고정 격자)
+const SYNTH_STEP_LON_DEG = 0.0050; // ≈ 455 m @ 35°N (전역 월드 고정 격자)
+const SYNTH_INNER_M = 12500;
+const SYNTH_OUTER_M = 30000;
+const MAX_SYNTH_BLOCKS = 1500;
+const SYNTH_OCC_CELL_M = 420;
+
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * MVT 원거리 타일(14 km) 바깥(12.5 ~ 30 km)의 빛지도 밝은 평야에 결정론적 중층 스카이라인 블록(14..38 m)을 합성합니다.
+ * - 네트워크 0 B, 추가 드로우콜 0회 (기존 FarBuildingLightData 실루엣·그림자·창문 파이프라인 공유)
+ * - 바다·해안 경계·산비탈·산꼭대기·지평선 가림(산 뒤) 구역을 엄격히 제외
+ * - 12.5..14 km 구간은 기존 MVT 클러스터 점유 셀을 피해 중복 적층 없이 부드럽게 전환
+ */
+export function buildSyntheticFarCityBlocks(
+  existingTiles: Iterable<FarTileData>,
+  lat0: number,
+  lon0: number,
+  opts: SyntheticFarCityOpts,
+): Array<FarPick<FarBuildingCandidate>> {
+  const hasFullMap = Boolean(opts.nightLights && opts.nightLights.data.length > 0);
+  const hasField = Boolean(opts.cityField && opts.cityField.patch.length > 0);
+  if (!hasFullMap && !hasField) return [];
+
+  const innerM = opts.innerM ?? SYNTH_INNER_M;
+  const outerM = opts.outerM ?? SYNTH_OUTER_M;
+  const maxBlocks = opts.maxBlocks ?? MAX_SYNTH_BLOCKS;
+  const innerM2 = innerM * innerM;
+  const outerM2 = outerM * outerM;
+  const sample = opts.sample;
+  const ground0 = opts.ground0 ?? sample(0, 0) ?? 0;
+  const maxCityElevM = Math.max(320, ground0 + 220);
+
+  const profile =
+    opts.profile && opts.profile.nDist * opts.profile.distStepM >= outerM
+      ? opts.profile
+      : buildHorizonProfile(sample, opts.eyeM, { maxDistM: outerM });
+
+  // 12..30 km 구간에서 MVT 클러스터·저층 건물이 이미 채워진 420 m 셀을 표시 (28 km 초고층 랜드마크 주변 저층 스커트는 허용)
+  const occLowCount = new Map<number, number>();
+  const occCluster = new Set<number>();
+  for (const t of existingTiles) {
+    for (const p of t.picks) {
+      if (p.distM < innerM - 500 || p.distM > outerM + 500) continue;
+      const [e, s] = lonLatToEastSouth(lat0, lon0, p.item.lat, p.item.lon);
+      const key = Math.floor(e / SYNTH_OCC_CELL_M) * 100003 + Math.floor(s / SYNTH_OCC_CELL_M);
+      if (p.item.isCluster) {
+        occCluster.add(key);
+      } else if (p.item.heightM < 55) {
+        occLowCount.set(key, (occLowCount.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const cosLat0 = Math.max(0.2, Math.cos(lat0 * SYNTH_RAD));
+  const dLat = outerM / 110574 + SYNTH_STEP_LAT_DEG;
+  const dLon = outerM / (111320 * cosLat0) + SYNTH_STEP_LON_DEG;
+  const iy0 = Math.floor((lat0 - dLat) / SYNTH_STEP_LAT_DEG);
+  const iy1 = Math.ceil((lat0 + dLat) / SYNTH_STEP_LAT_DEG);
+  const ix0 = Math.floor((lon0 - dLon) / SYNTH_STEP_LON_DEG);
+  const ix1 = Math.ceil((lon0 + dLon) / SYNTH_STEP_LON_DEG);
+
+  const nl = hasFullMap ? opts.nightLights! : null;
+  const cf = !nl && hasField ? opts.cityField! : null;
+  const ds = 150;
+  const cands: Array<FarPick<FarBuildingCandidate> & { score: number }> = [];
+
+  for (let iy = iy0; iy <= iy1; iy++) {
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const h1 = hash01(ix, iy, 11.3);
+      const h2 = hash01(ix, iy, 29.7);
+      const cellLat = (iy + 0.18 + 0.64 * h1) * SYNTH_STEP_LAT_DEG;
+      const cellLon = (ix + 0.18 + 0.64 * h2) * SYNTH_STEP_LON_DEG;
+      const [eastM, southM] = lonLatToEastSouth(lat0, lon0, cellLat, cellLon);
+      const d2 = eastM * eastM + southM * southM;
+      if (d2 < innerM2 || d2 > outerM2) continue;
+
+      const L = nl
+        ? lightAt(nl, cellLat, cellLon) / CITY_REF_LOCAL
+        : sampleCityLightPatch(cf!, eastM, southM);
+      if (L < 0.10) continue;
+
+      const distM = Math.sqrt(d2);
+      const cityDensity = smoothstep01(0.10, 0.72, L);
+      const distWeight = smoothstep01(innerM, 14800, distM) * (1 - smoothstep01(26000, outerM, distM));
+      const h3 = hash01(ix, iy, 53.1);
+      if (h3 > cityDensity * distWeight * 0.92) continue;
+
+      const occKey = Math.floor(eastM / SYNTH_OCC_CELL_M) * 100003 + Math.floor(southM / SYNTH_OCC_CELL_M);
+      if (occCluster.has(occKey) || (occLowCount.get(occKey) ?? 0) >= 3) continue;
+
+      // 5-point DEM 검사: 바다(0m)·해안 경사 램프·급경사 산지·산꼭대기 빛번짐 차단
+      const g = sample(eastM, southM);
+      if (g == null || !Number.isFinite(g) || g < 1.8 || g > maxCityElevM) continue;
+      const gE = sample(eastM + ds, southM);
+      const gW = sample(eastM - ds, southM);
+      const gS = sample(eastM, southM + ds);
+      const gN = sample(eastM, southM - ds);
+      if (gE == null || gW == null || gS == null || gN == null) continue;
+      if (Math.min(gE, gW, gS, gN) < 1.2) continue;
+      const slope = Math.hypot((gE - gW) / (2 * ds), (gS - gN) / (2 * ds));
+      if (slope > 0.11) continue;
+      if (g - 0.25 * (gE + gW + gS + gN) > 6.0) continue;
+
+      const h4 = hash01(ix, iy, 79.9);
+      const h5 = hash01(ix, iy, 107.3);
+      const heightM = 14 + (cityDensity * 0.65 + h4 * 0.35) * 24; // 14..38 m
+      const azDeg = normAz(Math.atan2(eastM, -southM) / SYNTH_RAD);
+      const visibleDeg = visibleAngleDeg(profile, azDeg, distM, g, heightM);
+      if (visibleDeg < 0.02) continue;
+
+      const halfWidthM = 18 + (cityDensity * 0.5 + h4 * 0.5) * 18; // 18..36 m
+      const majorHalfM = h5 > 0.45 ? Math.min(41.0, Math.max(22.5, halfWidthM * (1.15 + 0.35 * h5))) : Math.min(21.5, halfWidthM);
+      const theta = h5 * Math.PI;
+      const clusterCover = Math.max(0.22, Math.min(0.85, 0.25 + 0.55 * cityDensity));
+
+      cands.push({
+        item: {
+          lat: cellLat,
+          lon: cellLon,
+          heightM,
+          minHeightM: 0,
+          ring: [],
+          halfWidthM,
+          majorHalfM,
+          axisE: Math.cos(theta),
+          axisS: Math.sin(theta),
+          areaM2: 4 * halfWidthM * majorHalfM * clusterCover,
+          isCluster: true,
+          clusterCover,
+        },
+        distM,
+        azDeg,
+        visibleDeg,
+        score: visibleDeg * (0.45 + 0.55 * cityDensity),
+      });
+    }
+  }
+
+  if (cands.length > maxBlocks) {
+    cands.sort((a, b) => b.score - a.score);
+    cands.length = maxBlocks;
+  }
+  return cands.map(({ item, distM, azDeg, visibleDeg }) => ({ item, distM, azDeg, visibleDeg }));
+}
+
 /** 읽은 원거리 타일에서 건물당 대략 층별 1개씩 야간 창문 불빛 좌표를 추출합니다. */
 export function buildFarBuildingLights(
   tiles: Iterable<FarTileData>,
   lat0: number,
   lon0: number,
-  opts: { floorHeightM?: number; maxFloorsPerBldg?: number; maxPoints?: number } = {},
+  opts: {
+    floorHeightM?: number;
+    maxFloorsPerBldg?: number;
+    maxPoints?: number;
+    syntheticBlocks?: ReadonlyArray<FarPick<FarBuildingCandidate>>;
+  } = {},
 ): FarBuildingLightData | null {
   const floorHeightM = opts.floorHeightM ?? 3.2;
   const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 28;
@@ -612,7 +792,8 @@ export function buildFarBuildingLights(
       }
     }
   }
-  if (singles.length === 0 && clusterDedup.size === 0) return null;
+  const synth = opts.syntheticBlocks;
+  if (singles.length === 0 && clusterDedup.size === 0 && (!synth || synth.length === 0)) return null;
   singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
 
   // 전역 클러스터 링별 상한(FAR_CLUSTER_RINGS.cap)을 면적 내림차순으로 강제합니다.
@@ -630,7 +811,8 @@ export function buildFarBuildingLights(
     const sliced = list.length > cap ? list.slice(0, cap) : list;
     for (const p of sliced) keptClusters.push(p);
   }
-  const all = keptClusters.length > 0 ? [...singles, ...keptClusters] : singles;
+  const baseAll = keptClusters.length > 0 ? [...singles, ...keptClusters] : singles;
+  const all = synth && synth.length > 0 ? [...baseAll, ...synth] : baseAll;
 
   const posList: number[] = [];
   const seedList: number[] = [];

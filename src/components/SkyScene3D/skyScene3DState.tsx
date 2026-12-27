@@ -165,15 +165,27 @@ export function useSky3D0(c: C0) {
   const applyFarBuildingLights = async (
     lat: number,
     lng: number,
+    opts?: { skipSynthetic?: boolean },
   ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }> => {
     const field = buildingFieldRef.current;
     if (!field) return { lights: null, lamps: null, roads: null }; if (farLightTilesRef.current.size === 0 && farLightCachedDataRef.current) return { lights: farLightCachedDataRef.current, lamps: null, roads: null }; // 2026-12-17 디스크 캐시로 깐 원거리 불빛·실루엣을 랜드마크만으로 다시 만들어 덮어쓰지 않음
     const seq = ++farLightBuildSeqRef.current;
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
+    let synthetic: import('../../utils/buildings/farBuildingsLoad').SyntheticFarCityOpts | undefined;
+    if (!opts?.skipSynthetic && rendererRef.current && demPatchRef.current) {
+      const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
+      const nightLights = fullLightMap();
+      const cityField = getCachedCityField(lat, lng)?.field ?? getPrehydratedCityLightField(lat, lng);
+      if (sample && (nightLights || cityField)) {
+        const ground0 = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+        const eyeM = ground0 + (eyeHeightRef.current ?? 1.6);
+        synthetic = { sample, eyeM, ground0, profile: horizonCache()?.prof ?? null, nightLights, cityField };
+      }
+    }
     const p = perfBegin('원거리불빛:건물·가로등빌드');
     try {
-      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng);
+      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng, { synthetic });
       if (farLightBuildSeqRef.current !== seq || !buildingFieldRef.current) return built;
       farLightCachedDataRef.current = built.lights;
       buildingFieldRef.current.setFarBuildingLights(built.lights);
