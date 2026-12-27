@@ -67,6 +67,12 @@ def add_sea(base: Path, out: Path, bbox) -> None:
     box = shapely.box(*area)
     pieces = [p for g in shapely.from_wkb(geoms) for p in without_holes(shapely.intersection(shapely.make_valid(g), box))]
     print(f"[sea] 바다 도형 {len(geoms)} → 구멍 없는 조각 {len(pieces)}", flush=True)
+    if not pieces:
+        if base != out:
+            import shutil
+            shutil.copy2(base, out)
+        print(f"[sea] 내륙 권역 — 바다 없음, 그대로 유지: {out.name}", flush=True)
+        return
 
     with tempfile.TemporaryDirectory(dir=out.parent) as td:
         tmp = Path(td)
