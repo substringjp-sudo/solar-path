@@ -51,6 +51,13 @@ export function lonLatToEastSouth(lat0: number, lon0: number, lat: number, lon: 
   return [(lon - lon0) * mPerDegLon, -(lat - lat0) * mPerDegLat];
 }
 
+/** 지상 좌표 (동, 남) m → 위경도 [lat, lon]. `lonLatToEastSouth` 의 역변환입니다. */
+export function eastSouthToLonLat(lat0: number, lon0: number, eastM: number, southM: number): [number, number] {
+  const mPerDegLat = 110574.0;
+  const mPerDegLon = 111320.0 * Math.cos((lat0 * Math.PI) / 180);
+  return [lat0 - southM / mPerDegLat, lon0 + eastM / mPerDegLon];
+}
+
 const azOf = (e: number, s: number) => normAz((Math.atan2(e, -s) / RAD));
 /** 두 방위의 차(0~180°). */
 export const angDiffDeg = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
@@ -139,20 +146,167 @@ export const FAR_MIN_VOLUME_HEIGHT_M = 11;
 /** 부피(바닥 면적 × 높이) 기준 대형 저층 랜드마크 임계치(m³) — 예: 10,000m² × 12m, 4,000m² × 30m */
 export const FAR_LANDMARK_VOLUME_M3 = 120_000;
 
+/** 거리 구간별 공간 격자 클러스터 압축 사양 (1~14 km 중거리 건물군) */
+export interface FarClusterRingSpec {
+  /** 이 링의 최대 거리(m) */
+  maxDistM: number;
+  /** 격자 셀 한 변 길이(m) */
+  cellSizeM: number;
+  /** 클러스터로 유지할 최소 누적 바닥 면적(m²) */
+  minAreaM2: number;
+  /** 면적 미달 시에도 유지할 최소 건물 수 */
+  minCount: number;
+  /** 링별 최대 클러스터 수 (면적 내림차순) */
+  cap: number;
+}
+
+/** 공간 격자 클러스터 압축을 적용할 최대 거리(m) */
+export const FAR_CLUSTER_MAX_DIST_M = 14000;
+
+/** 거리별 공간 격자 클러스터 압축 링 사양: 1~3km 40m/80m²/800, 3~7km 80m/200m²||2/1200, 7~14km 140m/500m²||2/1000 */
+export const FAR_CLUSTER_RINGS: readonly FarClusterRingSpec[] = [
+  { maxDistM: 3000, cellSizeM: 40, minAreaM2: 80, minCount: Infinity, cap: 800 },
+  { maxDistM: 7000, cellSizeM: 80, minAreaM2: 200, minCount: 2, cap: 1200 },
+  { maxDistM: FAR_CLUSTER_MAX_DIST_M, cellSizeM: 140, minAreaM2: 500, minCount: 2, cap: 1000 },
+];
+
 /** 한 건물 후보 — 타일에서 읽은 바깥 링의 위경도와 높이·면적·형상 복잡도. */
 export interface FarCandidate {
   lat: number;
   lon: number;
   heightM: number;
   ring: Array<{ lat: number; lon: number }>;
+  /** 최소 높이(m) */
+  minHeightM?: number;
   /** 바닥 면적(m²) */
   areaM2?: number;
+  /** 발자국 실효 반폭(m) */
+  halfWidthM?: number;
   /** 발자국 장축 반경(m) */
   majorHalfM?: number;
+  /** 발자국 주축 단위 벡터 (동, 남) */
+  axisE?: number;
+  axisS?: number;
   /** OSM 건물 분류 */
   bClass?: string;
   /** 멀티파트(`hide_3d` 내부 / `min_height > 0`) · 특수 지붕 · 고복잡도 폴리곤 여부 */
   isComplexShape?: boolean;
+  /** Track B 공간 격자 클러스터 압축 산출물 여부 */
+  isCluster?: boolean;
+  /** 셀 내 바닥 면적 점유율 (0.12..1.0) */
+  clusterCover?: number;
+  /** 소속 클러스터 링 인덱스 (0..FAR_CLUSTER_RINGS.length-1) */
+  clusterRing?: number;
+  /** 전역 중복 제거용 클러스터 셀 키 */
+  clusterKey?: string;
+}
+
+interface ClusterCellAccum {
+  ringIdx: number;
+  key: string;
+  ox: number;
+  oz: number;
+  count: number;
+  sumArea: number;
+  sumH: number;
+  maxH: number;
+  sumMinH: number;
+  sumDE: number;
+  sumDS: number;
+  sumDE2: number;
+  sumDS2: number;
+  sumDEDS: number;
+  sumVis: number;
+  maxVis: number;
+}
+
+function ringSpecForDist(distM: number): number {
+  for (let i = 0; i < FAR_CLUSTER_RINGS.length; i++) {
+    if (distM <= FAR_CLUSTER_RINGS[i].maxDistM) return i;
+  }
+  return -1;
+}
+
+function finalizeClusterCells<T extends FarCandidate>(
+  cells: Map<string, ClusterCellAccum>,
+  lat0: number,
+  lon0: number,
+): FarPick<T>[] {
+  const byRing: Array<Array<FarPick<T> & { sumArea: number }>> = FAR_CLUSTER_RINGS.map(() => []);
+  for (const acc of cells.values()) {
+    const spec = FAR_CLUSTER_RINGS[acc.ringIdx];
+    if (!spec || acc.sumArea <= 0) continue;
+    if (acc.sumArea < spec.minAreaM2 && acc.count < spec.minCount) continue;
+    const meanDE = acc.sumDE / acc.sumArea;
+    const meanDS = acc.sumDS / acc.sumArea;
+    const ce = acc.ox + meanDE;
+    const cs = acc.oz + meanDS;
+    const distM = Math.hypot(ce, cs);
+    const azDeg = azOf(ce, cs);
+    const meanH = acc.sumH / acc.sumArea;
+    const heightM = Math.min(0.55 * meanH + 0.45 * acc.maxH, acc.maxH);
+    const minHeightM = Math.max(0, acc.sumMinH / acc.sumArea);
+    const halfWidthM = Math.min(spec.cellSizeM * 0.48, Math.sqrt(acc.sumArea) * 0.56);
+
+    let axisE = 1;
+    let axisS = 0;
+    let majorHalfM = halfWidthM;
+    if (acc.count >= 2) {
+      const cxx = Math.max(0, acc.sumDE2 / acc.sumArea - meanDE * meanDE);
+      const cyy = Math.max(0, acc.sumDS2 / acc.sumArea - meanDS * meanDS);
+      const cxy = acc.sumDEDS / acc.sumArea - meanDE * meanDS;
+      const trace = cxx + cyy;
+      const diff = cxx - cyy;
+      const disc = Math.sqrt(diff * diff + 4 * cxy * cxy);
+      const lambda1 = 0.5 * (trace + disc);
+      const lambda2 = Math.max(0, 0.5 * (trace - disc));
+      if (lambda1 / Math.max(lambda2, 1e-4) > 1.4) {
+        const theta = 0.5 * Math.atan2(2 * cxy, diff);
+        axisE = Math.cos(theta);
+        axisS = Math.sin(theta);
+        majorHalfM = Math.max(halfWidthM, Math.min(spec.cellSizeM * 0.72, Math.sqrt(lambda1) * 1.65));
+      }
+    }
+
+    const clusterCover = Math.max(0.12, Math.min(1.0, acc.sumArea / (spec.cellSizeM * spec.cellSizeM)));
+    const [lat, lon] = eastSouthToLonLat(lat0, lon0, ce, cs);
+    const item = {
+      lat,
+      lon,
+      heightM,
+      minHeightM,
+      ring: [],
+      areaM2: acc.sumArea,
+      halfWidthM,
+      majorHalfM,
+      axisE,
+      axisS,
+      isCluster: true,
+      clusterCover,
+      clusterRing: acc.ringIdx,
+      clusterKey: acc.key,
+    } as unknown as T;
+    byRing[acc.ringIdx].push({
+      item,
+      distM,
+      azDeg,
+      visibleDeg: acc.maxVis,
+      sumArea: acc.sumArea,
+    });
+  }
+
+  const out: FarPick<T>[] = [];
+  for (let i = 0; i < byRing.length; i++) {
+    const list = byRing[i];
+    if (list.length === 0) continue;
+    list.sort((a, b) => b.sumArea - a.sumArea);
+    const cap = FAR_CLUSTER_RINGS[i].cap;
+    const kept = list.length > cap ? list.slice(0, cap) : list;
+    for (const k of kept) {
+      out.push({ item: k.item, distM: k.distM, azDeg: k.azDeg, visibleDeg: k.visibleDeg });
+    }
+  }
+  return out;
 }
 
 /** 저층이라도 면적×높이 부피가 큰 비산업 대형 랜드마크(오페라하우스·경기장·궁궐·의사당 등)인지 판정합니다. */
@@ -182,12 +336,23 @@ export function selectVisibleFar<T extends FarCandidate>(
   lat0: number,
   lon0: number,
   items: Iterable<T>,
-  opts: { innerM?: number; outerM?: number; minVisibleDeg?: number; maxBuildings?: number; fairCap?: boolean } = {},
+  opts: {
+    innerM?: number;
+    outerM?: number;
+    minVisibleDeg?: number;
+    maxBuildings?: number;
+    fairCap?: boolean;
+    /** true 면 Track A 탈락 중거리(<= 14 km) 보이는 건물을 공간 격자 클러스터(Track B)로 압축해 추가합니다. */
+    clusterBlocks?: boolean;
+  } = {},
 ): FarPick<T>[] {
   const innerM = opts.innerM ?? FAR_INNER_M;
   const outerM = opts.outerM ?? FAR_OUTER_M;
   const minVis = opts.minVisibleDeg ?? FAR_MIN_VISIBLE_DEG;
   const cap = opts.maxBuildings ?? FAR_MAX_BUILDINGS;
+  const clusterBlocks = Boolean(opts.clusterBlocks);
+  const clusterOuterM = Math.min(outerM, FAR_CLUSTER_MAX_DIST_M);
+  const clusterCells = clusterBlocks ? new Map<string, ClusterCellAccum>() : null;
   const out: Array<FarPick<T> & { score: number }> = [];
   for (const it of items) {
     const [e, s] = lonLatToEastSouth(lat0, lon0, it.lat, it.lon);
@@ -224,19 +389,73 @@ export function selectVisibleFar<T extends FarCandidate>(
       }
     }
 
-    if (pass) out.push({ item: it, distM: d, azDeg: az, visibleDeg: v, score });
+    if (pass) {
+      out.push({ item: it, distM: d, azDeg: az, visibleDeg: v, score });
+    } else if (clusterCells && v > 0 && d <= clusterOuterM) {
+      const ringIdx = ringSpecForDist(d);
+      if (ringIdx >= 0) {
+        const spec = FAR_CLUSTER_RINGS[ringIdx];
+        const ix = Math.floor(e / spec.cellSizeM);
+        const iz = Math.floor(s / spec.cellSizeM);
+        const key = `${ringIdx}:${ix}:${iz}`;
+        const area = Math.max(1, it.areaM2 ?? 60);
+        const minH = it.minHeightM ?? 0;
+        let acc = clusterCells.get(key);
+        if (!acc) {
+          acc = {
+            ringIdx,
+            key,
+            ox: ix * spec.cellSizeM,
+            oz: iz * spec.cellSizeM,
+            count: 0,
+            sumArea: 0,
+            sumH: 0,
+            maxH: 0,
+            sumMinH: 0,
+            sumDE: 0,
+            sumDS: 0,
+            sumDE2: 0,
+            sumDS2: 0,
+            sumDEDS: 0,
+            sumVis: 0,
+            maxVis: -Infinity,
+          };
+          clusterCells.set(key, acc);
+        }
+        const de = e - acc.ox;
+        const ds = s - acc.oz;
+        acc.count += 1;
+        acc.sumArea += area;
+        acc.sumH += it.heightM * area;
+        if (it.heightM > acc.maxH) acc.maxH = it.heightM;
+        acc.sumMinH += minH * area;
+        acc.sumDE += de * area;
+        acc.sumDS += ds * area;
+        acc.sumDE2 += de * de * area;
+        acc.sumDS2 += ds * ds * area;
+        acc.sumDEDS += de * ds * area;
+        acc.sumVis += v;
+        if (v > acc.maxVis) acc.maxVis = v;
+      }
+    }
   }
+
+  let trackA: FarPick<T>[];
   if (opts.fairCap && Number.isFinite(cap) && out.length > cap) {
     // 불빛용: 보이는 각 순으로 자르면 높은 건물만 남아 덩어리지고 듬성듬성해집니다 — 균등하게 건너뛰며 남깁니다.
     const step = out.length / cap;
-    const kept: FarPick<T>[] = [];
+    trackA = [];
     for (let i = 0; i < cap; i++) {
       const p = out[Math.floor(i * step)];
-      kept.push({ item: p.item, distM: p.distM, azDeg: p.azDeg, visibleDeg: p.visibleDeg });
+      trackA.push({ item: p.item, distM: p.distM, azDeg: p.azDeg, visibleDeg: p.visibleDeg });
     }
-    return kept;
+  } else {
+    out.sort((a, b) => b.score - a.score);
+    const sliced = Number.isFinite(cap) && out.length > cap ? out.slice(0, cap) : out;
+    trackA = sliced.map(({ item, distM, azDeg, visibleDeg }) => ({ item, distM, azDeg, visibleDeg }));
   }
-  out.sort((a, b) => b.score - a.score);
-  const sliced = Number.isFinite(cap) && out.length > cap ? out.slice(0, cap) : out;
-  return sliced.map(({ item, distM, azDeg, visibleDeg }) => ({ item, distM, azDeg, visibleDeg }));
+
+  if (!clusterCells || clusterCells.size === 0) return trackA;
+  const trackB = finalizeClusterCells<T>(clusterCells, lat0, lon0);
+  return trackB.length > 0 ? [...trackA, ...trackB] : trackA;
 }

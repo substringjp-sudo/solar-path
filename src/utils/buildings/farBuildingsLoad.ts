@@ -30,6 +30,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import {
+  FAR_CLUSTER_RINGS,
   FAR_INNER_M,
   FAR_MAX_BUILDINGS,
   FAR_MAX_TILES,
@@ -324,6 +325,8 @@ export interface FarLoadArgs {
   keepTile?: (lat: number, lon: number) => boolean;
   /** 불빛 점만 쓸 때: 건물 윤곽(고리)을 버려 메모리를 아낍니다(건물 7만 채 × 고리 수십 점). */
   dropRings?: boolean;
+  /** true 면 1~14 km Track A 탈락 건물을 공간 격자 클러스터(Track B)로 압축해 포함합니다. 기본값: Boolean(dropRings). */
+  clusterBlocks?: boolean;
   /** dropRings 모드에서도 이 거리(m) 이내의 복합 형태·대부피 랜드마크는 3D 메시 승격을 위해 윤곽 고리를 유지합니다. */
   promoteComplex3DMaxDistM?: number;
   maxTiles?: number;
@@ -382,6 +385,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const fetchConc = !args.loadTile ? Math.max(conc, Math.min(args.fetchConcurrency ?? 0, Math.max(1, todo.length))) : 0;
   const promoteDistM = args.dropRings ? (args.promoteComplex3DMaxDistM ?? 0) : 0;
   const keepPromoted = promoteDistM > 0;
+  const useClusterBlocks = args.clusterBlocks ?? Boolean(args.dropRings);
   const stripOrPromote = (picks: Array<FarPick<FarBuildingCandidate>>) => {
     if (!args.dropRings) return picks;
     if (!keepPromoted) return picks.map(p => ({ ...p, item: { ...p.item, ring: [] } }));
@@ -480,6 +484,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
             minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
             maxBuildings: perTileCap,
             fairCap: args.dropRings,
+            clusterBlocks: useClusterBlocks,
           });
           const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(item.tc, transportLayer) : undefined;
@@ -519,6 +524,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
             minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
             maxBuildings: perTileCap,
             fairCap: args.dropRings,
+            clusterBlocks: useClusterBlocks,
           });
           const kept = stripOrPromote(picks);
           const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
@@ -591,10 +597,40 @@ export function buildFarBuildingLights(
   const floorHeightM = opts.floorHeightM ?? 3.2;
   const maxFloorsPerBldg = opts.maxFloorsPerBldg ?? 28;
   const maxPoints = opts.maxPoints ?? Number.POSITIVE_INFINITY;
-  const all: Array<FarPick<FarBuildingCandidate>> = [];
-  for (const t of tiles) for (const p of t.picks) all.push(p);
-  if (all.length === 0) return null;
-  all.sort((a, b) => b.visibleDeg - a.visibleDeg);
+  const singles: Array<FarPick<FarBuildingCandidate>> = [];
+  const clusterDedup = new Map<string, FarPick<FarBuildingCandidate>>();
+  for (const t of tiles) {
+    for (const p of t.picks) {
+      if (p.item.isCluster) {
+        const key = p.item.clusterKey ?? `${p.item.clusterRing ?? 0}:${p.item.lat.toFixed(5)}:${p.item.lon.toFixed(5)}`;
+        const prev = clusterDedup.get(key);
+        if (!prev || (p.item.areaM2 ?? 0) > (prev.item.areaM2 ?? 0)) {
+          clusterDedup.set(key, p);
+        }
+      } else {
+        singles.push(p);
+      }
+    }
+  }
+  if (singles.length === 0 && clusterDedup.size === 0) return null;
+  singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
+
+  // 전역 클러스터 링별 상한(800 / 1200 / 1000)을 면적 내림차순으로 강제합니다.
+  const clusterByRing: Array<Array<FarPick<FarBuildingCandidate>>> = FAR_CLUSTER_RINGS.map(() => []);
+  for (const p of clusterDedup.values()) {
+    const ri = p.item.clusterRing ?? 0;
+    if (ri >= 0 && ri < clusterByRing.length) clusterByRing[ri].push(p);
+  }
+  const keptClusters: Array<FarPick<FarBuildingCandidate>> = [];
+  for (let ri = 0; ri < clusterByRing.length; ri++) {
+    const list = clusterByRing[ri];
+    if (list.length === 0) continue;
+    list.sort((a, b) => (b.item.areaM2 ?? 0) - (a.item.areaM2 ?? 0));
+    const cap = FAR_CLUSTER_RINGS[ri].cap;
+    const sliced = list.length > cap ? list.slice(0, cap) : list;
+    for (const p of sliced) keptClusters.push(p);
+  }
+  const all = keptClusters.length > 0 ? [...singles, ...keptClusters] : singles;
 
   const posList: number[] = [];
   const seedList: number[] = [];
@@ -606,6 +642,8 @@ export function buildFarBuildingLights(
   for (const pick of all) {
     if (Number.isFinite(maxPoints) && count >= maxPoints) break;
     const b = pick.item;
+    const isCluster = Boolean(b.isCluster);
+    const cover = isCluster ? Math.max(0.12, Math.min(1.0, b.clusterCover ?? 0.5)) : 1.0;
     const [eastM, southM] = lonLatToEastSouth(lat0, lon0, b.lat, b.lon);
     const usableH = Math.max(floorHeightM, b.heightM - b.minHeightM);
     // 멀수록 층별 점을 솎습니다(4.5 km 밖에서 거리에 반비례) — 중거리(0.9~4.5 km) 창문 밀도를 충분히 유지.
@@ -613,21 +651,29 @@ export function buildFarBuildingLights(
     const isPromoted3D = b.ring.length >= 3;
     // 4.8 km 이내 3D 승격 랜드마크는 windowMesh가 이미 창문을 그리므로 중복 원거리 점을 생략합니다.
     if (isPromoted3D && dM < 4800) continue;
-    const floors = Math.max(1, Math.min(maxFloorsPerBldg, Math.round((usableH / floorHeightM) * Math.min(1, 4500 / Math.max(dM, 1)))));
+    const rawFloors = Math.round((usableH / floorHeightM) * Math.min(1, 4500 / Math.max(dM, 1)));
+    const floors = Math.max(1, Math.min(isCluster ? Math.min(maxFloorsPerBldg, 18) : maxFloorsPerBldg, rawFloors));
     const stepY = usableH / floors;
 
     // 1안+2안: 발자국 크기·방향 및 지붕 형태를 반영해 다중 수직 기둥(rib)과 상·하단 폭 테이퍼를 만듭니다.
-    const baseHalfW = Math.max(
-      6.0,
-      Math.min(46.0, b.halfWidthM ?? Math.max(9.5, Math.min(22.0, 8.0 + usableH * 0.16))),
-    );
+    const baseHalfW = isCluster
+      ? Math.max(5.0, Math.min(68.0, b.halfWidthM ?? Math.max(9.5, Math.min(34.0, 8.0 + usableH * 0.16))))
+      : Math.max(6.0, Math.min(46.0, b.halfWidthM ?? Math.max(9.5, Math.min(22.0, 8.0 + usableH * 0.16))));
     const majorHalf = b.majorHalfM ?? baseHalfW;
     const axisE = b.axisE ?? 1;
     const axisS = b.axisS ?? 0;
 
     // 다중 기둥 배치: 높거나(>=48m) 넓은(장축 반경>=22m) 건물만 2~4열로 분할하고 일반 건물은 1열 유지
     let colOffsets: number[] = [0];
-    if (majorHalf >= 65) {
+    if (isCluster) {
+      if (majorHalf >= 42) {
+        const span = Math.min(54.0, majorHalf * 0.58);
+        colOffsets = [-span, 0, span];
+      } else if (majorHalf >= 22) {
+        const span = Math.max(7.5, Math.min(40.0, majorHalf * 0.54));
+        colOffsets = [-span, span];
+      }
+    } else if (majorHalf >= 65) {
       const span = Math.min(60.0, majorHalf * 0.64);
       colOffsets = [-span, -span * 0.34, span * 0.34, span];
     } else if (majorHalf >= 40 || (usableH >= 95 && majorHalf >= 24)) {
@@ -640,7 +686,7 @@ export function buildFarBuildingLights(
     const numCols = colOffsets.length;
     const ribBaseHalfW = numCols === 1
       ? baseHalfW
-      : Math.max(5.2, Math.min(18.0, (baseHalfW / numCols) * 1.18));
+      : Math.max(5.2, Math.min(isCluster ? 28.0 : 18.0, (baseHalfW / numCols) * 1.18));
 
     const rs = (b.roofShape ?? '').toLowerCase().trim();
     const parsedRoofH = b.roofHeight ? parseFloat(b.roofHeight) : NaN;
@@ -682,11 +728,21 @@ export function buildFarBuildingLights(
       const wBase = isOuterWing ? ribBaseHalfW * 0.88 : ribBaseHalfW;
       // 중거리(0.9~5.5 km) 막대 건물도 실제 건물 폭에 맞춰 가로 2~4열 창문 점을 배치해 3D 건물과의 밀도 단차를 줄입니다.
       let subCols = 1;
-      if (dM < 2800) {
+      if (isCluster) {
+        const denseW = wBase * Math.sqrt(cover);
+        if (dM < 4500) {
+          subCols = denseW >= 16 ? 4 : denseW >= 9.5 ? 3 : denseW >= 5.0 ? 2 : 1;
+        } else if (dM < 9000) {
+          subCols = denseW >= 14 ? 3 : denseW >= 7.0 ? 2 : 1;
+        } else {
+          subCols = denseW >= 12 ? 2 : 1;
+        }
+      } else if (dM < 2800) {
         subCols = wBase >= 14 ? 4 : wBase >= 8.5 ? 3 : wBase >= 5.2 ? 2 : 1;
       } else if (dM < 5500) {
         subCols = wBase >= 12 ? 3 : wBase >= 6.5 ? 2 : 1;
       }
+      const jitterSpan = isCluster ? Math.min(12.0, wBase * 0.45) : 0.7;
       const guaranteedFloor = Math.floor(hash01(colE + 3.1, colS + 7.7, 99 + ci) * colFloors);
       const perpE = -axisS;
       const perpS = axisE;
@@ -710,19 +766,22 @@ export function buildFarBuildingLights(
           const h1 = hash01(baseE, baseS, f + 1 + si * 37);
           const h2 = hash01(baseE + 17.3, baseS - 11.7, f + 5 + si * 53);
           const h3 = hash01(baseE - 9.1, baseS + 23.4, f + 13 + si * 79);
-          const jx = (h1 - 0.5) * 0.7;
-          const jz = (h2 - 0.5) * 0.7;
+          const jx = (h1 - 0.5) * jitterSpan;
+          const jz = (h2 - 0.5) * jitterSpan;
           const jy = (hash01(baseE + 31.7, baseS + 19.3, f + 29 + si * 61) - 0.5) * stepY * 0.7;
           const localY = Math.max(b.minHeightM + 0.5, Math.min(colTopY, b.minHeightM + (f + 0.5) * stepY + jy));
           if (localY > colTopY) break;
-          const turnOff = (f === subGuaranteed && si < 2) ? h3 * 0.14 : h3;
+          // 클러스터는 점유율(cover)에 따라 소등 임계값을 높여 성긴 밝은 덩어리·수직 레이저 스택을 방지합니다.
+          const turnOff = isCluster
+            ? Math.min(1.0, h3 * (0.45 + 0.55 / Math.sqrt(cover)) + (1 - cover) * 0.30)
+            : ((f === subGuaranteed && si < 2) ? h3 * 0.14 : h3);
           posList.push(baseE + jx, localY, baseS + jz);
           seedList.push(turnOff, h2);
           count++;
         }
       }
 
-      if (count > countBefore && !isPromoted3D) {
+      if ((count > countBefore || isCluster) && !isPromoted3D) {
         if (isPointedRoof) {
           if (colUsableH > 18 && roofH >= 2.5 && !isOuterWing) {
             const eaveY = colTopY - roofH;
@@ -973,7 +1032,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v7_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v8_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(
