@@ -363,7 +363,7 @@ void main() {
 export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
 attribute vec2 aLightSeed;
 attribute float aAmp, aSize, aMid;
-uniform float uLampPx, uWinRate, uCityGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+uniform float uLampPx, uWinRate, uCityGlow, uCityPatchValid, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
 varying float vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
@@ -395,13 +395,16 @@ void main() {
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
+  float patchActive = step(0.5, uCityPatchValid) * aMid * smoothstep(1400.0, 3200.0, d);
+  float midPatchAmp = mix(1.0, 0.28, patchActive);
+  float midPatchSize = mix(1.0, 0.72, patchActive);
   float r = aMid > 0.5 ? bf_ringRadius(d) - 0.06 : 471.0;
   vec3 p = gp_project(g, h, eyeElevM, r);
-  vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn;
+  vDistM = d; vTone = aLightSeed.y; vAmp = aAmp * vis * nearIn * midPatchAmp;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
-  float szRaw = uLampPx * aSize * zoomScale;
+  float szRaw = uLampPx * aSize * zoomScale * midPatchSize;
   float minPx = 1.4 * uLampPx;
   float maxPx = 9.0 * uLampPx * zoomMaxBoost;
   float basePx = clamp(szRaw, minPx, maxPx);

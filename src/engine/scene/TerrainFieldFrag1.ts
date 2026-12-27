@@ -328,7 +328,7 @@ float seasonBell(float phase, float center, float width) {
 
 void main() {
 #ifdef TERRAIN_LAMP_OUT
-  // 근거리(~1.58km) 가로등 빛 웅덩이 + 원거리(12.5~55km) 빛지도 기반 고밀도 도시 빛알갱이
+  // 근거리(~1.58km) 가로등 빛 웅덩이 + 중·원거리(1.4~55km) 빛지도 기반 고밀도 도시 빛알갱이
   {
     vec2 gdxFar = dFdx(vGround);
     vec2 gdyFar = dFdy(vGround);
@@ -336,6 +336,7 @@ void main() {
     vec2 dgy = clamp(gdyFar, vec2(-8.0), vec2(8.0));
     if (uLampGlow < 0.001) discard;
 
+    vec3 nearCol = vec3(0.0);
     if (vDistM <= 1580.0) {
       vec2 gSample = vGround;
       float poolGrainMod = 1.0;
@@ -351,36 +352,61 @@ void main() {
         poolGrainMod = clamp(1.0 + (h2.x - 0.5) * 0.18, 0.82, 1.18);
       }
       float pool = paveLamp(gSample);
-      if (pool < 0.004) discard;
-      LightHazeAtten hzNear = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
-      if (hzNear.alive <= 0.001) discard;
-      float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
-      float nearDistGain = lh_distFalloff(vDistM);
-      gl_FragColor = vec4(uLampColor * ((pool * pool) * hzNear.Tdirect + pool * 0.28 * hzNear.Tscatter) * uLampGlow * nearDistGain * fade * poolGrainMod, 1.0);
-      return;
+      if (pool >= 0.004) {
+        LightHazeAtten hzNear = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
+        if (hzNear.alive > 0.001) {
+          float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
+          float nearDistGain = lh_distFalloff(vDistM);
+          nearCol = uLampColor * ((pool * pool) * hzNear.Tdirect + pool * 0.28 * hzNear.Tscatter) * uLampGlow * nearDistGain * fade * poolGrainMod;
+        }
+      }
     }
 
-    // 원거리 건물 타일(~14km) 너머 지형(12.5~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
-    if (vDistM < 12000.0 || uCityPatchValid < 0.5) discard;
+    // 중·원거리(1.3~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
+    if (vDistM < 1300.0 || uCityPatchValid < 0.5) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
     float seaFarL = demFar_seaAt(vGround);
     float seaNearL = dem_seaAt(vGround);
     bool isSeaFar = (uDemFarSeaValid > 0.5 ? seaFarL : (uDemSeaValid > 0.5 ? seaNearL : 1.0)) > 0.5;
-    if (uDemValid > 0.5 && isSeaFar && vElevM <= 0.4) discard;
+    if (uDemValid > 0.5 && isSeaFar && vElevM <= 0.4) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
 
     vec2 cUv = vec2(vGround.x, -vGround.y) / max(1.0, 2.0 * uCityPatchHalfM) + 0.5;
-    if (cUv.x <= 0.005 || cUv.x >= 0.995 || cUv.y <= 0.005 || cUv.y >= 0.995) discard;
+    if (cUv.x <= 0.005 || cUv.x >= 0.995 || cUv.y <= 0.005 || cUv.y >= 0.995) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
     float cityL = texture2D(uCityPatchTex, cUv).r * 1.25;
-    if (cityL < 0.014) discard;
+    if (cityL < 0.014) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
 
     // 급경사 산 사면과 고산 봉우리는 어둡게 비워두고 평지·분지·계곡에 빛알갱이를 집중 배치
     vec3 nF = normalize(vNormal);
     float nyF = max(nF.y, 1e-3);
     float slopeF = sqrt(max(0.0, 1.0 - nyF * nyF)) / nyF;
     float flatMask = (1.0 - smoothstep(0.10, 0.28, slopeF)) * (1.0 - smoothstep(260.0, 620.0, vElevM) * 0.82);
-    if (flatMask <= 0.01) discard;
+    if (flatMask <= 0.01) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
 
     LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
-    if (hz.alive <= 0.001) discard;
+    if (hz.alive <= 0.001) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
 
     // 스침각 비등방(pxV >> pxH) 보정 + 회전·도메인 워프 연속 2옥타브 LOD:
     // 축 정렬 격자와 깊이 방향 압축으로 원거리 빛이 지평선 평행 가로줄로 정렬되는 현상을 차단합니다.
@@ -390,14 +416,15 @@ void main() {
     float pixEff = sqrt(pxH * min(pxV, pxH * 4.0));
 
     vec2 wG = vGround + uNoiseEyeOffset;
+    float warpScale = mix(40.0, 240.0, smoothstep(1400.0, 14000.0, vDistM));
     vec2 warp = (vec2(
       tn_noise(wG / 1150.0 + vec2(4.7, 9.2)),
       tn_noise(wG / 1150.0 + vec2(27.3, 15.8))
-    ) - 0.5) * 240.0;
+    ) - 0.5) * warpScale;
     vec2 wCity = wG + warp;
 
     float lodJitter = (tn_noise(wG / 2200.0 + vec2(11.4, 5.9)) - 0.5) * 0.45;
-    float lodC = clamp(log2(max(64.0, pixEff * 1.45)) + lodJitter, 6.0, 8.8);
+    float lodC = clamp(log2(max(18.0, pixEff * 1.45)) + lodJitter, 4.2, 8.8);
     float lodLo = floor(lodC);
     float lodFr = fract(lodC);
     float cell0 = exp2(lodLo);
@@ -465,9 +492,14 @@ void main() {
                    + bedTint * softBed * (0.45 * hz.Tdirect + 0.85 * hz.Tscatter);
     vec3 scatterCol = grainTint * (halo * 0.65 + core * 0.25) * hz.Tscatter;
     vec3 finalCol = directCol + scatterCol;
-    if (dot(finalCol, vec3(1.0)) <= 0.0008) discard;
+    if (dot(finalCol, vec3(1.0)) <= 0.0008) {
+      if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
+      gl_FragColor = vec4(nearCol, 1.0);
+      return;
+    }
 
-    float farFade = smoothstep(12500.0, 15500.0, vDistM) * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
+    float midGain = mix(0.35, 1.0, smoothstep(1400.0, 11000.0, vDistM));
+    float farFade = smoothstep(1400.0, 3200.0, vDistM) * midGain * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
     float distGain = lh_distFalloff(vDistM);
     float cityLightsOn = step(0.0001, uLampGlow);
     float ct = clamp((6.0 - uSunAltDeg) / 10.0, 0.0, 1.0);
@@ -479,7 +511,9 @@ void main() {
     }
     float cityScale = clamp(pow(cityL, 0.55) * 1.15, 0.05, 1.25);
     float intensity = lh_toneLuminance(tone) * cityScale * farFade * distGain * flatMask * cityNight * gLum;
-    gl_FragColor = vec4(finalCol * intensity, 1.0);
+    vec3 outCol = nearCol + finalCol * intensity;
+    if (dot(outCol, vec3(1.0)) <= 0.0001) discard;
+    gl_FragColor = vec4(outCol, 1.0);
     return;
   }
 #else
