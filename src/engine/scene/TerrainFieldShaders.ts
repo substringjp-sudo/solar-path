@@ -67,6 +67,7 @@ varying vec2  vGround;   // 지상 좌표 (동, 남) m — 그림자 레이마�
 varying vec3  vViewDir;  // 눈(메시 원점)에서 이 점으로 — 연무 색이 씁니다
 varying float vSlantM;   // §117 눈에서 이 점까지 직선 거리(m) — 지형 거리 판이 씁니다
 varying float vSeaDeep;  // 1 = 광역 해저 DEM 수심 3m 이상 심해 (SeaPlane과 동일 기준)
+varying float vIsRoad;   // 1 = 입체 도로(solidRoads) 정점
 
 /**
  * 관측자 **발밑** 고도 — 반드시 DEM 자신이 정합니다.
@@ -167,6 +168,7 @@ ${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vElevM = h;
   vDistM = d;
   vGround = g;
+  vIsRoad = ${R3D ? '(aRoad.y > 0.0 ? 1.0 : 0.0)' : '0.0'};
 
   // 법선은 실제 지상 간격으로 낸 유한차분입니다.
   // 거리 판(TERRAIN_DIST_OUT) 및 깊이 전용 패스(uDepthOnly), 그리고 프래그먼트가 구운 B-spline 법선을 덮어쓰는 구간은 DEM 조회를 건너뜁니다.
@@ -386,6 +388,7 @@ varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
 varying float vSeaDeep;
+varying float vIsRoad;
 
 float tf_fineWeight(vec2 g) {
   float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
@@ -422,6 +425,7 @@ ${ROAD3D_PULL}  float h = ${ROAD3D_ELEV};
   vElevM = h;
   vDistM = d;
   vGround = g;
+  vIsRoad = ${R3D ? '(aRoad.y > 0.0 ? 1.0 : 0.0)' : '0.0'};
 
 #if !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_LAMP_OUT)
   if (uDepthOnly > 0.5) {

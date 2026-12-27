@@ -290,6 +290,7 @@ void main() {
   if (d < 820.0 || d > 26500.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0;
+    vSlantM = 0.0;
     vRoadSide = 0.0;
     return;
   }
@@ -297,12 +298,14 @@ void main() {
   float effHalfW = max(abs(aRoadOffset.z), d * 0.00185);
   vec2 g = gCenter + aRoadOffset.xy * (sideSign * effHalfW);
   float dV = max(length(g), 0.1);
-  // 지형 삼각형 보간 오차에 파묻히지 않도록 +0.85 m, r - 0.12 로 띄우되 건물 실루엣(r - 0.24) 뒤 순서는 유지
-  float r = bf_ringRadius(dV) - 0.12;
+  // 지형 삼각형 보간 오차에 파묻히지 않도록 +0.85 m, r - 0.05 로 미세하게 띄우되 능선 관통을 막고 건물 실루엣(r - 0.24) 뒤 순서는 유지
+  float r = bf_ringRadius(dV) - 0.05;
   float h = bf_groundElev(g) + 0.85;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
+  float dzM = h - eyeElevM - gp_drop(dV);
   vDistM = dV;
+  vSlantM = sqrt(dV * dV + dzM * dzM);
   vRoadSide = sideSign;
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
 }
@@ -311,7 +314,9 @@ export const FAR_ROAD_FRAG = /* glsl */ `
 precision highp float;
 ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
+${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM;
+varying float vSlantM;
 varying float vRoadSide;
 uniform vec3 uSurfaceIrr;
 uniform vec3 uHazeRadiance;
@@ -326,6 +331,7 @@ void main() {
   float surfLum = dot(uSurfaceIrr * uExposure, vec3(0.2126, 0.7152, 0.0722));
   float dayVis = smoothstep(0.015, 0.14, surfLum);
   if (dayVis <= 0.005 || vDistM < 820.0 || vDistM > 26500.0) discard;
+  if (bf_isBehindTerrain(vSlantM, false)) discard;
   float absS = abs(vRoadSide);
   float edgeA = 1.0 - smoothstep(0.88, 1.0, absS);
   if (edgeA <= 0.01) discard;

@@ -9,7 +9,6 @@
  */
 import * as THREE from 'three';
 import { ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
-import { riversOn } from '../terrain/riverTrial';
 
 export interface BridgeMvtLoader {
   tileListForRadius(lat: number, lon: number, radiusM: number, zoom: number): { z: number; x: number; y: number }[];
@@ -142,13 +141,37 @@ class CellGrid {
   }
 }
 
-/** 타일 경계나 길 나눔 · 곡선 램프로 끊긴 다리 선을 이어지는 짝끼리 잇습니다. */
+/** 공간 해시 셀 키 (정수 2D 좌표를 1개의 숫자로). */
+function cellKey(x: number, z: number, cellM: number): number {
+  const ix = Math.floor(x / cellM) + 32768;
+  const iz = Math.floor(z / cellM) + 32768;
+  return ix * 65536 + iz;
+}
+
+/** 타일 경계나 길 나눔 · 곡선 램프로 끊긴 다리 선을 공간 해시로 빠르게 잇습니다. */
 export function stitchBridgeLines(lines: Chain[]): Chain[] {
-  const rest = lines.filter((l) => l.pts.length > 1);
-  const out: Chain[] = [];
+  const valid = lines.filter((l) => l.pts.length > 1);
+  const count = valid.length;
+  const used = new Uint8Array(count);
   const TOL = 5;
-  while (rest.length > 0) {
-    const cur = rest.pop()!;
+  const CELL = 6;
+  const endGrid = new Map<number, number[]>();
+  const addEnd = (idx: number, pt: XZ) => {
+    const k = cellKey(pt.x, pt.z, CELL);
+    let arr = endGrid.get(k);
+    if (!arr) { arr = []; endGrid.set(k, arr); }
+    arr.push(idx);
+  };
+  for (let i = 0; i < count; i++) {
+    const q = valid[i].pts;
+    addEnd(i, q[0]);
+    addEnd(i, q[q.length - 1]);
+  }
+  const out: Chain[] = [];
+  for (let start = count - 1; start >= 0; start--) {
+    if (used[start]) continue;
+    used[start] = 1;
+    const cur = valid[start];
     let pts = cur.pts;
     let isRamp = cur.isRamp;
     let widthM = cur.widthM;
@@ -156,21 +179,32 @@ export function stitchBridgeLines(lines: Chain[]): Chain[] {
       for (;;) {
         const end = pts[pts.length - 1], prev = pts[pts.length - 2];
         const l0 = dist(prev, end) || 1;
+        const cx = Math.floor(end.x / CELL) + 32768;
+        const cz = Math.floor(end.z / CELL) + 32768;
         let best = -1, bestDot = 0.45, flip = false;
-        for (let i = 0; i < rest.length; i++) {
-          const cand = rest[i];
-          if (Math.abs(cand.widthM - widthM) > 2.5 && !(cand.isRamp && isRamp)) continue;
-          const q = cand.pts;
-          for (const rev of [false, true]) {
-            const s = rev ? q[q.length - 1] : q[0], n = rev ? q[q.length - 2] : q[1];
-            if (dist(s, end) > TOL) continue;
-            const l1 = dist(s, n) || 1;
-            const dot = ((end.x - prev.x) * (n.x - s.x) + (end.z - prev.z) * (n.z - s.z)) / (l0 * l1);
-            if (dot > bestDot) { bestDot = dot; best = i; flip = rev; }
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const bucket = endGrid.get((cx + dx) * 65536 + (cz + dz));
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+              const i = bucket[b];
+              if (used[i]) continue;
+              const cand = valid[i];
+              if (Math.abs(cand.widthM - widthM) > 2.5 && !(cand.isRamp && isRamp)) continue;
+              const q = cand.pts;
+              for (const rev of [false, true]) {
+                const s = rev ? q[q.length - 1] : q[0], n = rev ? q[q.length - 2] : q[1];
+                if (dist(s, end) > TOL) continue;
+                const l1 = dist(s, n) || 1;
+                const dot = ((end.x - prev.x) * (n.x - s.x) + (end.z - prev.z) * (n.z - s.z)) / (l0 * l1);
+                if (dot > bestDot) { bestDot = dot; best = i; flip = rev; }
+              }
+            }
           }
         }
         if (best < 0) break;
-        const chosen = rest.splice(best, 1)[0];
+        used[best] = 1;
+        const chosen = valid[best];
         const q = chosen.pts;
         isRamp = isRamp || chosen.isRamp;
         widthM = Math.max(widthM, chosen.widthM);
@@ -198,13 +232,39 @@ function resample(pts: XZ[], step: number): XZ[] {
   return out;
 }
 
+interface DeckAABB { minX: number; maxX: number; minZ: number; maxZ: number }
+function deckAABB(d: BridgeDeck): DeckAABB {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < d.pts.length; i++) {
+    const pt = d.pts[i];
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.z < minZ) minZ = pt.z;
+    if (pt.z > maxZ) maxZ = pt.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+const deckAABBCache = new WeakMap<readonly BridgeDeck[], DeckAABB[]>();
+function getDeckAABBs(decks: readonly BridgeDeck[]): DeckAABB[] {
+  let arr = deckAABBCache.get(decks);
+  if (!arr || arr.length !== decks.length) {
+    arr = decks.map(deckAABB);
+    deckAABBCache.set(decks, arr);
+  }
+  return arr;
+}
+
 /** 점 q 가 다른 상판(self 제외)의 중심선과 가장 가까운 자리의 띄움 높이(없으면 null) — IC/JC 분기 램프 끝을 본선 상판 높이에 맞춥니다. */
-function connectedDeckLift(decks: BridgeDeck[], self: BridgeDeck, q: XZ): number | null {
+function connectedDeckLift(decks: BridgeDeck[], aabbs: DeckAABB[], self: BridgeDeck, q: XZ): number | null {
   let bestD2 = Infinity;
   let bestLift: number | null = null;
-  for (const o of decks) {
+  for (let idx = 0; idx < decks.length; idx++) {
+    const o = decks[idx];
     if (o === self) continue;
     const tol = Math.max(self.widthM, o.widthM) * 0.5 + 10;
+    const b = aabbs[idx];
+    if (q.x < b.minX - tol || q.x > b.maxX + tol || q.z < b.minZ - tol || q.z > b.maxZ + tol) continue;
     const tol2 = tol * tol;
     for (let k = 1; k < o.pts.length; k++) {
       const p0 = o.pts[k - 1], p1 = o.pts[k], ex = p1.x - p0.x, ez = p1.z - p0.z, l2 = ex * ex + ez * ez;
@@ -328,11 +388,12 @@ export function decksFromChains(
   }
   // 본선 → 램프 순으로 2회 보정해 층이 다른 고가·램프 접합부의 높이 단차를 없앱니다.
   viaducts.sort((m, n) => Number(m.isRamp) - Number(n.isRamp));
+  const outAABBs = out.map(deckAABB);
   const smooth = (u: number) => u * u * (3 - 2 * u);
   for (const v of viaducts) {
     const { deck, along, len, layer } = v;
-    const startSnap = connectedDeckLift(out, deck, deck.pts[0]);
-    const endSnap = connectedDeckLift(out, deck, deck.pts[deck.pts.length - 1]);
+    const startSnap = connectedDeckLift(out, outAABBs, deck, deck.pts[0]);
+    const endSnap = connectedDeckLift(out, outAABBs, deck, deck.pts[deck.pts.length - 1]);
     const startElev = startSnap !== null;
     const endElev = endSnap !== null;
     const baseLift = VIADUCT_CLEARANCE_M + Math.max(0, Math.min(3, layer - 1)) * VIADUCT_LAYER_STEP_M;
@@ -374,9 +435,20 @@ function detectTunnelPortals(
   tunnels: { pts: XZ[]; widthM: number }[],
   groundEndpoints: XZ[],
 ): TunnelPortal[] {
-  const portals: TunnelPortal[] = [];
+  if (tunnels.length === 0 || groundEndpoints.length === 0) return [];
   const MATCH_TOL = 12;
   const DEDUPE_TOL = 8;
+  const CELL = 16;
+  const gGrid = new Map<number, XZ[]>();
+  for (let i = 0; i < groundEndpoints.length; i++) {
+    const ge = groundEndpoints[i];
+    const k = cellKey(ge.x, ge.z, CELL);
+    let arr = gGrid.get(k);
+    if (!arr) { arr = []; gGrid.set(k, arr); }
+    arr.push(ge);
+  }
+  const pGrid = new Map<number, TunnelPortal[]>();
+  const portals: TunnelPortal[] = [];
   for (const tn of tunnels) {
     if (tn.pts.length < 2) continue;
     const ends: [XZ, XZ][] = [
@@ -385,20 +457,41 @@ function detectTunnelPortals(
     ];
     for (const [end, inside] of ends) {
       if (Math.hypot(end.x, end.z) > REACH_M) continue;
+      const cx = Math.floor(end.x / CELL) + 32768;
+      const cz = Math.floor(end.z / CELL) + 32768;
       let meetsGround = false;
-      for (const ge of groundEndpoints) {
-        if (dist(end, ge) <= MATCH_TOL) { meetsGround = true; break; }
+      outer: for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const bucket = gGrid.get((cx + dx) * 65536 + (cz + dz));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            if (dist(end, bucket[i]) <= MATCH_TOL) { meetsGround = true; break outer; }
+          }
+        }
       }
       if (!meetsGround) continue;
       const l = dist(inside, end);
       if (l < 1e-3) continue;
-      const dx = (end.x - inside.x) / l;
-      const dz = (end.z - inside.z) / l;
+      const dirX = (end.x - inside.x) / l;
+      const dirZ = (end.z - inside.z) / l;
       let dup = false;
-      for (const p of portals) {
-        if (dist(p, end) < DEDUPE_TOL) { dup = true; break; }
+      outerDup: for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const bucket = pGrid.get((cx + dx) * 65536 + (cz + dz));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            if (dist(bucket[i], end) < DEDUPE_TOL) { dup = true; break outerDup; }
+          }
+        }
       }
-      if (!dup) portals.push({ x: end.x, z: end.z, dx, dz, widthM: tn.widthM });
+      if (!dup) {
+        const portal = { x: end.x, z: end.z, dx: dirX, dz: dirZ, widthM: tn.widthM };
+        portals.push(portal);
+        const pk = cx * 65536 + cz;
+        let parr = pGrid.get(pk);
+        if (!parr) { parr = []; pGrid.set(pk, parr); }
+        parr.push(portal);
+      }
     }
   }
   return portals;
@@ -446,12 +539,15 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
         for (const r of f.rings) {
           const pts = r.map((p) => local(p, ext));
           ground.line(pts, w * 0.5 + 3);
-          if (pts.length > 1) {
-            groundEndpoints.push(pts[0], pts[pts.length - 1]);
+          if (pts.length > 1 && rawW >= 4) {
+            const p0 = pts[0], p1 = pts[pts.length - 1];
+            if (Math.hypot(p0.x, p0.z) <= REACH_M + 40) groundEndpoints.push(p0);
+            if (Math.hypot(p1.x, p1.z) <= REACH_M + 40) groundEndpoints.push(p1);
           }
         }
         continue;
       }
+      if (!includeWater && !((isRamp || VIADUCT_CLASSES.has(cls)) && (isRamp ? w >= 5 : w >= 10))) continue;
       const rawLayer = Number(f.props.layer);
       const layer = Number.isFinite(rawLayer) && rawLayer > 0 ? rawLayer : 1;
       // 타일 밖 여유분을 잘라야 옆 타일 조각과 끝이 맞닿습니다.
@@ -489,9 +585,9 @@ export function clipToTile(r: { x: number; y: number }[], ext: number): { x: num
   return out;
 }
 
-/** 관측자 둘레 다리/고가 상판 및 터널 포탈. 물 위 다리는 `riversOn()` 일 때만 포함합니다. */
+/** 관측자 둘레 다리/고가 상판 및 터널 포탈. 물 위 다리 판별은 MVT 수계만 쓰므로 항상 포함합니다. */
 export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoader): Promise<BridgeSet> {
-  const includeWater = riversOn();
+  const includeWater = true;
   const la = Number(lat.toFixed(3)), lo = Number(lon.toFixed(3)), key = `${la},${lo},${includeWater ? 1 : 0}`;
   let job = cache.get(key);
   if (!job) {
@@ -531,8 +627,12 @@ export function deckLampEncoding(hit: DeckHit, dx = 0, dz = 0): { ab: [number, n
 
 /** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율(도심 고가도로는 중심선 자리와 띄움 높이). */
 export function deckAt(decks: readonly BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
-  for (const deck of decks) {
+  const aabbs = getDeckAABBs(decks);
+  for (let idx = 0; idx < decks.length; idx++) {
+    const deck = decks[idx];
     const r = deck.widthM * 0.5 + padM;
+    const b = aabbs[idx];
+    if (x < b.minX - r || x > b.maxX + r || z < b.minZ - r || z > b.maxZ + r) continue;
     for (let k = 1; k < deck.pts.length; k++) {
       const p = deck.pts[k - 1], q = deck.pts[k], ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez;
       if (l2 < 1e-6) continue;
@@ -602,11 +702,14 @@ export type DeckMesh = {
 };
 
 /** 점 p 에서 옆(m)으로 나란한 다른 상판의 중심선까지 거리(+ · − 쪽). 없으면 0. */
-function sideGap(decks: BridgeDeck[], self: BridgeDeck, p: XZ, m: XZ): [number, number] {
+function sideGap(decks: BridgeDeck[], aabbs: DeckAABB[], self: BridgeDeck, p: XZ, m: XZ): [number, number] {
   let plus = 0, minus = 0;
-  for (const o of decks) {
+  for (let idx = 0; idx < decks.length; idx++) {
+    const o = decks[idx];
     if (o === self) continue;
     const reach = (self.widthM + o.widthM) * 0.5 + 8;
+    const b = aabbs[idx];
+    if (p.x < b.minX - reach || p.x > b.maxX + reach || p.z < b.minZ - reach || p.z > b.maxZ + reach) continue;
     for (let k = 1; k < o.pts.length; k++) {
       const a = o.pts[k - 1], ex = o.pts[k].x - a.x, ez = o.pts[k].z - a.z, l = Math.hypot(ex, ez);
       if (l < 1e-3) continue;
@@ -623,6 +726,7 @@ function sideGap(decks: BridgeDeck[], self: BridgeDeck, p: XZ, m: XZ): [number, 
 /** 상판 및 터널 포탈 메시. 건물 정점 형식에 둑 두 점(aDeckAB)과 비율+1(aDeckT, 0 = 상판 아님, >= 2.5 = 지면 상대 높이)을 더했습니다. */
 export function buildDeckMesh(decks: BridgeDeck[], portals?: readonly TunnelPortal[]): DeckMesh | null {
   const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], ab: number[] = [], tt: number[] = [], en: number[] = [];
+  const aabbs = getDeckAABBs(decks);
   for (const d of decks) {
     const n = d.pts.length, h = d.widthM * 0.5;
     const isViaduct = d.kind === 'viaduct';
@@ -636,7 +740,7 @@ export function buildDeckMesh(decks: BridgeDeck[], portals?: readonly TunnelPort
       return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
     });
     // 양쪽 반폭: 나란한 짝이 있는 쪽은 가운데에서 만나고(칠한 도로처럼 한 면), 없는 쪽은 인도까지.
-    const gaps = d.pts.map((p, k) => sideGap(decks, d, p, side[k]));
+    const gaps = d.pts.map((p, k) => sideGap(decks, aabbs, d, p, side[k]));
     const half = [1, 0].map((w) => {   // [− 쪽, + 쪽]
       const g = gaps.map((q) => q[w]), joined = g.filter((v) => v > 0).length > n * 0.5;
       if (!joined) return { joined, w: g.map(() => h + ROAD_SIDEWALK_M) };
@@ -800,8 +904,8 @@ float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
   return max(h, bf_groundElev(gOwn)) + ${DECK_LIFT_M.toFixed(2)};
 }
-// 땅에 붙는 양 끝이 지형 조각과 깜박이지 않게 깊이만 살짝 앞으로(거리의 약 1 %).
-float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : 0.3; }
+// 땅에 붙는 양 끝이 지형 조각과 깜박이지 않게 깊이만 살짝 앞으로(원거리 능선 관통을 막기 위해 거리별로 감쇠).
+float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : mix(0.3, 0.08, smoothstep(400.0, 1800.0, d)); }
 `;
 
 /** 상판 밤빛에 쓰는 가까운 가로등 수(더 먼 등은 평균 밝기로만). */

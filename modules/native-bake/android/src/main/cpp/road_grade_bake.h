@@ -377,9 +377,9 @@ static bool gradeRoadsPass(
 
   for (size_t k = 0; k < N2; k++) {
     if (!valid(k)) continue;
+    if (isWater(k) || heights[k] <= 0.0f) continue;   // 물(바다 포함)은 노면·비탈로 끌어올리지 않음
     float v = heights[k];
     if (sumW[k] > 0.0f) { v = sumZ[k] / sumW[k]; bed[k] = 1; }
-    else if (isWater(k) || heights[k] <= 0.0f) continue;   // 물(바다 포함)은 비탈로 메우지 않음
     else if (lo[k] > hi[k]) v = 0.5f * (lo[k] + hi[k]);
     else v = std::min(hi[k], std::max(lo[k], v));
     const float d = v - heights[k];
@@ -393,7 +393,8 @@ static bool gradeRoadsPass(
   if (solid) {
     std::vector<uint8_t> drawn(N, 0);
     auto near = [&](int i) { return std::hypot(X[i] - obsCol, Y[i] - obsRow) * texelM < solid->reachM; };
-    for (int a : seg) drawn[a] = !(wet[a] && wet[a + 1]) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
+    auto onWater = [&](int i) { return isWater((size_t)(int)Y[i] * n + (int)X[i]); };
+    for (int a : seg) drawn[a] = !(wet[a] && wet[a + 1]) && !(onWater(a) && onWater(a + 1)) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
     size_t b = 0;
     for (int i = 0; i < N; i++) {
       while (b < bends.size() && bends[b].after < i) b++;

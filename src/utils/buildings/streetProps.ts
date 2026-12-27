@@ -211,8 +211,11 @@ export function extractStreetTrees(
   const lcSize = mask.size;
   const lcHalfM = mask.halfM;
 
-  // 근거리 건물 발자국 AABB 선계산 (마진 1.2m)
+  // 근거리 건물 발자국 AABB 선계산 (마진 1.2m) + 24m 공간 해시
   const bldBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; ring: Float32Array }[] = [];
+  const BLD_CELL = 24;
+  const bldGrid = new Map<number, number[]>();
+  const bldKey = (cx: number, cz: number) => cx * 65536 + cz;
   if (mask.footprints) {
     const lim = maxRadiusM + 40;
     for (let i = 0; i < mask.footprints.length; i++) {
@@ -227,7 +230,21 @@ export function extractStreetTrees(
         if (z > maxZ) maxZ = z;
       }
       if (maxX < -lim || minX > lim || maxZ < -lim || minZ > lim) continue;
-      bldBoxes.push({ minX: minX - 1.2, maxX: maxX + 1.2, minZ: minZ - 1.2, maxZ: maxZ + 1.2, ring: r });
+      const b = { minX: minX - 1.2, maxX: maxX + 1.2, minZ: minZ - 1.2, maxZ: maxZ + 1.2, ring: r };
+      const idx = bldBoxes.length;
+      bldBoxes.push(b);
+      const x0 = Math.floor(b.minX / BLD_CELL) + 32768;
+      const x1 = Math.floor(b.maxX / BLD_CELL) + 32768;
+      const z0 = Math.floor(b.minZ / BLD_CELL) + 32768;
+      const z1 = Math.floor(b.maxZ / BLD_CELL) + 32768;
+      for (let cz = z0; cz <= z1; cz++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const k = bldKey(cx, cz);
+          let arr = bldGrid.get(k);
+          if (!arr) { arr = []; bldGrid.set(k, arr); }
+          arr.push(idx);
+        }
+      }
     }
   }
 
@@ -252,10 +269,13 @@ export function extractStreetTrees(
       }
     }
     if (decks && decks.length > 0 && deckAt(decks, x, z, 3.5)) return false;
-    for (let i = 0; i < bldBoxes.length; i++) {
-      const b = bldBoxes[i];
-      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
-        if (pointInFlatRing(x, z, b.ring)) return false;
+    const bucket = bldGrid.get(bldKey(Math.floor(x / BLD_CELL) + 32768, Math.floor(z / BLD_CELL) + 32768));
+    if (bucket) {
+      for (let i = 0; i < bucket.length; i++) {
+        const b = bldBoxes[bucket[i]];
+        if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+          if (pointInFlatRing(x, z, b.ring)) return false;
+        }
       }
     }
     return true;

@@ -195,6 +195,7 @@ varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
 varying float vSeaDeep;
+varying float vIsRoad;
 ${TERRAIN_DIST_GLSL}
 #ifdef TERRAIN_LIT_OUT
 // 지형 빛 판은 출력이 셋입니다(MRT×3) — 0: sqrt(알베도) · 해 몫, 1: 하늘빛 몫 · 젖음 · 구름 투과 (LIT2_ENCODE_GLSL), 2: 지형 거리(terrainDistEncode).
