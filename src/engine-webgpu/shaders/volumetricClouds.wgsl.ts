@@ -742,11 +742,15 @@ fn evalFarShellLane(
   let hitUp = normalize(hitPos);
   let muSunHit = clampCosine(dot(hitUp, R.sunDir));
   let hor = -sqrt(2.0 * midAltKm / botR);
-  let sunIrr = sunIrrAt(rShell, muSunHit) * smoothstep(hor - 0.009, hor + 0.009, muSunHit);
+  let sunVis = smoothstep(hor - 0.004675, hor + 0.004675, muSunHit);
+  // 지구 림 접선 광선 감쇠 및 일몰 저고도 자체 차폐(WebGL2 customCloudRaymarch4 와 일치)
+  let limbAtten = smoothstep(hor - 0.004675, hor + 0.022, muSunHit);
+  let sunIrr = sunIrrAt(rShell, muSunHit) * (sunVis * limbAtten);
   let sky2pi = (sampleIrradiance2D(atm, irradianceTex, linearSamp, rMid, muSunHit) * atm.skyRadToLum.xyz + R.nightAmb) * (2.0 * PI);
   let ph = phasesOf(R.nu, ice);
+  let muFloor = mix(0.035, 0.16, smoothstep(-0.04, 0.16, muSunHit));
   let cloudLit = cloudFarLit(sunIrr, sky2pi, muSunHit, R.nu, smoothstep(0.05, 0.85, R.nu), ph.a, ph.b,
-    clamp(tauCol * 0.55 / max(muSunHit, 0.16), 0.0, 32.0), tauCol, tauRay, ice, L.light.y, 1.0, 0.0, lightScales(R, tShell))
+    clamp(tauCol * 0.55 / max(muSunHit, muFloor), 0.0, 32.0), tauCol, tauRay, ice, L.light.y, 1.0, 0.0, lightScales(R, tShell))
     + computeCityBounce(baseKm, tShell, 0.12, tauCol * 0.25, R.urbanW, R.hazeExt);
 
   let air = airOf(R, midAltKm, tShell);

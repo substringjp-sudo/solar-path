@@ -358,6 +358,12 @@ ${brunetonLutGlsl(CLOUD_PASS_LUT_NAMES)}void computeBrunetonAerial(
     float muS = clamp(dot(upCam, sunDir), -1.0, 1.0);
     float muSHit = clamp(dot(upHit, sunDir), -1.0, 1.0);
     bool groundHit = (mu < 0.0) && (rCam * rCam * (mu * mu - 1.0) + R * R >= 0.0);
+    if (!groundHit) {
+      float muHorCam = -sqrt(max(0.0, 1.0 - (R * R) / (rCam * rCam)));
+      float muHorHit = -sqrt(max(0.0, 1.0 - (R * R) / (rHit * rHit)));
+      mu = max(mu, muHorCam + 0.004);
+      muHit = max(muHit, muHorHit + 0.004);
+    }
 
     mediump vec3 tSeg;
     if (groundHit) {

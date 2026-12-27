@@ -159,15 +159,14 @@ export function buildFarSunMap(
   const kL = KAPPA.low * stepKm, kM = KAPPA.mid * stepKm, kH = KAPPA.high * stepKm;
 
   type RayStep = { sx: number; sy: number; wL: number; wM: number; wH: number };
-  const schedules: { steps: RayStep[]; blocked: boolean }[] = [0, 1, 2, 3].map(k => {
+  const schedules: { steps: RayStep[] }[] = [0, 1, 2, 3].map(k => {
     const steps: RayStep[] = [];
-    let blocked = false;
     // 해가 지평선 아래(te < 0)일 때는 광선이 앞쪽 구간에서 더 낮은 고도(근지점)로 내려가 저층 구름대를 스치므로 stepKm 부터 시작해 누락을 막습니다.
     const sStart = te < 0 ? Math.min(nearKm, stepKm) : nearKm;
     const nearScale = te < 0 ? 0.5 : 1.0;
     for (let s = sStart; s <= maxKm; s += stepKm) {
       const z = hs[k] + s * te + (s * s) / (2 * R);
-      if (z < 0.2) { blocked = true; break; }
+      if (z < 0.2) continue;
       if (z > 12) break;
       const wScale = s < nearKm ? nearScale : 1.0;
       const wL = z >= loL && z <= hiL ? kL * wScale : 0;
@@ -177,7 +176,7 @@ export function buildFarSunMap(
         steps.push({ sx: s * dx, sy: s * dy, wL, wM, wH });
       }
     }
-    return { steps, blocked };
+    return { steps };
   });
 
   const canReuse = !!reuseTex && reuseTex.image.width === n && reuseTex.image.height === n && reuseTex.image.data instanceof Uint16Array;
@@ -189,15 +188,26 @@ export function buildFarSunMap(
     const y0 = -half + (j + 0.5) * cell;
     for (let i = 0; i < n; i++) {
       const x0 = -half + (i + 0.5) * cell;
+      const localTe = te + (x0 * dx + y0 * dy) / R;
       const baseIdx = (j * n + i) * 4;
       for (let k = 0; k < 4; k++) {
-        const sch = schedules[k];
+        // 곡면 지구 반음영 차폐: 셀별 지역 태양 고도 기울기 기준으로 [-0.25, 0.85] km 부드럽게 감쇠
+        let earthVis = 1;
+        if (localTe < 0) {
+          const zMinCell = hs[k] - 0.5 * R * localTe * localTe;
+          if (zMinCell <= -0.25) {
+            earthVis = 0;
+          } else if (zMinCell < 0.85) {
+            const u = (zMinCell + 0.25) / 1.1;
+            earthVis = u * u * (3 - 2 * u);
+          }
+        }
         let T: number;
-        if (sch.blocked && sch.steps.length === 0) {
+        if (earthVis <= 0) {
           T = 0;
         } else {
           let tau = 0;
-          const steps = sch.steps;
+          const steps = schedules[k].steps;
           for (let si = 0; si < steps.length && tau < 12; si++) {
             const st = steps[si];
             const x = x0 + st.sx, y = y0 + st.sy;
@@ -205,7 +215,7 @@ export function buildFarSunMap(
             if (st.wM > 0) tau += st.wM * sampleGrid(gridMid, x, y);
             if (st.wH > 0) tau += st.wH * sampleGrid(gridHigh, x, y);
           }
-          T = sch.blocked && tau < 12 ? 0 : Math.exp(-tau);
+          T = Math.exp(-tau) * earthVis;
         }
         data[baseIdx + k] = DataUtils.toHalfFloat(T);
         sum[k] += T;

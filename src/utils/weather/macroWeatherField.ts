@@ -132,13 +132,17 @@ function solveRayBeamTransmittance(
   const tanElev = Math.tan(sunAltDeg * DEG_TO_RAD);
   const R = EARTH_RADIUS_KM;
 
-  // 태양 고도가 음수일 때, 지구 본체에 의한 차폐 검사
+  // 태양 고도가 음수일 때, 지구 본체에 의한 차폐 검사(매끄러운 반음영 감쇠로 ~1분 절벽 제거)
   // 최저점 거리 s_min = -R * tan(e)
+  let earthVis = 1.0;
   if (sunAltDeg < 0) {
     const sMin = -R * tanElev;
     const zMin = hKm + sMin * tanElev + (sMin * sMin) / (2 * R);
-    // 지표 또는 연무층(0.5km) 아래로 내려가면 광선이 완전히 차단됨
-    if (zMin < 0.5) return 0.0;
+    if (zMin <= -0.35) return 0.0;
+    if (zMin < 1.45) {
+      const u = (zMin + 0.35) / 1.8;
+      earthVis = u * u * (3 - 2 * u);
+    }
   }
 
   // 해 방향 50~350km 전방의 구름들을 검사하여 광학두께 누적
@@ -179,7 +183,7 @@ function solveRayBeamTransmittance(
     }
   }
 
-  return Math.exp(-Math.min(10, accumulatedTau));
+  return Math.exp(-Math.min(10, accumulatedTau)) * earthVis;
 }
 
 /**

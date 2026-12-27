@@ -110,8 +110,10 @@ float sampleDemKm(vec2 pKm, out float insideW) {
 
 void main() {
   vec2 p0Km = (vUv - 0.5) * uExtentKm;
+  // 곡면 지구 보정: p0Km 위치의 지역 태양 고도 기울기(해 반대편 동쪽은 더 낮고, 해 쪽 서쪽은 더 높음)
+  float localTanEl = uTanEl + dot(p0Km, uSunHoriz) * (1.0 / 6371.0);
   // 해가 지평선 아래일 때는 근지점 저층 구름·산맥 가림을 놓치지 않도록 4km 부터 추적
-  float sStart = uTanEl < 0.0 ? min(uNearKm, 4.0) : uNearKm;
+  float sStart = localTanEl < 0.0 ? min(uNearKm, 4.0) : uNearKm;
   float spanKm = max(10.0, uMaxKm - sStart);
   const int STEPS = 36;
   float ds = spanKm / float(STEPS);
@@ -122,7 +124,7 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     float s = sStart + (float(i) + 0.5) * ds;
     // 지구 곡률 반영 고도: z(s) = h + s·tan(e) + s^2 / (2R), 2R = 12742 km
-    float dz = s * uTanEl + (s * s) * (1.0 / 12742.0);
+    float dz = s * localTanEl + (s * s) * (1.0 / 12742.0);
     vec4 z = uChanHeightsKm + vec4(dz);
 
     // 4개 채널 모두 12.5 km 위(대류권계면 상단)에 도달하면 조기 종료
@@ -138,14 +140,17 @@ void main() {
       hTerKm = sampleDemKm(pKm, inW) * inW;
     }
     float groundKm = max(0.16, hTerKm + 0.025);
-    blocked = max(blocked, smoothstep(groundKm + 0.09, groundKm - 0.05, z));
+    float hasRidge = smoothstep(0.08, 0.25, hTerKm);
+    float penHi = mix(0.85, groundKm + 0.09, hasRidge);
+    float penLo = mix(-0.25, groundKm - 0.05, hasRidge);
+    blocked = max(blocked, vec4(1.0) - smoothstep(penLo, penHi, z));
 
     // 2) 3층 구름대 광학두께 적분 (farSun.ts KAPPA 일치: low 0.10, mid 0.075, high 0.01)
     vec4 inL = step(vec4(uBandLow.x), z) * step(z, vec4(uBandLow.y));
     vec4 inM = step(vec4(uBandMid.x), z) * step(z, vec4(uBandMid.y));
     vec4 inH = step(vec4(uBandHigh.x), z) * step(z, vec4(uBandHigh.y));
     if (dot(inL + inM + inH, vec4(1.0)) > 0.5) {
-      float wScale = (uTanEl < 0.0 && s < uNearKm) ? 0.5 : 1.0;
+      float wScale = (localTanEl < 0.0 && s < uNearKm) ? 0.5 : 1.0;
       vec3 cov = sampleMacroKm(pKm);
       tau += (inL * (0.10 * cov.r) + inM * (0.075 * cov.g) + inH * (0.01 * cov.b)) * (ds * wScale);
     }

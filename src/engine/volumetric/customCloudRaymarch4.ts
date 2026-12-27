@@ -222,8 +222,10 @@ export const RAYMARCH_PART_4 = /* glsl */ `
       mediump vec3 fSunE = uSolarIrradiance * fSunTrans * uSunRadToLum;
       mediump vec3 fSkyE = sampleIrradianceLut(uEarthRadiusM * 0.001 + hHitKm, muHit) * (2.0 * PI) * uSkyRadToLum;
       float fHorMu = -sqrt(max(0.0, 2.0 * hHitKm / (uEarthRadiusM * 0.001)));
-      mediump float sunLit = smoothstep(fHorMu - 0.009, fHorMu + 0.009, muHit);
-      mediump vec3 fSunIrr = fSunE * sunLit;
+      mediump float sunLit = smoothstep(fHorMu - 0.004675, fHorMu + 0.004675, muHit);
+      // 지구 림을 스치는 저고도 광선의 대류권 장거리 접선 감쇠(맑은 날 uHazeP.x≈0 에서도 끝 텍셀 순적색 누설 방지)
+      mediump float fLimbAtten = smoothstep(fHorMu - 0.004675, fHorMu + 0.022, muHit);
+      mediump vec3 fSunIrr = fSunE * (sunLit * fLimbAtten);
       mediump float isIce = k == 0 ? uIceFrac.x : k == 1 ? uIceFrac.y : k == 2 ? uIceFrac.z : uIceFrac.w;
       mediump float fBeamT = max(k == 0 ? uBeamTrans.x : k == 1 ? uBeamTrans.y : k == 2 ? uBeamTrans.z : uBeamTrans.w, 0.0);
       mediump float fFarT = 1.0;
@@ -235,7 +237,8 @@ export const RAYMARCH_PART_4 = /* glsl */ `
         mediump float fChan = mix(mix(fSunSamp.r, fSunSamp.g, fMidW), fSunSamp.b, fHiW);
         fFarT = mix(1.0, clamp(fChan, 0.04, 1.0), uFarSunWeight);
       }
-      mediump float fSunTau = clamp(fTauCol * 0.55 / max(muHit, 0.16), 0.0, 32.0);
+      mediump float fMuFloor = mix(0.035, 0.16, smoothstep(-0.04, 0.16, muHit));
+      mediump float fSunTau = clamp(fTauCol * 0.55 / max(muHit, fMuFloor), 0.0, 32.0);
       mediump vec3 fLit = cloudFarLit(fSunIrr, fSkyE, muHit, cosTheta, fwdW, mix(phW0, phI0, isIce), mix(phW1, phI1, isIce),
         fSunTau, fTauCol, tauRay, isIce, fBeamT, fFarT, isFarWave ? 1.0 : 0.0, vec3(uDiff3D, uSkyLightScale, cloudGroundAlb(gGroundSt, uGround0, d * gGroundKmPerM)));
       mediump vec3 fMoonTerm = uMoonIrrRatio > 1e-9 && muMoon > -0.08
