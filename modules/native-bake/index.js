@@ -1,9 +1,72 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.BAKE_CHANNEL = exports.initNativeBakeWasm = void 0;
+exports.getNativeBakeGen = getNativeBakeGen;
+exports.isNativeBakeGenStale = isNativeBakeGenStale;
+exports.nextNativeBakeGen = nextNativeBakeGen;
+exports.syncNativeBakeGen = syncNativeBakeGen;
+exports.cancelNativeBake = cancelNativeBake;
+exports.cancelAllNativeBakes = cancelAllNativeBakes;
+exports.__setNativeBakeBackendForTest = __setNativeBakeBackendForTest;
+exports.isNativeBakeAvailable = isNativeBakeAvailable;
+exports.hasNativeWaveBakeProfile = hasNativeWaveBakeProfile;
+exports.hasNativeFarSunMap = hasNativeFarSunMap;
+exports.nativeBakeInfo = nativeBakeInfo;
+exports.nativeBakeBench = nativeBakeBench;
+exports.nativeStratiformRaw = nativeStratiformRaw;
+exports.nativeCirrusRaw = nativeCirrusRaw;
+exports.nativeBakeWeatherRaw = nativeBakeWeatherRaw;
+exports.nativeWaveRaw = nativeWaveRaw;
+exports.nativeWaveBakeProfile = nativeWaveBakeProfile;
+exports.nativeBarnesMacroSync = nativeBarnesMacroSync;
+exports.nativeBarnesMacroAsync = nativeBarnesMacroAsync;
+exports.nativeFarSunMapSync = nativeFarSunMapSync;
+exports.nativeFarSunMapAsync = nativeFarSunMapAsync;
+exports.nativeGzipAsync = nativeGzipAsync;
+exports.nativeGunzipAsync = nativeGunzipAsync;
+exports.nativeBuildBuildings = nativeBuildBuildings;
+exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
+exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
+exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
+exports.nativeRasterizeUrbanMask = nativeRasterizeUrbanMask;
+exports.nativeBuildNightTextureSync = nativeBuildNightTextureSync;
+exports.nativeBuildNightTextureAsync = nativeBuildNightTextureAsync;
+exports.nativeBuildEarthTerrainMeshSync = nativeBuildEarthTerrainMeshSync;
+exports.nativeBuildEarthTerrainMeshAsync = nativeBuildEarthTerrainMeshAsync;
+exports.nativeDecodePngRgbaSync = nativeDecodePngRgbaSync;
+exports.nativeDecodePngRgbaAsync = nativeDecodePngRgbaAsync;
+exports.hasNativeStitchDemTiles = hasNativeStitchDemTiles;
+exports.nativeStitchDemTilesFromPathsAsync = nativeStitchDemTilesFromPathsAsync;
+exports.nativeCanvasCompositeFrame = nativeCanvasCompositeFrame;
+exports.nativeCanvasFloatToRgba8 = nativeCanvasFloatToRgba8;
+exports.nativeCanvasResolveAccum = nativeCanvasResolveAccum;
+exports.nativeCanvasSkyPost = nativeCanvasSkyPost;
+exports.nativeCanvasDownsample2x2Sync = nativeCanvasDownsample2x2Sync;
+exports.nativeCanvasDownsample2x2Async = nativeCanvasDownsample2x2Async;
+exports.nativeCanvasCloudShadowSync = nativeCanvasCloudShadowSync;
+exports.nativeCanvasCloudShadowAsync = nativeCanvasCloudShadowAsync;
+exports.nativeCanvasRgbaToLuma = nativeCanvasRgbaToLuma;
+exports.nativeCanvasPackOpticalMasks = nativeCanvasPackOpticalMasks;
+exports.nativeBuildFarLightsRaw = nativeBuildFarLightsRaw;
+exports.nativeBuildCityLightPointsAsync = nativeBuildCityLightPointsAsync;
+exports.nativeBakeGlobalCloudGridSync = nativeBakeGlobalCloudGridSync;
+exports.nativeBakeGlobalCloudGridAsync = nativeBakeGlobalCloudGridAsync;
+exports.nativeBuildRegionalTerrainMeshSync = nativeBuildRegionalTerrainMeshSync;
+exports.nativeBuildRegionalTerrainMeshAsync = nativeBuildRegionalTerrainMeshAsync;
+exports.nativeCityRasterAsync = nativeCityRasterAsync;
+exports.nativeBuildGlobalWindAtlasSync = nativeBuildGlobalWindAtlasSync;
+exports.nativeBuildGlobalWindAtlasAsync = nativeBuildGlobalWindAtlasAsync;
+exports.nativeConnectedSeaMaskSync = nativeConnectedSeaMaskSync;
+exports.nativeArHorizonProfileAsync = nativeArHorizonProfileAsync;
+exports.nativeRasterizeUrbanMaskFromPbf = nativeRasterizeUrbanMaskFromPbf;
+exports.nativeAssimilateMacroRingSync = nativeAssimilateMacroRingSync;
+exports.nativeAssimilateMacroRingAsync = nativeAssimilateMacroRingAsync;
 /**
  * modules/native-bake/index.ts — 날씨·파동장 굽기용 C++ 핵(멀티스레드·NEON)의 TypeScript 다리.
  * 네이티브 빌드가 없는 환경(Web · iOS · 미빌드 개발 클라이언트)에서는 unavailable — 그때는 지금의 JS 굽기를 씁니다.
  */
-import { getWasmNativeBake, initNativeBakeWasm } from './wasm/wasmAdapter';
-export { initNativeBakeWasm };
+const wasmAdapter_1 = require("./wasm/wasmAdapter");
+Object.defineProperty(exports, "initNativeBakeWasm", { enumerable: true, get: function () { return wasmAdapter_1.initNativeBakeWasm; } });
 function loadExpoNative() {
     try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -16,26 +79,26 @@ function loadExpoNative() {
 }
 const ExpoNative = loadExpoNative();
 if (!ExpoNative) {
-    void initNativeBakeWasm();
+    void (0, wasmAdapter_1.initNativeBakeWasm)();
 }
 let testBackendOverride = null;
 function getBackend() {
     if (testBackendOverride)
         return testBackendOverride;
-    return ExpoNative ?? getWasmNativeBake();
+    return ExpoNative ?? (0, wasmAdapter_1.getWasmNativeBake)();
 }
 async function getBackendAsync() {
     if (testBackendOverride)
         return testBackendOverride;
     if (ExpoNative)
         return ExpoNative;
-    const ready = getWasmNativeBake();
+    const ready = (0, wasmAdapter_1.getWasmNativeBake)();
     if (ready)
         return ready;
-    return (await initNativeBakeWasm());
+    return (await (0, wasmAdapter_1.initNativeBakeWasm)());
 }
 // ── 세대 번호 기반 취소 토큰 (C++ std::atomic<uint64_t> / Kotlin latest-wins 동기화) ──
-export const BAKE_CHANNEL = {
+exports.BAKE_CHANNEL = {
     weather: 0,
     wave: 1,
     canvas: 2,
@@ -57,7 +120,7 @@ function syncBackendGen(ch, gen) {
     const b = getBackend();
     if (typeof b?.cancelGeneration === 'function') {
         try {
-            const nativeCur = b.cancelGeneration(BAKE_CHANNEL[ch], gen);
+            const nativeCur = b.cancelGeneration(exports.BAKE_CHANNEL[ch], gen);
             if (Number.isFinite(nativeCur) && nativeCur > jsChannelGen[ch]) {
                 jsChannelGen[ch] = nativeCur;
                 if (nativeCur > globalGenSeq)
@@ -72,15 +135,15 @@ function syncBackendGen(ch, gen) {
     return jsChannelGen[ch];
 }
 /** 현재 채널의 최신 세대 번호를 돌려줍니다. */
-export function getNativeBakeGen(ch) {
+function getNativeBakeGen(ch) {
     return jsChannelGen[ch];
 }
 /** 주어진 세대가 이미 더 새 세대에 의해 밀려났는지(구세대) 확인합니다. */
-export function isNativeBakeGenStale(ch, gen) {
+function isNativeBakeGenStale(ch, gen) {
     return gen !== undefined && gen > 0 && jsChannelGen[ch] > gen;
 }
 /** 지정한 채널(들)의 세대를 1 올려 진행 중인 C++ 작업을 즉시 중단시키고 새 세대 번호를 돌려줍니다. */
-export function nextNativeBakeGen(channels) {
+function nextNativeBakeGen(channels) {
     const list = typeof channels === 'string' ? [channels] : channels;
     const next = ++globalGenSeq;
     for (let i = 0; i < list.length; i++) {
@@ -92,7 +155,7 @@ export function nextNativeBakeGen(channels) {
     return next;
 }
 /** 지정한 채널의 세대를 최소 gen 이상으로 맞춥니다(같은 세대 재호출 시 자가 취소 없음). */
-export function syncNativeBakeGen(ch, gen) {
+function syncNativeBakeGen(ch, gen) {
     if (gen > globalGenSeq)
         globalGenSeq = gen;
     if (gen > jsChannelGen[ch])
@@ -100,11 +163,11 @@ export function syncNativeBakeGen(ch, gen) {
     return syncBackendGen(ch, gen);
 }
 /** 지정한 채널(들)의 진행 중 네이티브 작업을 즉시 취소합니다. */
-export function cancelNativeBake(channels) {
+function cancelNativeBake(channels) {
     return nextNativeBakeGen(channels);
 }
 /** 모든 네이티브 굽기·캔버스 채널의 진행 중 작업을 취소합니다. */
-export function cancelAllNativeBakes() {
+function cancelAllNativeBakes() {
     return nextNativeBakeGen(ALL_BAKE_CHANNELS);
 }
 /** 호출 시점의 유효 세대를 결정합니다. 이미 구세대이면 null(즉시 폐기), gen<=0 이면 -1(비보호). */
@@ -130,17 +193,17 @@ function packGenLoHi(gen) {
     return [lo, hi];
 }
 /** 단위 검증 전용: 테스트용 모의 백엔드를 주입하고 세대 카운터를 초기화합니다. */
-export function __setNativeBakeBackendForTest(mock) {
+function __setNativeBakeBackendForTest(mock) {
     testBackendOverride = mock;
     globalGenSeq = 0;
     for (const ch of ALL_BAKE_CHANNELS)
         jsChannelGen[ch] = 0;
 }
-export function isNativeBakeAvailable() { return getBackend() !== null; }
-export function hasNativeWaveBakeProfile() { return typeof getBackend()?.waveBakeProfile === 'function'; }
-export function hasNativeFarSunMap() { return typeof getBackend()?.farSunMap === 'function'; }
-export function nativeBakeInfo() { const b = getBackend(); return b ? b.info() : 'unavailable'; }
-export async function nativeBakeBench(size = 512) {
+function isNativeBakeAvailable() { return getBackend() !== null; }
+function hasNativeWaveBakeProfile() { return typeof getBackend()?.waveBakeProfile === 'function'; }
+function hasNativeFarSunMap() { return typeof getBackend()?.farSunMap === 'function'; }
+function nativeBakeInfo() { const b = getBackend(); return b ? b.info() : 'unavailable'; }
+async function nativeBakeBench(size = 512) {
     const b = await getBackendAsync();
     if (!b)
         return null;
@@ -171,7 +234,7 @@ function toFloat32(res, n) {
     return new Float32Array(copy.buffer);
 }
 /** 판구름 원시장 S×S(float32). 모듈이 없거나 취소/실패하면 null — 호출한 쪽이 JS 로 계산합니다. */
-export async function nativeStratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, gen) {
+async function nativeStratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, gen) {
     const b = await getBackendAsync();
     if (!b)
         return null;
@@ -189,7 +252,7 @@ export async function nativeStratiformRaw(S, tileKm, seed, su, sv, dzKm, flowN, 
     }
 }
 /** 권운 원시장 S×S(float32). 모듈이 없거나 취소/실패하면 null. */
-export async function nativeCirrusRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil, gen) {
+async function nativeCirrusRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, wv, fbDeg, veil, gen) {
     const b = await getBackendAsync();
     if (!b?.cirrus)
         return null;
@@ -207,7 +270,7 @@ export async function nativeCirrusRaw(S, tileKm, seed, su, sv, dzKm, flowN, wu, 
     }
 }
 /** 통합 날씨 RGBA 굽기 (S×S×4 + 메타 25바이트). 실패/취소/미지원 시 null. */
-export async function nativeBakeWeatherRaw(S, scalars, layerSpecs, gen) {
+async function nativeBakeWeatherRaw(S, scalars, layerSpecs, gen) {
     const b = await getBackendAsync();
     if (!b?.bakeWeather)
         return null;
@@ -259,7 +322,7 @@ function packWaveModes(setup) {
     return modes;
 }
 /** 3D 구름 파동장 원시 볼륨(packed float32 n*n*(nz+1)). 실패/취소/미지원 시 null. */
-export async function nativeWaveRaw(setup, gen) {
+async function nativeWaveRaw(setup, gen) {
     const b = await getBackendAsync();
     if (!b?.wave)
         return null;
@@ -281,7 +344,7 @@ export async function nativeWaveRaw(setup, gen) {
  * 3D 구름 파동장 프로파일 모드 전체 굽기(원시파동 + mix3d·skew + 문턱 + 3D흐림 + 구멍메우기 + half16 + colMean).
  * JS 메인 스레드 보켈 루프 없이 최종 Data3DTexture 용 Uint16Array 와 통계만 반환합니다.
  */
-export async function nativeWaveBakeProfile(setup, params, gen) {
+async function nativeWaveBakeProfile(setup, params, gen) {
     const b = await getBackendAsync();
     if (typeof b?.waveBakeProfile !== 'function')
         return null;
@@ -329,7 +392,7 @@ export async function nativeWaveBakeProfile(setup, params, gen) {
     }
 }
 /** 거시 운량 격자(Barnes 2-pass, 3밴드 동시 → RGBA8 n*n*4, 동기 JSI). 미지원/실패 시 null. */
-export function nativeBarnesMacroSync(n, cellKm, bands, gamma = 0.35, sigmaMinKm = 6, sigmaFactor = 0.6) {
+function nativeBarnesMacroSync(n, cellKm, bands, gamma = 0.35, sigmaMinKm = 6, sigmaFactor = 0.6) {
     const b = getBackend();
     if (typeof b?.barnesMacro !== 'function')
         return null;
@@ -359,7 +422,7 @@ export function nativeBarnesMacroSync(n, cellKm, bands, gamma = 0.35, sigmaMinKm
     }
 }
 /** 거시 운량 격자(Barnes 2-pass, 3밴드 동시 → RGBA8 n*n*4, 비동기 워커 스레드). 미지원 시 동기 폴백. */
-export async function nativeBarnesMacroAsync(n, cellKm, bands, gamma = 0.35, sigmaMinKm = 6, sigmaFactor = 0.6) {
+async function nativeBarnesMacroAsync(n, cellKm, bands, gamma = 0.35, sigmaMinKm = 6, sigmaFactor = 0.6) {
     const b = await getBackendAsync();
     if (typeof b?.barnesMacroAsync !== 'function') {
         return nativeBarnesMacroSync(n, cellKm, bands, gamma, sigmaMinKm, sigmaFactor);
@@ -390,7 +453,7 @@ export async function nativeBarnesMacroAsync(n, cellKm, bands, gamma = 0.35, sig
     }
 }
 /** 먼 거리 햇빛 가림 지도(FarSunMap, 동기 JSI → half16 RGBA + meanT/centerT). 미지원/실패 시 null. */
-export function nativeFarSunMapSync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover) {
+function nativeFarSunMapSync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover) {
     const b = getBackend();
     if (typeof b?.farSunMap !== 'function')
         return null;
@@ -434,7 +497,7 @@ export function nativeFarSunMapSync(n, gn, extentKm, nearKm, maxKm, stepKm, sunA
     }
 }
 /** 먼 거리 햇빛 가림 지도(FarSunMap, 비동기 워커 스레드 → half16 RGBA + meanT/centerT). 미지원 시 동기 폴백. */
-export async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover) {
+async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover) {
     const b = await getBackendAsync();
     if (typeof b?.farSunMapAsync !== 'function') {
         return nativeFarSunMapSync(n, gn, extentKm, nearKm, maxKm, stepKm, sunAzDeg, sunAltDeg, bands, ring, obsCover);
@@ -479,7 +542,7 @@ export async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepK
     }
 }
 /** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
-export async function nativeGzipAsync(srcBytes) {
+async function nativeGzipAsync(srcBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gzipAsync !== 'function')
         return null;
@@ -496,7 +559,7 @@ export async function nativeGzipAsync(srcBytes) {
     }
 }
 /** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
-export async function nativeGunzipAsync(gzBytes) {
+async function nativeGunzipAsync(gzBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gunzipAsync !== 'function')
         return null;
@@ -513,7 +576,7 @@ export async function nativeGunzipAsync(gzBytes) {
     }
 }
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
-export async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
+async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();
     if (typeof b?.buildBuildings !== 'function' || elemCount <= 0)
         return null;
@@ -578,7 +641,7 @@ export async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxR
     }
 }
 /** 512x512 건물 높이장 텍스처 스캔라인 래스터화(동기 JSI, 제로-박싱). 미지원/실패 시 null. */
-export function nativeBuildingHeightTexSync(count, size, halfM, topH, ringStart, ring) {
+function nativeBuildingHeightTexSync(count, size, halfM, topH, ringStart, ring) {
     const b = getBackend();
     if (typeof b?.buildingHeightTex !== 'function' || count <= 0)
         return null;
@@ -610,7 +673,7 @@ function toRawBytes(res) {
 }
 const EMPTY_U8 = new Uint8Array(0);
 /** DEM 건물/수면/발자국/도로 평탄화(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
-export async function nativeFlattenDemPatch(args) {
+async function nativeFlattenDemPatch(args) {
     const b = await getBackendAsync();
     if (typeof b?.flattenDemPatch !== 'function')
         return null;
@@ -676,7 +739,7 @@ export async function nativeFlattenDemPatch(args) {
     }
 }
 /** 360° 지평선 프로필 병렬 계산(동기 JSI). 미지원/실패 시 null. */
-export function nativeHorizonProfileSync(args) {
+function nativeHorizonProfileSync(args) {
     const b = getBackend();
     if (typeof b?.horizonProfile !== 'function')
         return null;
@@ -698,7 +761,7 @@ export function nativeHorizonProfileSync(args) {
     }
 }
 /** 도시 마스크 + 포장 SDF(1024²) + 가로등 빛 웅덩이 래스터화(백그라운드 C++ → 비압축 UMK2 바이트). 미지원/취소/실패 시 null. */
-export async function nativeRasterizeUrbanMask(args) {
+async function nativeRasterizeUrbanMask(args) {
     const b = await getBackendAsync();
     if (typeof b?.rasterizeUrbanMask !== 'function')
         return null;
@@ -723,7 +786,7 @@ export async function nativeRasterizeUrbanMask(args) {
     }
 }
 /** 지구본 야경 텍스처 다운샘플링(2048×1024 RGBA8, 동기 JSI). 미지원/실패 시 null. */
-export function nativeBuildNightTextureSync(srcW, srcH, dstW, dstH, srcData) {
+function nativeBuildNightTextureSync(srcW, srcH, dstW, dstH, srcData) {
     const b = getBackend();
     if (typeof b?.buildNightTexture !== 'function')
         return null;
@@ -740,7 +803,7 @@ export function nativeBuildNightTextureSync(srcW, srcH, dstW, dstH, srcData) {
     }
 }
 /** 지구본 야경 텍스처 다운샘플링(2048×1024 RGBA8, 비동기 C++). 미지원 시 동기 폴백. */
-export async function nativeBuildNightTextureAsync(srcW, srcH, dstW, dstH, srcData) {
+async function nativeBuildNightTextureAsync(srcW, srcH, dstW, dstH, srcData) {
     const b = await getBackendAsync();
     if (typeof b?.buildNightTextureAsync !== 'function') {
         return nativeBuildNightTextureSync(srcW, srcH, dstW, dstH, srcData);
@@ -770,7 +833,7 @@ function unpackEarthTerrainOut(rawRes, vertCount) {
     };
 }
 /** 지구본 3D 지형 메시 정점 변위 + 법선 계산(동기 JSI). 미지원/실패 시 null. */
-export function nativeBuildEarthTerrainMeshSync(args) {
+function nativeBuildEarthTerrainMeshSync(args) {
     const b = getBackend();
     if (typeof b?.buildEarthTerrainMesh !== 'function')
         return null;
@@ -783,7 +846,7 @@ export function nativeBuildEarthTerrainMeshSync(args) {
     }
 }
 /** 지구본 3D 지형 메시 정점 변위 + 법선 계산(비동기 C++). 미지원 시 동기 폴백. */
-export async function nativeBuildEarthTerrainMeshAsync(args) {
+async function nativeBuildEarthTerrainMeshAsync(args) {
     const b = await getBackendAsync();
     if (typeof b?.buildEarthTerrainMeshAsync !== 'function') {
         return nativeBuildEarthTerrainMeshSync(args);
@@ -811,7 +874,7 @@ function unpackDecodedPng(res) {
     return { w, h, rgba };
 }
 /** Android BitmapFactory 기반 네이티브 PNG 디코딩(동기 JSI). 미지원/실패 시 null. */
-export function nativeDecodePngRgbaSync(pngBytes) {
+function nativeDecodePngRgbaSync(pngBytes) {
     const b = getBackend();
     if (typeof b?.decodePngRgba !== 'function')
         return null;
@@ -823,7 +886,7 @@ export function nativeDecodePngRgbaSync(pngBytes) {
     }
 }
 /** Android BitmapFactory 기반 네이티브 PNG 디코딩(비동기 워커 스레드). 미지원 시 동기 폴백. */
-export async function nativeDecodePngRgbaAsync(pngBytes) {
+async function nativeDecodePngRgbaAsync(pngBytes) {
     const b = await getBackendAsync();
     if (typeof b?.decodePngRgbaAsync !== 'function') {
         return nativeDecodePngRgbaSync(pngBytes);
@@ -836,14 +899,14 @@ export async function nativeDecodePngRgbaAsync(pngBytes) {
     }
 }
 /** 네이티브 DEM 로컬 PNG 일괄 디코드·스티칭 지원 여부. */
-export function hasNativeStitchDemTiles() {
+function hasNativeStitchDemTiles() {
     return typeof getBackend()?.stitchDemTilesFromPaths === 'function';
 }
 /**
  * 로컬 file:// DEM PNG 타일(block×block)을 네이티브 워커 스레드에서 BitmapFactory 로 디코드·스티칭하고,
  * 저줌(zoom <= 10)이면 외해 연결 바다 마스크까지 한 번에 반환합니다(GPU FBO·readPixels 왕복 제거).
  */
-export async function nativeStitchDemTilesFromPathsAsync(block, zoom, paths) {
+async function nativeStitchDemTilesFromPathsAsync(block, zoom, paths) {
     const b = await getBackendAsync();
     if (typeof b?.stitchDemTilesFromPaths !== 'function' || block <= 0 || paths.length !== block * block) {
         return null;
@@ -876,7 +939,7 @@ export async function nativeStitchDemTilesFromPathsAsync(block, zoom, paths) {
 }
 // ── 캔버스 2D 후처리 · 하늘 합성 네이티브 브리지 (canvas_bake.h) ──
 /** 프레임 캔버스 누적 합성 (average=0 / lighten=1) → float32[pixelCount * 4]. 미지원/취소/실패 시 null. */
-export async function nativeCanvasCompositeFrame(pixelCount, mode, count, accumIn, srcRgba, gen) {
+async function nativeCanvasCompositeFrame(pixelCount, mode, count, accumIn, srcRgba, gen) {
     const b = await getBackendAsync();
     if (typeof b?.canvasCompositeFrame !== 'function' || pixelCount <= 0)
         return null;
@@ -900,7 +963,7 @@ export async function nativeCanvasCompositeFrame(pixelCount, mode, count, accumI
     }
 }
 /** float32(0..255) 누적 캔버스 → RGBA8 변환. 미지원/취소/실패 시 null. */
-export async function nativeCanvasFloatToRgba8(w, h, accumIn, gen) {
+async function nativeCanvasFloatToRgba8(w, h, accumIn, gen) {
     const b = await getBackendAsync();
     if (typeof b?.canvasResolveAccum !== 'function' || w <= 0 || h <= 0)
         return null;
@@ -924,7 +987,7 @@ export async function nativeCanvasFloatToRgba8(w, h, accumIn, gen) {
     }
 }
 /** SceneComposer ACCUM_RESOLVE_FRAG CPU/네이티브 동치 → float32[w * h * 4]. 미지원/취소/실패 시 null. */
-export async function nativeCanvasResolveAccum(args) {
+async function nativeCanvasResolveAccum(args) {
     const b = await getBackendAsync();
     if (typeof b?.canvasResolveAccum !== 'function' || args.w <= 0 || args.h <= 0)
         return null;
@@ -947,7 +1010,7 @@ export async function nativeCanvasResolveAccum(args) {
     }
 }
 /** SceneComposer 2D 후처리 합성 파이프라인(밝기 추출 → 5탭 가우시안 H+V → 블룸/광선 → sRGB+디더) → float32[w*h*4]. */
-export async function nativeCanvasSkyPost(args) {
+async function nativeCanvasSkyPost(args) {
     const b = await getBackendAsync();
     if (typeof b?.canvasSkyPost !== 'function' || args.w <= 0 || args.h <= 0)
         return null;
@@ -970,7 +1033,7 @@ export async function nativeCanvasSkyPost(args) {
     }
 }
 /** CloudTopView 2×2 미리곱 알파 다운샘플링(동기 JSI). 미지원/실패 시 null. */
-export function nativeCanvasDownsample2x2Sync(size, rawRgba) {
+function nativeCanvasDownsample2x2Sync(size, rawRgba) {
     const b = getBackend();
     if (typeof b?.canvasDownsample2x2 !== 'function' || size <= 0)
         return null;
@@ -987,7 +1050,7 @@ export function nativeCanvasDownsample2x2Sync(size, rawRgba) {
     }
 }
 /** CloudTopView 2×2 미리곱 알파 다운샘플링(비동기 세대 취소 지원). 미지원/취소/실패 시 null. */
-export async function nativeCanvasDownsample2x2Async(size, rawRgba, gen) {
+async function nativeCanvasDownsample2x2Async(size, rawRgba, gen) {
     const b = await getBackendAsync();
     if (typeof b?.canvasDownsample2x2Async !== 'function' || size <= 0)
         return null;
@@ -1010,7 +1073,7 @@ export async function nativeCanvasDownsample2x2Async(size, rawRgba, gen) {
     }
 }
 /** 지상 구름 그림자 투과율 캔버스(동기 JSI → RGBA8 + 상대 투과율 float32). 미지원/실패 시 null. */
-export function nativeCanvasCloudShadowSync(args) {
+function nativeCanvasCloudShadowSync(args) {
     const b = getBackend();
     if (typeof b?.canvasCloudShadow !== 'function' || args.px <= 0)
         return null;
@@ -1038,7 +1101,7 @@ export function nativeCanvasCloudShadowSync(args) {
     }
 }
 /** 지상 구름 그림자 투과율 캔버스(비동기 세대 취소 지원). 미지원/취소/실패 시 null. */
-export async function nativeCanvasCloudShadowAsync(args) {
+async function nativeCanvasCloudShadowAsync(args) {
     const b = await getBackendAsync();
     if (typeof b?.canvasCloudShadowAsync !== 'function' || args.px <= 0)
         return null;
@@ -1072,7 +1135,7 @@ export async function nativeCanvasCloudShadowAsync(args) {
     }
 }
 /** RGBA8 → Rec.709 휘도 float32[pixelCount]. 미지원/취소/실패 시 null. */
-export async function nativeCanvasRgbaToLuma(pixelCount, rgba, gen) {
+async function nativeCanvasRgbaToLuma(pixelCount, rgba, gen) {
     const b = await getBackendAsync();
     if (typeof b?.canvasRgbaToLuma !== 'function' || pixelCount <= 0)
         return null;
@@ -1091,7 +1154,7 @@ export async function nativeCanvasRgbaToLuma(pixelCount, rgba, gen) {
     }
 }
 /** 광학 후처리 2D 마스크 3장(maskA, maskB, geom) RGBA8 패킹. 미지원/취소/실패 시 null. */
-export async function nativeCanvasPackOpticalMasks(args) {
+async function nativeCanvasPackOpticalMasks(args) {
     const b = await getBackendAsync();
     if (typeof b?.canvasPackOpticalMasks !== 'function' || args.gridW <= 0 || args.gridH <= 0)
         return null;
@@ -1121,7 +1184,7 @@ export async function nativeCanvasPackOpticalMasks(args) {
     }
 }
 /** 원거리 건물 야간 불빛·실루엣·가로등 FRL1 바이너리 번들(비동기 C++ 워커). 미지원/취소/실패 시 null. */
-export async function nativeBuildFarLightsRaw(args) {
+async function nativeBuildFarLightsRaw(args) {
     const b = await getBackendAsync();
     if (typeof b?.buildFarLights !== 'function')
         return null;
@@ -1161,7 +1224,7 @@ export async function nativeBuildFarLightsRaw(args) {
     }
 }
 /** 원거리 + 틈메우기 도시 불빛 점(비동기 C++ 워커). 미지원/취소/실패 시 null. */
-export async function nativeBuildCityLightPointsAsync(args) {
+async function nativeBuildCityLightPointsAsync(args) {
     const b = await getBackendAsync();
     if (typeof b?.buildCityLightPoints !== 'function')
         return null;
@@ -1207,7 +1270,7 @@ export async function nativeBuildCityLightPointsAsync(args) {
     }
 }
 /** 전지구 성긴 기상 격자 → 정방도법 RGBA8(dstW*dstH*4, 동기 JSI). samples=[lat,lon,low,mid,high,total,...]. */
-export function nativeBakeGlobalCloudGridSync(dstW, dstH, samples, sigmaDeg = 22.0, gamma = 0.35) {
+function nativeBakeGlobalCloudGridSync(dstW, dstH, samples, sigmaDeg = 22.0, gamma = 0.35) {
     const b = getBackend();
     if (typeof b?.bakeGlobalCloudGrid !== 'function' || dstW <= 0 || dstH <= 0)
         return null;
@@ -1225,7 +1288,7 @@ export function nativeBakeGlobalCloudGridSync(dstW, dstH, samples, sigmaDeg = 22
     }
 }
 /** 전지구 성긴 기상 격자 → 정방도법 RGBA8(dstW*dstH*4, 비동기 C++ 워커). 미지원 시 동기 폴백. */
-export async function nativeBakeGlobalCloudGridAsync(dstW, dstH, samples, sigmaDeg = 22.0, gamma = 0.35) {
+async function nativeBakeGlobalCloudGridAsync(dstW, dstH, samples, sigmaDeg = 22.0, gamma = 0.35) {
     const b = await getBackendAsync();
     if (typeof b?.bakeGlobalCloudGridAsync !== 'function') {
         return nativeBakeGlobalCloudGridSync(dstW, dstH, samples, sigmaDeg, gamma);
@@ -1256,7 +1319,7 @@ function unpackRegionalTerrainOut(rawRes, vertCount) {
     };
 }
 /** 광역 3D 과장 지형 메시(동기 JSI). 미지원/실패 시 null. */
-export function nativeBuildRegionalTerrainMeshSync(args) {
+function nativeBuildRegionalTerrainMeshSync(args) {
     const b = getBackend();
     if (typeof b?.buildRegionalTerrainMesh !== 'function' || args.gridW < 2 || args.gridH < 2)
         return null;
@@ -1269,7 +1332,7 @@ export function nativeBuildRegionalTerrainMeshSync(args) {
     }
 }
 /** 광역 3D 과장 지형 메시(비동기 C++ 워커). 미지원 시 동기 폴백. */
-export async function nativeBuildRegionalTerrainMeshAsync(args) {
+async function nativeBuildRegionalTerrainMeshAsync(args) {
     const b = await getBackendAsync();
     if (typeof b?.buildRegionalTerrainMeshAsync !== 'function')
         return nativeBuildRegionalTerrainMeshSync(args);
@@ -1285,7 +1348,7 @@ export async function nativeBuildRegionalTerrainMeshAsync(args) {
  * 위성 브릿지 도시 높이 격자 채우기(C++, JS 스레드 밖). 백엔드에 없으면 null → JS `fillCityShapes` 로 대신.
  * polys/roads 형식은 src/utils/buildings/cityHeightRaster.ts 의 `CityShapes`.
  */
-export async function nativeCityRasterAsync(px, polys, roads) {
+async function nativeCityRasterAsync(px, polys, roads) {
     const b = getBackend();
     if (typeof b?.cityRasterAsync !== 'function')
         return null;
@@ -1299,7 +1362,7 @@ export async function nativeCityRasterAsync(px, polys, roads) {
 }
 const WIND_ATLAS_BYTES = 1440 * 540 * 4;
 /** 전지구 대기 대순환 12개월 바람장 아틀라스(1440×540 RGBA8, 동기 JSI/WASM). 미지원/실패 시 null. */
-export function nativeBuildGlobalWindAtlasSync(year = 2026) {
+function nativeBuildGlobalWindAtlasSync(year = 2026) {
     const b = getBackend();
     if (typeof b?.buildGlobalWindAtlas !== 'function')
         return null;
@@ -1316,7 +1379,7 @@ export function nativeBuildGlobalWindAtlasSync(year = 2026) {
     }
 }
 /** 전지구 대기 대순환 12개월 바람장 아틀라스(1440×540 RGBA8, 비동기 C++ 멀티스레드). 미지원 시 동기 폴백. */
-export async function nativeBuildGlobalWindAtlasAsync(year = 2026) {
+async function nativeBuildGlobalWindAtlasAsync(year = 2026) {
     const b = await getBackendAsync();
     if (typeof b?.buildGlobalWindAtlasAsync !== 'function') {
         return nativeBuildGlobalWindAtlasSync(year);
@@ -1334,7 +1397,7 @@ export async function nativeBuildGlobalWindAtlasAsync(year = 2026) {
     }
 }
 /** 외해 연결 바다 마스크 BFS + 3×3 팽창(동기 JSI/WASM). 미지원/실패 시 null. */
-export function nativeConnectedSeaMaskSync(rgba, size) {
+function nativeConnectedSeaMaskSync(rgba, size) {
     const b = getBackend();
     if (typeof b?.connectedSeaMask !== 'function' || size <= 0 || rgba.byteLength < size * size * 4)
         return null;
@@ -1354,7 +1417,7 @@ export function nativeConnectedSeaMaskSync(rgba, size) {
     }
 }
 /** AR/Photo 360° 지평선 프로필 병렬 계산(비동기 C++ 워커). 미지원/실패 시 null. */
-export async function nativeArHorizonProfileAsync(args) {
+async function nativeArHorizonProfileAsync(args) {
     const b = await getBackendAsync();
     const fn = b?.arHorizonProfileAsync ?? b?.arHorizonProfile;
     if (typeof fn !== 'function')
@@ -1385,7 +1448,7 @@ export async function nativeArHorizonProfileAsync(args) {
     }
 }
 /** 비압축 MVT(.pbf) 타일 묶음에서 직접 Protobuf 디코드 + 도시 마스크 UMK2 원스톱 래스터화(비동기 C++). 미지원/취소/실패 시 null. */
-export async function nativeRasterizeUrbanMaskFromPbf(args) {
+async function nativeRasterizeUrbanMaskFromPbf(args) {
     const b = await getBackendAsync();
     if (typeof b?.rasterizeUrbanMaskFromPbf !== 'function' || args.tiles.length === 0)
         return null;
@@ -1430,7 +1493,7 @@ export async function nativeRasterizeUrbanMaskFromPbf(args) {
  * 거시 운량 고리 변분 자료동화(3D-Var + Advection-Diffusion-OU + Huber-IRLS, 동기 C++/WASM).
  * 미지원/실패 시 null — 호출 측(dataAssimilation.ts)이 동일 수식의 JS 경로로 자동 폴백합니다.
  */
-export function nativeAssimilateMacroRingSync(args) {
+function nativeAssimilateMacroRingSync(args) {
     const b = getBackend();
     if (typeof b?.assimilateMacroRing !== 'function')
         return null;
@@ -1455,7 +1518,7 @@ export function nativeAssimilateMacroRingSync(args) {
     }
 }
 /** 거시 운량 고리 변분 자료동화(비동기 C++ 워커 스레드). 미지원 시 동기 폴백. */
-export async function nativeAssimilateMacroRingAsync(args) {
+async function nativeAssimilateMacroRingAsync(args) {
     const b = await getBackendAsync();
     if (typeof b?.assimilateMacroRingAsync !== 'function') {
         return nativeAssimilateMacroRingSync(args);

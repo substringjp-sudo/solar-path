@@ -823,6 +823,9 @@ def main() -> int:
             },
         )
 
+        import re as _re
+        _vm = _re.search(r"_(v\d+)\.pmtiles$", args.filename)
+        _version = _vm.group(1) if _vm else "v1"
         manifest_path = out_dir / "manifest.json"
         merge_manifest(
             manifest_path,
@@ -833,7 +836,7 @@ def main() -> int:
                 "bbox": [round(v, 5) for v in bbox],
                 "minZoom": args.min_zoom,
                 "maxZoom": args.max_zoom,
-                "version": "v1",
+                "version": _version,
                 "priority": args.priority,
             },
         )

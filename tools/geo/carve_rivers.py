@@ -62,12 +62,15 @@ def osm(pbf: Path, bbox, filters, geom, tmp: Path, name: str):
     subprocess.run(["osmium", "export", str(sub), f"--geometry-types={geom}", "-f", "geojsonseq", "-o", str(out), "--overwrite"],
                    check=True, stderr=subprocess.DEVNULL)
     for line in open(out, encoding="utf8"):
-        f = json.loads(line.strip("\x1e\n "))
+        s = line.strip("\x1e\r\n ")
+        if not s:
+            continue
+        f = json.loads(s)
         yield f["properties"], f["geometry"]
 
 
 class Grid:
-    def __init__(self, bbox, z, bare_dir: Path, raw_dir: Path):
+    def __init__(self, bbox, z, bare_dir: Path, raw_dir: Path, cop_samplers: list | None = None):
         w, s, e, n = bbox
         self.z = z
         self.x0, self.y0 = demb.lonlat_to_tile_xy(w, n, z)
@@ -80,11 +83,17 @@ class Grid:
             for tx in range(self.nx):
                 x, y = self.x0 + tx, self.y0 + ty
                 p = bare_dir / f"{z}_{x}_{y}.png"
-                if not p.exists():
+                if p.exists():
+                    a = np.asarray(Image.open(p).convert("RGB")).astype(np.float32)
+                    self.h[ty * TS:(ty + 1) * TS, tx * TS:(tx + 1) * TS] = a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
+                elif cop_samplers is not None:
+                    tile_h = bare._sample_copernicus_tile(z, x, y, cop_samplers)
+                    self.h[ty * TS:(ty + 1) * TS, tx * TS:(tx + 1) * TS] = np.asarray(tile_h, dtype=np.float32).reshape(TS, TS)
+                else:
                     bare.fetch_aws(z, x, y, raw_dir)
                     p = raw_dir / f"{z}_{x}_{y}.png"
-                a = np.asarray(Image.open(p).convert("RGB")).astype(np.float32)
-                self.h[ty * TS:(ty + 1) * TS, tx * TS:(tx + 1) * TS] = a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
+                    a = np.asarray(Image.open(p).convert("RGB")).astype(np.float32)
+                    self.h[ty * TS:(ty + 1) * TS, tx * TS:(tx + 1) * TS] = a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
 
     def xy(self, lonlat):
         """경위도 → 격자 화소(연속값, 칸 i 는 [i, i+1))."""
@@ -278,7 +287,7 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
                 if cur != prev:
                     down[prev].append(cur)
                 prev = cur
-    P = np.array(P)
+    P = np.array(P, dtype=float).reshape(-1, 2)
     N = len(P)
     up = defaultdict(list)
     for i, ds in down.items():
@@ -343,7 +352,7 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     level = np.full(N, np.nan)
     obs = at(low, P).astype(float)
     obs[~np.isfinite(obs)] = np.nan
-    obs[np.array(closed_pt)] = np.nan
+    obs[np.array(closed_pt, dtype=bool)] = np.nan
     outside = (P[:, 0] < 0) | (P[:, 1] < 0) | (P[:, 0] >= W) | (P[:, 1] >= H)
     obs[outside] = np.nan
     in_water = at(water, P) & ~outside
@@ -489,8 +498,8 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
 
     # ── 새기기 ──
     ground = at(np.where(np.isfinite(low), low, g.h), P)
-    opened = ~np.array(closed_pt) & np.isfinite(level) & ~outside
-    cap = np.array([MAX_CUT[c] for c in cls])
+    opened = ~np.array(closed_pt, dtype=bool) & np.isfinite(level) & ~outside
+    cap = np.array([MAX_CUT[c] for c in cls], dtype=float)
     deep = opened & ~in_water & (ground - level > cap)
     # 물 면 없는 물길: 너무 깊은 자리는 짧은 이웃까지 묶어 뺌
     skip = np.zeros(N, bool)
@@ -543,6 +552,9 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     line_cell = has & ~water
     surf[line_cell] = seed[line_cell]
     wet = np.isfinite(surf)
+    if not wet.any():
+        print("[river] 이 구역에 깎을 수계가 없어 건너뜁니다.", flush=True)
+        return top.copy(), wet
     # 바다 · 갯벌(고도 0 아래)은 건드리지 않습니다.
     dist, (jy, jx) = ndimage.distance_transform_edt(~wet, return_indices=True)
     near_l = surf[jy, jx]

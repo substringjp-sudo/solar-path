@@ -1,3 +1,4 @@
+"use strict";
 /**
  * wasmAdapter.ts — Android JNI(NativeBake)가 없는 Node/Playwright/Web 환경에서
  * 동일한 C++17 헤더(modules/native-bake/android/src/main/cpp/*.h)를
@@ -6,6 +7,9 @@
  * 사전 빌드: `bash modules/native-bake/wasm/build-wasm.sh`
  * (생성물: `modules/native-bake/wasm/native_bake_wasm.cjs`)
  */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getWasmNativeBake = getWasmNativeBake;
+exports.initNativeBakeWasm = initNativeBakeWasm;
 let cachedAdapter = null;
 let initPromise = null;
 function createAdapter(mod) {
@@ -280,14 +284,14 @@ function createAdapter(mod) {
  * 이미 초기화된 WASM 어댑터를 동기적으로 반환합니다.
  * `initNativeBakeWasm()` 완료 전에는 null입니다.
  */
-export function getWasmNativeBake() {
+function getWasmNativeBake() {
     return cachedAdapter;
 }
 /**
  * Emscripten WASM 모듈(`native_bake_wasm.cjs`)을 비동기로 로드해 활성화합니다.
  * 빌드되지 않았거나 React Native 네이티브 환경이면 null을 반환합니다.
  */
-export function initNativeBakeWasm(factoryOverride) {
+function initNativeBakeWasm(factoryOverride) {
     if (cachedAdapter)
         return Promise.resolve(cachedAdapter);
     if (initPromise)

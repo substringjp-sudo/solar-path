@@ -427,7 +427,56 @@ def fetch_aws(z, x, y, cache: Path) -> bytes:
     return p.read_bytes()
 
 
-def process_block(z, x0, y0, x1, y1, buildings: PMTilesReader, cache: Path, pad: int = 1):
+_WORKER_COP_SAMPLERS: list = []
+
+
+def _init_copernicus_worker(tif_path_strs: list[str]) -> None:
+    global _WORKER_COP_SAMPLERS
+    _WORKER_COP_SAMPLERS = [demb.GeoTiffSampler(Path(p)) for p in tif_path_strs]
+
+
+def _sample_copernicus_tile(z: int, tx: int, ty: int, samplers: list) -> list[float]:
+    n = float(1 << z)
+    inv_n_ts = 1.0 / (n * TS)
+    tw, ts, te, tn = demb.tile_bbox_lonlat(z, tx, ty)
+    active = [
+        s for s in samplers
+        if te >= s.min_lon and tw <= s.max_lon and tn >= s.min_lat and ts <= s.max_lat
+    ]
+    if not active:
+        return [0.0] * (TS * TS)
+    lons = [(((tx * TS + px + 0.5) * inv_n_ts) * 360.0 - 180.0) for px in range(TS)]
+    lats = [
+        math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (ty * TS + py + 0.5) * inv_n_ts))))
+        for py in range(TS)
+    ]
+    heights = [0.0] * (TS * TS)
+    idx = 0
+    for lat in lats:
+        for lon in lons:
+            val = 0.0
+            for s in active:
+                v = s.sample(lon, lat)
+                if v is not None:
+                    val = v
+                    break
+            heights[idx] = val
+            idx += 1
+    return heights
+
+
+def process_block(
+    z,
+    x0,
+    y0,
+    x1,
+    y1,
+    buildings: PMTilesReader,
+    cache: Path,
+    pad: int = 1,
+    source: str = "copernicus",
+    cop_samplers: list | None = None,
+):
     """타일 x0..x1 × y0..y1 을 둘레 pad 장과 함께 거른 뒤 (x, y) → (256×256 높이 목록, 가장 많이 내린 m) 를 냅니다."""
     bx0, by0 = x0 - pad, y0 - pad
     nx, ny = x1 - x0 + 1 + 2 * pad, y1 - y0 + 1 + 2 * pad
@@ -435,7 +484,10 @@ def process_block(z, x0, y0, x1, y1, buildings: PMTilesReader, cache: Path, pad:
     height = [0.0] * (w * h)
     for ty in range(ny):
         for tx in range(nx):
-            v = decode_terrarium(fetch_aws(z, bx0 + tx, by0 + ty, cache))
+            if source == "copernicus":
+                v = _sample_copernicus_tile(z, bx0 + tx, by0 + ty, cop_samplers or [])
+            else:
+                v = decode_terrarium(fetch_aws(z, bx0 + tx, by0 + ty, cache))
             for row in range(TS):
                 o = (ty * TS + row) * w + tx * TS
                 height[o:o + TS] = v[row * TS:(row + 1) * TS]
@@ -477,7 +529,7 @@ def process_block(z, x0, y0, x1, y1, buildings: PMTilesReader, cache: Path, pad:
     return tiles
 
 
-# 화소 하나라도 이만큼 내려간 타일만 담습니다. 나머지는 원본과 같아 앱이 AWS 에서 받습니다.
+# 화소 하나라도 이만큼 내려간 타일만 담습니다. 나머지는 원본(Copernicus z13 DEM)을 그대로 씁니다.
 KEEP_DROP_M = 1.0
 BLOCK = 4
 
@@ -499,12 +551,22 @@ def has_city(buildings: PMTilesReader, z, x, y) -> bool:
 
 
 def _run_block(job):
-    z, block, members, bpath, cache, out = job
-    done = out / f".done_{z}_{block[0]}_{block[1]}"
+    z, block, members, bpath, cache, out, source = job
+    done = out / f".done_{source}_{z}_{block[0]}_{block[1]}"
     if done.exists():
         return 0
     xs, ys = [m[0] for m in members], [m[1] for m in members]
-    tiles = process_block(z, min(xs), min(ys), max(xs), max(ys), Buildings(bpath), cache)
+    tiles = process_block(
+        z,
+        min(xs),
+        min(ys),
+        max(xs),
+        max(ys),
+        Buildings(bpath),
+        cache,
+        source=source,
+        cop_samplers=_WORKER_COP_SAMPLERS if source == "copernicus" else None,
+    )
     n = 0
     for x, y in members:
         heights, drop = tiles[(x, y)]
@@ -521,12 +583,17 @@ def main() -> int:
     ap.add_argument("--zoom", type=int, default=13)
     ap.add_argument("--buildings", required=True, help="building 층이 든 MVT PMTiles(줌 14), 여럿이면 쉼표")
     ap.add_argument("--out", required=True, help="바뀐 타일 PNG 를 모으는 폴더(다시 돌리면 이어서)")
-    ap.add_argument("--cache-dir", default=".cache/terrarium")
+    ap.add_argument("--source", choices=("copernicus", "aws", "geotiff"), default="copernicus", help="원본 고도 소스 (기본 copernicus: 바다 0m 깔끔)")
+    ap.add_argument("--geotiff", nargs="+", default=None, help="로컬 EPSG:4326 GeoTIFF 파일 경로 (--source geotiff 자동 전환)")
+    ap.add_argument("--cache-dir", default=".cache/terrarium", help="AWS Terrarium 캐시 경로 (--source aws 전용)")
+    ap.add_argument("--copernicus-cache-dir", default=".cache/copernicus-dem", help="Copernicus GLO-30 GeoTIFF 캐시 경로")
     ap.add_argument("--pmtiles", help="모은 타일을 담을 PMTiles 경로(manifest.json 을 같은 폴더에 병합)")
     ap.add_argument("--layer-id", default="kr-dem-city")
-    ap.add_argument("--priority", type=int, default=110)
+    ap.add_argument("--priority", type=int, default=135)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
+    if a.geotiff:
+        a.source = "geotiff"
     bbox = tuple(float(v) for v in a.bbox.split(","))
     w, s, e, n = bbox
     z = a.zoom
@@ -534,27 +601,55 @@ def main() -> int:
     x1, y1 = demb.lonlat_to_tile_xy(e, s, z)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    tif_paths: list[str] = []
+    use_geotiff_worker = a.source in ("copernicus", "geotiff")
+    if a.source == "geotiff":
+        tif_paths = [str(Path(p).expanduser().resolve()) for p in (a.geotiff or [])]
+        if not tif_paths:
+            print("[bare] --geotiff 파일이 지정되지 않았습니다.", file=sys.stderr)
+            return 1
+    elif a.source == "copernicus":
+        # 패딩 1타일 여유를 포함해 Copernicus GeoTIFF 확보 (이미 캐시된 파일 재사용)
+        pad_bbox = (w - 0.15, s - 0.15, e + 0.15, n + 0.15)
+        tif_paths = [str(p) for p in demb.download_copernicus_tiles(pad_bbox, Path(a.copernicus_cache_dir))]
+        if not tif_paths:
+            print("[bare] 다운로드된 Copernicus GeoTIFF가 없습니다.", file=sys.stderr)
+            return 1
     reader = Buildings(a.buildings)
     blocks: dict = {}
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
             if has_city(reader, z, x, y):
                 blocks.setdefault((x // BLOCK, y // BLOCK), []).append((x, y))
-    print(f"[bare] 도심 후보 {sum(map(len, blocks.values()))}장 / {(x1 - x0 + 1) * (y1 - y0 + 1)}장, 묶음 {len(blocks)}", flush=True)
-    jobs = [(z, k, v, a.buildings, Path(a.cache_dir), out) for k, v in sorted(blocks.items())]
-    with concurrent.futures.ProcessPoolExecutor(a.workers) as pool:
-        for i, _ in enumerate(pool.map(_run_block, jobs), 1):
-            if i % 20 == 0 or i == len(jobs):
-                print(f"[bare] {i}/{len(jobs)}", flush=True)
+    print(
+        f"[bare] 소스={a.source}, 도심 후보 {sum(map(len, blocks.values()))}장 / "
+        f"{(x1 - x0 + 1) * (y1 - y0 + 1)}장, 묶음 {len(blocks)}",
+        flush=True,
+    )
+    worker_source = "copernicus" if use_geotiff_worker else "aws"
+    jobs = [(z, k, v, a.buildings, Path(a.cache_dir), out, worker_source) for k, v in sorted(blocks.items())]
+    if jobs:
+        pool_kwargs = (
+            {"initializer": _init_copernicus_worker, "initargs": (tif_paths,)}
+            if use_geotiff_worker
+            else {}
+        )
+        with concurrent.futures.ProcessPoolExecutor(a.workers, **pool_kwargs) as pool:
+            for i, _ in enumerate(pool.map(_run_block, jobs), 1):
+                if i % 20 == 0 or i == len(jobs):
+                    print(f"[bare] {i}/{len(jobs)}", flush=True)
     files = sorted(out.glob(f"{z}_*.png"))
     print(f"[bare] 바뀐 타일 {len(files)}장, {sum(f.stat().st_size for f in files) / 1e6:.0f} MB → {out}")
     if a.pmtiles:
+        import re as _re
         target = Path(a.pmtiles)
+        _vm = _re.search(r"_(v\d+)\.pmtiles$", target.name)
+        _version = _vm.group(1) if _vm else "v1"
         entries = {tuple(int(v) for v in f.stem.split("_")): f.read_bytes() for f in files}
         demb.write_pmtiles_v3(target, entries, bbox, z, z, metadata={"name": a.layer_id, "format": "png", "encoding": "terrarium"})
         demb.merge_manifest(target.parent / "manifest.json", {
             "id": a.layer_id, "kind": "dem", "url": f"./{target.name}", "bbox": [round(v, 5) for v in bbox],
-            "minZoom": z, "maxZoom": z, "version": "v1", "priority": a.priority,
+            "minZoom": z, "maxZoom": z, "version": _version, "priority": a.priority,
         })
     return 0
 

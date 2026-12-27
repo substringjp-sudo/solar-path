@@ -419,8 +419,10 @@ def interactive_session(
         actions: List[Tuple[str, str]] = []
         if "mvt" in layers:
             actions.append(("mvt_hybrid", "MVT 빌드 (공공 건물 데이터 하이브리드 / 소형 건물 보존)"))
+        if "dem" in layers:
+            actions.append(("dem_detail", "통합 상세 지형 DEM 빌드 (z=11~13 건물·도로·수계 평탄화)"))
         if any(k in layers for k in ("sat", "dem")):
-            actions.append(("all_layers", "전체 레이어 빌드 (sat/dem/mvt)"))
+            actions.append(("all_layers", "전체 레이어 빌드 (sat/mvt/통합 dem)"))
         if "terrain" in layers:
             actions.append(("terrain", "지형 다듬기 (shape_terrain.py → .cache/geo-trial)"))
         actions.append(("upload", "R2 업로드 (upload-r2.sh)"))
@@ -442,7 +444,13 @@ def interactive_session(
 
         if action_id == "mvt_hybrid":
             default_preset = cfg.get("mvt", {}).get("sourcePreset", "auto")
-            data_dir = input("건물 벡터 데이터 폴더/파일 경로 (비우면 OSM만 사용): ").strip()
+            default_dir = Path.home() / "Downloads" / "download"
+            if default_dir.exists():
+                prompt_msg = f"건물 벡터/ZIP 폴더 경로 [기본 {default_dir}, '-' 입력 시 OSM만]: "
+                raw_in = input(prompt_msg).strip()
+                data_dir = "" if raw_in == "-" else (raw_in or str(default_dir))
+            else:
+                data_dir = input("건물 벡터/ZIP 폴더·파일 경로 (비우면 OSM만 사용): ").strip()
             cmd = [
                 sys.executable,
                 str(GEO_DIR / "build-region.py"),
@@ -466,6 +474,24 @@ def interactive_session(
             keep_small = input("소형/저층 건물 보존(--preserve-small-buildings) 적용? [Y/n]: ").strip().lower()
             if keep_small not in ("n", "no"):
                 cmd.append("--preserve-small-buildings")
+            do_upload = input("빌드 후 바로 R2 업로드할까요? [y/N]: ").strip().lower()
+            if do_upload in ("y", "yes"):
+                cmd.extend(["--upload", "--bucket", bucket, "--prefix", prefix])
+            return run_or_print(cmd, dry_run, c)
+
+        if action_id == "dem_detail":
+            geotiff_in = input("로컬 고정밀 GeoTIFF 경로 (비우면 Copernicus GLO-30 자동 사용): ").strip()
+            cmd = [
+                sys.executable,
+                str(GEO_DIR / "build-region.py"),
+                key,
+                "--layers",
+                "dem",
+                "--out",
+                out_dir,
+            ]
+            if geotiff_in:
+                cmd.extend(["--geotiff", *shlex.split(geotiff_in)])
             do_upload = input("빌드 후 바로 R2 업로드할까요? [y/N]: ").strip().lower()
             if do_upload in ("y", "yes"):
                 cmd.extend(["--upload", "--bucket", bucket, "--prefix", prefix])

@@ -294,6 +294,45 @@ float waterFresnel(float cosTheta) {
   return 0.02 + 0.98 * f;
 }
 
+#ifndef SEA_DIST_OUT
+/** MVT 물 마스크(고해상도 우선, 없으면 광역)로 해당 지점의 물 비율(0~1, 범위 밖은 -1)을 읽습니다. */
+float seaMvtWaterAt(vec2 g) {
+  vec2 wUv = (g + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);
+  if (wUv.x <= 0.02 || wUv.x >= 0.98 || wUv.y <= 0.02 || wUv.y >= 0.98) return -1.0;
+  float w = texture2D(uWaterMaskTex, wUv).g;
+  if (uWaterMaskHiValid > 0.5) {
+    vec2 pUv = (g + uWaterMaskEyeOffset + uWaterMaskHiHalfM) / max(1.0, 2.0 * uWaterMaskHiHalfM);
+    if (pUv.x > 0.0 && pUv.x < 1.0 && pUv.y > 0.0 && pUv.y < 1.0) {
+      float hiEdge = 1.0 - smoothstep(0.85, 0.99, max(abs(pUv.x * 2.0 - 1.0), abs(pUv.y * 2.0 - 1.0)));
+      pUv.y *= uWaterMaskHiVScale;
+      w = mix(w, texture2D(uWaterMaskHiTex, pUv).b, hiEdge);
+    }
+  }
+  return w;
+}
+
+/** 실제 해안선 근접도(0=외해 한가운데, 1=육지 인접). 외해 DEM 링잉·양자화 단차에서 가짜 포말/얕은 물이 생기지 않게 합니다. */
+float seaShoreMask(vec2 g) {
+  if (uWaterMaskValid < 0.5) return 1.0;
+  float wC = seaMvtWaterAt(g);
+  if (wC < 0.0) return 1.0;
+  float r = 45.0;
+  float wE = seaMvtWaterAt(g + vec2(r, 0.0));
+  float wW = seaMvtWaterAt(g - vec2(r, 0.0));
+  float wS = seaMvtWaterAt(g + vec2(0.0, r));
+  float wN = seaMvtWaterAt(g - vec2(0.0, r));
+  float wMax = max(wC, max(max(wE, wW), max(wS, wN)));
+  // 바다 폴리곤이 비어 있는 구형 타일(wMax < 0.25)이면 억제하지 않고 DEM 폴백으로 둡니다.
+  if (wMax < 0.25) return 1.0;
+  float wMin = wC;
+  if (wE >= 0.0) wMin = min(wMin, wE);
+  if (wW >= 0.0) wMin = min(wMin, wW);
+  if (wS >= 0.0) wMin = min(wMin, wS);
+  if (wN >= 0.0) wMin = min(wMin, wN);
+  return 1.0 - smoothstep(0.35, 0.95, wMin);
+}
+#endif
+
 void main() {
   // 물이 아닌 곳에는 아무것도 안 그립니다 — 먼저 그린 옛 지면 원반이
   // 그 자리를 그대로 이어받습니다. 삼각형이 물가를 걸치면 0.5 등고선이
@@ -336,22 +375,34 @@ void main() {
   }
 #endif
   // §157 **수심·바닥 기울기(포말)는 화소마다 자료에서 읽습니다** — 어디를 그릴지(위)는 그대로 두고 칠하는 값만.
-  //   정점(격자 살 간격 25~74m)에서 읽은 값을 보간하면 포말·바닥 비침이 **삼각형 모양 그대로의 얼룩**이 됩니다(못 안의 흰 판·
-  //   파란 상자). dem_shoreField 의 B-스플라인 흐린 고도(수심)·기울기(포말 폭)는 15m 자료 그대로 C2 로 이어집니다.
-  //   물가에서 어디를 그릴지까지 화소마다 가르는 것은 해 봤다가 접었습니다 — 지형 지오메트리와 어긋나 구멍이 납니다
-  //   (TerrainField 의 같은 주석 · COASTLINE_PLAN 13절).
+  //   거리(1.1~1.8km)·DEM 패치 가장자리·수심(-8~-16m) 모두 하드 분기 대신 연속 감쇠(smoothstep)로 풀어 직선/원형 잘림을 없애고,
+  //   MVT 물 마스크가 있으면 실제 육지 인접 해안선(seaShoreMask)에서만 얕은 물·포말을 그려 외해 DEM 링잉·양자화 단차 얼룩을 차단합니다.
   float depthM = vDepthM;
   float bedSlope = vBedSlope;
-  if (uShoreMode > 0.5 && vDistM < 1800.0 && uDemValid > 0.5 && dem_inside(vGround.xz) > 0.5) {
+  float shoreDistFade = 1.0 - smoothstep(1100.0, 1800.0, vDistM);
+  if (uShoreMode > 0.5 && shoreDistFade > 0.001 && uDemValid > 0.5 && dem_inside(vGround.xz) > 0.5) {
+    vec2 dUv = dem_uv(vGround.xz);
+    float demEdgeFade = 1.0 - smoothstep(0.92, 0.99, max(abs(dUv.x * 2.0 - 1.0), abs(dUv.y * 2.0 - 1.0)));
     float hsFast = dem_elevationAt(vGround.xz);
-    if (hsFast > -12.0) {
-      float hbS; vec2 grS;
-      float hsS = dem_shoreField(vGround.xz, hbS, grS);
-      // 정점 셰이더의 식(위 main 의 수심 주석)과 같은 뜻입니다.
-      bedSlope = length(grS);
-      float trust = smoothstep(0.0, 0.002, bedSlope);
-      if (uShoreLegacy > 0.5) { depthM = hsS < 0.0 ? -hsS : 999.0; bedSlope = 1.0; }
-      else depthM = mix(30.0, max(0.0, -hsS), trust);
+    float elevFade = smoothstep(-16.0, -8.0, hsFast);
+    float shoreFade = shoreDistFade * demEdgeFade * elevFade;
+    if (shoreFade > 0.001) {
+      float shoreMask = uShoreLegacy > 0.5 ? 1.0 : seaShoreMask(vGround.xz);
+      float shoreW = shoreFade * shoreMask;
+      if (shoreW > 0.001) {
+        float hbS; vec2 grS;
+        float hsS = dem_shoreField(vGround.xz, hbS, grS);
+        float rawSlope = length(grS);
+        float trust = smoothstep(0.001, 0.006, rawSlope);
+        if (uShoreLegacy > 0.5) {
+          depthM = mix(999.0, hsS < 0.0 ? -hsS : 999.0, shoreW);
+          bedSlope = shoreW;
+        } else {
+          float rawDepth = mix(30.0, max(0.0, -hsS), trust);
+          depthM = mix(30.0, rawDepth, shoreW);
+          bedSlope = rawSlope * shoreW;
+        }
+      }
     }
   }
 

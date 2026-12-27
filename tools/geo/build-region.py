@@ -51,6 +51,8 @@ def main() -> int:
     parser.add_argument("--building-merge-mode", choices=("replace", "supplement"), default=None, help="건물 병합 방식 (replace 또는 supplement)")
     parser.add_argument("--source-preset", choices=("auto", "kr", "jp", "hk", "tw", "overture"), default=None, help="건물 데이터 권역 프리셋 (미지정 시 regions.json 또는 권역 키에서 자동 추론)")
     parser.add_argument("--preserve-small-buildings", action="store_true", help="z14/z15 소형 저층 건물 탈락 방지 프리셋 적용")
+    parser.add_argument("--geotiff", nargs="+", default=None, help="로컬 고정밀 GeoTIFF 파일 경로 (미지정 시 Copernicus GLO-30 자동 사용)")
+    parser.add_argument("--raw-dem-only", action="store_true", help="통합 평탄화(건물/도로/수계) 없이 원본 Copernicus/GeoTIFF DEM만 빌드")
     parser.add_argument("--upload", action="store_true", help="빌드 후 R2 업로드 실행")
     parser.add_argument("--bucket", type=str, default="forescape-geo", help="R2 버킷 이름")
     parser.add_argument("--prefix", type=str, default="geo", help="R2 경로 프리픽스")
@@ -93,22 +95,7 @@ def main() -> int:
             "--workers", "12",
         ])
 
-    if "dem" in wanted and cfg.get("dem", {}).get("enabled"):
-        d = cfg["dem"]
-        run([
-            sys.executable, str(GEO_DIR / "build-kr-dem-pmtiles.py"),
-            "--copernicus",
-            "--bbox", bbox_str,
-            "--min-zoom", str(d.get("minZoom", 11)),
-            "--max-zoom", str(d.get("maxZoom", 12)),
-            "--png-filter", str(d.get("pngFilter", "up")),
-            "--quantize-step", str(d.get("quantizeStep", 4)),
-            "--out", out_dir,
-            "--filename", d["filename"],
-            "--layer-id", d["layerId"],
-            "--priority", str(d.get("priority", priority)),
-        ])
-
+    # MVT를 DEM보다 먼저 빌드해야 통합 DEM의 건물 평탄화(bare_earth)가 최신 건물 데이터를 사용합니다.
     if "mvt" in wanted and cfg.get("mvt", {}).get("enabled"):
         m = cfg["mvt"]
         pbf_path = ensure_pbf(m["pbfUrl"], m.get("pbfFilename", f"{args.region}-latest.osm.pbf"))
@@ -142,6 +129,60 @@ def main() -> int:
         built = str(Path(out_dir) / m["filename"])
         run(["uv", "run", "--with", "pyogrio", "--with", "shapely", "--with", "numpy", "python", str(GEO_DIR / "add_sea.py"),
              f"--bbox={bbox_str}", built, built])
+
+    if "dem" in wanted and cfg.get("dem", {}).get("enabled"):
+        d = cfg["dem"]
+        m = cfg.get("mvt", {})
+        use_unified = bool(d.get("unified", True)) and not args.raw_dem_only and bool(m.get("enabled"))
+        if use_unified:
+            pbf_path = ensure_pbf(m["pbfUrl"], m.get("pbfFilename", f"{args.region}-latest.osm.pbf"))
+            mvt_path = Path(out_dir) / m["filename"]
+            if not mvt_path.exists():
+                print(
+                    f"[build-region] ERROR: 통합 DEM(건물 평탄화 포함)을 빌드하려면 MVT 파일이 필요합니다: {mvt_path}\n"
+                    f"  먼저 --layers mvt 또는 --layers mvt,dem 으로 실행하세요.",
+                    file=sys.stderr,
+                )
+                return 1
+            dem_cmd = [
+                "uv", "run",
+                "--with", "numpy",
+                "--with", "scipy",
+                "--with", "pillow",
+                "python", str(GEO_DIR / "build-unified-dem.py"),
+                "--bbox", bbox_str,
+                "--pbf", str(pbf_path),
+                "--buildings", str(mvt_path),
+                "--min-zoom", str(d.get("minZoom", 11)),
+                "--max-zoom", str(d.get("maxZoom", 13)),
+                "--quantize-step", str(d.get("quantizeStep", 4)),
+                "--out", out_dir,
+                "--filename", d["filename"],
+                "--layer-id", d["layerId"],
+                "--priority", str(d.get("priority", 140)),
+                "--cache-dir", str(REPO_ROOT / ".cache" / "dem-unified" / args.region),
+            ]
+            if args.geotiff:
+                dem_cmd.extend(["--geotiff", *args.geotiff])
+            run(dem_cmd)
+        else:
+            dem_cmd = [
+                sys.executable, str(GEO_DIR / "build-kr-dem-pmtiles.py"),
+                "--bbox", bbox_str,
+                "--min-zoom", str(d.get("minZoom", 11)),
+                "--max-zoom", str(d.get("maxZoom", 13)),
+                "--png-filter", str(d.get("pngFilter", "up")),
+                "--quantize-step", str(d.get("quantizeStep", 4)),
+                "--out", out_dir,
+                "--filename", d["filename"],
+                "--layer-id", d["layerId"],
+                "--priority", str(d.get("priority", priority)),
+            ]
+            if args.geotiff:
+                dem_cmd.extend(["--geotiff", *args.geotiff])
+            else:
+                dem_cmd.append("--copernicus")
+            run(dem_cmd)
 
     if args.upload:
         run([str(GEO_DIR / "upload-r2.sh"), args.bucket, args.prefix, out_dir])

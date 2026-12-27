@@ -112,7 +112,10 @@ def grade(g, bbox, pbf: Path, osm):
                     chain.append(i)
         if len(chain) > 1:
             chains.append(chain)
-    P = np.array(P)
+    if not P:
+        print("[road] 이 구역에 다듬을 주요 도로가 없어 건너뜁니다.", flush=True)
+        return g.h.astype(np.float32).copy(), np.zeros((H, W), bool), None
+    P = np.array(P, dtype=float).reshape(-1, 2)
     halfw, smooth_m, ground_pt = np.array(halfw), np.array(smooth_m, float), np.array(ground_pt)
     N = len(P)
     print(f"[road] 도로 {len(ways)}(다리 · 터널 {sum(w[1] for w in ways)}), 점 {N}", flush=True)
@@ -132,6 +135,9 @@ def grade(g, bbox, pbf: Path, osm):
                 best, bc = k, c
         if best is not None:
             tri.append((inner, e, best))
+    if not tri:
+        print("[road] 이 구역에 연속 도로 구간이 부족해 건너뜁니다.", flush=True)
+        return g.h.astype(np.float32).copy(), np.zeros((H, W), bool), None
     tri = np.array(tri)
     l1 = np.maximum(np.hypot(*(P[tri[:, 1]] - P[tri[:, 0]]).T) * g.px, 2.0)
     l2 = np.maximum(np.hypot(*(P[tri[:, 2]] - P[tri[:, 1]]).T) * g.px, 2.0)
@@ -175,6 +181,9 @@ def grade(g, bbox, pbf: Path, osm):
 
     # ── 횡단 ──
     q = np.flatnonzero(use)
+    if len(q) == 0:
+        print("[road] 이 구역에 새길 도로 점이 없어 건너뜁니다.", flush=True)
+        return g.h.astype(np.float32).copy(), np.zeros((H, W), bool), None
     tree = cKDTree(P[q])
     near = np.ones((H, W), bool)
     near[ij[q, 1], ij[q, 0]] = False

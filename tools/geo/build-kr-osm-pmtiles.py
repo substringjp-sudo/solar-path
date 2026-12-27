@@ -35,9 +35,12 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
+import io
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +49,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -206,16 +212,19 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
             if top_v is not None and base_v is not None and top_v > base_v:
                 h = top_v - base_v
                 break
+    # 한국 GIS건물통합정보(AL_D010) A16에 9999m 같은 입력 오타가 섞여 있으면 지상층수(A26)로 폴백
+    if h is not None and h > 600.0 and parse_float(tags.get("A16")) == h:
+        h = None
     if h is None or h <= 0:
         floors = (
             parse_float(tags.get("building:levels"))
             or parse_float(tags.get("levels"))
             or parse_float(tags.get("num_floors"))  # Overture Maps
-            # 한국
+            # 한국 (AL_D010 지상층수 = A26; A15는 면적 계열이므로 사용 금지)
             or parse_float(tags.get("GRO_FLO_CO"))
             or parse_float(tags.get("GRND_FLR"))
             or parse_float(tags.get("GRND_FLR_CNT"))
-            or parse_float(tags.get("A15"))
+            or parse_float(tags.get("A26"))
             # 일본 PLATEAU
             or parse_float(tags.get("bldg:storeysAboveGround"))
             or parse_float(tags.get("storeysAboveGround"))
@@ -235,7 +244,7 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
             or parse_float(tags.get("樓層數"))
             or parse_float(tags.get("地上層數"))
         )
-        if floors and floors > 0:
+        if floors and 0 < floors <= 200:
             roof_lv = parse_float(tags.get("roof:levels")) or 0.0
             h = floors * 3.2 + (roof_lv * 2.2 if roof_lv > 0 else 0.0)
         else:
@@ -257,6 +266,7 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
         or tags.get("building")
         or tags.get("building:part")
         or tags.get("USABILITY")
+        or tags.get("A9")
         or tags.get("bldg:usage")
         or tags.get("usage")
         or tags.get("用途")
@@ -336,6 +346,36 @@ def classify_osm_feature(
             props["brunnel"] = "bridge"
         elif str(tags.get("tunnel") or "").lower() in ("yes", "true", "1", "building_passage"):
             props["brunnel"] = "tunnel"
+        if tags.get("name"):
+            props["name"] = str(tags["name"])
+        return "transportation", props
+
+    # 2-b) transportation (지상·고가 철도 — 지하·터널·복개 구간 제외)
+    rw = str(tags.get("railway") or "").strip().lower()
+    if is_line and rw in ("rail", "subway", "light_rail", "monorail", "tram", "narrow_gauge"):
+        tunnel_v = str(tags.get("tunnel") or "").strip().lower()
+        covered_v = str(tags.get("covered") or "").strip().lower()
+        loc_v = str(tags.get("location") or "").strip().lower()
+        layer_raw = str(tags.get("layer") or "").strip().split(";")[0]
+        try:
+            layer_num = float(layer_raw) if layer_raw else 0.0
+        except ValueError:
+            layer_num = 0.0
+        if (
+            tunnel_v in ("yes", "true", "1", "building_passage", "avalanche_protector")
+            or covered_v in ("yes", "true", "1")
+            or loc_v == "underground"
+            or layer_num < 0
+        ):
+            return None
+        props = {"class": "rail", "subclass": rw}
+        bridge_v = str(tags.get("bridge") or "").strip().lower()
+        if bridge_v in ("yes", "true", "1", "viaduct", "cantilever", "trestle") or layer_num > 0:
+            props["brunnel"] = "bridge"
+            if layer_num > 0:
+                props["layer"] = int(round(layer_num))
+        if tags.get("service"):
+            props["service"] = str(tags["service"])
         if tags.get("name"):
             props["name"] = str(tags["name"])
         return "transportation", props
@@ -526,8 +566,8 @@ def overpass_elements_to_features(
             if len(coords) < 2:
                 continue
             is_closed = len(coords) >= 4 and coords[0] == coords[-1]
-            # 도로나 waterway는 라인 우선, 건물·수면·공원·토지는 폴리곤
-            wants_line = bool(tags.get("highway")) or (str(tags.get("waterway") or "").lower() in WATERWAY_CLASSES)
+            # 도로·철도·waterway는 라인 우선, 건물·수면·공원·토지는 폴리곤
+            wants_line = bool(tags.get("highway")) or bool(tags.get("railway")) or (str(tags.get("waterway") or "").lower() in WATERWAY_CLASSES)
             if is_closed and not wants_line:
                 geom = {"type": "Polygon", "coordinates": [coords]}
             elif not wants_line and (tags.get("building") or tags.get("natural") == "water" or tags.get("leisure") or tags.get("landuse")):
@@ -941,6 +981,7 @@ def extract_from_pbf(
         ])
     filter_exprs.extend([
         "w/highway",
+        "w/railway=rail,subway,light_rail,monorail,tram,narrow_gauge",
         "w/natural=water", "r/natural=water", "w/waterway",
         "w/leisure", "r/leisure", "w/landuse", "r/landuse", "w/natural=wood", "r/natural=wood",
     ])
@@ -967,15 +1008,138 @@ PRESET_SHP_ENCODINGS = {
     "overture": "UTF-8",
 }
 
+# 한국 시·도별 여유 경계(bbox) — 지역별 ZIP이 한 폴더에 모여 있을 때 대상 권역 밖 ZIP 압축 해제를 건너뛰기 위함
+KR_SIDO_BBOXES: Dict[str, Tuple[float, float, float, float]] = {
+    "11": (126.70, 37.38, 127.25, 37.75),  # 서울
+    "26": (128.70, 34.85, 129.38, 35.45),  # 부산
+    "27": (128.30, 35.58, 128.85, 36.25),  # 대구
+    "28": (124.55, 37.05, 126.85, 37.90),  # 인천
+    "29": (126.60, 35.00, 127.08, 35.32),  # 광주
+    "30": (127.20, 36.15, 127.60, 36.55),  # 대전
+    "31": (128.95, 35.30, 129.52, 35.78),  # 울산
+    "36": (127.08, 36.38, 127.45, 36.78),  # 세종
+    "41": (126.35, 36.85, 127.90, 38.35),  # 경기
+    "42": (127.05, 37.00, 129.40, 38.65),  # 강원(구 코드)
+    "51": (127.05, 37.00, 129.40, 38.65),  # 강원특별자치도
+    "43": (127.25, 36.00, 128.68, 37.30),  # 충북
+    "44": (125.90, 35.95, 127.42, 37.10),  # 충남
+    "45": (126.30, 35.25, 127.95, 36.20),  # 전북(구 코드)
+    "52": (126.30, 35.25, 127.95, 36.20),  # 전북특별자치도
+    "46": (125.00, 33.85, 127.95, 35.55),  # 전남
+    "47": (127.75, 35.55, 130.98, 37.58),  # 경북
+    "48": (127.55, 34.50, 129.28, 35.95),  # 경남
+    "50": (126.10, 33.10, 127.02, 33.62),  # 제주
+}
+KR_SIDO_NAME_TO_CODE: List[Tuple[str, str]] = [
+    ("서울", "11"), ("부산", "26"), ("대구", "27"), ("인천", "28"),
+    ("광주", "29"), ("대전", "30"), ("울산", "31"), ("세종", "36"),
+    ("경기", "41"), ("강원", "51"), ("충북", "43"), ("충청북", "43"),
+    ("충남", "44"), ("충청남", "44"), ("전북", "52"), ("전라북", "52"),
+    ("전남", "46"), ("전라남", "46"), ("경북", "47"), ("경상북", "47"),
+    ("경남", "48"), ("경상남", "48"), ("제주", "50"),
+]
 
-def discover_vector_sources(root: Path) -> List[Path]:
+
+def bboxes_intersect(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> bool:
+    return not (a[2] < b[0] or a[0] > b[2] or a[3] < b[1] or a[1] > b[3])
+
+
+def detect_kr_sido_code(name: str) -> Optional[str]:
+    for kw, code in KR_SIDO_NAME_TO_CODE:
+        if kw in name:
+            return code
+    # V-World: AL_D010_11_20250101.zip / 도로명주소: F_FAC_BUILDING_11_... / 시군구 5자리(11680 등)
+    for pat in (
+        r"(?:D010|BUILDING|BULD|BLDG|SPBD)[_-](\d{2})(?:\d{3})?(?:[_.-]|$)",
+        r"(?:^|[_-])(\d{2})[_-]\d{6,8}(?:[_.-]|$)",
+    ):
+        m = re.search(pat, name, re.IGNORECASE)
+        if m and m.group(1) in KR_SIDO_BBOXES:
+            return m.group(1)
+    return None
+
+
+def should_skip_for_clip_bbox(path: Path, clip_bbox: Optional[Tuple[float, float, float, float]]) -> bool:
+    if clip_bbox is None:
+        return False
+    code = detect_kr_sido_code(path.stem)
+    if not code:
+        return False
+    return not bboxes_intersect(KR_SIDO_BBOXES[code], clip_bbox)
+
+
+@dataclass(frozen=True)
+class VectorSource:
+    ogr_path: str
+    display_name: str
+    stem: str
+    ext: str
+    has_cpg: bool = False
+    local_path: Optional[Path] = None
+    zip_path: Optional[Path] = None
+    zip_member: Optional[str] = None
+
+
+def decode_zip_member_name(info: zipfile.ZipInfo) -> str:
+    raw_name = info.filename
+    if info.flag_bits & 0x800:
+        return raw_name
+    try:
+        return raw_name.encode("cp437").decode("cp949")
+    except Exception:
+        return raw_name
+
+
+def inspect_zip_vector_sources(
+    zip_path: Path,
+    clip_bbox: Optional[Tuple[float, float, float, float]] = None,
+) -> List[VectorSource]:
+    """디스크에 압축을 풀지 않고 GDAL /vsizip/ 가상 경로로 ZIP 내부 벡터 파일을 직접 인덱싱합니다."""
+    resolved_zip = zip_path.resolve()
+    found: List[VectorSource] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        cpg_keys = set()
+        for info in infos:
+            norm_raw = info.filename.replace("\\", "/").lstrip("/")
+            if norm_raw.lower().endswith(".cpg"):
+                cpg_keys.add(norm_raw[:-4].lower())
+
+        for info in infos:
+            raw_norm = info.filename.replace("\\", "/").lstrip("/")
+            decoded_norm = decode_zip_member_name(info).replace("\\", "/").lstrip("/")
+            parts = [p for p in Path(decoded_norm).parts if p not in ("", ".", "..")]
+            if not parts or any(p == "__MACOSX" or p.startswith(".") for p in parts):
+                continue
+            member_p = Path(*parts)
+            ext = member_p.suffix.lower()
+            if ext not in VECTOR_FILE_EXTS:
+                continue
+            if any(parent.suffix.lower() == ".gdb" for parent in member_p.parents):
+                continue
+            if should_skip_for_clip_bbox(member_p, clip_bbox):
+                continue
+            has_cpg = (raw_norm[:-len(ext)].lower() in cpg_keys) if ext == ".shp" else False
+            found.append(VectorSource(
+                ogr_path=f"/vsizip/{resolved_zip}/{raw_norm}",
+                display_name=f"{zip_path.name}::{member_p.name}",
+                stem=member_p.stem,
+                ext=ext,
+                has_cpg=has_cpg,
+                zip_path=resolved_zip,
+                zip_member=info.filename,
+            ))
+    return found
+
+
+def _collect_unpacked_vectors(root: Path) -> List[Path]:
     if root.is_file():
-        return [root]
+        return [root] if root.suffix.lower() in VECTOR_FILE_EXTS else []
     if root.is_dir() and root.suffix.lower() == ".gdb":
         return [root]
     found: List[Path] = []
     for p in sorted(root.rglob("*")):
-        if p.name.startswith("."):
+        if p.name.startswith(".") or "__MACOSX" in p.parts:
             continue
         if p.is_dir() and p.suffix.lower() == ".gdb":
             found.append(p)
@@ -984,6 +1148,57 @@ def discover_vector_sources(root: Path) -> List[Path]:
             if any(parent.suffix.lower() == ".gdb" for parent in p.parents):
                 continue
             found.append(p)
+    return found
+
+
+def _path_to_vector_source(p: Path) -> VectorSource:
+    ext = p.suffix.lower()
+    has_cpg = (p.with_suffix(".cpg").exists() or p.with_suffix(".CPG").exists()) if ext == ".shp" else False
+    return VectorSource(
+        ogr_path=str(p),
+        display_name=p.name,
+        stem=p.stem,
+        ext=ext,
+        has_cpg=has_cpg,
+        local_path=p,
+    )
+
+
+def discover_vector_sources(
+    root: Path,
+    zip_cache_dir: Optional[Path] = None,
+    clip_bbox: Optional[Tuple[float, float, float, float]] = None,
+) -> List[VectorSource]:
+    del zip_cache_dir  # /vsizip/ 직접 스트리밍으로 디스크 압축 해제 캐시 미사용
+    if root.is_file():
+        if root.suffix.lower() == ".zip":
+            return inspect_zip_vector_sources(root, clip_bbox=clip_bbox)
+        return [_path_to_vector_source(root)]
+    if root.is_dir() and root.suffix.lower() == ".gdb":
+        return [_path_to_vector_source(root)]
+
+    found: List[VectorSource] = []
+    for p in _collect_unpacked_vectors(root):
+        if not should_skip_for_clip_bbox(p, clip_bbox):
+            found.append(_path_to_vector_source(p))
+
+    zips = [
+        p for p in sorted(root.rglob("*.zip"))
+        if p.is_file() and not p.name.startswith(".") and "__MACOSX" not in p.parts
+    ]
+    if zips:
+        skipped_zips = 0
+        used_zips = 0
+        for zp in zips:
+            if should_skip_for_clip_bbox(zp, clip_bbox):
+                skipped_zips += 1
+                continue
+            zip_sources = inspect_zip_vector_sources(zp, clip_bbox=clip_bbox)
+            if zip_sources:
+                found.extend(zip_sources)
+                used_zips += 1
+        print(f"[zip] 압축 해제 없이 /vsizip/ 직접 스트리밍 (사용: {used_zips}개, 권역 밖 건너뜀: {skipped_zips}개)")
+
     return found
 
 
@@ -998,17 +1213,17 @@ def infer_source_preset(region: Optional[str], explicit: str) -> str:
         return "hk"
     if region == "tw":
         return "tw"
-    if region in ("kr", "seoul", "seoul-central", "gangnam", "busan-central", "jeju-city"):
+    if region.startswith("kr") or region in ("seoul", "seoul-central", "gangnam", "busan-central", "jeju-city"):
         return "kr"
     return "auto"
 
 
-def resolve_shp_encoding(src: Path, shp_encoding: str, source_preset: str) -> Optional[str]:
-    if src.suffix.lower() != ".shp":
+def resolve_shp_encoding(src: VectorSource, shp_encoding: str, source_preset: str) -> Optional[str]:
+    if src.ext != ".shp":
         return None
     if shp_encoding and shp_encoding != "auto":
         return shp_encoding
-    if src.with_suffix(".cpg").exists() or src.with_suffix(".CPG").exists():
+    if src.has_cpg:
         return None
     if source_preset in PRESET_SHP_ENCODINGS:
         return PRESET_SHP_ENCODINGS[source_preset]
@@ -1029,6 +1244,56 @@ def geom_intersects_bbox(geom: Dict[str, Any], clip_bbox: Tuple[float, float, fl
     return not (max_x < clip_bbox[0] or min_x > clip_bbox[2] or max_y < clip_bbox[1] or min_y > clip_bbox[3])
 
 
+@contextmanager
+def open_vector_source_lines(
+    src: VectorSource,
+    ogr2ogr: Optional[str],
+    clip_bbox: Optional[Tuple[float, float, float, float]],
+    shp_encoding: str,
+    source_preset: str,
+) -> Iterable[str]:
+    """중간 GeoJSONSeq 파일을 디스크에 쓰지 않고 ogr2ogr /vsistdout/ 파이프로 한 줄씩 스트리밍합니다."""
+    if src.ext in (".geojsonl", ".ndjson"):
+        if src.zip_path is not None and src.zip_member is not None:
+            with zipfile.ZipFile(src.zip_path, "r") as zf:
+                with zf.open(src.zip_member, "r") as raw_f:
+                    yield io.TextIOWrapper(raw_f, encoding="utf-8", errors="replace")
+        else:
+            with open(src.local_path or Path(src.ogr_path), "r", encoding="utf-8") as f:
+                yield f
+        return
+
+    assert ogr2ogr is not None
+    cmd = [ogr2ogr, "-f", "GeoJSONSeq", "-t_srs", "EPSG:4326"]
+    if clip_bbox is not None:
+        cmd.extend([
+            "-spat", str(clip_bbox[0]), str(clip_bbox[1]), str(clip_bbox[2]), str(clip_bbox[3]),
+            "-spat_srs", "EPSG:4326",
+        ])
+    cmd.extend(["/vsistdout/", src.ogr_path])
+
+    env = os.environ.copy()
+    enc = resolve_shp_encoding(src, shp_encoding, source_preset)
+    if enc:
+        env["SHAPE_ENCODING"] = enc
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=None, env=env)
+    assert proc.stdout is not None
+    stream = io.TextIOWrapper(proc.stdout, encoding="utf-8", errors="replace")
+    exc_occurred = False
+    try:
+        yield stream
+    except BaseException:
+        exc_occurred = True
+        proc.terminate()
+        raise
+    finally:
+        stream.close()
+        ret = proc.wait()
+        if not exc_occurred and ret != 0:
+            raise subprocess.CalledProcessError(ret, cmd)
+
+
 def extract_from_shp_dir(
     shp_dir: Path,
     tmp_dir: Path,
@@ -1040,12 +1305,14 @@ def extract_from_shp_dir(
     shp_encoding: str = "auto",
     source_preset: str = "auto",
     existing_building_grid: Optional[PolygonGrid] = None,
+    zip_cache_dir: Optional[Path] = None,
 ) -> Tuple[int, int]:
-    sources = discover_vector_sources(shp_dir)
+    del tmp_dir  # /vsistdout/ 파이프 스트리밍으로 중간 임시 파일 미생성
+    sources = discover_vector_sources(shp_dir, zip_cache_dir=zip_cache_dir, clip_bbox=clip_bbox)
     if not sources:
-        raise RuntimeError(f"벡터 데이터 파일(.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb)을 찾지 못했습니다: {shp_dir}")
+        raise RuntimeError(f"벡터 데이터 파일(.zip/.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb)을 찾지 못했습니다: {shp_dir}")
 
-    needs_ogr = any(s.suffix.lower() not in (".geojsonl", ".ndjson") for s in sources)
+    needs_ogr = any(s.ext not in (".geojsonl", ".ndjson") for s in sources)
     ogr2ogr = shutil.which("ogr2ogr") if needs_ogr else None
     if needs_ogr and not ogr2ogr:
         raise RuntimeError("SHP/GPKG/FGB/GeoJSON/GML/Parquet 변환에는 GDAL(ogr2ogr)이 필요합니다. 터미널에서 먼저 실행하세요: brew install gdal")
@@ -1055,30 +1322,14 @@ def extract_from_shp_dir(
     skipped_dup = 0
 
     for idx, src in enumerate(sources):
-        ext = src.suffix.lower()
+        ext = src.ext
         if ext in (".geojsonl", ".ndjson"):
-            out_seq = src
-            print(f"[vec] NDJSON 직접 읽기 ({idx + 1}/{len(sources)}): {src.name}")
+            print(f"[vec] NDJSON 스트리밍 읽기 ({idx + 1}/{len(sources)}): {src.display_name}")
         else:
-            out_seq = tmp_dir / f"vec_{idx}.geojsonseq"
-            print(f"[vec] WGS84 변환 중 ({idx + 1}/{len(sources)}): {src.name}")
-            cmd = [ogr2ogr, "-f", "GeoJSONSeq", "-t_srs", "EPSG:4326"]
-            if clip_bbox is not None:
-                cmd.extend([
-                    "-spat", str(clip_bbox[0]), str(clip_bbox[1]), str(clip_bbox[2]), str(clip_bbox[3]),
-                    "-spat_srs", "EPSG:4326",
-                ])
-            cmd.extend([str(out_seq), str(src)])
-
-            env = os.environ.copy()
-            enc = resolve_shp_encoding(src, shp_encoding, source_preset)
-            if enc:
-                env["SHAPE_ENCODING"] = enc
-
-            subprocess.run(cmd, check=True, env=env)
+            print(f"[vec] WGS84 스트리밍 변환 중 ({idx + 1}/{len(sources)}): {src.display_name}")
 
         stem_lower = src.stem.lower()
-        with open(out_seq, "r", encoding="utf-8") as f:
+        with open_vector_source_lines(src, ogr2ogr, clip_bbox, shp_encoding, source_preset) as f:
             for line in f:
                 line = line.strip().lstrip("\x1e")
                 if not line:
@@ -1309,6 +1560,7 @@ def main() -> int:
                     clip_bbox=clip_bbox,
                     shp_encoding=args.shp_encoding,
                     source_preset=source_preset,
+                    zip_cache_dir=Path(args.cache_dir) / "building-zips",
                 )
 
             if args.building_data_dir:
@@ -1328,6 +1580,7 @@ def main() -> int:
                     shp_encoding=args.shp_encoding,
                     source_preset=source_preset,
                     existing_building_grid=existing_grid,
+                    zip_cache_dir=Path(args.cache_dir) / "building-zips",
                 )
                 print(
                     f"[hybrid] 건물 데이터 병합 완료 (preset={source_preset}, mode={args.building_merge_mode}): "
