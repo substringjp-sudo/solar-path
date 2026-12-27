@@ -516,6 +516,12 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           }
 
           if (ds.param === 'height') {
+            if (st.onEnterSpace && ds.eyeT >= 0.98 && -g.dx > 52 && !ds.spaceTriggered) {
+              ds.spaceTriggered = true;
+              hapticTickMajor();
+              st.onEnterSpace();
+              return;
+            }
             const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
             const q = Math.round(nextT * 45);
             if (q !== ds.lastQuant) {
@@ -1087,8 +1093,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
       if (satT <= 0.02 && onLandToGround) {
         return {
           testID: 'dial-enter-ground',
-          side: { right: 4 },
-          label: L3(language, '천체로 →', 'Sky →', '空へ →'),
+          side: { right: Math.round(width / 2) + 12 },
+          label: L3(language, '← 지상으로', '← Ground', '← 地上へ'),
           onPress: () => {
             hapticTickMajor();
             onLandToGround();

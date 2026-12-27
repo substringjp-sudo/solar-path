@@ -68,8 +68,9 @@ export type StageDialParamId =
   | 'spaceLon'
   | 'spaceLat';
 
-export const SAT_ALT_RANGE: DialRange = { min: 20, max: 600 };
-export const SAT_ALT_MARKS = [20, 40, 80, 150, 300, 600] as const;
+// P_SATELLITE_MAX(1.91)에서 도달 가능한 실제 위성 고도 상한(~273km)과 맞춰 데드 눈금이 남지 않게 합니다.
+export const SAT_ALT_RANGE: DialRange = { min: 20, max: 270 };
+export const SAT_ALT_MARKS = [20, 40, 80, 140, 200, 270] as const;
 
 export const SAT_ZOOM_RANGE: DialRange = { min: 0.5, max: 4.0 };
 export const SAT_ZOOM_MARKS = [0.5, 1, 1.5, 2, 3, 4] as const;
