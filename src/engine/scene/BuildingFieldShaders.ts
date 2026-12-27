@@ -25,8 +25,8 @@ bool bf_isBehindTerrain(float distM, bool isBldLight) {
   if (terKm > 1e8) return false;
   float dKm = distM * 0.001;
   bool isBld = td.b > 0.25 && td.b < 0.55;
-  float tol = (isBldLight && isBld) ? 1.04 : 1.02;
-  float pad = (isBldLight && isBld) ? 0.06 : 0.02;
+  float tol = (isBldLight && isBld) ? 1.025 : 1.015;
+  float pad = (isBldLight && isBld) ? 0.015 : 0.008;
   return dKm > terKm * tol + pad;
 }
 `;

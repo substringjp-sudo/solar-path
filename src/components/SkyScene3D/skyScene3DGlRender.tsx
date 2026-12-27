@@ -57,11 +57,11 @@ export function glStage4(k: GK4) {
       if (buildingFieldRef.current) {
         const bf = buildingFieldRef.current;
         (bf.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
-        // 거리 판이 켜져 있으면 16비트 깊이 버퍼에서 자기 실루엣에 먹히지 않도록 불빛 점의 depthTest 를 끕니다.
-        const ptDepth = !distTexNow;
-        (bf.farLightPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
-        (bf.cityLightPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
-        (bf.lampPoints.material as THREE.ShaderMaterial).depthTest = ptDepth;
+        // 거리 판이 켜져 있으면 중간거리 실루엣에 먹히지 않도록 farLightPoints 만 depthTest 를 끕니다.
+        // 근거리 가로등(lampPoints)과 원거리 도시 점(cityLightPoints)은 depthTest 를 유지해 지형 경계 투과를 막습니다.
+        (bf.farLightPoints.material as THREE.ShaderMaterial).depthTest = !distTexNow;
+        (bf.cityLightPoints.material as THREE.ShaderMaterial).depthTest = true;
+        (bf.lampPoints.material as THREE.ShaderMaterial).depthTest = true;
       }
       volDrewRef.current = !!volTex;
       if (volTex) volFreshRef.current = true;
