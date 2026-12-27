@@ -350,7 +350,8 @@ void main() {
     vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
     return;
   }
-  float r = bf_ringRadius(d) - 0.03;
+  // 실루엣(r - 0.025)보다 최소 3 LSB(r=470에서 ~0.04) 앞에 배치해 자기 건물에 가려지지 않게 합니다.
+  float r = bf_ringRadius(d) - 0.065;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);

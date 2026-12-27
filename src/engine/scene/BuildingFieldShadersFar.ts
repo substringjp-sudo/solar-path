@@ -23,7 +23,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  // 지형(bf_ringRadius)보다 앞(-0.025), 원거리 도로(-0.015)보다 앞, 자기 불빛 점(-0.03)보다는 뒤에 배치합니다.
+  // 지형(bf_ringRadius)보다 앞(-0.025), 원거리 도로(-0.015)보다 앞, 자기 불빛 점(-0.065)보다는 뒤에 배치합니다.
   float r = bf_ringRadius(d) - 0.025;
   float h = bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
