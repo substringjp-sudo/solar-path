@@ -18,6 +18,8 @@ import {
   type FrontFilterId,
   type OpticalLensMount,
 } from '../../utils/photo/algorithms/cameraGearBag';
+import { DEFAULT_STANDARD_LENS, isStandardLensActive } from '../../utils/photo/standardLens';
+import { buildStandardLensRows, type StandardLensControls } from './standardLensRows';
 import type { MonochromeOpticalFilter } from '../../utils/photo/algorithms/opticalFilters';
 import {
   evaluateToyboxAvailability,
@@ -32,6 +34,8 @@ export interface DesktopInspectorOpticsTabProps {
   language: Language;
   gearBag: CameraGearBagState;
   onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  /** 표준 렌즈 하위 설정("일반" 촬영에서만) */
+  lensControls: StandardLensControls | null;
   toyboxMode: ToyboxMode;
   onChangeToyboxMode: (next: ToyboxMode) => void;
   sunAltitude: number;
@@ -212,12 +216,12 @@ const OpticsDetailControls: React.FC<{
 );
 
 export const DesktopInspectorOpticsTab: React.FC<DesktopInspectorOpticsTabProps> = ({
-  language, gearBag, onChangeGearBag, toyboxMode, onChangeToyboxMode,
+  language, gearBag, onChangeGearBag, lensControls, toyboxMode, onChangeToyboxMode,
   sunAltitude, weatherObs, isLowSpec, onOpenCameraBag,
 }) => {
   const [toyHint, setToyHint] = useState<string | null>(null);
   const toyboxAvail = useMemo(() => evaluateToyboxAvailability(weatherObs, sunAltitude), [weatherObs, sunAltitude]);
-  const anyActive = hasActiveOpticalGear(gearBag) || toyboxMode !== null;
+  const anyActive = hasActiveOpticalGear(gearBag) || (lensControls !== null && isStandardLensActive(lensControls.lens)) || toyboxMode !== null;
 
   return (
     <View style={styles.root}>
@@ -231,7 +235,7 @@ export const DesktopInspectorOpticsTab: React.FC<DesktopInspectorOpticsTabProps>
           <TouchableOpacity
             style={styles.resetBtn}
             activeOpacity={0.75}
-            onPress={() => { onChangeGearBag(createDefaultGearBag()); onChangeToyboxMode(null); setToyHint(null); }}
+            onPress={() => { onChangeGearBag(createDefaultGearBag()); lensControls?.onChangeLens(DEFAULT_STANDARD_LENS); onChangeToyboxMode(null); setToyHint(null); }}
           >
             <RotateCcw size={12} color="#CBD5E1" />
           </TouchableOpacity>
@@ -261,6 +265,25 @@ export const DesktopInspectorOpticsTab: React.FC<DesktopInspectorOpticsTabProps>
               {L3(language, '건물 수직선 시프트 교정 (PC-E)', 'Vertical Shift (PC-E)', '垂直シフト補正 (PC-E)')}
             </Text>
           </TouchableOpacity>
+        </View>
+      ) : null}
+      {lensControls && (isLowSpec || gearBag.lensMount === 'standard') ? (
+        <View style={styles.detailBox}>
+          {buildStandardLensRows(lensControls, language).map((r) => (
+            <View key={r.key} style={styles.sliderBlock}>
+              <View style={styles.sliderHead}>
+                <Text style={styles.sliderLabel}>{r.title}</Text>
+                <Text style={styles.sliderVal}>{r.value}</Text>
+              </View>
+              <View style={styles.pillRow}>
+                {r.chips.map((ch) => (
+                  <TouchableOpacity key={ch.key} style={[styles.subPill, ch.active && styles.subPillActive]} accessibilityLabel={`${r.title} ${ch.label}`} onPress={ch.onPress}>
+                    <Text style={[styles.subPillText, ch.active && styles.subPillTextActive]}>{ch.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))}
         </View>
       ) : null}
 

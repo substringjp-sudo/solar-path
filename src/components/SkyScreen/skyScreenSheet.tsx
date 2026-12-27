@@ -220,7 +220,7 @@ export function useSkyForecast(c: C7) {
 export type C8 = C7 & ReturnType<typeof useSkyForecast>;
 
 export function useSkySheet(c: C8) {
-  const { glow, prediction, panelTheme, isSunriseSide, glowDirection, learnAt, currentTime, expertMode, scoreGraph, tz, language, setCurrentTime, styles, panelC, goodOnly, toggleGoodOnly, moments, star, onOpenLearn, sunAltitude, sunAzimuth, moonAltitude, moonAzimuth, sunsetText, moveMode, latitude, longitude, sceneRef, setSpot, glide, isCameraOverlayActive, trackingTarget, ascended, picked, setLayerModalVisible, setDevPanelOpen, setTrackingTarget, pickedDetailOpen, setPickedDetailOpen, pendingSceneTargetRef, setPicked, sandboxShootMode, setSandboxShootMode, setSandboxLongExpUri, sandboxTlPreviewing, stopSandboxTlPreview, sandboxExposure, setSandboxExposure, teleX, setTeleX, setSandboxGearBagOpen, sandboxGearActive, sandboxGearBadge, sandboxGearBag, setSandboxGearBag, sandboxIso, sandboxShutterS, sandboxWb, setSandboxIso, setSandboxShutterS, setSandboxWb, sandboxExpoAdvice, sandboxLensInfo, sandboxAstroSettings, setSandboxAstroSettings, sandboxAstroSummary, sandboxAstroAnalysis, events, sandboxSunAltAt, sandboxTlPlan, setSandboxTlPlan } = c;
+  const { sandboxLensControls, glow, prediction, panelTheme, isSunriseSide, glowDirection, learnAt, currentTime, expertMode, scoreGraph, tz, language, setCurrentTime, styles, panelC, goodOnly, toggleGoodOnly, moments, star, onOpenLearn, sunAltitude, sunAzimuth, moonAltitude, moonAzimuth, sunsetText, moveMode, latitude, longitude, sceneRef, setSpot, glide, isCameraOverlayActive, trackingTarget, ascended, picked, setLayerModalVisible, setDevPanelOpen, setTrackingTarget, pickedDetailOpen, setPickedDetailOpen, pendingSceneTargetRef, setPicked, sandboxShootMode, setSandboxShootMode, setSandboxLongExpUri, sandboxTlPreviewing, stopSandboxTlPreview, sandboxExposure, setSandboxExposure, teleX, setTeleX, setSandboxGearBagOpen, sandboxGearActive, sandboxGearBadge, sandboxGearBag, setSandboxGearBag, sandboxIso, sandboxShutterS, sandboxWb, setSandboxIso, setSandboxShutterS, setSandboxWb, sandboxExpoAdvice, sandboxLensInfo, sandboxAstroSettings, setSandboxAstroSettings, sandboxAstroSummary, sandboxAstroAnalysis, events, sandboxSunAltAt, sandboxTlPlan, setSandboxTlPlan } = c;
   const sheetContent = (
     <>
       {(glow?.prediction ?? prediction) && (
@@ -394,6 +394,7 @@ export function useSkySheet(c: C8) {
         gearBadge={sandboxGearBadge || undefined}
         gearBag={sandboxGearBag}
         onChangeGearBag={setSandboxGearBag}
+        lensControls={sandboxLensControls}
         manualIso={sandboxIso}
         manualShutterS={sandboxShutterS}
         manualWb={sandboxWb}

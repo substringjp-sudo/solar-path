@@ -5,6 +5,8 @@
  * 2D 공간 그리드(GND · CPL · Koschmieder 연무 · 광해 노치 · CoC · 능선 층)를 받아
  * 실제 사진 비트맵에 GPU 가속으로 적용하고, 멀티프레임(3단 브라켓 · ND1000 구름 결 · 럭키 Drizzle · 시간차 합성)을 실행합니다.
  */
+import { APERTURE_N } from './exposureAdvice';
+import { isStandardLensActive, standardLensCocGrid, type StandardLensState } from './standardLens';
 import {
   Skia,
   AlphaType,
@@ -93,6 +95,10 @@ export interface PhotoProcessContext {
   cloudCover01?: number;
   bortleClass?: number;
   windLayers?: readonly WindLayerInput[];
+  /** 표준 렌즈의 조리개 · 초점(샌드박스 3D 화면만 — 거리를 아는 그림이라 흐림을 물리 식으로 계산). 표준 렌즈가 아니면 무시. */
+  standardLens?: StandardLensState | null;
+  /** 화면 격자의 실제 거리(m)를 재는 함수. 표준 렌즈의 흐림에 씁니다. */
+  viewDepthGrid?: ((gridW: number, gridH: number) => Float32Array | null) | null;
 }
 
 export interface PhotoProcessResult {
@@ -427,7 +433,10 @@ export async function applyOpticalGearToPhoto(
       })
     : null;
 
-  if (!hasActiveOpticalGear(gear)) {
+  const stdLens = gear.lensMount === 'standard' && ctx.standardLens && isStandardLensActive(ctx.standardLens) ? ctx.standardLens : null;
+  const lensApertureF = stdLens ? stdLens.apertureF ?? APERTURE_N : gear.apertureF;
+
+  if (!hasActiveOpticalGear(gear) && !stdLens) {
     return {
       uri,
       zoneHistogram: null,
@@ -614,14 +623,17 @@ export async function applyOpticalGearToPhoto(
   const useAnamorphic = gear.lensMount === 'anamorphic';
   const opticsProfile = computeLensOpticsProfile({
     intrinsics: ctx.intrinsics,
-    apertureF: gear.apertureF,
-    focusDistM: gear.focusDistM,
+    apertureF: lensApertureF,
+    focusDistM: stdLens ? stdLens.focusM ?? 1e7 : gear.focusDistM,
     sunstarBlades: gear.sunstarBlades,
     anamorphic: useAnamorphic,
   });
 
-  const useBokeh = gear.lensMount === 'scheimpflug';
-  const cocGrid = useBokeh && depthGrid
+  const stdDepth = stdLens ? ctx.viewDepthGrid?.(GRID_W, GRID_H) ?? null : null;
+  const useBokeh = gear.lensMount === 'scheimpflug' || !!stdDepth;
+  const cocGrid = stdLens && stdDepth
+    ? standardLensCocGrid(stdDepth, opticsProfile.focalMm35, lensApertureF, stdLens.focusM, ctx.intrinsics.width, ctx.intrinsics.height)
+    : gear.lensMount === 'scheimpflug' && depthGrid
     ? computeScheimpflugCocGrid(depthGrid, GRID_W, GRID_H, ctx.attitude, ctx.intrinsics, {
         focusDistM: gear.focusDistM,
         tiltPitchDeg: gear.tiltPitchDeg,
@@ -729,7 +741,7 @@ export async function applyOpticalGearToPhoto(
         measuredSourceFlux: measuredSunFlux,
         aod,
         apertureBlades: gear.sunstarBlades,
-        apertureF: gear.apertureF,
+        apertureF: lensApertureF,
         focalMm35: opticsProfile.focalMm35,
         proMistGrade: gear.proMistGrade,
       })
@@ -738,7 +750,7 @@ export async function applyOpticalGearToPhoto(
   const ghostRes = (useGhostClean || (useAnamorphic && flareRes?.visible))
     ? predictBacklightGhosts(ctx.sunAzDeg, ctx.sunAltDeg, ctx.attitude, ctx.intrinsics, {
         sunStrength: flareRes?.anamorphicIntensity ?? 1.0,
-        apertureF: gear.apertureF,
+        apertureF: lensApertureF,
         focalMm35: opticsProfile.focalMm35,
       })
     : null;
@@ -831,7 +843,8 @@ export async function applyOpticalGearToPhoto(
       if (bokehLowImg !== curImg) disposeSk(bokehLowImg);
       disposeSk(p, shader, ch0, ch1, ch2, ch3, surf, curImg);
       curImg = nextImg;
-      if (useBokeh) appliedTags.push('3D-Scheimpflug');
+      if (stdLens) appliedTags.push(`f/${lensApertureF}`);
+      else if (useBokeh) appliedTags.push('3D-Scheimpflug');
       if (useCloud) appliedTags.push(`ND1000-${gear.ndDurationSec}s`);
       if (useProMist) appliedTags.push(`ProMist`);
       if (useGhostClean) appliedTags.push('Anti-Ghost');

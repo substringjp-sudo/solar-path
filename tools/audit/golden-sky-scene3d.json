@@ -8,7 +8,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -34,7 +34,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -60,7 +60,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -78,15 +78,15 @@
   }
  },
  "expert": {
-  "html": "a4e58c5e",
-  "htmlLen": 71393,
+  "html": "947220de",
+  "htmlLen": 133657,
   "store": "101e4cd9",
-  "nodes": 610,
-  "texts": "76992f5f",
+  "nodes": 1072,
+  "texts": "00b23e17",
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -112,7 +112,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -138,7 +138,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -156,15 +156,15 @@
   }
  },
  "expert-gearBag": {
-  "html": "baeab0d7",
-  "htmlLen": 71392,
+  "html": "23ee4083",
+  "htmlLen": 133656,
   "store": "101e4cd9",
-  "nodes": 610,
-  "texts": "b219547e",
+  "nodes": 1072,
+  "texts": "34e103a8",
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -182,15 +182,15 @@
   }
  },
  "expert-astro-then-photo": {
-  "html": "baeab0d7",
-  "htmlLen": 71392,
+  "html": "23ee4083",
+  "htmlLen": 133656,
   "store": "101e4cd9",
-  "nodes": 610,
-  "texts": "b219547e",
+  "nodes": 1072,
+  "texts": "34e103a8",
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -208,15 +208,15 @@
   }
  },
  "expert-sandbox": {
-  "html": "baeab0d7",
-  "htmlLen": 71392,
+  "html": "23ee4083",
+  "htmlLen": 133656,
   "store": "101e4cd9",
-  "nodes": 610,
-  "texts": "b219547e",
+  "nodes": 1072,
+  "texts": "34e103a8",
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -242,7 +242,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -268,7 +268,7 @@
   "calls": "2af15156",
   "ncalls": 1,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -294,7 +294,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -320,7 +320,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -346,7 +346,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -372,7 +372,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -390,15 +390,15 @@
   }
  },
  "japanese-expert": {
-  "html": "15916021",
-  "htmlLen": 71364,
+  "html": "17da54da",
+  "htmlLen": 133683,
   "store": "2788df14",
-  "nodes": 610,
-  "texts": "44797241",
+  "nodes": 1072,
+  "texts": "809302e5",
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",
@@ -424,7 +424,7 @@
   "calls": "",
   "ncalls": 0,
   "probe": {
-   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
+   "api": "beginLiveAccum,cancelLongExposure,clearCameraLensOverride,clearEyeLocation,endLiveAccum,enterSpace,enterSpaceFromSatellite,getBuildingProgress,getEyeState,getHorizonProfile,getLastBufferMean,getLastSnapshotError,getRenderState,getSkyline,getViewDepthGrid,isVolumetricReady,landToGround,loadFarBuildings,renderLongExposure,renderRemote,setCameraView,setEyeLocation,setGlobeDial,setSatelliteDial,stepLiveAccum,takeSnapshot,targetFromLatLon",
    "renderState0": "77074ba4",
    "volReady": "0b069958",
    "bufMean": "14cd0a2b",

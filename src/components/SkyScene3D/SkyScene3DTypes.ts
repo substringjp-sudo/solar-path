@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { lastGenusDeckW } from '../../engine';
 import type { PickedTarget, TargetPoint } from '../../utils/terrain/demPick';
 import type { HorizonProfile } from '../../utils/terrain/horizon';
+import { GROUND_BASE_VFOV_DEG } from '../../utils/photo/lensInfo';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import type { SkyTimeline } from '../../utils/weather/skyTimeline';
 import type { ToyboxMode } from '../../engine';
@@ -193,6 +194,8 @@ export interface SkyScene3DHandle {
   clearCameraLensOverride?: () => void;
   getSkyline?: () => ((azDeg: number) => number | null) | null;
   getHorizonProfile?: () => HorizonProfile | null;
+  /** 지금 화면 격자의 시선마다 처음 닿는 땅 · 건물까지의 실제 거리(m, 하늘과 5 km 너머는 Infinity). 없으면 null. */
+  getViewDepthGrid?: (gridW: number, gridH: number) => Float32Array | null;
   targetFromLatLon?: (latitude: number, longitude: number, elevM: number) => (TargetPoint & { eyeElevM: number }) | null;
   setEyeLocation?: (latitude: number, longitude: number) => void;
   clearEyeLocation?: () => void;
@@ -215,7 +218,7 @@ export interface SkyScene3DHandle {
 export const TELE_MIN = 0.5;
 export const TELE_MAX = 20;
 /** 배줌 1× 의 기준 진행도(시야각 60°). 지상 핀치는 진행도를 여기 두고 배줌 숫자만 움직입니다. */
-export const P_BASE = (60 - 30) / 90;
+export const P_BASE = (GROUND_BASE_VFOV_DEG - 30) / 90;
 
 export const DEFAULT_LAYERS: LayerState = {
   labels: true,

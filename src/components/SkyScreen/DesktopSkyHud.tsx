@@ -8,7 +8,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { toyboxLabel, type LayerState } from '../../engine';
-import { hasActiveOpticalGear, summarizeGearForCell } from '../../utils/photo/algorithms/cameraGearBag';
 import { mono as monoFont } from '../../theme/tokens';
 import { DesktopBottomBar } from './DesktopBottomBar';
 import { DesktopInspectorDrawer, type DesktopInspectorTab } from './DesktopInspectorDrawer';
@@ -117,7 +116,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     sandboxExposure, setSandboxExposure, spaceMode, sceneRef, layers, setSkyLayers,
     skySettings, setSkySettings, farStatus, loadFarBuildings, savedScenes, openScene,
     setSceneSheetOpen, onOpenDatePicker, setMapVisible, setDockInset, isActive,
-    sandboxGearBag, setSandboxGearBag, setSandboxGearBagOpen, toyboxMode, setToyboxMode,
+    sandboxLensControls, sandboxGearActive, sandboxGearBadge, sandboxGearBag, setSandboxGearBag, setSandboxGearBagOpen, toyboxMode, setToyboxMode,
     sunAltitude, graphicsQuality, shutterMoveDriver,
     sandboxShootMode, setSandboxShootMode, setSandboxLongExpUri,
     sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxWb, setSandboxWb,
@@ -237,14 +236,13 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   }, [isActive, inspectorOpen, toggleTab, stepMinutes, stepDays, goNow, setMapVisible]);
 
   const isLive = !isTimeMachineEnabled && Math.abs(currentTime.getTime() - Date.now()) <= 60_000;
-  const opticsActive = hasActiveOpticalGear(sandboxGearBag) || toyboxMode !== null;
+  const opticsActive = sandboxGearActive || toyboxMode !== null;
   const opticsSummary = useMemo(() => {
     const parts: string[] = [];
-    const gearTxt = summarizeGearForCell(sandboxGearBag, language);
-    if (gearTxt) parts.push(gearTxt);
+    if (sandboxGearBadge) parts.push(sandboxGearBadge);
     if (toyboxMode) parts.push(toyboxLabel(toyboxMode, language));
     return parts.join(' · ');
-  }, [sandboxGearBag, toyboxMode, language]);
+  }, [sandboxGearBadge, toyboxMode, language]);
 
   const shootActive =
     sandboxShootMode !== 'photo' ||
@@ -326,6 +324,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         savedScenes={savedScenes}
         gearBag={sandboxGearBag}
         onChangeGearBag={setSandboxGearBag}
+        lensControls={sandboxLensControls}
         toyboxMode={toyboxMode}
         onChangeToyboxMode={setToyboxMode}
         sunAltitude={sunAltitude}

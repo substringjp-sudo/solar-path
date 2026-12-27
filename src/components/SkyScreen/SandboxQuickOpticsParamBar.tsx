@@ -9,6 +9,7 @@ import { mono } from '../../theme/tokens';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { hapticTick } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
+import { buildStandardLensRows, type StandardLensControls } from './standardLensRows';
 import type { CameraGearBagState, MonochromeOpticalFilter } from '../../utils/photo/algorithms';
 
 export type QuickOpticsTab = 'lens' | 'filter' | 'film';
@@ -22,6 +23,8 @@ interface ParamChip {
 
 interface ParamRowSpec {
   title: string;
+  /** 지금 값(제목 밑에 작게) */
+  value?: string;
   chips: ParamChip[];
 }
 
@@ -202,6 +205,8 @@ interface Props {
   tab: QuickOpticsTab;
   gearBag: CameraGearBagState;
   onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  /** 표준 렌즈 하위 설정("일반" 촬영에서만) */
+  lensControls?: StandardLensControls | null;
   language: Language;
   ink: GlassInk;
 }
@@ -210,17 +215,30 @@ export const QuickOpticsParamBar: React.FC<Props> = ({
   tab,
   gearBag,
   onChangeGearBag,
+  lensControls,
   language,
   ink,
 }) => {
   const row = buildParamRow(tab, gearBag, onChangeGearBag, language);
-  if (!row) return null;
+  const stdRows: ParamRowSpec[] = tab === 'lens' && gearBag.lensMount === 'standard' && lensControls
+    ? buildStandardLensRows(lensControls, language).map(r => ({ title: r.title, value: r.value, chips: r.chips }))
+    : [];
+  return (
+    <>
+      {[...stdRows, ...(row ? [row] : [])].map(r => <ParamRow key={r.title} row={r} ink={ink} wide={stdRows.length > 0} />)}
+    </>
+  );
+};
 
+const ParamRow: React.FC<{ row: ParamRowSpec; ink: GlassInk; wide: boolean }> = ({ row, ink, wide }) => {
   return (
     <View style={[styles.wrap, { borderTopColor: ink.frostBorder }]}>
-      <Text style={[styles.title, { color: ink.textDim }]} numberOfLines={1}>
-        {row.title}
-      </Text>
+      <View style={wide ? styles.wideTitle : null}>
+        <Text style={[styles.title, { color: ink.textDim }]} numberOfLines={1}>
+          {row.title}
+        </Text>
+        {row.value ? <Text style={[styles.value, { color: ink.accent }]} numberOfLines={1}>{row.value}</Text> : null}
+      </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
         {row.chips.map(ch => (
           <Pressable
@@ -262,6 +280,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     minWidth: 34,
   },
+  wideTitle: { width: 72 },
+  value: { fontFamily: mono, fontSize: 9, fontWeight: '700' },
   chips: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -15,7 +15,7 @@ import { DotProgressBar, DotSpinner } from '../ui';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { SandboxQuickOpticsButtons } from './SandboxQuickOpticsButtons';
-import { computeManualEvOffset, wbTintColor } from '../../utils/photo/exposureAdvice';
+import { wbTintColor } from '../../utils/photo/exposureAdvice';
 import { planTimelapse } from '../../utils/photo/timelapsePlan';
 import { hasViewfinderOpticsOverlay, ViewfinderOpticsOverlay, ZoneSystemBar } from '../AstroCamera/ViewfinderOpticsOverlay';
 import { overlayStyles } from './SkyScreen.styles';
@@ -23,7 +23,7 @@ import { useLayoutMode } from '../../hooks/useLayoutMode';
 import type { C9 } from './skyScreenSheet';
 
 export function SkySceneLayer({ k }: { k: C9 }) {
-  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxIso, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, setWebContextMenu, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
+  const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, setWebContextMenu, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
   return (
     <>
         <SkySceneHost
@@ -52,12 +52,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
               ? Math.pow(
                   2,
                   sandboxExposure +
-                    computeManualEvOffset(
-                      sandboxExpoAdvice,
-                      sandboxIso,
-                      sandboxShutterS,
-                      k.sandboxGearBag.lensMount === 'scheimpflug' ? k.sandboxGearBag.apertureF : null,
-                    ),
+                    k.sandboxManualEv,
                 )
               : 1
           }
@@ -115,6 +110,7 @@ export function SkySandboxOverlays({ k }: { k: C9 }) {
               onChangeTeleX={setTeleX}
               gearBag={sandboxGearBag}
               onChangeGearBag={setSandboxGearBag}
+              lensControls={k.sandboxLensControls}
               toyboxMode={toyboxMode}
               onChangeToyboxMode={setToyboxMode}
               sunAltitude={sunAltitude}

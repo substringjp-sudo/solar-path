@@ -48,12 +48,13 @@ export function shutterLabel(s: number): string {
 }
 
 /** 해 고도(°) → 노출 추천. 숫자가 아니면 null. */
-export function adviseExposure(altDeg: number, opts: { handheld?: boolean; maxShutterS?: number } = {}): ExposureAdvice | null {
+export function adviseExposure(altDeg: number, opts: { handheld?: boolean; maxShutterS?: number; apertureN?: number } = {}): ExposureAdvice | null {
   const lux = sceneLux(altDeg);
   if (lux == null) return null;
   const handheld = opts.handheld !== false;
   const ev100 = Math.log2(lux / 2.5);
-  const t0 = (APERTURE_N * APERTURE_N) / Math.pow(2, ev100);
+  const N = opts.apertureN ?? APERTURE_N;
+  const t0 = (N * N) / Math.pow(2, ev100);
   let iso = 100;
   if (handheld) {
     const need = (100 * t0) / HANDHELD_MAX_S;

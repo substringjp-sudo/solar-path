@@ -29,6 +29,19 @@ export function equivalentFocalMm(verticalFovDeg: number, aspectWH: number): num
   return 18 / Math.tan((lf * RAD) / 2);
 }
 
+/** 배줌 1× 의 지상 세로 시야각(°). 지상 시야각 = 이 값 ÷ 배줌(`SkyScene3DTypes.P_BASE` 도 여기서 옴). */
+export const GROUND_BASE_VFOV_DEG = 60;
+
+/** 배줌 → 지상 세로 시야각(°). 렌더러와 같은 한계(1 ~ 130°). */
+export const groundVFovDeg = (teleX: number): number => Math.min(130, Math.max(1, GROUND_BASE_VFOV_DEG / Math.max(0.01, teleX)));
+
+/** 35mm 환산 초점거리(mm) → 그 화각이 되는 배줌(`equivalentFocalMm` 의 역). 배줌 한계는 부르는 쪽이 겁니다. */
+export function teleForFocalMm(mm: number, aspectWH: number): number {
+  const a = Number.isFinite(aspectWH) && aspectWH > 0 ? aspectWH : 1;
+  const tanHalfV = 18 / Math.max(1, mm) / Math.max(1, a);
+  return GROUND_BASE_VFOV_DEG / ((2 * Math.atan(tanHalfV)) / RAD);
+}
+
 export interface LensSuggestion {
   /** 35mm 환산 초점거리(mm) */
   mm: number;

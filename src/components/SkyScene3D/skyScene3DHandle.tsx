@@ -9,10 +9,11 @@ import { Platform } from 'react-native'; import { publishBuildingPatch } from '.
 import { GLView } from 'expo-gl';
 import * as THREE from 'three';
 import { targetPointAt } from '../../utils/terrain/demPick';
+import { computeViewDepthGrid } from '../../utils/terrain/viewDepthGrid';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { offsetLatLon, localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
-import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine';
+import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, sceneHeightSampler, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
@@ -264,6 +265,25 @@ export function useSky3D1(c: C1) {
         cameraRef.current.clearViewOffset();
       }
       requestRender(3);
+    },
+    getViewDepthGrid: (gridW, gridH) => {
+      const cam = cameraRef.current;
+      if (!cam) return null;
+      cam.updateMatrixWorld(true);
+      const patch = demPatchRef.current, renderer = rendererRef.current;
+      const sample = patch && renderer ? sceneHeightSampler(renderer, patch, demMaskPatchRef.current) : null;
+      const eyeH = eyeHeightRef.current ?? 1.6;
+      const eyeM = (sample?.(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0) + eyeH;
+      const v = new THREE.Vector3();
+      return computeViewDepthGrid({
+        gridW, gridH, sample, eyeM,
+        eyeAbovePlaneM: sample ? Math.max(eyeH, eyeM) : eyeH,
+        buildings: layersRef.current?.buildings ? mergedBuildingRef.current?.pick ?? null : null,
+        ray: (u, w) => {
+          v.set(u * 2 - 1, 1 - w * 2, 0.5).unproject(cam).sub(cam.position).normalize();
+          return { azDeg: ((Math.atan2(v.x, -v.z) * 180) / Math.PI + 360) % 360, elDeg: (Math.asin(Math.max(-1, Math.min(1, v.y))) * 180) / Math.PI };
+        },
+      });
     },
     getRenderState: () => {
       const cam = cameraRef.current;

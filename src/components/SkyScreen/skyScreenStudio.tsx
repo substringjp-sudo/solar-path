@@ -6,7 +6,7 @@
  */
 import { perfAction, perfBegin as appPerfBegin, perfEnd as appPerfEnd } from '../../utils/perf/appPerf';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 import { barometricAltitudeM } from '../../hooks/useBarometerAltitude';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -18,7 +18,10 @@ import { pendingTargetFromScene, type SavedScene } from '../../utils/scene/saved
 import { rebuildPicked } from '../../utils/terrain/pickedTarget';
 import { planAstroShotSummary, computeAstroSimExposureParams, createDefaultAstroSettings, type AstroSettingsState } from '../../utils/photo/astroCameraUi';
 import { adviseExposure, type PhotoWbPreset } from '../../utils/photo/exposureAdvice';
-import { lensLine } from '../../utils/photo/lensInfo';
+import { groundVFovDeg, lensLine } from '../../utils/photo/lensInfo';
+import { DEFAULT_STANDARD_LENS, effectiveApertureN, isStandardLensActive, manualExposureEv, standardLensBadge, type StandardLensState } from '../../utils/photo/standardLens';
+import type { StandardLensControls } from './standardLensRows';
+import { viewDepthOf } from './viewDepthOf';
 import { previewTimeAt, videoClock, type TimelapsePlan } from '../../utils/photo/timelapsePlan';
 import { analyzeAstroWindow, type AstroWindowAnalysis } from '../../utils/astronomy/astroForecast';
 import { createDefaultGearBag, hasActiveOpticalGear, summarizeGearForCell, type CameraGearBagState, type GuidedSkylineResult, type WindLayerInput, type ZoneHistogramResult } from '../../utils/photo/algorithms';
@@ -61,8 +64,11 @@ export function useSkyStudioA(c: C4) {
     () => (graphicsQuality === 'low' ? { ...sandboxGearBag, lensMount: 'standard', verticalShift: false } : sandboxGearBag),
     [graphicsQuality, sandboxGearBag],
   );
-  const sandboxGearActive = useMemo(() => hasActiveOpticalGear(effectiveSandboxGearBag), [effectiveSandboxGearBag]);
-  const sandboxGearBadge = useMemo(() => summarizeGearForCell(effectiveSandboxGearBag, language), [effectiveSandboxGearBag, language]);
+  // 표준 렌즈의 조리개 · 초점: "일반" 촬영에서만, 저화질 모드는 그리지 않으므로 자동으로 봅니다.
+  const [sandboxStdLensRaw, setSandboxStdLens] = useState<StandardLensState>(DEFAULT_STANDARD_LENS);
+  const sandboxStdLens = graphicsQuality !== 'low' && sandboxShootMode === 'photo' && effectiveSandboxGearBag.lensMount === 'standard' ? sandboxStdLensRaw : DEFAULT_STANDARD_LENS;
+  const sandboxGearActive = useMemo(() => hasActiveOpticalGear(effectiveSandboxGearBag) || (Platform.OS !== 'web' && isStandardLensActive(sandboxStdLens)), [effectiveSandboxGearBag, sandboxStdLens]);
+  const sandboxGearBadge = useMemo(() => [standardLensBadge(sandboxStdLens), summarizeGearForCell(effectiveSandboxGearBag, language)].filter(Boolean).join(' · '), [effectiveSandboxGearBag, sandboxStdLens, language]);
   const [sandboxAstroSettings, setSandboxAstroSettings] = useState<AstroSettingsState>(() => ({ ...createDefaultAstroSettings(), mode: 'trails' }));
   const [sandboxTlPlan, setSandboxTlPlan] = useState<TimelapsePlan | null>(null);
   const [collapseNonce, setCollapseNonce] = useState<number>(0);
@@ -225,17 +231,23 @@ export function useSkyStudioA(c: C4) {
     };
   }, [sandboxLiveView.fov]);
 
-  const sandboxExpoAdvice = useMemo(() => adviseExposure(Math.round(sunAltitude), { maxShutterS: 1 }), [sunAltitude]);
+  // 자동 노출은 지금 조리개에서의 값(조이면 셔터 · ISO 가 따라감). 손으로 정한 값의 밝기 차는 f/1.8 자동 노출을 기준으로 셉니다.
+  const sandboxApertureN = sandboxShootMode === 'photo' ? effectiveApertureN(effectiveSandboxGearBag.lensMount, effectiveSandboxGearBag.apertureF, sandboxStdLens) : effectiveApertureN('standard', 0, DEFAULT_STANDARD_LENS);
+  const sandboxExpoAdvice = useMemo(() => adviseExposure(Math.round(sunAltitude), { maxShutterS: 1, apertureN: sandboxApertureN }), [sunAltitude, sandboxApertureN]);
+  const sandboxManualEv = useMemo(
+    () => manualExposureEv(adviseExposure(Math.round(sunAltitude), { maxShutterS: 1 }), sandboxExpoAdvice, sandboxApertureN, sandboxIso, sandboxShutterS),
+    [sunAltitude, sandboxExpoAdvice, sandboxApertureN, sandboxIso, sandboxShutterS],
+  );
   const sandboxEffShutterS = sandboxShutterS ?? Math.min(1, sandboxExpoAdvice?.shutterS ?? (1 / 30));
   const wantPhotoLongExp = sandboxShootMode === 'photo' && sandboxShutterS != null && sandboxShutterS >= 4;
 
 
-  return { sandboxExposure, setSandboxExposure, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sceneSkySettings, sandboxWb, setSandboxWb, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, toyboxMode, setToyboxMode, sandboxZoneHist, setSandboxZoneHist, sandboxSkyline, setSandboxSkyline, sandboxLiveView, setSandboxLiveView, graphicsQuality, effectiveSandboxGearBag, sandboxGearActive, sandboxGearBadge, sandboxAstroSettings, setSandboxAstroSettings, sandboxTlPlan, setSandboxTlPlan, collapseNonce, setCollapseNonce, sandboxLongExpUri, setSandboxLongExpUri, sandboxLongExpBusy, setSandboxLongExpBusy, sandboxLongExpProgress, setSandboxLongExpProgress, sandboxTlPreviewing, setSandboxTlPreviewing, sandboxTlClock, setSandboxTlClock, sbPreviewTimerRef, sbPreviewOriginRef, stopSandboxTlPreview, startSandboxTlPreview, sandboxAstroSummary, longExpReqRef, longExpBusyRef, longExpAbortRef, weatherEvalMs, interpolatedWeather, baroCalibDoneRef, buildArHorizon, sandboxWindLayers, sandboxOptics, sandboxExpoAdvice, sandboxEffShutterS, wantPhotoLongExp };
+  return { sandboxStdLens, sandboxStdLensRaw, setSandboxStdLens, sandboxManualEv, sandboxExposure, setSandboxExposure, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sceneSkySettings, sandboxWb, setSandboxWb, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, toyboxMode, setToyboxMode, sandboxZoneHist, setSandboxZoneHist, sandboxSkyline, setSandboxSkyline, sandboxLiveView, setSandboxLiveView, graphicsQuality, effectiveSandboxGearBag, sandboxGearActive, sandboxGearBadge, sandboxAstroSettings, setSandboxAstroSettings, sandboxTlPlan, setSandboxTlPlan, collapseNonce, setCollapseNonce, sandboxLongExpUri, setSandboxLongExpUri, sandboxLongExpBusy, setSandboxLongExpBusy, sandboxLongExpProgress, setSandboxLongExpProgress, sandboxTlPreviewing, setSandboxTlPreviewing, sandboxTlClock, setSandboxTlClock, sbPreviewTimerRef, sbPreviewOriginRef, stopSandboxTlPreview, startSandboxTlPreview, sandboxAstroSummary, longExpReqRef, longExpBusyRef, longExpAbortRef, weatherEvalMs, interpolatedWeather, baroCalibDoneRef, buildArHorizon, sandboxWindLayers, sandboxOptics, sandboxExpoAdvice, sandboxEffShutterS, wantPhotoLongExp };
 }
 export type C5 = C4 & ReturnType<typeof useSkyStudioA>;
 
 export function useSkyStudioB(c: C5) {
-  const { sceneRef, sandboxShootMode, sandboxGearActive, sandboxTlPreviewing, wantPhotoLongExp, longExpAbortRef, longExpReqRef, longExpBusyRef, setSandboxLongExpBusy, sandboxAstroSettings, sandboxAstroSummary, setSandboxLongExpProgress, currentTimeRef, sandboxEffShutterS, interpolatedWeather, effectiveSandboxGearBag, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, setSandboxZoneHist, setSandboxSkyline, setSandboxLongExpUri, expertMode, isCameraOverlayActive, ascended, isSliding, setSandboxLiveView, isTimeMachineEnabled, setTimeMachineEnabled, sandboxLongExpUri, currentTime, sandboxGearBagOpen } = c;
+  const { sandboxStdLens, sceneRef, sandboxShootMode, sandboxGearActive, sandboxTlPreviewing, wantPhotoLongExp, longExpAbortRef, longExpReqRef, longExpBusyRef, setSandboxLongExpBusy, sandboxAstroSettings, sandboxAstroSummary, setSandboxLongExpProgress, currentTimeRef, sandboxEffShutterS, interpolatedWeather, effectiveSandboxGearBag, buildArHorizon, terrainData, eyeH, sunAzimuth, sunAltitude, sandboxWindLayers, setSandboxZoneHist, setSandboxSkyline, setSandboxLongExpUri, expertMode, isCameraOverlayActive, ascended, isSliding, setSandboxLiveView, isTimeMachineEnabled, setTimeMachineEnabled, sandboxLongExpUri, currentTime, sandboxGearBagOpen } = c;
   const appActive = useAppActive();
   const runSandboxLongExp = useCallback(async () => {
     const sky = sceneRef.current;
@@ -345,6 +357,8 @@ export function useSkyStudioB(c: C5) {
           humidityPct: typeof obs0?.humidity === 'number' ? obs0.humidity : 55,
           cloudCover01: (totalCoverOf(obs0) ?? 30) / 100,
           windLayers: sandboxWindLayers,
+          standardLens: sandboxStdLens,
+          viewDepthGrid: (gw, gh) => viewDepthOf(sky, gw, gh, sw / sh, eyeH),
         }).catch(() => null);
         if (optRes?.uri) {
           finalUri = optRes.uri;
@@ -381,6 +395,7 @@ export function useSkyStudioB(c: C5) {
     wantPhotoLongExp,
     sandboxEffShutterS,
     effectiveSandboxGearBag,
+    sandboxStdLens,
     sandboxAstroSettings,
     sandboxAstroSummary.clampedIso,
     interpolatedWeather,
@@ -503,12 +518,30 @@ export function useSkyStudioB(c: C5) {
 export type C6 = C5 & ReturnType<typeof useSkyStudioB>;
 
 export function useSkyStudioC(c: C6) {
-  const { teleX, latitude, longitude, sandboxShootMode, readScene, sandboxTlPreviewing, stopSandboxTlPreview, setSandboxLongExpUri, expertMode, sandboxExposure, sandboxAstroSettings, sandboxTlPlan, sandboxGearBag, onCameraPress, setSceneSheetOpen, stopScenePoll, pendingSceneTargetRef, alignedBodyRef, setPicked, userChangedEyeRef, setEyeH, setTeleX, setCurrentTime, setSpot, sceneRef, scenePollRef, alignedViewRef, setSkyLayers, setFarStatus, picked, currentTime, isSliding, sunAzimuth, currentDateStr } = c;
+  const { eyeH, sandboxStdLensRaw, setSandboxStdLens, setSandboxExposure, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxWb, setSandboxWb, sandboxExpoAdvice, graphicsQuality, teleX, latitude, longitude, sandboxShootMode, readScene, sandboxTlPreviewing, stopSandboxTlPreview, setSandboxLongExpUri, expertMode, sandboxExposure, sandboxAstroSettings, sandboxTlPlan, sandboxGearBag, onCameraPress, setSceneSheetOpen, stopScenePoll, pendingSceneTargetRef, alignedBodyRef, setPicked, userChangedEyeRef, setEyeH, setTeleX, setCurrentTime, setSpot, sceneRef, scenePollRef, alignedViewRef, setSkyLayers, setFarStatus, picked, currentTime, isSliding, sunAzimuth, currentDateStr } = c;
   const sandboxLensInfo = useMemo(() => {
     const win = Dimensions.get('window');
-    const vFov = Math.max(10, Math.min(85, 65 / Math.max(1, teleX)));
-    return lensLine(vFov, win.width / Math.max(1, win.height));
+    return lensLine(groundVFovDeg(teleX), win.width / Math.max(1, win.height));
   }, [teleX]);
+
+  /** 표준 렌즈 하위 설정(촬영 시트 · 빠른 트레이 · 데스크탑 광학 탭 공용). "일반" 촬영이 아니면 null — 그 줄을 보이지 않습니다. */
+  const sandboxLensControls: StandardLensControls | null = sandboxShootMode !== 'photo' ? null : {
+    lens: sandboxStdLensRaw,
+    onChangeLens: (patch) => setSandboxStdLens(s => ({ ...s, ...patch })),
+    onFocusCenter: () => {
+      const win = Dimensions.get('window');
+      const d = viewDepthOf(sceneRef.current, 1, 1, win.width / Math.max(1, win.height), eyeH)?.[0];
+      setSandboxStdLens(s => ({ ...s, focusM: d != null && Number.isFinite(d) ? Math.round(d * 10) / 10 : null }));
+    },
+    aspect: Dimensions.get('window').width / Math.max(1, Dimensions.get('window').height),
+    teleX, onChangeTeleX: setTeleX,
+    exposure: sandboxExposure, onChangeExposure: setSandboxExposure,
+    iso: sandboxIso, onChangeIso: setSandboxIso,
+    shutterS: sandboxShutterS, onChangeShutter: setSandboxShutterS,
+    wb: sandboxWb, onChangeWb: setSandboxWb,
+    advice: sandboxExpoAdvice,
+    blur: graphicsQuality === 'low' ? 'lowSpec' : Platform.OS === 'web' ? 'web' : 'on',
+  };
 
   const sandboxSunAltAt = useCallback((ms: number) => {
     return sunPosition(new Date(ms), latitude, longitude).altitude * (180 / Math.PI);
@@ -643,6 +676,6 @@ export function useSkyStudioC(c: C6) {
   }, [timeline, latitude, longitude, currentDateStr]);
 
 
-  return { sandboxLensInfo, sandboxSunAltAt, shootScene, saveScene, openScene, loadFarBuildings, timeline, setTimeline, timelineValid, lastAstroAnalysisRef, sandboxAstroAnalysis, setSkyTimeline };
+  return { sandboxLensControls, sandboxLensInfo, sandboxSunAltAt, shootScene, saveScene, openScene, loadFarBuildings, timeline, setTimeline, timelineValid, lastAstroAnalysisRef, sandboxAstroAnalysis, setSkyTimeline };
 }
 export type C7 = C6 & ReturnType<typeof useSkyStudioC>;

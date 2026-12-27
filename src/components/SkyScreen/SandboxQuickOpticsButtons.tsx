@@ -58,6 +58,8 @@ import {
   type ToyboxMode,
   type ToyboxWeatherInput,
 } from '../../engine';
+import { DEFAULT_STANDARD_LENS, standardLensBadge } from '../../utils/photo/standardLens';
+import type { StandardLensControls } from './standardLensRows';
 import { QuickOpticsParamBar, type QuickOpticsTab } from './SandboxQuickOpticsParamBar';
 
 type QuickMenu = QuickOpticsTab | 'toybox' | null;
@@ -121,6 +123,8 @@ interface Props {
   onChangeTeleX?: (x: number) => void;
   gearBag: CameraGearBagState;
   onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  /** 표준 렌즈 하위 설정("일반" 촬영에서만) */
+  lensControls?: StandardLensControls | null;
   toyboxMode?: ToyboxMode;
   onChangeToyboxMode?: (next: ToyboxMode) => void;
   sunAltitude?: number;
@@ -217,6 +221,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   left = 12,
   gearBag,
   onChangeGearBag,
+  lensControls = null,
   toyboxMode = null,
   onChangeToyboxMode,
   sunAltitude = 15,
@@ -239,10 +244,11 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
   );
   const toyboxActiveAvailable = toyboxMode !== null && toyboxAvail[toyboxMode].available;
 
-  const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift);
+  const stdBadge = lensControls && !isLowSpec && gearBag.lensMount === 'standard' ? standardLensBadge(lensControls.lens) : '';
+  const lensActive = !isLowSpec && (gearBag.lensMount !== 'standard' || gearBag.verticalShift || stdBadge.length > 0);
   const filterActive = gearBag.frontFilters.length > 0;
   const filmActive = gearBag.filmBack !== 'natural';
-  const activeSummary = summarizeGearForCell(gearBag, language);
+  const activeSummary = [stdBadge, summarizeGearForCell(gearBag, language)].filter(Boolean).join(' · ');
   const trayMaxWidth = Math.max(220, Dimensions.get('window').width - left - 44 - 20);
 
   useEffect(() => {
@@ -273,7 +279,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
 
   const handleResetTab = () => {
     hapticTick();
-    if (openMenu === 'lens') onChangeGearBag(s => ({ ...s, lensMount: 'standard', verticalShift: false }));
+    if (openMenu === 'lens') { onChangeGearBag(s => ({ ...s, lensMount: 'standard', verticalShift: false })); lensControls?.onChangeLens(DEFAULT_STANDARD_LENS); }
     else if (openMenu === 'filter') onChangeGearBag(s => ({ ...s, frontFilters: [] }));
     else if (openMenu === 'film') onChangeGearBag(s => ({ ...s, filmBack: 'natural' }));
     else if (openMenu === 'toybox') {
@@ -552,6 +558,7 @@ export const SandboxQuickOpticsButtons: React.FC<Props> = ({
                     tab={openMenu}
                     gearBag={gearBag}
                     onChangeGearBag={onChangeGearBag}
+                    lensControls={lensControls}
                     language={language}
                     ink={ink}
                   />

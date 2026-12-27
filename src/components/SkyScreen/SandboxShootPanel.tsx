@@ -37,6 +37,9 @@ import {
   type OpticalLensMount,
 } from '../../utils/photo/algorithms';
 import { RING } from '../../theme/glassTokens';
+import { DEFAULT_STANDARD_LENS, isStandardLensActive } from '../../utils/photo/standardLens';
+import type { StandardLensControls } from './standardLensRows';
+import { StandardLensCard } from './StandardLensCard';
 
 export type SandboxShootMode = 'photo' | 'astro' | 'timelapse';
 
@@ -55,6 +58,8 @@ interface Props {
   gearBadge?: string;
   gearBag?: CameraGearBagState;
   onChangeGearBag?: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  /** 표준 렌즈 하위 설정("일반" 촬영에서만, 그 밖에는 null) */
+  lensControls?: StandardLensControls | null;
   manualIso?: number | null;
   manualShutterS?: number | null;
   manualWb?: PhotoWbPreset | null;
@@ -92,6 +97,7 @@ export const SandboxShootPanel: React.FC<Props> = ({
   gearBadge,
   gearBag,
   onChangeGearBag,
+  lensControls = null,
   manualIso = null,
   manualShutterS = null,
   manualWb = null,
@@ -132,10 +138,10 @@ export const SandboxShootPanel: React.FC<Props> = ({
             : L3(language, '광학 렌즈 마운트 · 필터 · 필름 (즉시 조절)', 'OPTICAL LENS · FILTER · FILM (LIVE TUNE)', '光学レンズ・フィルター・フィルム')}
         </Text>
         <View style={{ flexDirection: 'row', gap: 6 }}>
-          {hasActiveOpticalGear(gearBag) && (
+          {(hasActiveOpticalGear(gearBag) || (lensControls && isStandardLensActive(lensControls.lens))) && (
             <GlassChip
               label={L3(language, '초기화', 'Reset', 'リセット')}
-              onPress={() => onChangeGearBag(createDefaultGearBag())}
+              onPress={() => { onChangeGearBag(createDefaultGearBag()); lensControls?.onChangeLens(DEFAULT_STANDARD_LENS); }}
             />
           )}
           {onOpenCameraBag && (
@@ -283,6 +289,9 @@ export const SandboxShootPanel: React.FC<Props> = ({
       )}
       </>
       )}
+
+      {/* 표준 렌즈(저화질 모드는 늘 표준): 초점거리 · 조리개 · 초점 + 카메라 기본 값 */}
+      {lensControls && (isLowSpec || gearBag.lensMount === 'standard') && <StandardLensCard controls={lensControls} language={language} />}
 
       {/* 2. 전면 원형 광학 필터 빠른 토글 (최대 2개) */}
       <Text style={styles.subLabel}>

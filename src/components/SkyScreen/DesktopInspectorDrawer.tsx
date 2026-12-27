@@ -14,6 +14,7 @@ import { Bookmark, Building, Building2, Cloud, Milestone, Moon, Navigation, Refr
 import { L3, t } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
+import type { StandardLensControls } from './standardLensRows';
 import { DesktopInspectorOpticsTab } from './DesktopInspectorOpticsTab';
 import { DesktopInspectorShootTab, type DesktopInspectorShootTabProps } from './DesktopInspectorShootTab';
 
@@ -38,6 +39,7 @@ export interface DesktopInspectorDrawerProps {
   savedScenes: SavedScene[];
   gearBag: CameraGearBagState;
   onChangeGearBag: React.Dispatch<React.SetStateAction<CameraGearBagState>>;
+  lensControls: StandardLensControls | null;
   toyboxMode: ToyboxMode;
   onChangeToyboxMode: (next: ToyboxMode) => void;
   sunAltitude: number;
@@ -256,6 +258,7 @@ export const DesktopInspectorDrawer: React.FC<DesktopInspectorDrawerProps> = (pr
             language={props.language}
             gearBag={props.gearBag}
             onChangeGearBag={props.onChangeGearBag}
+            lensControls={props.lensControls}
             toyboxMode={props.toyboxMode}
             onChangeToyboxMode={props.onChangeToyboxMode}
             sunAltitude={props.sunAltitude}
