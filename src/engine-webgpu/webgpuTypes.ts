@@ -300,6 +300,8 @@ export interface WebGpuCloudSky {
   /** 구름 아래 땅(자리 · 날짜 · 적설) */
   ground: GroundInput | null;
 }
+/** 해 높이(°) → 구름이 하늘을 가리는 정도 */
+export type WebGpuCloudSkyAt = (sunAltDeg: number) => WebGpuCloudSky;
 
 export interface WebGpuCloudWeatherData {
   /** 분포를 계산한 장면 시각 — 그 뒤로는 바람으로 밀림 */
@@ -312,7 +314,7 @@ export interface WebGpuCloudWeatherData {
   /** 넓은 운량 장(예보 고리가 없으면 null) */
   macro: CloudDistMacro | null;
   dist: CloudDistLayers;
-  sky: WebGpuCloudSky;
+  sky: WebGpuCloudSkyAt;
   /** 이 장면의 공기 뿌염(없으면 맑음) */
   haze: HazeInput | undefined;
   /** 채우기 덱의 기둥 광학두께(없으면 undefined) */

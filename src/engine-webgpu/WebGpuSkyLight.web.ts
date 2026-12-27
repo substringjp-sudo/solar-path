@@ -22,15 +22,23 @@ import { airRegionOf } from '../engine/volumetric/airRegion';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import {
   GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE,
-  type MinimalGPUBuffer, type MinimalGPUCommandEncoder, type MinimalGPUDevice, type MinimalGPUTexture, type WebGpuCloudSky, type WebGpuSkyFrameInput,
+  type MinimalGPUBuffer, type MinimalGPUCommandEncoder, type MinimalGPUDevice, type MinimalGPUTexture, type WebGpuCloudSky, type WebGpuCloudSkyAt, type WebGpuSkyFrameInput,
 } from './webgpuTypes';
 
 const DEG = 180 / Math.PI;
 const CLEAR: WebGpuCloudSky = { deckT: 1, shade: 0, topKm: 0, baseKm: 50, repBaseKm: 50, region: null, ground: null };
 
-/** 구름층 목록 → 하늘을 가리는 정도(노출 · 공기 그늘). waveTau: 채우기 덱의 광학두께. */
-export function cloudSkyOf(input: Parameters<typeof airRegionOf>[0] & { ground?: GroundInput }, waveTau?: number): WebGpuCloudSky {
-  return { deckT: deckTransOf(input.layers, waveTau), ...cloudShadeOf(input.layers, waveTau), region: airRegionOf(input, waveTau)?.q ?? null, ground: input.ground ?? null };
+/** 구름층 목록 → 하늘을 가리는 정도(노출 · 공기 그늘). 그늘은 해 높이를 따르므로 함수로 넘기고, 해가 0.1° 움직일 때만 다시 셈. waveTau: 채우기 덱의 광학두께. */
+export function cloudSkyOf(input: Parameters<typeof airRegionOf>[0] & { ground?: GroundInput }, waveTau?: number): WebGpuCloudSkyAt {
+  const deckT = deckTransOf(input.layers, waveTau), ground = input.ground ?? null;
+  let at = NaN, sky: WebGpuCloudSky = CLEAR;
+  return (sunAltDeg) => {
+    if (!(Math.abs(sunAltDeg - at) < 0.1)) {
+      at = sunAltDeg;
+      sky = { deckT, ...cloudShadeOf(input.layers, sunAltDeg, waveTau), region: airRegionOf(input, sunAltDeg, waveTau)?.q ?? null, ground };
+    }
+    return sky;
+  };
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -95,7 +103,7 @@ export class WebGpuSkyLight {
   private lastMs = 0;
   private spot = 1;
   private lastScale = 0;
-  private sky: WebGpuCloudSky = CLEAR;
+  private skyAt: WebGpuCloudSkyAt | null = null;
   private disposed = false;
 
   constructor(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut) {
@@ -124,7 +132,7 @@ export class WebGpuSkyLight {
   /** 톤맵이 읽는 현재 측광 배율(1×1) */
   get gainView(): unknown { return this.gainViews[this.cur]; }
 
-  setCloudSky(sky: WebGpuCloudSky | null): void { this.sky = sky ?? CLEAR; }
+  setCloudSky(sky: WebGpuCloudSkyAt | null): void { this.skyAt = sky; }
 
   private async probe(): Promise<void> {
     const d = this.device, bytes = ILLUM_N * 8;
@@ -166,7 +174,7 @@ export class WebGpuSkyLight {
   }
 
   private compute(input: WebGpuSkyFrameInput, sunDir: readonly number[], moonDir: readonly number[], viewDir: readonly number[]): SkyLightFrame {
-    const sky = input.showClouds ? this.sky : CLEAR;
+    const sky = (input.showClouds && this.skyAt?.(Math.asin(Math.max(-1, Math.min(1, sunDir[1]))) * DEG)) || CLEAR;
     const angle = (a: readonly number[], b: readonly number[]) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * DEG;
     const moon = moonIrrRatioOf(angle(sunDir, moonDir), input.moonDistKm, input.moonAltDeg, seaHorizonDipDeg(input.observerGroundElevM + input.eyeHeightM));
     const field = getPrehydratedCityLightField(input.latitudeDeg, input.longitudeDeg);

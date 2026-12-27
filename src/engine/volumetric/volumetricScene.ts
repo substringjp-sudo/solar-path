@@ -312,7 +312,7 @@ export async function createVolumetricScene(
       const sinAlt = Math.max(0.06, Math.sin((Math.max(0, vst.lastTrueSunAlt) * Math.PI) / 180));
       const layers = vst.lastInput?.layers ?? [], waveTau = vst.lastWaveInfo?.tauUsed;
       const tFar = Math.max(0, Math.min(1, 1 - vst.farAirShadeV));
-      const cloudDirect = cloudBeamOf(layers, waveTau) * tFar, disc = cloudDiscOf(layers, vst.lastTrueSunAlt, waveTau) * tFar;
+      const cloudDirect = cloudBeamOf(layers, vst.lastSunAltForLight, waveTau) * tFar, disc = cloudDiscOf(layers, vst.lastTrueSunAlt, waveTau) * tFar;
       const hazeOnV = Number(au.get('hazeOn')?.value ?? 0) > 0.5;
       const hazePV = au.get('hazeP')?.value as Vector4 | undefined;
       const aod = hazeOnV && hazePV ? Math.max(0, hazePV.x) : 0;

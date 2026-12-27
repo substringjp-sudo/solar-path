@@ -143,15 +143,20 @@ const near = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
       const obs = obsOf(o), ring = [obs];
       for (const distance of [10, 70, 200]) for (let a = -180; a < 180; a += 45) ring.push({ ...obs, distance, azimuthOffset: a });
       const { input } = M.buildLiveScene({ lat: 36, lon: 140, heightM: 20, date: new Date('2026-12-24T03:30:00Z'), obs, interpolatedWeather: ring, satCloud: null, az: 180, el: 10, fov: 70 });
-      const L = input.layers, beam = M.cloudBeamOf(L), q = M.airRegionOf(input)?.q;
-      near(1 - M.cloudShadeOf(L).shade, beam, 1e-9); near(M.deckTransOf(L), M.cloudDiffuseOf(L), 1e-9);
+      const alt = 40, L = input.layers, beam = M.cloudBeamOf(L, alt), q = M.airRegionOf(input, alt)?.q;
+      near(1 - M.cloudShadeOf(L, alt).shade, beam, 1e-9); near(M.deckTransOf(L), M.cloudDiffuseOf(L), 1e-9);
       if (q) near(1 - q[0], beam, 0.03);
       const disc = M.cloudDiscOf(L, 30); assert(disc >= 0 && disc <= 1 && M.cloudDiscOf(L, 3) <= disc + 1e-9 && M.cloudDiffuseOf(L) >= beam - 0.02, n);
       T[n] = beam;
     }
     assert(T.맑음 === 1 && T.중층100 < 0.05 && T.상층100 > 0.7 && T.비 < 0.01, JSON.stringify(T));
+    // 땅 그늘 셰이더의 식을 그대로 셈해 공기 · 건물 쪽(beamUnder)과 견줌: 해 높이 -5 ~ 90°, 물 · 얼음
+    const src = M.CLOUD_GROUND_GLSL, body = src.slice(src.indexOf('float cloudGroundTrans')), glsl = body.slice(body.indexOf('{') + 1, body.indexOf('\n}')).replace(/float (\w+) =/g, 'var $1 =');
+    const ground = new Function('dens', 'tauV', 'densPow', 'isIce', 'sinSun', `const { exp, min, max, pow } = Math, clamp = (v, a, b) => min(b, max(a, v)), step = (e, x) => (x < e ? 0 : 1), mix = (a, b, t) => a + (b - a) * t;${glsl}`);
+    for (let alt = -5; alt <= 90; alt += 5) for (const tau of [0.2, 1, 3, 20]) for (const ice of [false, true]) near(ground(1, tau, 1, ice ? 1 : 0, Math.sin((alt * Math.PI) / 180)), M.beamUnder({ tau, cover: 1, ice }, alt), 0.005);
+    const thin = { tau: 1, cover: 1, ice: false }; assert(M.beamUnder(thin, 20) < M.beamUnder(thin, 60) - 0.2, '해가 낮으면 더 어두워야 함');
     // 셰이더에 들어간 상수가 같은 값인지
-    assert(M.CLOUD_GROUND_GLSL.includes(`mix(${M.BEAM.water.toFixed(2)}, ${M.BEAM.ice.toFixed(2)}, step(0.5, isIce)), ${M.BEAM.tauMax.toFixed(1)})`) && M.CLOUD_GROUND_GLSL.includes(`max(tr, ${M.BEAM.iceMin.toFixed(2)})`));
+    assert(M.CLOUD_GROUND_GLSL.includes(`mix(slant, ${M.BEAM.ice.toFixed(2)}, step(0.5, isIce)), ${M.BEAM.tauMax.toFixed(1)})`) && M.CLOUD_GROUND_GLSL.includes(`max(tr, ${M.BEAM.iceMin.toFixed(2)})`));
     const hits = [], walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.tsx?$/.test(f.name) && f.name !== 'cloudBeam.ts') fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/(0\.0(4|57) \* [^;]*(densityScale|sigmaPerKm|dsU)|densityScale[^;]*\* 0\.0(4|57)\b)/.test(l)) hits.push(`${f.name}:${i + 1}`); }); } };
     walk(path.join(ROOT, 'src/engine/volumetric')); walk(path.join(ROOT, 'src/engine-webgpu'));
     assert(!hits.length, '두께를 따로 셈: ' + hits.join(', '));

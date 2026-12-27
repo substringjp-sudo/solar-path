@@ -64,12 +64,12 @@ export function overcastGainOf(T: number, sunAlt: number): number {
 }
 
 /** 구름 아래 공기 그늘 = 1 − 땅에 닿는 직사광 몫(cloudBeam.ts). topKm · baseKm · repBaseKm(해발 km, 구름이 없으면 base 50). */
-export function cloudShadeOf(layers: Layers, waveTau?: number): { shade: number; topKm: number; baseKm: number; repBaseKm: number } {
+export function cloudShadeOf(layers: Layers, sunAltDeg: number, waveTau?: number): { shade: number; topKm: number; baseKm: number; repBaseKm: number } {
   let T = 1, top = 0, base = 50, baseW = 0, baseSum = 0;
   for (const L of layers) {
     const c = cloudColumnOf(L, waveTau);
     if (!L || !c) continue;
-    const t = beamUnder(c), o = 1 - t;
+    const t = beamUnder(c, sunAltDeg), o = 1 - t;
     T *= t;
     if (o <= 0.02) continue;
     // 파동 덱(채우기)은 층 baseKm 가 0 이고 실제 밑면은 wave.baseM — 0 을 쓰면 눈이 늘 구름 속으로 판정돼 하늘 전체가 안개 막이었음(2026-12-03).

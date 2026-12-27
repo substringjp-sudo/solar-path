@@ -396,7 +396,7 @@ const ckpt = (label: string) => {
   /** 구름 아래 공기 그늘(skyLight.cloudShadeOf): 그늘 비율 1 − T 와 구름 밑면 · 꼭대기를 대기 셰이더로 넘김. */
   const applyCloudAir = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const { shade, topKm: top, baseKm: base, repBaseKm: repBase } = cloudShadeOf(p.layers, vst.lastWaveInfo?.tauUsed);
+    const { shade, topKm: top, baseKm: base, repBaseKm: repBase } = cloudShadeOf(p.layers, vst.lastSunAltForLight, vst.lastWaveInfo?.tauUsed);
     au.get('cloudAirShade')!.value = opt.cloudAirShade ? shade : 0;
     // 구름 패스 연무는 빛줄기(SHADOW_LENGTH)가 켜진 high 에서는 그 값이 맡으므로 0.
     lastAirShadeC = opt.cloudAirShade && !aerial.shadowLength ? shade : 0;
@@ -412,7 +412,7 @@ const ckpt = (label: string) => {
   /** 둘레 16곳의 구름 그늘(airRegion): 시선이 지나는 공기와 먼 땅 · 물 · 구름이 관측점이 아닌 그 자리의 그늘을 씀. */
   const applyAirRegion = (p: VolumetricSceneInput) => {
     const au = (aerial as unknown as { uniforms: Map<string, Uniform> }).uniforms;
-    const rg = opt.cloudAirShade ? airRegionOf(p, vst.lastWaveInfo?.tauUsed) : null;
+    const rg = opt.cloudAirShade ? airRegionOf(p, vst.lastSunAltForLight, vst.lastWaveInfo?.tauUsed) : null;
     const eyeKm = ((p.heightM ?? 0) + (p.altitudeM ?? 0)) / 1000, obs = Number(au.get('cloudAirBaseRelKm')!.value);
     (au.get('airR0')!.value as Vector2).set(rg ? 1 : 0, rg && obs >= 50 && rg.baseKm < 50 ? rg.baseKm - eyeKm : obs);
     vst.airRegionQ = rg?.q ?? null;

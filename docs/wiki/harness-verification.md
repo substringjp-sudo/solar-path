@@ -53,6 +53,7 @@
 - 그날 라이브 셰이더 85개 중 이 하나만 실패, 나머지 84개는 링크됨(가장 느린 것: 구름 행진 약 70초, 지형 12~13초).
 
 ## 기준 그림 다시 기록(2026-12-27)
+- 같은 날 두 번째: 그늘 식을 해 높이로 맞춘 뒤 `live-scene` 360 · `volumetric` 96 · `sky-gl` 6 을 다시 기록. `npm run verify` 35 단계 중 실패는 `structure`(85건) · `shader-stagger`(3건)뿐, 둘 다 전부터 있던 것.
 - 7종(live-scene · composer · sky-screen · sky-scene3d · sky-gl · sun-camera · volumetric)을 커밋 `f8520688` 의 깨끗한 사본에서 다시 기록. 커밋 안 된 `hazeLayer.ts`(다른 작업자)는 안 들어감 → 그 파일이 고쳐진 채로 돌리면 volumetric 18/96 · sky-gl `gl-dawn` 이 다르게 나옴(깨끗한 사본에서는 모두 통과). 그 변경을 커밋하면 이 둘을 다시 기록.
 - 웹에서 카메라 모드를 뺀 것(12-21 `f51132ec`)에 맞춰 sky-screen 의 `expert-photo` 사례를 지움.
 - 예전 sky-gl 기준은 거의 흰 화면(평균 250)이었음. 새 기준에는 실제 그림이 들어 있음.

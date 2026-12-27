@@ -43,7 +43,7 @@ export interface AirRegion {
 }
 
 /** 관측점과 같은 식(cloudShadeOf · deckTransOf)을 둘레 16곳의 운량으로 다시 계산. 고리 자료가 없으면 null. */
-export function airRegionOf(p: Pick<VolumetricSceneInput, 'layers' | 'macro' | 'macroNext' | 'macroSpanMs' | 'date'>, waveTau?: number): AirRegion | null {
+export function airRegionOf(p: Pick<VolumetricSceneInput, 'layers' | 'macro' | 'macroNext' | 'macroSpanMs' | 'date'>, sunAltDeg: number, waveTau?: number): AirRegion | null {
   const ring = p.macro;
   if (!ring || !BANDS.some((b) => (ring[b]?.length ?? 0) >= 12)) return null;
   const mix = p.macroNext ? macroMixAt(p.date, p.macroSpanMs) : 0;
@@ -81,7 +81,7 @@ export function airRegionOf(p: Pick<VolumetricSceneInput, 'layers' | 'macro' | '
       const g = BAND_GENUS[b];
       here.push({ genus: at > DECK_COVER ? g.deck : g.sparse, cover: at, baseKm: g.baseKm, band: b });
     }
-    const sh = cloudShadeOf(here, tau), o = 4 * (i >> 1) + (i % 2);
+    const sh = cloudShadeOf(here, sunAltDeg, tau), o = 4 * (i >> 1) + (i % 2);
     q[o] = sh.shade; q[o + 2] = Math.max(0.05, deckTransOf(here, tau));
     if (sh.baseKm < 50) { bw += sh.shade; bs += sh.shade * sh.repBaseKm; }
   });

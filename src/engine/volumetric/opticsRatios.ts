@@ -25,8 +25,6 @@ export const OPTICS_RATIOS = {
     columnFill: 0.04,
     /** Direct-beam attenuation parameters for cloudGroundTrans / cloudBeam. */
     beam: {
-      /** Effective slant-path multiplier for water clouds (legacy zenith-neutral factor). */
-      water: 1.35,
       /** Forward-scattering reduced extinction multiplier for ice/cirrus clouds. */
       ice: 0.24,
       /** Minimum direct-beam transmittance through optically thin ice/cirrus decks. */
