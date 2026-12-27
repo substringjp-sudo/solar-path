@@ -548,6 +548,80 @@ export function buildMergedBuildingGeometry(
         const c = oriented[roofTris[t + 2]];
         pushTri(a.x, eaveH, a.z, c.x, eaveH, c.z, b.x, eaveH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
       }
+      // 근·중거리 평지붕 건물에 옥상 난간(파라펫) + 옥탑 기계실/실외기 박스를 절차적으로 올려 스카이라인 디테일을 보강
+      const detailR2 = IS_WEB ? 720 * 720 : 480 * 480;
+      if (distSq <= detailR2 && topH >= 8.5 && areaM2 >= 75 && minH <= 0.2) {
+        const paraH = styleId === 3 ? 0.65 : topH >= 30 ? 1.15 : 0.90;
+        const paraTop = eaveH + paraH;
+        const flatStar = isStarShapedCCW(oriented, cx, cz);
+        const pIn = flatStar
+          ? oriented.map((p) => {
+            const d = Math.hypot(cx - p.x, cz - p.z);
+            const f = d > 1e-3 ? Math.min(0.16, 0.35 / d) : 0;
+            return { x: p.x + (cx - p.x) * f, z: p.z + (cz - p.z) * f };
+          })
+          : null;
+        for (let i = 0; i < oriented.length; i++) {
+          const j = (i + 1) % oriented.length;
+          const a = oriented[i], b = oriented[j];
+          const ex = b.x - a.x, ez = b.z - a.z;
+          const eLen = Math.hypot(ex, ez);
+          if (eLen < 0.3) continue;
+          const nx = ez / eLen, nz = -ex / eLen;
+          pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          if (pIn) {
+            const ai = pIn[i], bi = pIn[j];
+            pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          }
+        }
+        if (flatStar && areaM2 >= 110 && span >= 8.5) {
+          let ax = 1, az = 0, bestL = 0;
+          for (let i = 0; i < oriented.length; i++) {
+            const a = oriented[i], b = oriented[(i + 1) % oriented.length];
+            const l = Math.hypot(b.x - a.x, b.z - a.z);
+            if (l > bestL) { bestL = l; ax = (b.x - a.x) / l; az = (b.z - a.z) / l; }
+          }
+          const rx = -az, rz = ax;
+          const emitRoofBox = (bx: number, bz: number, y0: number, y1: number, hx: number, hz: number) => {
+            const pts = [
+              { x: bx - ax * hx - rx * hz, z: bz - az * hx - rz * hz },
+              { x: bx + ax * hx - rx * hz, z: bz + az * hx - rz * hz },
+              { x: bx + ax * hx + rx * hz, z: bz + az * hx + rz * hz },
+              { x: bx - ax * hx + rx * hz, z: bz - az * hx + rz * hz },
+            ];
+            for (let i = 0; i < 4; i++) {
+              const pa = pts[i], pb = pts[(i + 1) % 4];
+              const l = Math.hypot(pb.x - pa.x, pb.z - pa.z);
+              if (l < 0.1) continue;
+              const nx = (pb.z - pa.z) / l, nz = -(pb.x - pa.x) / l;
+              pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            }
+            pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          };
+          const rh = Math.abs(Math.sin(cx * 0.419 + cz * 0.317) * 43758.5453) % 1;
+          const hx = Math.min(span * 0.20, 5.0);
+          const hz = Math.min(span * 0.16, 3.8);
+          if (rh < 0.78) {
+            const ph = topH >= 28 ? 3.2 + rh * 2.2 : 2.2 + rh * 1.1;
+            emitRoofBox(cx, cz, eaveH, eaveH + ph, hx, hz);
+          }
+          if (areaM2 >= 260 && span >= 14) {
+            const hx2 = Math.min(2.2, span * 0.08);
+            const hz2 = Math.min(1.5, span * 0.06);
+            const shift = hx + hx2 + 1.0;
+            if (shift + hx2 < span * 0.42) {
+              const sgn = rh < 0.5 ? 1 : -1;
+              emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.3 + rh * 0.5, hx2, hz2);
+            }
+          }
+        }
+      }
     }
 
     // 4. 외벽 쿼드 (ring 은 +x=동, +z=남 기준 반시계이므로 바깥 법선은 (+dz, 0, -dx))
@@ -756,7 +830,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v2_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v3_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -767,7 +841,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v2_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v3_${key}`, gz);
   } catch { /* ignore */ }
 }
 

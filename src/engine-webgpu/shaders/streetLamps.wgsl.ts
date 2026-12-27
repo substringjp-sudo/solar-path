@@ -8,11 +8,15 @@ import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 /** 밤 노출(×38) 기준 발광 세기 — 화면에서 전구가 희게 차는 값. */
 const EMIT = 0.035;
 
-/** 다리 상판 위 가로등이면 두 둑 고도를 보간해 DECK_LIFT_M 만큼 올리고, 아니면 지면 고도를 사용합니다. */
+/** 다리·고가 상판 위 가로등이면 상판 높이에 DECK_LIFT_M 을 더해 올리고, 아니면 지면 고도를 사용합니다. */
 const LAMP_ELEV_WGSL = /* wgsl */ `
 fn lampBaseElevM(xz: vec2<f32>, deckAB: vec4<f32>, deckT: f32) -> f32 {
   if (deckT < 0.5) {
     return sampleDemElevM(xz);
+  }
+  if (deckT >= 2.5) {
+    let h = sampleDemElevM(deckAB.xy) + (deckT - 3.0);
+    return max(h, sampleDemElevM(xz)) + ${DECK_LIFT_M.toFixed(2)};
   }
   let h = mix(sampleDemElevM(deckAB.xy), sampleDemElevM(deckAB.zw), deckT - 1.0);
   return max(h, sampleDemElevM(xz)) + ${DECK_LIFT_M.toFixed(2)};
@@ -38,6 +42,7 @@ struct LampVsOut {
   @location(0) worldPos: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) part: f32,
+  @location(3) meta: vec2<f32>,
 };
 
 @vertex
@@ -48,10 +53,12 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
     out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     return out;
   }
-  let scale = 1.0 - smoothstep(300.0, 400.0, d);
-  let f = in.lamp.zw;
+  let scaleFade = 1.0 - smoothstep(300.0, 400.0, d);
+  let dirLen = length(in.lamp.zw);
+  let instScale = select(1.0, dirLen, dirLen > 0.1);
+  let f = select(vec2<f32>(1.0, 0.0), in.lamp.zw / dirLen, dirLen > 0.1);
   let r = vec2<f32>(-f.y, f.x);
-  let l = in.local * scale;
+  let l = in.local * (scaleFade * instScale);
   let xz = in.lamp.xy + f * l.x + r * l.z;
   let y = lampBaseElevM(in.lamp.xy, in.deckAB, in.deckT) + l.y - earthCurvatureDrop(in.lamp.xy);
   out.worldPos = vec3<f32>(xz.x, y, xz.y);
@@ -59,6 +66,9 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
   let n = f * in.normal.x + r * in.normal.z;
   out.normal = vec3<f32>(n.x, in.normal.y, n.y);
   out.part = in.part;
+  let seed = fract(sin(dot(in.lamp.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+  let sigPhase = select(0.0, 1.0, abs(f.x) > abs(f.y));
+  out.meta = vec2<f32>(seed, sigPhase);
   return out;
 }
 
@@ -70,11 +80,36 @@ fn fsMain(in: LampVsOut) -> @location(0) vec4<f32> {
   let nl = max(dot(n, normalize(world.sun.xyz)), 0.0);
   let irr = light.sunIrr * nl + light.skyIrr * (0.55 + 0.45 * n.y);
   var rad: vec3<f32>;
-  if (in.part > 0.5) {
+  if (in.part > 5.5) {
+    // 6: 신호등 녹색 렌즈 (동서 방향 진입로 점등)
+    let lit = in.meta.y;
+    rad = vec3<f32>(0.04, 0.12, 0.07) * irr / PI
+        + vec3<f32>(0.10, 1.00, 0.48) * lit * (0.55 + 0.95 * glow) * ${EMIT};
+  } else if (in.part > 4.5) {
+    // 5: 신호등 적색 렌즈 (남북 방향 진입로 점등)
+    let lit = 1.0 - in.meta.y;
+    rad = vec3<f32>(0.14, 0.03, 0.03) * irr / PI
+        + vec3<f32>(1.00, 0.14, 0.08) * lit * (0.55 + 0.95 * glow) * ${EMIT};
+  } else if (in.part > 3.5) {
+    // 4: 신호등 암회색 함체
+    rad = vec3<f32>(0.028, 0.030, 0.034) * (0.80 + 0.20 * n.y) * irr / PI
+        + vec3<f32>(0.014, 0.015, 0.018) * (glow * ${EMIT});
+  } else if (in.part > 2.5) {
+    // 3: 가로수·공원 나무 수관 (녹색 잎 + 개체별 톤 편차)
+    let leafAlb = mix(vec3<f32>(0.046, 0.108, 0.038), vec3<f32>(0.088, 0.148, 0.052), in.meta.x);
+    let shade = 0.72 + 0.28 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    rad = leafAlb * shade * irr / PI
+        + vec3<f32>(0.010, 0.016, 0.010) * (glow * 0.65 * ${EMIT});
+  } else if (in.part > 1.5) {
+    // 2: 나무 줄기 (갈색 수피)
+    let barkAlb = mix(vec3<f32>(0.095, 0.065, 0.042), vec3<f32>(0.135, 0.092, 0.060), in.meta.x);
+    rad = barkAlb * (0.78 + 0.22 * n.y) * irr / PI;
+  } else if (in.part > 0.5) {
+    // 1: 가로등 전구
     rad = vec3<f32>(0.42, 0.44, 0.48) * irr / PI
         + vec3<f32>(1.0, 0.78, 0.42) * (0.65 + 1.35 * glow) * step(0.001, glow) * ${EMIT};
   } else {
-    // 갓 아랫면은 전구 빛을 받음
+    // 0: 가로등·신호등 금속 기둥 및 갓
     let under = max(-n.y, 0.0);
     rad = vec3<f32>(0.055, 0.055, 0.058) * (0.78 + 0.22 * n.y) * irr / PI
         + vec3<f32>(0.32, 0.23, 0.12) * (glow * under * 0.45 * ${EMIT})

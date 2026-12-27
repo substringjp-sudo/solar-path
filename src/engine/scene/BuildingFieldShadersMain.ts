@@ -284,8 +284,8 @@ ${LIGHT_HAZE_FRAG_GLSL}
 ${TERRAIN_DIST_OCCLUDE_GLSL}
 uniform float uWinRate, uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 ${riversOn() ? `${DECK_LAMP_GLSL}uniform float uLampGlow; uniform vec3 uLampColor;\n` : ''}void main() {
-${riversOn() ? `  if (vStyle > 3.5) {   // 다리 상판의 가로등 빛 웅덩이(TERRAIN_LAMP_OUT 과 같은 식)
-    float dkPool = vNormalW.y > 0.5 && uLampGlow > 0.001 ? bf_deckPool(vGroundRel + uBldEyeOffset) : 0.0;
+${riversOn() ? `  if (vStyle > 3.5) {   // 다리·고가 상판 윗면(아스팔트)의 가로등 빛 웅덩이(TERRAIN_LAMP_OUT 과 같은 식)
+    float dkPool = vNormalW.y > 0.5 && vWallCoord.z > 0.1 && uLampGlow > 0.001 ? bf_deckPool(vGroundRel + uBldEyeOffset) : 0.0;
     if (dkPool < 0.004) discard;
     LightHazeAtten dkHz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
     gl_FragColor = vec4(uLampColor * (dkPool * dkPool * dkHz.Tdirect + dkPool * 0.28 * dkHz.Tscatter) * uLampGlow * lh_distFalloff(vDistM) * (1.0 - smoothstep(1350.0, 1580.0, vDistM)), 1.0);
@@ -538,7 +538,7 @@ void main() {
     litAlb *= 0.90;
   }
 ${riversOn() ? '  if (vStyle > 3.5) litAlb = facadeAlb;   // 다리 상판: 땅 위 도로와 같은 색\n' : ''}  float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
-${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5;
+${riversOn() ? `  bool dkTop = vStyle > 3.5 && n.y > 0.5 && vWallCoord.z > 0.1;
   if (dkTop) {   // 상판 윗면은 합성에서 땅으로 다룸(밤 도시빛 · 하늘빛 색이 이어지는 도로와 같게)
     skyHemi = 1.0;
     bldHeightCode = uSurfaceWeatherValid > 0.5 && vWeatherIn > 0.5 ? clamp(texture2D(uSurfaceWeatherTex, vWeatherUv).g, 0.0, 1.0) * 0.58 : 0.0;

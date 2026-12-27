@@ -424,6 +424,85 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
           const auto& c = oriented[roofTris[t + 2]];
           out.pushTri(a.x, eaveH, a.z, c.x, eaveH, c.z, b.x, eaveH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
         }
+        // 근·중거리 평지붕 건물에 옥상 난간(파라펫) + 옥탑 기계실/실외기 박스를 절차적으로 추가
+        if (distSq <= 480.0 * 480.0 && topH >= 8.5 && areaM2 >= 75.0 && minH <= 0.2) {
+          double paraH = styleId == 3 ? 0.65 : (topH >= 30.0 ? 1.15 : 0.90);
+          double paraTop = eaveH + paraH;
+          bool flatStar = bld_detail::isStarShapedCCW(oriented, cx, cz);
+          std::vector<bld_detail::Pt2> pIn;
+          if (flatStar) {
+            pIn.resize(oriented.size());
+            for (size_t i = 0; i < oriented.size(); i++) {
+              double d = std::hypot(cx - oriented[i].x, cz - oriented[i].z);
+              double f = d > 1e-3 ? std::min(0.16, 0.35 / d) : 0.0;
+              pIn[i] = { oriented[i].x + (cx - oriented[i].x) * f, oriented[i].z + (cz - oriented[i].z) * f };
+            }
+          }
+          for (size_t i = 0; i < oriented.size(); i++) {
+            size_t j = (i + 1) % oriented.size();
+            const auto& a = oriented[i];
+            const auto& b = oriented[j];
+            double ex = b.x - a.x, ez = b.z - a.z;
+            double eLen = std::hypot(ex, ez);
+            if (eLen < 0.3) continue;
+            double nx = ez / eLen, nz = -ex / eLen;
+            out.pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            out.pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            if (flatStar) {
+              const auto& ai = pIn[i];
+              const auto& bi = pIn[j];
+              out.pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              out.pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              out.pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              out.pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            }
+          }
+          if (flatStar && areaM2 >= 110.0 && span >= 8.5) {
+            double ax = 1.0, az = 0.0, bestL = 0.0;
+            for (size_t i = 0; i < oriented.size(); i++) {
+              const auto& a = oriented[i];
+              const auto& b = oriented[(i + 1) % oriented.size()];
+              double l = std::hypot(b.x - a.x, b.z - a.z);
+              if (l > bestL) { bestL = l; ax = (b.x - a.x) / l; az = (b.z - a.z) / l; }
+            }
+            double rx = -az, rz = ax;
+            auto emitRoofBox = [&](double bx, double bz, double y0, double y1, double hx, double hz) {
+              bld_detail::Pt2 pts[4] = {
+                { bx - ax * hx - rx * hz, bz - az * hx - rz * hz },
+                { bx + ax * hx - rx * hz, bz + az * hx - rz * hz },
+                { bx + ax * hx + rx * hz, bz + az * hx + rz * hz },
+                { bx - ax * hx + rx * hz, bz - az * hx + rz * hz },
+              };
+              for (int k = 0; k < 4; k++) {
+                const auto& pa = pts[k];
+                const auto& pb = pts[(k + 1) % 4];
+                double l = std::hypot(pb.x - pa.x, pb.z - pa.z);
+                if (l < 0.1) continue;
+                double nx = (pb.z - pa.z) / l, nz = -(pb.x - pa.x) / l;
+                out.pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+                out.pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              }
+              out.pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              out.pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            };
+            double rh = bld_detail::jsMod1Abs(std::sin(cx * 0.419 + cz * 0.317) * 43758.5453);
+            double hx = std::min(span * 0.20, 5.0);
+            double hz = std::min(span * 0.16, 3.8);
+            if (rh < 0.78) {
+              double ph = topH >= 28.0 ? (3.2 + rh * 2.2) : (2.2 + rh * 1.1);
+              emitRoofBox(cx, cz, eaveH, eaveH + ph, hx, hz);
+            }
+            if (areaM2 >= 260.0 && span >= 14.0) {
+              double hx2 = std::min(2.2, span * 0.08);
+              double hz2 = std::min(1.5, span * 0.06);
+              double shift = hx + hx2 + 1.0;
+              if (shift + hx2 < span * 0.42) {
+                double sgn = rh < 0.5 ? 1.0 : -1.0;
+                emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.3 + rh * 0.5, hx2, hz2);
+              }
+            }
+          }
+        }
       }
 
       // 외벽 쿼드

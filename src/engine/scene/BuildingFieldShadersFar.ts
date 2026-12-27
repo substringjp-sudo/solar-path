@@ -563,13 +563,15 @@ void main() {
 }
 `;
 
-/** 근·중거리(400 m 이내) 3D 가로등(기둥·팔·갓·전구) 셰이더 — urbanMask 도로와 동일한 uUrbanEyeOffset 기준. */
+/** 근·중거리(400 m 이내) 3D 가로등 · 교차로 신호등 · 가로수/공원나무 공용 셰이더 — urbanMask 도로와 동일한 uUrbanEyeOffset 기준. */
 export const LAMP_3D_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec2 aLampXZ;
 attribute vec2 aLampDir;
 attribute float aPart;
 varying float vPart;
 varying float vLocalY;
+varying float vPropSeed;
+varying float vSigPhase;
 void main() {
   vec2 gCenter = aLampXZ - uUrbanEyeOffset;
   float dCenter = length(gCenter);
@@ -578,9 +580,11 @@ void main() {
     return;
   }
   float scaleFade = 1.0 - smoothstep(300.0, 400.0, dCenter);
-  vec2 fDir = length(aLampDir) > 0.1 ? normalize(aLampDir) : vec2(1.0, 0.0);
+  float dirLen = length(aLampDir);
+  float instScale = dirLen > 0.1 ? dirLen : 1.0;
+  vec2 fDir = dirLen > 0.1 ? (aLampDir / dirLen) : vec2(1.0, 0.0);
   vec2 rDir = vec2(-fDir.y, fDir.x);
-  vec3 localPos = position * scaleFade;
+  vec3 localPos = position * (scaleFade * instScale);
   vec2 worldXZ = localPos.x * fDir + localPos.z * rDir;
   vec2 g = gCenter + worldXZ;
   float d = max(length(g), 0.1);
@@ -592,6 +596,8 @@ void main() {
   vDistM = d;
   vPart = aPart;
   vLocalY = position.y;
+  vPropSeed = fract(sin(dot(aLampXZ, vec2(12.9898, 78.233))) * 43758.5453);
+  vSigPhase = abs(fDir.x) > abs(fDir.y) ? 1.0 : 0.0;
   vNormalW = normalize(vec3(
     normal.x * fDir.x + normal.z * rDir.x,
     normal.y,
@@ -610,6 +616,8 @@ varying vec3  vNormalW;
 varying float vDistM;
 varying float vPart;
 varying float vLocalY;
+varying float vPropSeed;
+varying float vSigPhase;
 uniform float uLampGlow;
 uniform float uSunAzRad;
 uniform float uSunAltRad;
@@ -638,11 +646,18 @@ void main() {
     localYSample = vLocalY + dLYx * dPx.x + dLYy * dPx.y;
     gMod = clamp(1.0 + bf_grainCellNoise(5.3) * 0.18, 0.82, 1.18);
   }
-  if (vPart > 0.5) {
-    vec3 dayCol = vec3(0.42, 0.44, 0.48) * uSurfaceIrr;
-    vec3 bulbEmit = vec3(1.00, 0.78, 0.42) * (0.65 + 1.35 * uLampGlow) * step(0.001, uLampGlow);
-    vec3 col = dayCol + bulbEmit;
-    gl_FragColor = vec4((atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + bulbEmit * 0.45) * gMod, fogAlpha);
+  if (vPart > 5.5) {
+    // 6: 신호등 녹색 렌즈
+    vec3 dayCol = vec3(0.04, 0.12, 0.07) * uSurfaceIrr;
+    vec3 lensEmit = vec3(0.10, 1.00, 0.48) * vSigPhase * (0.55 + 0.95 * uLampGlow);
+    gl_FragColor = vec4((atm_display_ground((dayCol + lensEmit) * uExposure, uSaturation, uSunAltDeg) + lensEmit * 0.50) * gMod, fogAlpha);
+    return;
+  }
+  if (vPart > 4.5) {
+    // 5: 신호등 적색 렌즈
+    vec3 dayCol = vec3(0.14, 0.03, 0.03) * uSurfaceIrr;
+    vec3 lensEmit = vec3(1.00, 0.14, 0.08) * (1.0 - vSigPhase) * (0.55 + 0.95 * uLampGlow);
+    gl_FragColor = vec4((atm_display_ground((dayCol + lensEmit) * uExposure, uSaturation, uSunAltDeg) + lensEmit * 0.50) * gMod, fogAlpha);
     return;
   }
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
@@ -651,6 +666,37 @@ void main() {
   vec3 directFlat = (uSunRadiance * sunUp) / 3.14159265;
   vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
   vec3 directLit = (uSunRadiance * ndl) / 3.14159265;
+  if (vPart > 3.5) {
+    // 4: 신호등 암회색 함체
+    vec3 boxAlb = vec3(0.028, 0.030, 0.034) * (0.80 + 0.20 * n.y);
+    vec3 col = boxAlb * (skyIrr + directLit);
+    vec3 nightSil = vec3(0.014, 0.015, 0.018) * uLampGlow;
+    gl_FragColor = vec4((atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + nightSil) * gMod, fogAlpha);
+    return;
+  }
+  if (vPart > 2.5) {
+    // 3: 가로수·공원 나무 수관
+    vec3 leafAlb = mix(vec3(0.046, 0.108, 0.038), vec3(0.088, 0.148, 0.052), vPropSeed);
+    float shade = 0.72 + 0.28 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = leafAlb * shade * (skyIrr + directLit);
+    vec3 nightTint = vec3(0.010, 0.016, 0.010) * uLampGlow * 0.65;
+    gl_FragColor = vec4((atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + nightTint) * gMod, fogAlpha);
+    return;
+  }
+  if (vPart > 1.5) {
+    // 2: 나무 줄기
+    vec3 barkAlb = mix(vec3(0.095, 0.065, 0.042), vec3(0.135, 0.092, 0.060), vPropSeed);
+    vec3 col = barkAlb * (0.78 + 0.22 * n.y) * (skyIrr + directLit);
+    gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) * gMod, fogAlpha);
+    return;
+  }
+  if (vPart > 0.5) {
+    vec3 dayCol = vec3(0.42, 0.44, 0.48) * uSurfaceIrr;
+    vec3 bulbEmit = vec3(1.00, 0.78, 0.42) * (0.65 + 1.35 * uLampGlow) * step(0.001, uLampGlow);
+    vec3 col = dayCol + bulbEmit;
+    gl_FragColor = vec4((atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + bulbEmit * 0.45) * gMod, fogAlpha);
+    return;
+  }
   vec3 metalAlb = vec3(0.055, 0.055, 0.058) * (0.78 + 0.22 * n.y);
   vec3 col = metalAlb * (skyIrr + directLit);
   float hoodUnder = smoothstep(8.30, 8.60, localYSample) * max(0.0, -n.y);

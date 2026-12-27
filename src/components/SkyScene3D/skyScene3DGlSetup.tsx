@@ -329,9 +329,15 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.farRoadMesh, LAYER_MID);
     buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
-    // 근거리 3D 가로등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
+    // 근거리 3D 가로등·신호등·가로수는 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
     // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
     assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
+    buildingField.signalMesh3D.renderOrder = -0.467;
+    scene.add(buildingField.signalMesh3D);
+    assignLayer(buildingField.signalMesh3D, LAYER_FRONT);
+    buildingField.treeMesh3D.renderOrder = -0.467;
+    scene.add(buildingField.treeMesh3D);
+    assignLayer(buildingField.treeMesh3D, LAYER_FRONT);
     buildingField.windowMesh.renderOrder = -0.466;
     scene.add(buildingField.windowMesh);
     assignLayer(buildingField.windowMesh, LAYER_MID);
@@ -483,6 +489,8 @@ export function glStage0(k: GK0) {
       { id: 'bld:mesh', label: 'bld:mesh', object: buildingField.mesh, camera, targetScene: scene, priority: 22 },
       { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:sig3d', label: 'bld:sig3d', object: buildingField.signalMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:tree3d', label: 'bld:tree3d', object: buildingField.treeMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSilLit', label: 'bld:farSilLit', object: buildingField.farLightSilhouettesLit, camera, targetScene: scene, priority: 25 },

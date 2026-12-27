@@ -1,5 +1,12 @@
-/** WebGpuStreetLamps.web.ts — 가로등 입체(400 m 안)와 밤 빛점(240 m ~ 30 km)의 버퍼 · 파이프라인. */
-import { deckAt, type BridgeDeck } from '../utils/buildings/bridgeDecks';
+/** WebGpuStreetLamps.web.ts — 가로등 입체(400 m 안), 교차로 신호등, 가로수/공원나무, 밤 빛점(240 m ~ 30 km)의 버퍼 · 파이프라인. */
+import { deckAt, deckLampEncoding, type BridgeDeck } from '../utils/buildings/bridgeDecks';
+import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
+import {
+  buildSignalPrototype,
+  buildTreePrototype,
+  extractStreetTrees,
+  type StreetPropInstances,
+} from '../utils/buildings/streetProps';
 import { riversOn } from '../utils/terrain/riverTrial';
 import { LAMP_GLOW_WGSL, LAMP_MESH_WGSL } from './shaders/streetLamps.wgsl';
 import {
@@ -51,11 +58,20 @@ export class WebGpuStreetLamps {
   private readonly glowPipeline: unknown;
   private readonly meshVb: MinimalGPUBuffer;
   private readonly meshVertexCount: number;
+  private readonly treeVb: MinimalGPUBuffer;
+  private readonly treeVertexCount: number;
+  private readonly signalVb: MinimalGPUBuffer;
+  private readonly signalVertexCount: number;
   private near: { xz: Float32Array; dirs: Float32Array | null } | null = null;
   private farXz: Float32Array | null = null;
   private decks: BridgeDeck[] | null = null;
+  private urbanMask: UrbanMaskResult | null = null;
   private meshInstances: MinimalGPUBuffer | null = null;
   private meshCount = 0;
+  private treeInstances: MinimalGPUBuffer | null = null;
+  private treeCount = 0;
+  private signalInstances: MinimalGPUBuffer | null = null;
+  private signalCount = 0;
   private glowInstances: MinimalGPUBuffer | null = null;
   private glowCount = 0;
 
@@ -64,6 +80,14 @@ export class WebGpuStreetLamps {
     const mesh = buildLampMesh();
     this.meshVertexCount = mesh.length / 7;
     this.meshVb = this.makeVb(mesh, 'ForeScape.LampMeshVB');
+
+    const treeProto = buildTreePrototype();
+    this.treeVertexCount = treeProto.vertexCount;
+    this.treeVb = this.makeVb(treeProto.interleaved, 'ForeScape.TreeMeshVB');
+
+    const signalProto = buildSignalPrototype();
+    this.signalVertexCount = signalProto.vertexCount;
+    this.signalVb = this.makeVb(signalProto.interleaved, 'ForeScape.SignalMeshVB');
 
     const meshModule = device.createShaderModule({ label: 'ForeScape.LampMeshWGSL', code: LAMP_MESH_WGSL });
     this.meshPipeline = device.createRenderPipeline({
@@ -143,25 +167,65 @@ export class WebGpuStreetLamps {
     this.rebuild();
   }
 
+  /** 도시 마스크로부터 가로수·공원나무 및 교차로 신호등 인스턴스를 갱신합니다. */
+  setProps(mask: UrbanMaskResult | null | undefined): void {
+    this.urbanMask = mask ?? null;
+    this.rebuildProps();
+  }
+
   /** 먼 도로의 가로등 자리(동, 남 m). */
   setFar(xz: Float32Array | null | undefined): void {
     this.farXz = xz && xz.length >= 2 ? xz : null;
     this.rebuild();
   }
 
-  /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리는 데 사용). */
+  /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리고 나무를 제외하는 데 사용). */
   setDecks(decks: readonly BridgeDeck[] | null | undefined): void {
     this.decks = riversOn() && decks && decks.length > 0 ? [...decks] : null;
     this.rebuild();
+    this.rebuildProps();
   }
 
   private pushInstance(out: number[], x: number, z: number, fx: number, fz: number): void {
     const hit = this.decks ? deckAt(this.decks, x, z, LAMP_DECK_PAD_M) : null;
     if (hit) {
-      out.push(x, z, fx, fz, hit.deck.a.x, hit.deck.a.z, hit.deck.b.x, hit.deck.b.z, 1 + hit.t);
+      const enc = deckLampEncoding(hit);
+      out.push(x, z, fx, fz, enc.ab[0], enc.ab[1], enc.ab[2], enc.ab[3], enc.t);
     } else {
       out.push(x, z, fx, fz, 0, 0, 0, 0, 0);
     }
+  }
+
+  private buildGroundPropBuffer(props: StreetPropInstances | null | undefined, label: string): { buf: MinimalGPUBuffer | null; count: number } {
+    if (!props || props.xz.length < 2) return { buf: null, count: 0 };
+    const n = Math.floor(props.xz.length / 2);
+    const arr = new Float32Array(n * INST_FLOATS);
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      const x = props.xz[i * 2], z = props.xz[i * 2 + 1];
+      if (Math.hypot(x, z) >= MESH_RADIUS_M) continue;
+      const o = count * INST_FLOATS;
+      arr[o + 0] = x;
+      arr[o + 1] = z;
+      arr[o + 2] = props.dirs[i * 2] ?? 1;
+      arr[o + 3] = props.dirs[i * 2 + 1] ?? 0;
+      count++;
+    }
+    if (count === 0) return { buf: null, count: 0 };
+    return { buf: this.makeVb(arr.subarray(0, count * INST_FLOATS), label), count };
+  }
+
+  private rebuildProps(): void {
+    this.destroyPropInstances();
+    if (!this.urbanMask) return;
+    const trees = extractStreetTrees(this.urbanMask, this.decks, MESH_RADIUS_M);
+    const builtTrees = this.buildGroundPropBuffer(trees, 'ForeScape.TreeInst');
+    this.treeInstances = builtTrees.buf;
+    this.treeCount = builtTrees.count;
+
+    const builtSignals = this.buildGroundPropBuffer(this.urbanMask.signals, 'ForeScape.SignalInst');
+    this.signalInstances = builtSignals.buf;
+    this.signalCount = builtSignals.count;
   }
 
   private rebuild(): void {
@@ -200,12 +264,26 @@ export class WebGpuStreetLamps {
   }
 
   encodeMesh(pass: MinimalGPURenderPassEncoder, bindGroup: unknown, eyeHeightM: number): void {
-    if (!this.meshInstances || eyeHeightM > MESH_MAX_EYE_M) return;
+    if (eyeHeightM > MESH_MAX_EYE_M) return;
+    const hasAny = this.meshInstances || this.treeInstances || this.signalInstances;
+    if (!hasAny) return;
     pass.setPipeline(this.meshPipeline);
     pass.setBindGroup(0, bindGroup);
-    pass.setVertexBuffer(0, this.meshVb);
-    pass.setVertexBuffer(1, this.meshInstances);
-    pass.draw(this.meshVertexCount, this.meshCount, 0, 0);
+    if (this.meshInstances && this.meshCount > 0) {
+      pass.setVertexBuffer(0, this.meshVb);
+      pass.setVertexBuffer(1, this.meshInstances);
+      pass.draw(this.meshVertexCount, this.meshCount, 0, 0);
+    }
+    if (this.signalInstances && this.signalCount > 0) {
+      pass.setVertexBuffer(0, this.signalVb);
+      pass.setVertexBuffer(1, this.signalInstances);
+      pass.draw(this.signalVertexCount, this.signalCount, 0, 0);
+    }
+    if (this.treeInstances && this.treeCount > 0) {
+      pass.setVertexBuffer(0, this.treeVb);
+      pass.setVertexBuffer(1, this.treeInstances);
+      pass.draw(this.treeVertexCount, this.treeCount, 0, 0);
+    }
   }
 
   encodeGlow(pass: MinimalGPURenderPassEncoder, bindGroup: unknown, eyeHeightM: number, glow: number): void {
@@ -226,8 +304,21 @@ export class WebGpuStreetLamps {
     this.glowCount = 0;
   }
 
+  private destroyPropInstances(): void {
+    for (const b of [this.treeInstances, this.signalInstances]) {
+      try { b?.destroy(); } catch { /* ignore */ }
+    }
+    this.treeInstances = null;
+    this.signalInstances = null;
+    this.treeCount = 0;
+    this.signalCount = 0;
+  }
+
   dispose(): void {
     this.destroyInstances();
+    this.destroyPropInstances();
     try { this.meshVb.destroy(); } catch { /* ignore */ }
+    try { this.treeVb.destroy(); } catch { /* ignore */ }
+    try { this.signalVb.destroy(); } catch { /* ignore */ }
   }
 }

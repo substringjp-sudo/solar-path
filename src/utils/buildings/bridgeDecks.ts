@@ -1,12 +1,10 @@
 /**
- * bridgeDecks.ts — 물을 건너는 다리 상판(물길 시험판 `riversOn()` 에서만).
+ * bridgeDecks.ts — 물 위 다리 상판 및 도심 고가도로 상판(물길 시험판 `riversOn()` 에서만).
  *
- * 지도 타일의 도로에는 높이도 층 순서도 없고 `brunnel=bridge` 표시만 있습니다. 그래서 **물을 가로지르는 다리만** 골라
- * 양쪽 둑 두 점의 땅 높이를 잇는 곧은 상판을 놓습니다. 고가도로 · 교차로 · 땅 위 도로는 그대로입니다(사용자와 정함).
- *
- * - 물 위를 따라 길게 달리는 고가(강변북로, 내부순환로 등)는 뺍니다: 건너는 자리에서 도로와 직각인 양쪽으로 물이 건너는 길이만큼 이어져야 다리.
- * - 높이는 CPU 에서 재지 않습니다. 정점마다 둑 두 점(A, B)과 비율 t 를 주면 정점 셰이더가 지형 높이를 섞습니다(`DECK_ELEV_GLSL`) —
- *   지형이 나중에 와도, 자리가 바뀌어도 어긋나지 않습니다.
+ * - 물을 가로지르는 다리(`kind: 'water'`): 양쪽 둑 두 점(A, B)의 지형 높이를 직선 보간하고 교각·교대를 세웁니다.
+ * - 도심 고가도로(`kind: 'viaduct'`): `brunnel=bridge` 간선도로를 사각 단면(콘크리트 밑판 + 윗면 아스팔트 + 양옆 0.95 m 난간)으로
+ *   지면 위 `VIADUCT_CLEARANCE_M` 만큼 띄우고, 땅 위 도로와 만나는 양끝은 부드럽게 램프로 내려앉힙니다(교각 생략).
+ * - 높이는 CPU 에서 재지 않습니다. 정점마다 `aDeckAB`/`aDeckT` 를 주면 정점 셰이더(`DECK_ELEV_GLSL`)가 지형 높이를 읽습니다.
  */
 import * as THREE from 'three';
 import { ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
@@ -29,7 +27,7 @@ const N = Math.ceil((2 * HALF_M) / GRID_M);
  * 좁은 물에서는 물 폭 + 40 m 까지만 — 개울을 지나는 긴 고가도로가 통째로 다리가 되지 않게.
  */
 const BANK_REACH_M = 150;
-/** 길이에 견준 양 끝 거리. 이보다 굽으면 나들목 램프라 상판을 놓지 않습니다. */
+/** 길이에 견준 양 끝 거리. 이보다 굽으면 나들목 램프라 물 다리 상판을 놓지 않습니다. */
 const MIN_STRAIGHT = 0.9;
 /** 섬 · 모래톱을 사이에 둔 물은 한 다리로 봅니다. */
 const ISLAND_GAP_M = 400;
@@ -40,13 +38,24 @@ const MESH_STEP_M = 10;
 /** 상판이 땅과 겹쳐 깜박이지 않게 띄우는 높이. */
 export const DECK_LIFT_M = 0.15;
 export const DECK_STYLE = 4;
-/** 교각 사이 거리와 두께. */
+/** 교각 사이 거리와 두께(물 위 다리 전용). */
 const PIER_STEP_M = 40;
 const PIER_THICK_M = 2;
-/** 끝에서 이만큼은 옆면을 땅속까지 내려 상판과 비탈 사이가 비지 않게(교대). */
+/** 끝에서 이만큼은 옆면을 땅속까지 내려 상판과 비탈 사이가 비지 않게(물 위 다리 교대). */
 const ABUT_M = 30;
 /** 땅속 · 물속으로 내리는 깊이. */
 const FOOT_M = 30;
+/** 도심 고가도로 최소 길이 · 기본 띄움 높이 · 층당 추가 높이 · 진입/진출 램프 길이 · 최대 경사. */
+const MIN_VIADUCT_LEN_M = 28;
+const VIADUCT_CLEARANCE_M = 6.5;
+const VIADUCT_LAYER_STEP_M = 4.5;
+const VIADUCT_RAMP_M = 35;
+const VIADUCT_MAX_SLOPE = 0.14;
+/** 상판 바깥쪽 콘크리트 난간(파라펫) 높이와 두께. */
+const PARAPET_H_M = 0.95;
+const PARAPET_W_M = 0.35;
+/** 도심 고가도로로 올릴 도로 등급(골목길·진입로 소교량 제외). */
+const VIADUCT_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 const WATERWAY_HALF_M: Record<string, number> = { river: 7, canal: 5.5, stream: 2.6, drain: 2.6, ditch: 2.6 };
 
 export interface XZ { x: number; z: number }
@@ -63,8 +72,12 @@ export interface BridgeDeck {
   yellow: boolean;
   /** 옆 상판의 둑 높이를 빌려 쓰는 상판: 양 끝은 제 땅에 닿게 이 길이만큼에서 내려앉음(0 = 제 둑을 그대로 씀). */
   landM: number;
+  /** 'water' = 물 위 다리(둑 직선 보간 + 교각), 'viaduct' = 도심 고가도로(지면 상대 높이 + 램프, 교각 없음). */
+  kind?: 'water' | 'viaduct';
+  /** 'viaduct' 전용: 각 중심선 정점의 지면 대비 띄움 높이(m). */
+  lifts?: number[];
 }
-interface Chain { pts: XZ[]; widthM: number; oneway?: boolean }
+interface Chain { pts: XZ[]; widthM: number; oneway?: boolean; cls?: string; layer?: number }
 
 const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
 
@@ -143,7 +156,7 @@ export function stitchBridgeLines(lines: Chain[]): Chain[] {
       }
       pts = [...pts].reverse();
     }
-    out.push({ pts, widthM: cur.widthM, oneway: cur.oneway });
+    out.push({ pts, widthM: cur.widthM, oneway: cur.oneway, cls: cur.cls, layer: cur.layer });
   }
   return out;
 }
@@ -163,9 +176,26 @@ function resample(pts: XZ[], step: number): XZ[] {
   return out;
 }
 
-/** 물을 가로지르는 구간만 상판으로. `wet(x, z)` 는 물인가. */
+/** 점 q 가 다른 상판(self 제외)의 중심선과 가까운지 확인 — 나들목·분기 고가가 끝에서 땅으로 꺼지지 않게. */
+function touchesOtherDeck(decks: BridgeDeck[], self: BridgeDeck, q: XZ): boolean {
+  for (const o of decks) {
+    if (o === self) continue;
+    const tol = Math.max(self.widthM, o.widthM) * 0.5 + 8;
+    const tol2 = tol * tol;
+    for (let k = 1; k < o.pts.length; k++) {
+      const p0 = o.pts[k - 1], p1 = o.pts[k], ex = p1.x - p0.x, ez = p1.z - p0.z, l2 = ex * ex + ez * ez;
+      const u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((q.x - p0.x) * ex + (q.z - p0.z) * ez) / l2)) : 0;
+      const dx = q.x - (p0.x + ex * u), dz = q.z - (p0.z + ez * u);
+      if (dx * dx + dz * dz <= tol2) return true;
+    }
+  }
+  return false;
+}
+
+/** 물 위 다리(`kind: 'water'`)와 도심 고가도로(`kind: 'viaduct'`)를 모두 상판으로 뽑습니다. */
 export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => boolean, reachM = REACH_M): BridgeDeck[] {
   const raw: Chain[] = [];
+  const viaductChains: Chain[] = [];
   for (const c of chains) {
     const core = resample(c.pts, STEP_M);
     if (core.length < 2) continue;
@@ -200,12 +230,17 @@ export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => 
       }
       i = j;
     }
-    for (let k = 0; k < spans.length; k++) {
-      const [i] = spans[k];
-      let j = spans[k][1];
-      while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
-      const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
-      raw.push({ pts: p.slice(Math.max(0, i - r), Math.min(p.length, j + r + 1)), widthM: c.widthM, oneway: c.oneway });
+    if (spans.length > 0) {
+      for (let k = 0; k < spans.length; k++) {
+        const [i] = spans[k];
+        let j = spans[k][1];
+        while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
+        const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
+        raw.push({ pts: p.slice(Math.max(0, i - r), Math.min(p.length, j + r + 1)), widthM: c.widthM, oneway: c.oneway });
+      }
+    } else if ((!c.cls || VIADUCT_CLASSES.has(c.cls)) && c.widthM >= 10) {
+      // 물 위 다리가 아닌 간선 고가도로(강변북로·내부순환로·도심 고가차도 등)는 도심 고가 후보로 모읍니다.
+      viaductChains.push(c);
     }
   }
   // 나란한 왕복 상판은 같은 두 둑 점을 써서 높이를 맞춥니다(긴 것부터).
@@ -228,6 +263,44 @@ export function decksFromChains(chains: Chain[], wet: (x: number, z: number) => 
     out.push({
       pts, a, b, widthM: d.widthM, lanes: laneCountFor(d.widthM), oneway: d.oneway === true, yellow: false, landM: mate ? Math.min(40, l / 3) : 0,
       t: pts.map((q) => Math.min(1, Math.max(0, ((q.x - a.x) * ux + (q.z - a.z) * uz) / L))),
+      kind: 'water',
+    });
+  }
+  // 도심 고가도로 생성: 충분한 길이를 가진 간선 `brunnel=bridge` 만 올리고, 양끝 접지 램프를 계산합니다.
+  const viaducts: { deck: BridgeDeck; along: number[]; len: number; layer: number }[] = [];
+  for (const c of viaductChains) {
+    const pts = resample(c.pts, MESH_STEP_M);
+    if (pts.length < 2) continue;
+    const along = [0];
+    let inReach = false;
+    for (let k = 0; k < pts.length; k++) {
+      if (k > 0) along.push(along[k - 1] + dist(pts[k - 1], pts[k]));
+      if (Math.hypot(pts[k].x, pts[k].z) < reachM) inReach = true;
+    }
+    const len = along[pts.length - 1];
+    if (!inReach || len < MIN_VIADUCT_LEN_M) continue;
+    const deck: BridgeDeck = {
+      pts, a: pts[0], b: pts[pts.length - 1], widthM: c.widthM, lanes: laneCountFor(c.widthM), oneway: c.oneway === true, yellow: false, landM: 0,
+      t: along.map((s) => (len > 1e-3 ? s / len : 0)),
+      kind: 'viaduct',
+      lifts: new Array(pts.length).fill(0),
+    };
+    viaducts.push({ deck, along, len, layer: c.layer ?? 1 });
+    out.push(deck);
+  }
+  for (const v of viaducts) {
+    const { deck, along, len, layer } = v;
+    const startElev = touchesOtherDeck(out, deck, deck.pts[0]);
+    const endElev = touchesOtherDeck(out, deck, deck.pts[deck.pts.length - 1]);
+    const baseLift = VIADUCT_CLEARANCE_M + Math.max(0, Math.min(3, layer - 1)) * VIADUCT_LAYER_STEP_M;
+    const slopeCap = !startElev && !endElev ? (len * 0.5) * VIADUCT_MAX_SLOPE : (!startElev || !endElev ? len * VIADUCT_MAX_SLOPE : baseLift);
+    const peakLift = Math.min(baseLift, slopeCap);
+    const rampM = Math.min(VIADUCT_RAMP_M, len * 0.45);
+    const smooth = (u: number) => u * u * (3 - 2 * u);
+    deck.lifts = along.map((s) => {
+      const r0 = startElev ? 1 : smooth(Math.max(0, Math.min(1, s / Math.max(1, rampM))));
+      const r1 = endElev ? 1 : smooth(Math.max(0, Math.min(1, (len - s) / Math.max(1, rampM))));
+      return peakLift * r0 * r1;
     });
   }
   return out;
@@ -259,12 +332,15 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader): Promise<B
     }
     const ext = transportation?.extent || 4096;
     for (const f of transportation?.features ?? []) {
-      const w = mvt.roadWidthM[String(f.props.class ?? '').toLowerCase()];
+      const cls = String(f.props.class ?? '').toLowerCase();
+      const w = mvt.roadWidthM[cls];
       const kind = String(f.props.brunnel ?? '');
       if (f.type !== 2 || !w || kind === 'tunnel') continue;
       if (kind !== 'bridge') { for (const r of f.rings) ground.line(r.map((p) => local(p, ext)), w * 0.5 + 3); continue; }
+      const rawLayer = Number(f.props.layer);
+      const layer = Number.isFinite(rawLayer) && rawLayer > 0 ? rawLayer : 1;
       // 타일 밖 여유분을 잘라야 옆 타일 조각과 끝이 맞닿습니다.
-      for (const r of f.rings) for (const piece of clipToTile(r, ext)) lines.push({ widthM: w, oneway: Math.abs(Number(f.props.oneway ?? 0)) === 1, pts: piece.map((p) => local(p, ext)) });
+      for (const r of f.rings) for (const piece of clipToTile(r, ext)) lines.push({ widthM: w, oneway: Math.abs(Number(f.props.oneway ?? 0)) === 1, cls, layer, pts: piece.map((p) => local(p, ext)) });
     }
   }));
   if (failed > 0) cache.delete(`${lat},${lon}`);
@@ -312,8 +388,27 @@ export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoad
   };
 }
 
-/** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율. */
-export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): { deck: BridgeDeck; t: number } | null {
+export interface DeckHit {
+  deck: BridgeDeck;
+  t: number;
+  liftM?: number;
+  center?: XZ;
+}
+
+/** 상판 위 가로등 정점/인스턴스 속성 인코딩(WebGL2 BuildingField · WebGPU WebGpuStreetLamps 공용). */
+export function deckLampEncoding(hit: DeckHit, dx = 0, dz = 0): { ab: [number, number, number, number]; t: number } {
+  if (hit.deck.kind === 'viaduct' && hit.center) {
+    const cx = hit.center.x + dx, cz = hit.center.z + dz;
+    return { ab: [cx, cz, cx, cz], t: 3 + (hit.liftM ?? 0) };
+  }
+  return {
+    ab: [hit.deck.a.x + dx, hit.deck.a.z + dz, hit.deck.b.x + dx, hit.deck.b.z + dz],
+    t: 1 + hit.t,
+  };
+}
+
+/** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율(도심 고가도로는 중심선 자리와 띄움 높이). */
+export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
   for (const deck of decks) {
     const r = deck.widthM * 0.5 + padM;
     for (let k = 1; k < deck.pts.length; k++) {
@@ -322,7 +417,12 @@ export function deckAt(decks: BridgeDeck[], x: number, z: number, padM = 0): { d
       const u = ((x - p.x) * ex + (z - p.z) * ez) / l2;
       if (u < 0 || u > 1) continue;
       if (Math.abs((x - p.x) * ez - (z - p.z) * ex) > r * Math.sqrt(l2)) continue;
-      return { deck, t: deck.t[k - 1] + (deck.t[k] - deck.t[k - 1]) * u };
+      const t = deck.t[k - 1] + (deck.t[k] - deck.t[k - 1]) * u;
+      if (deck.kind === 'viaduct' && deck.lifts) {
+        const liftM = deck.lifts[k - 1] + (deck.lifts[k] - deck.lifts[k - 1]) * u;
+        return { deck, t, liftM, center: { x: p.x + ex * u, z: p.z + ez * u } };
+      }
+      return { deck, t };
     }
   }
   return null;
@@ -403,10 +503,11 @@ export function buildDeckMesh(decks: BridgeDeck[]): DeckMesh | null {
   const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], ab: number[] = [], tt: number[] = [], en: number[] = [];
   for (const d of decks) {
     const n = d.pts.length, h = d.widthM * 0.5;
+    const isViaduct = d.kind === 'viaduct';
     const along = [0];
     for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(d.pts[k - 1], d.pts[k]));
     const len = along[n - 1];
-    const thick = Math.min(2.4, Math.max(0.8, len / 120));
+    const thick = isViaduct ? 1.4 : Math.min(2.4, Math.max(0.8, len / 120));
     // 꺾이는 점은 앞뒤 방향의 평균으로 벌려 틈이 없게 합니다.
     const side = d.pts.map((_, k) => {
       const p = d.pts[Math.max(0, k - 1)], q = d.pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
@@ -426,26 +527,57 @@ export function buildDeckMesh(decks: BridgeDeck[]): DeckMesh | null {
       const head = s < len / 2, e = head ? s : len - s;
       return { p: head ? d.pts[0] : d.pts[n - 1], w: d.landM > 0 ? Math.max(0, 1 - e / d.landM) : 0 };
     };
-    const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], t: number, s: number) => {
-      const l = landAt(s);
-      pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(d.a.x, d.a.z); wall.push(...w4);
-      ab.push(d.a.x, d.a.z, d.b.x, d.b.z); tt.push(1 + t); en.push(l.p.x, l.p.z, l.w);
+    const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], t: number, s: number, center?: XZ, liftM?: number) => {
+      pos.push(x, y, z); nor.push(nx, ny, nz); wall.push(...w4);
+      if (isViaduct && center) {
+        gnd.push(center.x, center.z);
+        ab.push(center.x, center.z, center.x, center.z);
+        tt.push(3 + (liftM ?? 0));
+        en.push(0, 0, 0);
+      } else {
+        const l = landAt(s);
+        gnd.push(d.a.x, d.a.z);
+        ab.push(d.a.x, d.a.z, d.b.x, d.b.z);
+        tt.push(1 + t);
+        en.push(l.p.x, l.p.z, l.w);
+      }
     };
     const plain = [-1, -1, 0, 0];
+    const parapetH = (kk: number) => (isViaduct ? PARAPET_H_M * Math.min(1, (d.lifts?.[kk] ?? 0) / 1.5) : 0);
     for (let k = 1; k < n; k++) {
-      const quad = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+      const quadW = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
         for (const i of [0, 1, 2, 0, 2, 3]) {
-          const [kk, sg, y] = c[i], p = d.pts[kk], m = side[kk], w = sg * half[sg > 0 ? 1 : 0].w[kk];
-          put(p.x + m.x * w, y, p.z + m.z * w, nx, ny, nz, top ? [w, along[kk], h, code] : plain, d.t[kk], along[kk]);
+          const [kk, w, y] = c[i], p = d.pts[kk], m = side[kk];
+          put(p.x + m.x * w, y, p.z + m.z * w, nx, ny, nz, top ? [w, along[kk], h, code] : plain, d.t[kk], along[kk], p, d.lifts?.[kk]);
         }
       };
-      const m = side[k], low = Math.min(along[k - 1], len - along[k]) < ABUT_M ? -FOOT_M : -thick;
+      const quad = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+        quadW(c.map(([kk, sg, y]) => [kk, sg * half[sg > 0 ? 1 : 0].w[kk], y]), nx, ny, nz, top);
+      };
+      const m = side[k], low = !isViaduct && Math.min(along[k - 1], len - along[k]) < ABUT_M ? -FOOT_M : -thick;
       quad([[k - 1, -1, 0], [k - 1, 1, 0], [k, 1, 0], [k, -1, 0]], 0, 1, 0, true);
       quad([[k - 1, 1, -thick], [k - 1, -1, -thick], [k, -1, -thick], [k, 1, -thick]], 0, -1, 0);
       if (!half[1].joined) quad([[k - 1, 1, 0], [k - 1, 1, low], [k, 1, low], [k, 1, 0]], m.x, 0, m.z);
       if (!half[0].joined) quad([[k - 1, -1, low], [k - 1, -1, 0], [k, -1, 0], [k, -1, low]], -m.x, 0, -m.z);
+      // 도심 고가도로 바깥쪽 콘크리트 난간(파라펫): 땅으로 내려앉는 끝에서는 높이가 0 으로 줄어듭니다.
+      const ph0 = parapetH(k - 1), ph1 = parapetH(k);
+      if (ph0 > 0.01 || ph1 > 0.01) {
+        if (!half[1].joined) {
+          const o0 = half[1].w[k - 1], o1 = half[1].w[k], i0 = o0 - PARAPET_W_M, i1 = o1 - PARAPET_W_M;
+          quadW([[k - 1, o0, ph0], [k - 1, o0, 0], [k, o1, 0], [k, o1, ph1]], m.x, 0, m.z);
+          quadW([[k - 1, i0, ph0], [k - 1, o0, ph0], [k, o1, ph1], [k, i1, ph1]], 0, 1, 0);
+          quadW([[k - 1, i0, 0], [k - 1, i0, ph0], [k, i1, ph1], [k, i1, 0]], -m.x, 0, -m.z);
+        }
+        if (!half[0].joined) {
+          const o0 = -half[0].w[k - 1], o1 = -half[0].w[k], i0 = o0 + PARAPET_W_M, i1 = o1 + PARAPET_W_M;
+          quadW([[k - 1, o0, 0], [k - 1, o0, ph0], [k, o1, ph1], [k, o1, 0]], -m.x, 0, -m.z);
+          quadW([[k - 1, o0, ph0], [k - 1, i0, ph0], [k, i1, ph1], [k, o1, ph1]], 0, 1, 0);
+          quadW([[k - 1, i0, ph0], [k - 1, i0, 0], [k, i1, 0], [k, i1, ph1]], m.x, 0, m.z);
+        }
+      }
     }
-    // 교각: 끝 교대 사이를 고르게 나눈 자리에 벽 하나씩. 땅 · 물 밑은 지형이 가립니다.
+    if (isViaduct) continue;
+    // 교각(물 위 다리 전용): 끝 교대 사이를 고르게 나눈 자리에 벽 하나씩. 땅 · 물 밑은 지형이 가립니다.
     const free = len - 2 * ABUT_M, piers = free < 20 ? 0 : Math.max(1, Math.round(free / PIER_STEP_M) - 1);
     for (let q = 1; q <= piers; q++) {
       const s = ABUT_M + (free * q) / (piers + 1);
@@ -502,6 +634,10 @@ attribute vec3 aDeckEnd;   // 끝점(동 · 남)과 그 땅 높이를 따르는 
 // g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
 float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckT < 0.5) return bf_groundElev(g);
+  if (aDeckT >= 2.5) {
+    float h = bf_groundElev(aDeckAB.xy - eyeOffset) + (aDeckT - 3.0);
+    return max(h, bf_groundElev(gOwn)) + ${DECK_LIFT_M.toFixed(2)};
+  }
   float h = mix(bf_groundElev(aDeckAB.xy - eyeOffset), bf_groundElev(aDeckAB.zw - eyeOffset), aDeckT - 1.0);
   if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
   return max(h, bf_groundElev(gOwn)) + ${DECK_LIFT_M.toFixed(2)};
@@ -548,7 +684,7 @@ float bf_deckCity(vec2 g, float pool) {
 export const DECK_MATERIAL_GLSL = /* glsl */ `
   if (vStyle > 3.5) {
     outMatAlb = vec3(0.15, 0.148, 0.142);
-    if (n.y > 0.5) {
+    if (n.y > 0.5 && vWallCoord.z > 0.1) {
       float dkCode = floor(vWallCoord.w + 0.5), dkHalf = vWallCoord.z, dkX = vWallCoord.x, dkA = abs(dkX);
       float dkLanes = mod(dkCode, 8.0);
       bool dkJoin = mod(floor(dkCode / (dkX < 0.0 ? 8.0 : 16.0)), 2.0) > 0.5;

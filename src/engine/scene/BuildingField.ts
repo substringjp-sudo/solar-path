@@ -17,7 +17,7 @@ import {
   createEmptyBuildingHeightTexture,
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
-import { appendDeckMesh, buildDeckMesh, deckAt, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { appendDeckMesh, buildDeckMesh, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
 import { riversOn } from '../../utils/terrain/riverTrial';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
@@ -25,6 +25,8 @@ import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { FarBuildingLightData, FarRoadMeshData } from '../../utils/buildings/farBuildingsLoad';
 import type { CityLightPointData } from '../../utils/buildings/cityLightPoints';
+import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
+import { buildSignalPrototype, buildTreePrototype, extractStreetTrees, type PropMeshPrototype, type StreetPropInstances } from '../../utils/buildings/streetProps';
 import {
   BUILDING_VERT,
   LAMP_VERT, LAMP_FRAG,
@@ -149,6 +151,12 @@ export interface BuildingFieldHandle {
   setCityLightGlow: (glow: number) => void;
   /** 2026-11-23 근·중거리(400 m 이내, 300 m 까지 원형 유지)의 실제 3D 가로등 형태(기둥·팔·갓·전구). */
   lampMesh3D: THREE.Mesh;
+  /** 근·중거리(420 m 이내) 보도 가로수 및 공원·녹지 나무 3D 인스턴스 메시. */
+  treeMesh3D: THREE.Mesh;
+  /** 근·중거리(420 m 이내) 간선도로 교차로 신호등 3D 인스턴스 메시. */
+  signalMesh3D: THREE.Mesh;
+  /** 도시 마스크로부터 근·중거리 가로수/공원 나무와 교차로 신호등을 갱신합니다. */
+  setStreetProps: (mask: UrbanMaskResult | null | undefined) => void;
   /** 가로등 자리(동 x, 남 z, m) 쌍과 선택적 도로 방향 벡터(dx, dz). null 이면 지웁니다. */
   setLamps: (xz: Float32Array | null | undefined, dirs?: Float32Array | null | undefined) => void;
   /** 원거리(1~30 km) 도로 중심선 일렬 가로등 자리(동 x, 남 z, m) 쌍. */
@@ -440,26 +448,55 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     depthWrite: true,
     depthTest: true,
   });
-  const emptyInstGeo = new THREE.InstancedBufferGeometry();
-  emptyInstGeo.attributes.position = lampProto.attributes.position;
-  emptyInstGeo.attributes.normal = lampProto.attributes.normal;
-  emptyInstGeo.attributes.aPart = lampProto.attributes.aPart;
-  emptyInstGeo.instanceCount = 0;
-  const lampMesh3D = new THREE.Mesh(emptyInstGeo, lamp3DMaterial);
+  const makeProtoGeo = (proto: PropMeshPrototype): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(proto.positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(proto.normals, 3));
+    g.setAttribute('aPart', new THREE.Float32BufferAttribute(proto.parts, 1));
+    return g;
+  };
+  const makeEmptyInstGeo = (protoGeo: THREE.BufferGeometry): THREE.InstancedBufferGeometry => {
+    const g = new THREE.InstancedBufferGeometry();
+    g.attributes.position = protoGeo.attributes.position;
+    g.attributes.normal = protoGeo.attributes.normal;
+    g.attributes.aPart = protoGeo.attributes.aPart;
+    g.instanceCount = 0;
+    return g;
+  };
+  const lampMesh3D = new THREE.Mesh(makeEmptyInstGeo(lampProto), lamp3DMaterial);
   lampMesh3D.name = 'streetLamps3D';
   lampMesh3D.frustumCulled = false;
   lampMesh3D.visible = false;
+
+  const treeProto = makeProtoGeo(buildTreePrototype());
+  const treeMesh3D = new THREE.Mesh(makeEmptyInstGeo(treeProto), lamp3DMaterial);
+  treeMesh3D.name = 'streetTrees3D';
+  treeMesh3D.frustumCulled = false;
+  treeMesh3D.visible = false;
+
+  const signalProto = makeProtoGeo(buildSignalPrototype());
+  const signalMesh3D = new THREE.Mesh(makeEmptyInstGeo(signalProto), lamp3DMaterial);
+  signalMesh3D.name = 'trafficSignals3D';
+  signalMesh3D.frustumCulled = false;
+  signalMesh3D.visible = false;
 
   let hasLamps = false;
   let hasFarLights = false;
   let hasFarRoads = false;
   let hasCityLights = false;
   let nearLampCount = 0;
+  let nearTreeCount = 0;
+  let nearSignalCount = 0;
   let rawLampXZ: Float32Array | null = null;
   let rawLampDirs: Float32Array | null = null;
   let rawFarLampXZ: Float32Array | null = null;
+  let rawUrbanMask: UrbanMaskResult | null = null;
+  let rawTreeProps: StreetPropInstances | null = null;
+  let rawSignalProps: StreetPropInstances | null = null;
   let lastLampFilterEastM = Number.NaN;
   let lastLampFilterSouthM = Number.NaN;
+  let lastPropFilterEastM = Number.NaN;
+  let lastPropFilterSouthM = Number.NaN;
   const NEAR_LAMP_RADIUS_M = 435;
 
   let currentGeo = emptyGeo;
@@ -475,8 +512,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const [x, z, urban] = at(i), dx = urban ? deckLampDx : 0, dz = urban ? deckLampDz : 0;
       const hit = deckAt(decks, x + dx, z + dz, 4);
       if (!hit) continue;
-      ab.set([hit.deck.a.x - dx, hit.deck.a.z - dz, hit.deck.b.x - dx, hit.deck.b.z - dz], i * 4);
-      t[i] = 1 + hit.t;
+      const enc = deckLampEncoding(hit, dx, dz);
+      ab.set(enc.ab, i * 4);
+      t[i] = enc.t;
     }
     return { ab, t };
   };
@@ -581,6 +619,67 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     old3D.dispose();
   };
 
+  const rebuildPropInstancedMesh = (
+    targetMesh: THREE.Mesh,
+    protoGeo: THREE.BufferGeometry,
+    props: StreetPropInstances | null,
+    eastM: number,
+    southM: number,
+  ): number => {
+    const oldGeo = targetMesh.geometry;
+    const instGeo = makeEmptyInstGeo(protoGeo);
+    const xz = props?.xz;
+    const dirs = props?.dirs;
+    const n = xz ? Math.floor(xz.length / 2) : 0;
+    let kept = 0;
+    if (n > 0) {
+      const r2 = NEAR_LAMP_RADIUS_M * NEAR_LAMP_RADIUS_M;
+      const keepIdx: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const dx = xz![i * 2] - eastM;
+        const dz = xz![i * 2 + 1] - southM;
+        if (dx * dx + dz * dz <= r2) keepIdx.push(i);
+      }
+      kept = keepIdx.length;
+      if (kept > 0) {
+        const xzAttr = new Float32Array(kept * 2);
+        const dirAttr = new Float32Array(kept * 2);
+        for (let k = 0; k < kept; k++) {
+          const i = keepIdx[k];
+          xzAttr[k * 2] = xz![i * 2];
+          xzAttr[k * 2 + 1] = xz![i * 2 + 1];
+          if (dirs && dirs.length >= (i + 1) * 2) {
+            dirAttr[k * 2] = dirs[i * 2];
+            dirAttr[k * 2 + 1] = dirs[i * 2 + 1];
+          } else {
+            dirAttr[k * 2] = 1;
+            dirAttr[k * 2 + 1] = 0;
+          }
+        }
+        instGeo.setAttribute('aLampXZ', new THREE.InstancedBufferAttribute(xzAttr, 2));
+        instGeo.setAttribute('aLampDir', new THREE.InstancedBufferAttribute(dirAttr, 2));
+        if (riversOn()) {
+          instGeo.setAttribute('aDeckAB', new THREE.InstancedBufferAttribute(new Float32Array(kept * 4), 4));
+          instGeo.setAttribute('aDeckT', new THREE.InstancedBufferAttribute(new Float32Array(kept), 1));
+        }
+        instGeo.instanceCount = kept;
+      }
+    }
+    targetMesh.geometry = instGeo;
+    oldGeo.dispose();
+    return kept;
+  };
+
+  const rebuildNearStreetProps = (eastM: number, southM: number, force = false) => {
+    if (!force && Number.isFinite(lastPropFilterEastM) && Math.hypot(eastM - lastPropFilterEastM, southM - lastPropFilterSouthM) < 25) {
+      return;
+    }
+    lastPropFilterEastM = eastM;
+    lastPropFilterSouthM = southM;
+    nearTreeCount = rebuildPropInstancedMesh(treeMesh3D, treeProto, rawTreeProps, eastM, southM);
+    nearSignalCount = rebuildPropInstancedMesh(signalMesh3D, signalProto, rawSignalProps, eastM, southM);
+  };
+
   const rebuildLampPointsGeometry = () => {
     const old = lampPoints.geometry;
     const geo = new THREE.BufferGeometry();
@@ -672,6 +771,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farRoadMesh.visible = hasFarRoads && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
+    treeMesh3D.visible = nearTreeCount > 0 && eyeH <= 220;
+    signalMesh3D.visible = nearSignalCount > 0 && eyeH <= 220;
   };
 
   return {
@@ -709,6 +810,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       syncVisibility();
     },
     lampMesh3D,
+    treeMesh3D,
+    signalMesh3D,
     material,
     setFarBuildingLights: (data) => {
       const old = farLightPoints.geometry;
@@ -777,6 +880,14 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (pixelRatio != null && Number.isFinite(pixelRatio)) uniforms.uLampPx.value = Math.max(1, pixelRatio);
       syncVisibility();
     },
+    setStreetProps: (mask) => {
+      rawUrbanMask = mask ?? null;
+      rawTreeProps = mask ? extractStreetTrees(mask, decksNow(), 420) : null;
+      rawSignalProps = mask?.signals ?? null;
+      const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
+      rebuildNearStreetProps(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      syncVisibility();
+    },
     setBuildings: (data) => {
       serial++;
       const decksBefore = rawBuildingData?.bridges;
@@ -785,6 +896,11 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         deckMesh = data?.bridges ? buildDeckMesh(data.bridges) : null;
         refreshDeckLamps(true);
         if (rawFarRoads) farRoadMesh.geometry.setIndex(new THREE.BufferAttribute(farRoadIndices(rawFarRoads), 1));
+        if (rawUrbanMask) {
+          rawTreeProps = extractStreetTrees(rawUrbanMask, data?.bridges, 420);
+          const uOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
+          rebuildNearStreetProps(uOff?.x ?? 0, uOff?.y ?? 0, true);
+        }
       }
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildBuildingGeometry(curOff?.x ?? 0, curOff?.y ?? 0);
@@ -825,7 +941,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(ex, sz);
       refreshDeckLamps(false);
-      if (hasLamps) { rebuildNearLamps3D(ex, sz, false); syncVisibility(); }
+      let needSync = false;
+      if (hasLamps) { rebuildNearLamps3D(ex, sz, false); needSync = true; }
+      if (rawTreeProps || rawSignalProps) { rebuildNearStreetProps(ex, sz, false); needSync = true; }
+      if (needSync) syncVisibility();
     },
     setPatch: (patch, eyePatch, farPatch) => {
       const dp = (material.userData.demPatches ??= {}) as Record<string, DemPatch | null | undefined>;
@@ -888,6 +1007,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       cityLightMaterial.dispose();
       lampMesh3D.geometry.dispose();
       lampProto.dispose();
+      treeMesh3D.geometry.dispose();
+      treeProto.dispose();
+      signalMesh3D.geometry.dispose();
+      signalProto.dispose();
       lamp3DMaterial.dispose();
     },
   };
@@ -910,6 +1033,8 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.farLightPoints.position.copy(camera.position);
   handle.cityLightPoints.position.copy(camera.position);
   handle.lampMesh3D.position.copy(camera.position);
+  handle.treeMesh3D.position.copy(camera.position);
+  handle.signalMesh3D.position.copy(camera.position);
   handle.distMesh.visible = handle.mesh.visible;
   handle.litMesh.visible = handle.mesh.visible;
 }

@@ -649,6 +649,7 @@ export function clearBuildingsForLocationJump(
   c.mergedBuildingRef.current = null;
   c.buildingFieldRef.current?.setBuildings(null);
   c.buildingFieldRef.current?.setLamps(null);
+  c.buildingFieldRef.current?.setStreetProps(null);
   c.terrainFieldRef.current?.setBuildingHeightMap?.(null);
   c.bldCenterRef.current = { lat, lng };
   c.sceneDirtyRef.current = true;

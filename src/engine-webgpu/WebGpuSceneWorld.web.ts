@@ -729,6 +729,7 @@ export class WebGpuSceneWorld {
   setUrbanMask(mask: UrbanMaskResult | null): void {
     if (this.disposed) return;
     this.streetLamps.setNear(mask?.lamps, mask?.lampDirs);
+    this.streetLamps.setProps(mask);
     this.bridgeDecks.setNearLamps(mask?.lamps, mask?.lampDirs);
 
     const prevUrban = this.urbanTex;

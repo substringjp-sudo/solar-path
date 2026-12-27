@@ -35,9 +35,14 @@ struct DeckVsOut {
 
 @vertex
 fn vsMain(in: DeckVsIn) -> DeckVsOut {
-  var h = mix(sampleDemElevM(in.deckAB.xy), sampleDemElevM(in.deckAB.zw), in.deckT - 1.0);
-  if (in.deckEnd.z > 0.0) {
-    h = mix(h, sampleDemElevM(in.deckEnd.xy), in.deckEnd.z);
+  var h: f32;
+  if (in.deckT >= 2.5) {
+    h = sampleDemElevM(in.deckAB.xy) + (in.deckT - 3.0);
+  } else {
+    h = mix(sampleDemElevM(in.deckAB.xy), sampleDemElevM(in.deckAB.zw), in.deckT - 1.0);
+    if (in.deckEnd.z > 0.0) {
+      h = mix(h, sampleDemElevM(in.deckEnd.xy), in.deckEnd.z);
+    }
   }
   let deckY = max(h, sampleDemElevM(in.position.xz)) + ${DECK_LIFT_M.toFixed(2)} + in.position.y - earthCurvatureDrop(in.position.xz);
   let worldPos = vec3<f32>(in.position.x, deckY, in.position.z);
@@ -109,8 +114,9 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
   let dkPy = max(abs(dpdx(in.wallCoord.y)) + abs(dpdy(in.wallCoord.y)), 0.02);
 
   let n = normalize(in.normal);
+  let isRoadTop = n.y > 0.5 && in.wallCoord.z > 0.1;
   var albedo = vec3<f32>(0.15, 0.148, 0.142);
-  if (n.y > 0.5) {
+  if (isRoadTop) {
     albedo = deckTopAlbedo(in.wallCoord, in.distM, dkPx, dkPy);
   } else if (n.y < -0.5) {
     albedo *= 0.35;
@@ -124,7 +130,7 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
   var rad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
   let lampGlow = world.building.y;
-  if (n.y > 0.5 && lampGlow > 0.005) {
+  if (isRoadTop && lampGlow > 0.005) {
     var best = 0.0;
     for (var i = 0u; i < ${DECK_LAMPS_MAX}u; i = i + 1u) {
       let lp = deckLamps.lamps[i];

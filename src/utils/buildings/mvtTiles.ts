@@ -17,6 +17,7 @@ import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRas
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
 import { clearPaveUnderDecks, loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
+import { loadTrafficSignals, type StreetPropInstances } from './streetProps';
 import { riversOn } from '../terrain/riverTrial';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -571,6 +572,8 @@ export interface UrbanMaskResult {
   nearGround?: Uint8Array; nature?: Uint8Array;   // 실험: 포장 텍스처 아래 차선 · 건물 거리(nearGround.ts) / 위성 땅 종류 세 겹(landcoverTiles.ts)
   /** 4채널 토지피복 RGBA8 (size²×4: R=숲, G=초원·공원, B=논밭, A=모래·해변). 구버전 UMK2 캐시/네이티브에서는 undefined. */
   landcover?: Uint8Array;
+  /** 교차로 3D 신호등 배치 (동 x, 남 z, m + 도로 안쪽 단위 방향). 캐시된 z=13 MVT 에서 계산. */
+  signals?: StreetPropInstances;
   /**
    * 받지 못한 타일 수. 타일 하나가 늦거나 실패해도 나머지로 마스크를 만들기 때문에(전부 실패해야 null), 0 보다 크면 그 타일 자리의
    * 물·건물·도로가 빠진 **일부 마스크**입니다. 서 있을 자리 찾기가 "강·호수를 거르지 못했다"고 알리는 데 씁니다(2026-11-19).
@@ -699,8 +702,11 @@ export async function fetchUrbanMask(
   opts: { halfM?: number; size?: number; signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<UrbanMaskResult | null> {
   const mask = await buildUrbanMask(lat, lon, opts);
-  if (!mask || !riversOn() || opts.signal?.aborted) return mask;
-  return clearPaveUnderDecks(mask, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리는 상판으로 서므로 그 아래 도로 칠은 지움
+  if (!mask || opts.signal?.aborted) return mask;
+  const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal).catch(() => null)) ?? undefined;
+  const withSignals = signals && !mask.signals ? { ...mask, signals } : mask;
+  if (!riversOn() || opts.signal?.aborted) return withSignals;
+  return clearPaveUnderDecks(withSignals, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리는 상판으로 서므로 그 아래 도로 칠은 지움
 }
 
 async function buildUrbanMask(
