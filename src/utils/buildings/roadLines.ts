@@ -19,7 +19,8 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader): Promise<R
       const cls = String(f.props.class ?? '').toLowerCase(), widthM = mvt.roadWidthM[cls];
       const brunnel = String(f.props.brunnel ?? '');
       if (f.type !== 2 || !widthM || brunnel === 'tunnel') continue;
-      if (brunnel === 'bridge' && widthM >= 5) continue;
+      const rawLayer = Number(f.props.layer);
+      if ((brunnel === 'bridge' || (Number.isFinite(rawLayer) && rawLayer >= 1)) && widthM >= 5) continue;
       for (const ring of f.rings) for (const piece of clipToTile(ring, ext)) {
         const bridge = String(f.props.brunnel ?? '') === 'bridge';
         const pts = new Float32Array(piece.length * 2);
