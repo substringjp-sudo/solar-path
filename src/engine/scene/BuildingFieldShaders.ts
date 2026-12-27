@@ -22,9 +22,9 @@ bool bf_isBehindTerrain(float slantM, bool isBldLight) {
   vec2 uv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
   if (uTerrainDistTimewarpOn > 0.5) {
     vec3 h = uTerrainDistTimewarpH * vec3(uv * 2.0 - 1.0, 1.0);
-    if (h.z <= 1e-4) return false;
+    if (h.z <= 1e-4) return true;
     vec2 twUv = (h.xy / h.z) * 0.5 + 0.5;
-    if (twUv.x < 0.002 || twUv.x > 0.998 || twUv.y < 0.002 || twUv.y > 0.998) return false;
+    if (twUv.x < 0.002 || twUv.x > 0.998 || twUv.y < 0.002 || twUv.y > 0.998) return true;
     uv = twUv;
   }
   vec4 td = texture2D(uTerrainDistTex, uv);
