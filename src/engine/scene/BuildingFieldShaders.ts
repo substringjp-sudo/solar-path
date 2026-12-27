@@ -15,9 +15,18 @@ ${TERRAIN_DIST_GLSL}
 uniform sampler2D uTerrainDistTex;
 uniform float uTerrainDistOn;
 uniform vec2 uTerrainDistRes;
+uniform float uTerrainDistTimewarpOn;
+uniform mat3 uTerrainDistTimewarpH;
 bool bf_isBehindTerrain(float slantM, bool isBldLight) {
   if (uTerrainDistOn < 0.5) return false;
   vec2 uv = clamp(gl_FragCoord.xy / max(uTerrainDistRes, vec2(1.0)), vec2(0.0), vec2(1.0));
+  if (uTerrainDistTimewarpOn > 0.5) {
+    vec3 h = uTerrainDistTimewarpH * vec3(uv * 2.0 - 1.0, 1.0);
+    if (h.z <= 1e-4) return false;
+    vec2 twUv = (h.xy / h.z) * 0.5 + 0.5;
+    if (twUv.x < 0.002 || twUv.x > 0.998 || twUv.y < 0.002 || twUv.y > 0.998) return false;
+    uv = twUv;
+  }
   vec4 td = texture2D(uTerrainDistTex, uv);
   float terKm = terrainDistDecodeKm(td);
   if (terKm > 1e8) return false;
