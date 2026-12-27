@@ -10,7 +10,11 @@ fix-far-dem.py — 먼 땅(줌 7~10) 공개 고도 타일에서 **가짜 봉우�
 고침: 걸린 화소와 거기 이어진 비탈만 — 땅은 Copernicus 평균, 바다는 둘레의 원래 깊이로 메움. 나머지 화소는 원본 바이트 값 그대로.
 
   uv run --with numpy --with scipy --with pillow --with rasterio python tools/geo/fix-far-dem.py --regions kr,jp --out .cache/far-dem/out
-줌 7 타일 하나(약 280 km)씩 처리하므로 메모리 · 디스크가 지역 크기와 무관합니다. 결과를 서버 목록에 넣는 일은 하지 않습니다.
+  전 세계: … python tools/geo/fix-far-dem.py --world --workers 3 --drop-cache --work .cache/far-dem/world --filename far_dem_fix_world_v1.pmtiles
+줌 7 타일 하나(약 280 km)씩 처리하고 덩이마다 저장하므로, 끊겨도 같은 명령으로 이어집니다. 결과를 서버 목록에 넣는 일은 하지 않습니다.
+
+고치지 않고 남기는 곳: 넓은 땅을 바다로 바꾸게 되는 덩어리(기록의 skipped), 기준 자료에 없는 1° 칸인데 땅이 넓은 곳(unknown).
+넓게 어긋난 땅은 고침 — 예: 그린란드 빙상은 AWS 가 얼음 표면이 아니라 바닥 바위라 1,400 m 낮음. AWS 의 호수는 수면 높이라 따로 다루지 않음.
 """
 from __future__ import annotations
 
@@ -20,7 +24,11 @@ import importlib.util
 import io
 import json
 import math
+import os
+import re
+import shutil
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -28,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt, label, map_coordinates, maximum_filter, minimum_filter
+from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt, label, map_coordinates, maximum_filter, maximum_position, minimum_filter, minimum_position
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -41,6 +49,8 @@ AWS = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 COP = "https://copernicus-dem-90m.s3.amazonaws.com/{0}/{0}.tif"
 ZB, ZR = 7, 11          # 처리 덩이 줌 · 기준 자료를 펴는 줌
 PAD = 32                # 기준 격자 둘레 여유(줌 10 화소)
+RELIEF_SHARE = 0.1      # 문턱 = max(--margin, 둘레 높낮이 차의 이 몫)
+BROAD_KM2 = 50.0        # 이보다 넓은 '땅'을 바다로 바꾸게 되면 고치지 않고 기록만
 EARTH = 40075016.686
 
 
@@ -63,7 +73,7 @@ def get(url: str, dst: Path) -> bytes | None:
     else:
         raise RuntimeError(f"{url}: {err}")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(".tmp")
+    tmp = dst.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(data)
     tmp.replace(dst)
     return data or None
@@ -87,6 +97,15 @@ def to_rgb(h: np.ndarray) -> np.ndarray:
 
 def cop_name(la: int, lo: int) -> str:
     return f"Copernicus_DSM_COG_30_{'N' if la >= 0 else 'S'}{abs(la):02d}_00_{'E' if lo >= 0 else 'W'}{abs(lo):03d}_00_DEM"
+
+
+def cop_cells(cache: Path) -> set[tuple[int, int]]:
+    """GLO-90 에 있는 1° 칸 (위도, 경도) 목록."""
+    txt = get("https://copernicus-dem-90m.s3.amazonaws.com/tileList.txt", cache / "cop90_tileList.txt").decode()
+    out = set()
+    for m in re.finditer(r"COG_30_([NS])(\d\d)_00_([EW])(\d\d\d)_00_DEM", txt):
+        out.add((int(m[2]) * (1 if m[1] == "N" else -1), int(m[4]) * (1 if m[3] == "E" else -1)))
+    return out
 
 
 def reference(bx: int, by: int, cache: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -130,22 +149,37 @@ def reduce_to(ref, z: int):
     return b(m).mean((1, 3)), b(hi).max((1, 3)), b(lo).min((1, 3))
 
 
-def repair(a: np.ndarray, m: np.ndarray, hi: np.ndarray, lo: np.ndarray, px_m: float, radius: float, margin: float):
-    """a: 원본 높이, m/hi/lo: 같은 격자의 기준. → (고친 높이, 바뀐 화소, 봉우리 씨앗, 구덩이 씨앗, 초과 높이)"""
+def repair(a: np.ndarray, m: np.ndarray, hi: np.ndarray, lo: np.ndarray, px_m: float, radius: float, margin: float, known=True):
+    """a: 원본 높이, m/hi/lo: 같은 격자의 기준. → (고친 높이, 바뀐 화소, 봉우리 씨앗, 구덩이 씨앗, 초과 높이, 남긴 넓은 곳). known: 기준이 있는 화소"""
     q = max(1, math.ceil(radius / px_m))
     top, bot = maximum_filter(hi, 2 * q + 1), minimum_filter(lo, 2 * q + 1)
     over = a - top
+    # 기준도 90 m 평균이라 뾰족한 꼭대기를 낮게 담음(융프라우 · 마테호른 30~100 m) → 둘레가 험할수록 문턱을 높임
+    margin = np.maximum(margin, RELIEF_SHARE * (top - bot))
     peak = over > margin
     pit = (a < bot - margin) & (bot > 1) & (top - bot > 2)     # 물(0 m) · 잔잔한 호수면이 섞인 둘레는 바닥 깊이일 수 있음
-    seed = peak | pit
+    a_km2 = (px_m / 1000) ** 2
+    seed = (peak | pit) & known
+    peak, pit = peak & known, pit & known
+    skipped: list = []
     if not seed.any():
-        return a, seed, peak, pit, over
+        return a, seed, peak, pit, over, skipped
     # 씨앗에 이어진 비탈: 바로 옆 칸까지의 실제 높이 범위를 margin/2 넘게 벗어난 화소만(보통 산비탈의 어긋남은 안 건드림)
     near_hi, near_lo = maximum_filter(hi, 3), minimum_filter(lo, 3)
     skirt = ((a > near_hi + margin / 2) | ((a < near_lo - margin / 2) & (near_lo > 1))) & (distance_transform_edt(~seed) * px_m < 3000)
-    bad = binary_dilation(binary_propagation(seed, mask=skirt | seed), iterations=1)
+    core = binary_propagation(seed, mask=skirt | seed)
+    L, n = label(core, np.ones((3, 3)))
+    size = np.bincount(L.ravel(), minlength=n + 1) * a_km2
+    for j in 1 + np.where(size[1:] > max(BROAD_KM2, 12 * a_km2))[0]:      # 줌 7 은 한 화소가 약 1 km²라 화소 수로도 막음
+        rr, cc = np.where(L == j)
+        if (np.abs(m[rr, cc]) <= 0.01).mean() < 0.5:
+            continue
+        skipped.append((int(rr[len(rr) // 2]), int(cc[len(cc) // 2]), round(float(size[j]), 1), round(float(np.median((a - m)[rr, cc])), 1)))
+        core[rr, cc] = False
+    peak, pit = peak & core, pit & core
+    bad = binary_dilation(core, iterations=1) & known
     out = a.copy()
-    sea = m <= 0.01
+    sea = np.abs(m) <= 0.01
     out[bad & ~sea] = m[bad & ~sea]
     if (bad & sea).any():
         good = ~bad & sea & (a <= 0)
@@ -154,7 +188,7 @@ def repair(a: np.ndarray, m: np.ndarray, hi: np.ndarray, lo: np.ndarray, px_m: f
             out[bad & sea] = np.minimum(a[tuple(ix)][bad & sea], -1)
         else:
             out[bad & sea] = -1
-    return out, bad, peak, pit, over
+    return out, bad, peak, pit, over, skipped
 
 
 def ll(z: int, x: float, y: float) -> tuple[float, float]:
@@ -162,101 +196,175 @@ def ll(z: int, x: float, y: float) -> tuple[float, float]:
     return round(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n)))), 4), round(x / n * 360 - 180, 4)
 
 
+EDGES = np.array([0, 5, 10, 15, 20, 30, 40, 60, 100, 200, 500, 1e5])
+
+
+def chunk(job) -> str:
+    """줌 7 타일 하나를 검사 · 수정해 work/tiles 와 work/chunks/<x>_<y>.json 으로 저장."""
+    bx, by, want, cells, a_ = job
+    cache, work, t0 = Path(a_["cache"]), Path(a_["work"]), time.time()
+    ref = reference(bx, by, cache)
+    rec = {"tiles": 0, "spots": [], "skipped": [], "unknown": [], "hist": {}, "px": {}}
+    known10 = np.ones(ref[0].shape, bool)
+    for z in range(10, ZB - 1, -1):         # 자세한 줌부터: 기준이 빠진 칸 판정을 줌 10 에서 한 번
+        k = 1 << (z - ZB)
+        tiles = [t for t in want.get(z, ()) if t[0] >> (z - ZB) == bx and t[1] >> (z - ZB) == by]
+        if not tiles:
+            continue
+        m, hi, lo = reduce_to(ref, z)
+        p = PAD >> (10 - z)
+        cut = np.s_[p:-p, p:-p]
+        paths = [cache / "aws" / f"{z}_{x}_{y}.png" for x, y in tiles]
+        with cf.ThreadPoolExecutor(16) as ex:
+            pngs = list(ex.map(lambda t: get(AWS.format(z=z, x=t[0][0], y=t[0][1]), t[1]), zip(tiles, paths)))
+        a = np.full((256 * k, 256 * k), np.nan, np.float32)
+        for (tx, ty), d in zip(tiles, pngs):
+            if d is not None:
+                r, c = (ty - by * k) * 256, (tx - bx * k) * 256
+                a[r:r + 256, c:c + 256] = decode(d)
+        miss = np.isnan(a)
+        full = m.copy()
+        full[cut] = np.where(miss, m[cut], a)
+        if z == 10 and cells is not None:
+            n10 = 256 * 1024
+            la = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * (by * 2048 - PAD + np.arange(known10.shape[0]) + .5) / n10))))
+            lon = (bx * 2048 - PAD + np.arange(known10.shape[1]) + .5) / n10 * 360 - 180
+            fla, flo = np.floor(la).astype(int), np.floor(lon).astype(int)
+            for cla in np.unique(fla):
+                for clo in np.unique(flo):
+                    if (int(cla), int((clo + 180) % 360 - 180)) in cells:
+                        continue
+                    ix = np.ix_(fla == cla, flo == clo)
+                    if (full[ix] > 5).mean() > 0.02:
+                        known10[ix] = False
+                        rec["unknown"].append([int(cla), int(clo)])
+        kk = 1 << (10 - z)
+        kn = known10.reshape(m.shape[0], kk, m.shape[1], kk).all((1, 3))
+        px_m = EARTH * math.cos(math.radians(ll(ZB, bx, by + 0.5)[0])) / (256 << z)
+        new, bad, peak, pit, over, skipped = repair(full, m, hi, lo, px_m, a_["radius"], a_["margin"], kn)
+        rec["hist"][z] = np.histogram(np.where(miss | ~kn[cut], -1, over[cut]), EDGES)[0].tolist()
+        rec["px"][z] = int((~miss).sum())
+        new, bad, peak, pit = new[cut], bad[cut] & ~miss, peak[cut] & ~miss, pit[cut] & ~miss
+        at = lambda r, c: ll(z, bx * k + (c + .5) / 256, by * k + (r + .5) / 256)  # noqa: E731
+        for r, c, km2, d in skipped:
+            rec["skipped"].append([z, *at(r - p, c - p), km2, d])
+        for kind, sd in (("봉우리", peak), ("구덩이", pit)):
+            L, n = label(sd, np.ones((3, 3)))
+            if not n:
+                continue
+            pick = (maximum_position if kind == "봉우리" else minimum_position)(a, L, range(1, n + 1))
+            cnt = np.bincount(L.ravel(), minlength=n + 1)
+            for j, (r, c) in enumerate(pick, 1):
+                la_, lo_ = at(r, c)
+                rec["spots"].append({"z": z, "kind": kind, "lat": la_, "lon": lo_, "m": round(float(a[r, c]), 1), "ref": round(float(m[cut][r, c]), 1),
+                                     "to": round(float(new[r, c]), 1), "px": int(cnt[j])})
+        for (tx, ty), d in zip(tiles, pngs):
+            r, c = (ty - by * k) * 256, (tx - bx * k) * 256
+            b = bad[r:r + 256, c:c + 256]
+            if d is None or not b.any():
+                continue
+            rgb = np.asarray(Image.open(io.BytesIO(d)).convert("RGB")).copy()
+            rgb[b] = to_rgb(new[r:r + 256, c:c + 256])[b]
+            (work / "tiles" / f"{z}_{tx}_{ty}.png").write_bytes(encode(rgb))
+            rec["tiles"] += 1
+        if a_["drop"]:
+            for f in paths:
+                f.unlink(missing_ok=True)
+    rec["sec"] = round(time.time() - t0, 1)
+    tmp = work / "chunks" / f"{bx}_{by}.tmp"
+    tmp.write_text(json.dumps(rec, ensure_ascii=False))
+    tmp.replace(tmp.with_suffix(".json"))
+    return f"{bx}/{by} {ll(ZB, bx + .5, by + .5)} 고친 타일 {rec['tiles']} · 자리 {len(rec['spots'])} · 남김 {len(rec['skipped'])} · 기준 없음 {len(rec['unknown'])} · {rec['sec']}초"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--regions", default="", help="regions.json 이름(쉼표). 'jp' 는 jp-* 전부")
     ap.add_argument("--bbox", action="append", default=[], help="minLon,minLat,maxLon,maxLat (여러 번 가능)")
+    ap.add_argument("--world", action="store_true", help="기준 자료가 있는 모든 땅(남위 60°~북위 84°)")
     ap.add_argument("--radius", type=float, default=1500)
-    ap.add_argument("--margin", type=float, default=20, help="m. 한국 · 일본에서 정상 땅의 초과는 거의 0, 5 m 를 넘는 화소가 0.005 % 뿐이라 20")
+    ap.add_argument("--margin", type=float, default=20, help="m. 한국 · 일본에서 정상 땅의 초과는 거의 0, 5 m 를 넘는 화소가 0.005 %% 뿐이라 20")
     ap.add_argument("--cache", default=".cache/far-dem")
+    ap.add_argument("--work", default=".cache/far-dem/work", help="덩이별 결과(이어하기). 규칙을 바꿨으면 비울 것")
     ap.add_argument("--out", default=".cache/far-dem/out")
     ap.add_argument("--filename", default="far_dem_fix_v1.pmtiles")
-    ap.add_argument("--stats", action="store_true", help="문턱을 정하기 위한 초과 높이 분포만 잼")
-    ap.add_argument("--drop-cache", action="store_true", help="덩이가 끝날 때마다 받은 AWS 타일을 지움(넓은 지역용, 기준 자료는 남음)")
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--drop-cache", action="store_true", help="쓴 원본을 바로 지움(넓은 지역용)")
+    ap.add_argument("--min-free-gb", type=float, default=4, help="디스크 여유가 이보다 적으면 멈춤(이어하기 가능)")
+    ap.add_argument("--pack-only", action="store_true", help="지금까지 된 덩이만 묶음")
     args = ap.parse_args()
-    boxes = [tuple(float(v) for v in b.split(",")) for b in args.bbox]
+    cache, work, out_dir = ROOT / args.cache, ROOT / args.work, ROOT / args.out
+    for d in (work / "tiles", work / "chunks", out_dir, cache / "aws"):
+        d.mkdir(parents=True, exist_ok=True)
+    cells = cop_cells(cache)
     regs = json.loads((HERE / "regions.json").read_text())["regions"]
+    boxes = [tuple(float(v) for v in b.split(",")) for b in args.bbox]
     for r in filter(None, args.regions.split(",")):
         sub = [k for k in regs if k.startswith(f"{r}-") and "dem" in regs[k]]
         boxes += [tuple(regs[k]["bbox"]) for k in (sub or [r])]
+    if args.world:
+        e = 1e-6
+        boxes = [(lo + e, la + e, lo + 1 - e, min(la + 1, 85) - e) for la, lo in cells if -60 <= la < 84]
     if not boxes:
-        ap.error("--regions 또는 --bbox")
-    cache, out_dir = ROOT / args.cache, ROOT / args.out
+        ap.error("--world, --regions 또는 --bbox")
     want = {z: {t for b in boxes for t in demb.tiles_for_bbox(b, z)} for z in range(ZB, 11)}
-    print(f"[far-dem] 덩이 {len(want[ZB])} · 타일 { {z: len(v) for z, v in want.items()} }", flush=True)
-    edges = np.array([0, 5, 10, 15, 20, 30, 40, 60, 100, 200, 500, 1e5])
-    hist = {z: np.zeros(len(edges) - 1, np.int64) for z in want}
-    total = {z: 0 for z in want}
-    fixed: dict[tuple[int, int, int], bytes] = {}
-    spots, t0 = [], time.time()
-    for i, (bx, by) in enumerate(sorted(want[ZB]), 1):
-        ref = reference(bx, by, cache)
-        nb = 0
-        for z in range(ZB, 11):
-            k = 1 << (z - ZB)
-            tiles = [(bx * k + x, by * k + y) for y in range(k) for x in range(k) if (bx * k + x, by * k + y) in want[z]]
-            if not tiles:
-                continue
-            m, hi, lo = reduce_to(ref, z)
-            p = PAD >> (10 - z)
-            with cf.ThreadPoolExecutor(16) as ex:
-                pngs = list(ex.map(lambda t: get(AWS.format(z=z, x=t[0], y=t[1]), cache / "aws" / f"{z}_{t[0]}_{t[1]}.png"), tiles))
-            a = np.full((256 * k, 256 * k), np.nan, np.float32)
-            for (tx, ty), d in zip(tiles, pngs):
-                if d is None:
-                    continue
-                r, c = (ty - by * k) * 256, (tx - bx * k) * 256
-                a[r:r + 256, c:c + 256] = decode(d)
-            miss = np.isnan(a)
-            full = np.where(miss, m[p:-p, p:-p], a)
-            full = np.pad(full, p, mode="edge")
-            if p:
-                full[:p], full[-p:], full[:, :p], full[:, -p:] = m[:p], m[-p:], m[:, :p], m[:, -p:]
-            lat = ll(ZB, bx, by + 0.5)[0]
-            px_m = EARTH * math.cos(math.radians(lat)) / (256 << z)
-            new, bad, peak, pit, over = repair(full, m, hi, lo, px_m, args.radius, args.margin)
-            cut = np.s_[p:-p, p:-p] if p else np.s_[:, :]
-            ov = np.where(miss, -1, over[cut])
-            hist[z] += np.histogram(ov, edges)[0]
-            total[z] += int((~miss).sum())
-            if args.stats:
-                continue
-            new, bad, peak, pit = new[cut], bad[cut] & ~miss, peak[cut] & ~miss, pit[cut] & ~miss
-            for kind, s in (("봉우리", peak), ("구덩이", pit)):
-                L, n = label(s, np.ones((3, 3)))
-                for j in range(1, n + 1):
-                    rr, cc = np.where(L == j)
-                    v = a[rr, cc]
-                    q = int(v.argmax() if kind == "봉우리" else v.argmin())
-                    la, lon = ll(z, bx * k + (cc[q] + .5) / 256, by * k + (rr[q] + .5) / 256)
-                    spots.append({"z": z, "kind": kind, "lat": la, "lon": lon, "m": round(float(v[q]), 1), "ref": round(float(m[cut][rr[q], cc[q]]), 1),
-                                  "to": round(float(new[rr[q], cc[q]]), 1), "px": len(rr)})
-            for (tx, ty), d in zip(tiles, pngs):
-                r, c = (ty - by * k) * 256, (tx - bx * k) * 256
-                b = bad[r:r + 256, c:c + 256]
-                if d is None or not b.any():
-                    continue
-                rgb = np.asarray(Image.open(io.BytesIO(d)).convert("RGB")).copy()
-                rgb[b] = to_rgb(new[r:r + 256, c:c + 256])[b]
-                fixed[(z, tx, ty)] = encode(rgb)
-                nb += 1
-        print(f"[far-dem] ({i}/{len(want[ZB])}) {bx}/{by} {ll(ZB, bx + .5, by + .5)} 고친 타일 {nb} · {time.time() - t0:.0f}초", flush=True)
-        if args.drop_cache:
-            for f in (cache / "aws").glob("*.png"):
-                f.unlink()
-    for z in hist:
-        print(f"z{z} 화소 {total[z]:,} | 둘레 최고보다 높은 화소:", " ".join(f"{int(edges[j])}m~:{int(h)}" for j, h in enumerate(hist[z])))
-    if args.stats:
-        return 0
-    out_dir.mkdir(parents=True, exist_ok=True)
-    spots.sort(key=lambda s: -abs(s["m"] - s["ref"]))
-    (out_dir / "spots.json").write_text(json.dumps(spots, ensure_ascii=False, indent=0))
-    bb = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
-    if fixed:
+    group: dict = {}
+    for z, ts in want.items():
+        for t in ts:
+            group.setdefault((t[0] >> (z - ZB), t[1] >> (z - ZB)), {}).setdefault(z, []).append(t)
+    todo = [b for b in sorted(group) if not (work / "chunks" / f"{b[0]}_{b[1]}.json").exists()]
+    print(f"[far-dem] 덩이 {len(group)} (남은 것 {len(todo)}) · 타일 { {z: len(v) for z, v in want.items()} }", flush=True)
+    opts = {"cache": str(cache), "work": str(work), "radius": args.radius, "margin": args.margin, "drop": args.drop_cache}
+    t0, fail = time.time(), 0
+    if not args.pack_only and todo:
+        with cf.ProcessPoolExecutor(args.workers) as ex:
+            it, run, done = iter(todo), {}, 0
+            def push():
+                b = next(it, None)
+                if b is not None:
+                    run[ex.submit(chunk, (*b, group[b], cells, opts))] = b
+            for _ in range(args.workers):
+                push()
+            while run:
+                for f in cf.wait(run, return_when=cf.FIRST_COMPLETED).done:
+                    b = run.pop(f)
+                    done += 1
+                    try:
+                        msg = f.result()
+                    except Exception as e:  # noqa: BLE001
+                        fail += 1
+                        msg = f"{b} 실패: {str(e)[:200]}"
+                    print(f"[far-dem] ({done}/{len(todo)}) {msg} · 전체 {(time.time() - t0) / 60:.0f}분", flush=True)
+                    if args.drop_cache:       # 남은 덩이가 안 쓰는 서쪽 기준 자료를 지움(x 순서로 처리)
+                        west = min((r[0] for r in run.values()), default=b[0]) / 128 * 360 - 180 - 0.2
+                        for t in (cache / "cop90").glob("*.tif"):
+                            q = re.search(r"_([EW])(\d{3})_00_DEM", t.name)
+                            if int(q[2]) * (1 if q[1] == "E" else -1) + 1 < west:
+                                t.unlink(missing_ok=True)
+                    if shutil.disk_usage(work).free < args.min_free_gb * 1e9:
+                        print("[far-dem] 디스크 여유 부족 — 멈춤. 같은 명령으로 이어집니다.", flush=True)
+                        it = iter(())
+                    push()
+    # 묶기
+    recs = [json.loads((work / "chunks" / f"{x}_{y}.json").read_text()) for x, y in sorted(group) if (work / "chunks" / f"{x}_{y}.json").exists()]
+    spots = sorted((q for r in recs for q in r["spots"]), key=lambda q: -abs(q["m"] - q["ref"]))
+    (out_dir / (Path(args.filename).stem + ".json")).write_text(json.dumps({
+        "spots": spots, "skipped": [q for r in recs for q in r["skipped"]], "unknown": [q for r in recs for q in r["unknown"]]}, ensure_ascii=False))
+    for z in want:
+        h = np.sum([r["hist"].get(str(z), [0] * (len(EDGES) - 1)) for r in recs], 0) if recs else []
+        print(f"z{z} 화소 {sum(r['px'].get(str(z), 0) for r in recs):,} | 둘레 최고보다 높은 화소:", " ".join(f"{int(EDGES[j])}m~:{int(v)}" for j, v in enumerate(h)))
+    fixed = {}
+    for f in (work / "tiles").glob("*.png"):
+        t = tuple(map(int, f.stem.split("_")))
+        if t[1:] in want.get(t[0], ()):
+            fixed[t] = f.read_bytes()
+    if fixed and not fail and len(recs) == len(group) or args.pack_only:
+        bb = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
         demb.write_pmtiles_v3(out_dir / args.filename, fixed, bb, ZB, 10, metadata={
-            "name": "far-dem-fix", "format": "png", "encoding": "terrarium", "attribution": "Mapzen/AWS Terrain Tiles; Copernicus GLO-90"})
-    print(f"[far-dem] 고친 타일 {len(fixed)}장({ {z: sum(1 for t in fixed if t[0] == z) for z in want} }) · 자리 {len(spots)}곳 → {out_dir}")
-    return 0
+            "name": Path(args.filename).stem, "format": "png", "encoding": "terrarium", "attribution": "Mapzen/AWS Terrain Tiles; Copernicus GLO-90"})
+        print(f"[far-dem] 묶음 → {out_dir / args.filename}")
+    print(f"[far-dem] 덩이 {len(recs)}/{len(group)} · 실패 {fail} · 고친 타일 {len(fixed)}장 {sum(map(len, fixed.values())) / 1e6:.0f} MB · 자리 {len(spots)}곳")
+    return 1 if fail else 0
 
 
 if __name__ == "__main__":
