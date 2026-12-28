@@ -378,7 +378,8 @@ def main() -> int:
                         west = min((r[0] for r in run.values()), default=b[0]) / 128 * 360 - 180 - 0.2
                         for t in (cache / "cop90").glob("*.tif"):
                             q = re.search(r"_([EW])(\d{3})_00_DEM", t.name)
-                            if int(q[2]) * (1 if q[1] == "E" else -1) + 1 < west:
+                            lon = int(q[2]) * (1 if q[1] == "E" else -1)
+                            if -179 < lon + 1 < west:       # 날짜변경선 옆(W180)은 동쪽 끝 덩이가 씀
                                 t.unlink(missing_ok=True)
                     if shutil.disk_usage(work).free < args.min_free_gb * 1e9:
                         print("[far-dem] 디스크 여유 부족 — 멈춤. 같은 명령으로 이어집니다.", flush=True)
