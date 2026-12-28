@@ -563,7 +563,7 @@ void main() {
 }
 `;
 
-/** 근·중거리(400 m 이내) 3D 가로등 · 교차로 신호등 · 가로수/공원나무 공용 셰이더 — urbanMask 도로와 동일한 uUrbanEyeOffset 기준. */
+/** 근·중거리(400 m 이내) 3D 가로등 · 교차로 신호등 · 가로수/공원나무 + 중·원거리(200 m ~ 2.4 km) 크로스카드 숲 군락 공용 셰이더. */
 export const LAMP_3D_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
 attribute vec2 aLampXZ;
 attribute vec2 aLampDir;
@@ -572,14 +572,25 @@ varying float vPart;
 varying float vLocalY;
 varying float vPropSeed;
 varying float vSigPhase;
+varying vec2  vCardUV;
 void main() {
   vec2 gCenter = aLampXZ - uUrbanEyeOffset;
   float dCenter = length(gCenter);
-  if (dCenter > 400.0 || dCenter < 0.4) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
+  bool isClump = aPart > 6.5;
+  float scaleFade = 1.0;
+  if (isClump) {
+    if (dCenter < 200.0 || dCenter > 2450.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    scaleFade = smoothstep(200.0, 320.0, dCenter) * (1.0 - smoothstep(2050.0, 2450.0, dCenter));
+  } else {
+    if (dCenter > 400.0 || dCenter < 0.4) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    scaleFade = 1.0 - smoothstep(300.0, 400.0, dCenter);
   }
-  float scaleFade = 1.0 - smoothstep(300.0, 400.0, dCenter);
   float dirLen = length(aLampDir);
   float instScale = dirLen > 0.1 ? dirLen : 1.0;
   vec2 fDir = dirLen > 0.1 ? (aLampDir / dirLen) : vec2(1.0, 0.0);
@@ -590,7 +601,7 @@ void main() {
   float d = max(length(g), 0.1);
   float r = bf_ringRadius(d)${DECK_PULL};
   float baseElevM = ${deckElev('gCenter', 'uUrbanEyeOffset')};
-  float h = baseElevM + localPos.y;
+  float h = baseElevM + localPos.y - (isClump ? 2.2 : 0.0);
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d;
@@ -598,6 +609,9 @@ void main() {
   vLocalY = position.y;
   vPropSeed = fract(sin(dot(aLampXZ, vec2(12.9898, 78.233))) * 43758.5453);
   vSigPhase = abs(fDir.x) > abs(fDir.y) ? 1.0 : 0.0;
+  vCardUV = isClump
+    ? vec2((abs(normal.z) > 0.5 ? position.x : position.z) / 11.0, position.y / 15.0)
+    : vec2(0.0);
   vNormalW = normalize(vec3(
     normal.x * fDir.x + normal.z * rDir.x,
     normal.y,
@@ -618,21 +632,129 @@ varying float vPart;
 varying float vLocalY;
 varying float vPropSeed;
 varying float vSigPhase;
+varying vec2  vCardUV;
 uniform float uLampGlow;
 uniform float uSunAzRad;
 uniform float uSunAltRad;
 uniform float uSunAltDeg;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
+uniform vec3  uHazeRadiance;
 uniform float uExposure;
 uniform float uSaturation;
 uniform float uBeta;
 uniform float uFogExtKm;
 uniform float uAngstrom;
 uniform float uElevScale;
+uniform float uSeasonPhase;
+uniform float uTemperateFactor;
+uniform float uSnowCover;
+
+float clumpPuff(vec2 uv, vec2 c, vec2 rad, float phase) {
+  vec2 d = (uv - c) / rad;
+  float ang = atan(d.y, d.x);
+  float wobble = 1.0 + 0.085 * sin(ang * 7.0 + phase) + 0.055 * cos(ang * 13.0 - phase * 1.7);
+  return length(d) / wobble;
+}
+
 void main() {
   float dLYx = clamp(dFdx(vLocalY), -1.0, 1.0);
   float dLYy = clamp(dFdy(vLocalY), -1.0, 1.0);
+  float gMod = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(5.3) * 0.18, 0.82, 1.18) : 1.0;
+
+  if (vPart > 6.5) {
+    // 7.00 활엽/혼합 · 7.25 상록 침엽 · 7.50 열대 · 7.75 지중해/건조 — 중·원거리 크로스카드 숲 군락
+    float u = vCardUV.x;
+    float v = vCardUV.y;
+    if (v < 0.0 || v > 1.0 || abs(u) > 1.0) discard;
+    float ph = vPropSeed * 19.7;
+    bool inside = false;
+    if (vPart > 7.12 && vPart < 7.38) {
+      // 상록 침엽·해송 군락: 3개의 뾰족·톱니형 침엽 실루엣
+      float s0 = 1.0 + 0.12 * sin(v * 28.0 + ph);
+      float s1 = 1.0 + 0.12 * sin(v * 24.0 + ph * 1.3 + 2.1);
+      float s2 = 1.0 + 0.12 * sin(v * 26.0 + ph * 0.8 + 4.2);
+      float w0 = max(0.0, (0.96 - v) * 0.62) * s0;
+      float w1 = max(0.0, (0.78 - v) * 0.58) * s1;
+      float w2 = max(0.0, (0.83 - v) * 0.58) * s2;
+      inside = (abs(u) < w0) || (abs(u + 0.48) < w1) || (abs(u - 0.46) < w2);
+    } else if (vPart > 7.62) {
+      // 지중해·건조 군락: 좁은 사이프러스 3그루 + 낮은 관목
+      float m0 = clumpPuff(vec2(u, v), vec2(0.0, 0.50), vec2(0.24, 0.46), ph);
+      float m1 = clumpPuff(vec2(u, v), vec2(-0.46, 0.40), vec2(0.22, 0.36), ph + 2.3);
+      float m2 = clumpPuff(vec2(u, v), vec2(0.44, 0.43), vec2(0.22, 0.40), ph + 4.7);
+      inside = min(m0, min(m1, m2)) < 1.0;
+    } else {
+      // 활엽·혼합·열대 군락: 4개의 둥글고 풍성한 수관 덩어리
+      float m0 = clumpPuff(vec2(u, v), vec2(0.0, 0.58), vec2(0.46, 0.38), ph);
+      float m1 = clumpPuff(vec2(u, v), vec2(-0.50, 0.42), vec2(0.40, 0.34), ph + 1.9);
+      float m2 = clumpPuff(vec2(u, v), vec2(0.48, 0.44), vec2(0.40, 0.35), ph + 3.7);
+      float m3 = clumpPuff(vec2(u, v), vec2(0.08 * sin(ph), 0.30), vec2(0.68, 0.28), ph + 5.3);
+      inside = min(min(m0, m1), min(m2, m3)) < 1.0;
+    }
+    if (!inside) discard;
+
+    // 카드 평면 기준 3D 구면-군락 법선 합성
+    vec3 cardFwd = normalize(vec3(vNormalW.x, 0.0, vNormalW.z) + vec3(1e-5, 0.0, 0.0));
+    if (!gl_FrontFacing) cardFwd = -cardFwd;
+    vec3 cardRight = normalize(vec3(-cardFwd.z, 0.0, cardFwd.x));
+    float nx = clamp(u * 0.72, -0.78, 0.78);
+    float ny = clamp((v - 0.34) * 1.18, -0.22, 0.86);
+    float nz = sqrt(max(0.06, 1.0 - nx * nx - ny * ny * 0.45));
+    vec3 n = normalize(cardRight * nx + vec3(0.0, ny, 0.0) + cardFwd * nz);
+
+    // 종별·계절별 수관 알베도 (근거리 3D 나무와 1:1 톤 매칭)
+    vec3 leafAlb;
+    if (vPart < 7.12) {
+      leafAlb = mix(vec3(0.046, 0.108, 0.035), vec3(0.086, 0.148, 0.046), vPropSeed);
+      float tempW = clamp(uTemperateFactor, 0.0, 1.0);
+      float springW = sin(clamp((uSeasonPhase - 0.12) / 0.26, 0.0, 1.0) * 3.14159265) * tempW;
+      float autumnW = sin(clamp((uSeasonPhase - 0.62) / 0.26, 0.0, 1.0) * 3.14159265) * tempW;
+      float winterW = (1.0 - smoothstep(0.04, 0.20, uSeasonPhase) * (1.0 - smoothstep(0.84, 0.98, uSeasonPhase))) * tempW;
+      vec3 springCol = vPropSeed > 0.88 ? vec3(0.30, 0.20, 0.22) : vec3(0.104, 0.168, 0.045);
+      leafAlb = mix(leafAlb, springCol, springW * (vPropSeed > 0.88 ? 0.68 : 0.40));
+      vec3 autumnCol = vPropSeed < 0.55 ? vec3(0.235, 0.158, 0.030) : vec3(0.200, 0.066, 0.026);
+      leafAlb = mix(leafAlb, autumnCol, autumnW * (0.45 + 0.55 * fract(vPropSeed * 7.31)));
+      leafAlb = mix(leafAlb, vec3(0.068, 0.064, 0.046), winterW * 0.60);
+    } else if (vPart < 7.38) {
+      leafAlb = mix(vec3(0.025, 0.065, 0.031), vec3(0.046, 0.092, 0.042), vPropSeed);
+    } else if (vPart < 7.62) {
+      leafAlb = mix(vec3(0.056, 0.132, 0.035), vec3(0.102, 0.172, 0.046), vPropSeed);
+    } else {
+      leafAlb = mix(vec3(0.040, 0.075, 0.040), vec3(0.078, 0.106, 0.058), vPropSeed);
+    }
+    if (uSnowCover > 0.01 && vPart < 7.45) {
+      float snowW = smoothstep(0.28, 0.78, ny) * clamp(uSnowCover, 0.0, 1.0) * 0.72;
+      leafAlb = mix(leafAlb, vec3(0.42, 0.46, 0.52), snowW);
+    }
+
+    vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
+    float sunUp = max(0.0, sin(uSunAltRad));
+    vec3 directFlat = (uSunRadiance * sunUp) / 3.14159265;
+    vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
+    float crownAO = mix(0.50, 1.04, smoothstep(0.08, 0.85, v));
+    float wrapNdl = clamp((dot(n, sun) + 0.34) / 1.34, 0.0, 1.0);
+    vec3 treeDirect = (uSunRadiance * wrapNdl) / 3.14159265;
+    float backRim = pow(max(0.0, dot(-n, sun)), 2.2) * smoothstep(0.2, 0.9, v);
+    vec3 sssLit = (uSunRadiance / 3.14159265) * vec3(1.24, 1.38, 0.58) * backRim * 0.14;
+    vec3 hemiSky = skyIrr * mix(vec3(0.82, 0.88, 0.95), vec3(1.04, 1.02, 0.96), clamp(ny * 0.5 + 0.5, 0.0, 1.0));
+    vec3 rad = leafAlb * crownAO * (hemiSky + treeDirect) + leafAlb * sssLit;
+
+    // 중·원거리 대기원근(연무) 혼합 — FAR_BLD_SIL_FRAG 와 동일한 감쇠 규약
+    float dKm = vDistM / 1000.0;
+    float fogExcess = max(0.0, uBeta - 0.026);
+    float effKm = dKm * (1.1 + fogExcess * 6.0);
+    vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * 0.35 * dKm);
+    float hazeMix = clamp(1.0 - T.g * 0.96 * smoothstep(0.005, 0.045, T.g), 0.0, 1.0);
+    vec3 daySurfSrgb = atm_display_ground(rad * uExposure, uSaturation, uSunAltDeg);
+    vec3 hazeSrgb = atm_display(uHazeRadiance * 1.02, uSaturation, uSunAltDeg);
+    vec3 daySrgb = mix(daySurfSrgb, hazeSrgb, hazeMix);
+    float nightPhase = smoothstep(3.0, -4.5, uSunAltDeg);
+    vec3 nightSrgb = mix(vec3(0.010, 0.015, 0.012), vec3(0.018, 0.020, 0.024), hazeMix * 0.7);
+    gl_FragColor = vec4(mix(daySrgb, nightSrgb, nightPhase) * gMod, 1.0);
+    return;
+  }
+
   vec3 n = normalize(vNormalW);
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
@@ -640,11 +762,9 @@ void main() {
   float fogAlpha = clamp(T.g, 0.0, 1.0);
   if (fogAlpha <= 0.01) discard;
   float localYSample = vLocalY;
-  float gMod = 1.0;
   if (uGroundGrain > 0.5) {
     vec2 dPx = bf_grainDeltaPx(0.65, 5.0);
     localYSample = vLocalY + dLYx * dPx.x + dLYy * dPx.y;
-    gMod = clamp(1.0 + bf_grainCellNoise(5.3) * 0.18, 0.82, 1.18);
   }
   if (vPart > 5.5) {
     // 6: 신호등 녹색 렌즈
@@ -666,7 +786,7 @@ void main() {
   vec3 directFlat = (uSunRadiance * sunUp) / 3.14159265;
   vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat);
   vec3 directLit = (uSunRadiance * ndl) / 3.14159265;
-  if (vPart > 3.5) {
+  if (vPart > 3.9) {
     // 4: 신호등 암회색 함체
     vec3 boxAlb = vec3(0.028, 0.030, 0.034) * (0.80 + 0.20 * n.y);
     vec3 col = boxAlb * (skyIrr + directLit);
@@ -675,18 +795,56 @@ void main() {
     return;
   }
   if (vPart > 2.5) {
-    // 3: 가로수·공원 나무 수관
-    vec3 leafAlb = mix(vec3(0.046, 0.108, 0.038), vec3(0.088, 0.148, 0.052), vPropSeed);
-    float shade = 0.72 + 0.28 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = leafAlb * shade * (skyIrr + directLit);
+    // 3.00 활엽수 / 3.25 소나무·침엽수 / 3.50 야자수 / 3.75 지중해·건조수
+    vec3 leafAlb;
+    if (vPart < 3.12) {
+      // 온대 활엽수: 계절(봄 신록·벚꽃, 여름 녹음, 가을 단풍·은행, 겨울 갈변) 반영
+      leafAlb = mix(vec3(0.048, 0.114, 0.036), vec3(0.090, 0.156, 0.048), vPropSeed);
+      float tempW = clamp(uTemperateFactor, 0.0, 1.0);
+      float springW = sin(clamp((uSeasonPhase - 0.12) / 0.26, 0.0, 1.0) * 3.14159265) * tempW;
+      float autumnW = sin(clamp((uSeasonPhase - 0.62) / 0.26, 0.0, 1.0) * 3.14159265) * tempW;
+      float winterW = (1.0 - smoothstep(0.04, 0.20, uSeasonPhase) * (1.0 - smoothstep(0.84, 0.98, uSeasonPhase))) * tempW;
+      // 봄: 연두 신록 + 일부 개체(14%) 벚꽃 연분홍
+      vec3 springCol = vPropSeed > 0.86 ? vec3(0.32, 0.21, 0.23) : vec3(0.108, 0.175, 0.046);
+      leafAlb = mix(leafAlb, springCol, springW * (vPropSeed > 0.86 ? 0.78 : 0.42));
+      // 가을: 은행 노랑 + 단풍 주황·적갈
+      vec3 autumnCol = vPropSeed < 0.55 ? vec3(0.245, 0.165, 0.030) : vec3(0.210, 0.068, 0.026);
+      leafAlb = mix(leafAlb, autumnCol, autumnW * (0.45 + 0.55 * fract(vPropSeed * 7.31)));
+      // 겨울: 채도 낮은 갈녹·겨울 잎
+      leafAlb = mix(leafAlb, vec3(0.072, 0.066, 0.048), winterW * 0.62);
+    } else if (vPart < 3.38) {
+      // 상록 해송·침엽수: 연중 짙은 송록·전나무 톤
+      leafAlb = mix(vec3(0.026, 0.068, 0.032), vec3(0.048, 0.096, 0.044), vPropSeed);
+    } else if (vPart < 3.62) {
+      // 열대·아열대 야자수: 밝고 따뜻한 열대 잎 톤
+      leafAlb = mix(vec3(0.064, 0.140, 0.036), vec3(0.112, 0.184, 0.048), vPropSeed);
+    } else {
+      // 지중해·건조 사이프러스/올리브: 은빛 도는 짙은 세이지·올리브 그린
+      leafAlb = mix(vec3(0.042, 0.078, 0.042), vec3(0.082, 0.110, 0.062), vPropSeed);
+    }
+    // 적설: 야자수 제외, 위쪽을 향한 수관 표면에 눈 얹기
+    if (uSnowCover > 0.01 && vPart < 3.45) {
+      float snowW = smoothstep(0.22, 0.72, n.y) * clamp(uSnowCover, 0.0, 1.0) * 0.74;
+      leafAlb = mix(leafAlb, vec3(0.42, 0.46, 0.52), snowW);
+    }
+    // 수관 높이·법선 기반 내부 AO + 부드러운 랩(wrap) 직달광 + 역광 투과 림
+    float crownH = smoothstep(1.6, 6.8, localYSample);
+    float crownAO = mix(0.56, 1.04, crownH) * (0.70 + 0.30 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    float wrapNdl = clamp((dot(n, sun) + 0.32) / 1.32, 0.0, 1.0);
+    vec3 treeDirect = (uSunRadiance * wrapNdl) / 3.14159265;
+    float backRim = pow(max(0.0, dot(-n, sun)), 2.2) * (0.35 + 0.65 * crownH);
+    vec3 sssLit = (uSunRadiance / 3.14159265) * vec3(1.28, 1.42, 0.62) * backRim * 0.16;
+    vec3 hemiSky = skyIrr * mix(vec3(0.84, 0.90, 0.96), vec3(1.04, 1.02, 0.96), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 col = leafAlb * crownAO * (hemiSky + treeDirect) + leafAlb * sssLit;
     vec3 nightTint = vec3(0.010, 0.016, 0.010) * uLampGlow * 0.65;
     gl_FragColor = vec4((atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) + nightTint) * gMod, fogAlpha);
     return;
   }
   if (vPart > 1.5) {
-    // 2: 나무 줄기
-    vec3 barkAlb = mix(vec3(0.095, 0.065, 0.042), vec3(0.135, 0.092, 0.060), vPropSeed);
-    vec3 col = barkAlb * (0.78 + 0.22 * n.y) * (skyIrr + directLit);
+    // 2: 나무 줄기·가지 (뿌리쪽 어둡고 수관 아래쪽 은은한 음영)
+    vec3 barkAlb = mix(vec3(0.088, 0.060, 0.038), vec3(0.132, 0.086, 0.056), vPropSeed);
+    float trunkGrad = mix(0.68, 1.02, smoothstep(0.0, 3.2, localYSample));
+    vec3 col = barkAlb * trunkGrad * (0.78 + 0.22 * n.y) * (skyIrr + directLit);
     gl_FragColor = vec4(atm_display_ground(col * uExposure, uSaturation, uSunAltDeg) * gMod, fogAlpha);
     return;
   }

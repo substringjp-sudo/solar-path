@@ -22,6 +22,7 @@ uniform float uShoreOverlapM; // 물가에서 겹쳐 그릴 폭 (m)
 uniform float uShoreMode;     // 1 이면 프래그먼트가 dem_shoreField 로 수심·기울기 계산 — 정점 4회 조회 생략
 uniform float uDepthOnly;     // 1 이면 깊이만 기록(볼륨 하늘 시 LAYER_MID 용) — 바닥 기울기 DEM 조회 생략
 varying float vDistM;
+varying float vSlantM;   // 눈에서 수면까지 직선 경사거리 (m) — TerrainField 와 동일 기준
 varying float vDepthM;   // 수심 (m) — 물가 표현의 재료 (5단계)
 varying float vWater;    // 1 = 물, 0 = 뭍 (프래그먼트에서 버립니다)
 varying float vSeaDeep;  // 1 = 광역 해저 DEM 수심 3m 이상 심해 (빈 MVT 타일이 바다를 자르지 못하게 보호)
@@ -49,6 +50,8 @@ void main() {
   vec2 gc = d > dHor ? g * (dHor / max(d, 1e-4)) : g;
 
   vDistM = min(d, dHor);
+  float dzM = -eye - vDistM * vDistM / (2.0 * GP_R_EARTH);
+  vSlantM = sqrt(vDistM * vDistM + dzM * dzM);
 
   // ── 수심 ────────────────────────────────────────────────────────────────
   // ⚠ 여기에 함정이 둘 있고 **둘 다 "0 을 0m 로 믿는 것"** 입니다.
@@ -277,6 +280,7 @@ layout(location = 2) out highp vec4 pc_fragColor2;
 ${LIT2_ENCODE_GLSL}
 #endif
 varying float vDistM;
+varying float vSlantM;
 varying float vDepthM;
 varying float vWater;
 varying float vSeaDeep;
@@ -338,10 +342,11 @@ void main() {
   // 그 자리를 그대로 이어받습니다. 삼각형이 물가를 걸치면 0.5 등고선이
   // 경계가 되고, 그건 땅 격자가 vElevM <= 0 에서 버리는 자리와 같습니다.
   // 외해 연결 마스크가 있으면 바다와 단절된 내륙 0m 저지대 위에는 수면을 얹지 않습니다.
-  float seaFar = seaMask_seaAt(vGround.xz);
-  float seaNear = dem_seaAt(vGround.xz);
-  float seaZone = uSeaMaskSeaValid > 0.5 ? seaFar : (uDemSeaValid > 0.5 ? seaNear : 1.0);
-  if (vWater < 0.5 || seaZone < 0.5) discard;
+  // LinearFilter 연속 가중치(seaSoft)로 경계 0.45 까지 살짝 겹쳐 TerrainField(0.50 컷)와의 1화소 점선 틈을 막습니다.
+  float seaFarSoft = seaMask_seaSoft(vGround.xz);
+  float seaNearSoft = dem_seaSoft(vGround.xz);
+  float seaSoft = uSeaMaskSeaValid > 0.5 ? seaFarSoft : (uDemSeaValid > 0.5 ? seaNearSoft : 1.0);
+  if (vWater < 0.5 || seaSoft < 0.45) discard;
   if (uWaterMaskValid > 0.5 && vSeaDeep < 0.5 && vElevM >= -0.35) {
     vec2 wUv = (vGround.xz + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
@@ -357,12 +362,12 @@ void main() {
           mvtWater = mix(mvtWater, texture2D(uWaterMaskHiTex, pUv).b, hiEdge);
         }
       }
-      if (mvtWater < 0.25 && mvtUrban >= 0.45) discard;
+      if (mvtWater < 0.46 && mvtUrban >= 0.45) discard;
     }
   }
 #ifdef SEA_DIST_OUT
   // §129 지형 거리 판에 바다도 적습니다 — B = 1 이 "바다" 표시(볼륨 하늘이 이 화소에 하늘 되비침을 칠함).
-  vec4 seaDist = terrainDistEncode(vDistM / 1000.0);
+  vec4 seaDist = terrainDistEncode(vSlantM / 1000.0);
   seaDist.b = 1.0;
   gl_FragColor = seaDist;
   return;
@@ -388,7 +393,7 @@ void main() {
     float shoreFade = shoreDistFade * demEdgeFade * elevFade;
     if (shoreFade > 0.001) {
       float shoreMask = uShoreLegacy > 0.5 ? 1.0 : seaShoreMask(vGround.xz);
-      float shoreW = shoreFade * shoreMask;
+      float shoreW = shoreFade * shoreMask * smoothstep(0.45, 0.95, seaSoft);
       if (shoreW > 0.001) {
         float hbS; vec2 grS;
         float hsS = dem_shoreField(vGround.xz, hbS, grS);
@@ -407,7 +412,9 @@ void main() {
   }
 
   // 왕복 경로라 수심의 두 배를 지납니다.
-  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0));
+  float seaEdgeBlend = smoothstep(0.45, 0.95, seaSoft);
+  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0)) * seaEdgeBlend;
+  vec3 seaWaterAlb = mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaEdgeBlend);
 
 #ifdef SEA_LIT_OUT
   // §129 볼륨 하늘 — 색 대신 수체·바닥·포말의 알베도(rgb)만(구름 그늘은 합성이 그 자리 실제 구름으로 곱함). 하늘 되비침(프레넬)·윤슬·
@@ -415,11 +422,11 @@ void main() {
   {
     float fd = max(0.02, uFoamDepthM);
     float fg = clamp(40.0 / (fd / max(bedSlope, 1e-5)), 0.0, 1.0);
-    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg;
+    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend;
     // §157 알베도는 sqrt 로 적습니다(지형과 같은 규약 — TerrainField 주석). 하늘빛 몫 1(열린 바다) · 젖음 0(바다는 자기 되비침이 있음).
-    gl_FragColor = vec4(sqrt(clamp(mix(uWaterAlbedo + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
+    gl_FragColor = vec4(sqrt(clamp(mix(seaWaterAlb + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
     pc_fragColor1 = lit2Encode(1.0, 0.0, uLookFill);
-    vec4 seaDist = terrainDistEncode(vDistM / 1000.0);
+    vec4 seaDist = terrainDistEncode(vSlantM / 1000.0);
     seaDist.b = 1.0;
     pc_fragColor2 = seaDist;
     return;

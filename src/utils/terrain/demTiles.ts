@@ -192,10 +192,14 @@ export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): stri
 uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고도만으로 판정
 ` : '';
   const seaFn = includeSea ? /* glsl */ `
+/** 외해와 연결된 해역 가중치 (0..1 연속, LinearFilter 경계 보간). 마스크 없으면 1. */
+float ${p}_seaSoft(vec2 groundM) {
+  float s = texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r;
+  return mix(1.0, s, step(0.5, u${U}SeaValid));
+}
 /** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
 float ${p}_seaAt(vec2 groundM) {
-  float s = step(0.5, texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r);
-  return mix(1.0, s, step(0.5, u${U}SeaValid));
+  return step(0.5, ${p}_seaSoft(groundM));
 }
 ` : '';
 
@@ -774,10 +778,13 @@ export function computeConnectedSeaMask(rgba: Uint8Array, size: number): Uint8Ar
 }
 
 function createSeaDataTexture(mask: Uint8Array, size: number): THREE.DataTexture {
+  // 좁은 연안 만·항구가 저줌(z=9, ~243m) 텍셀 경계에서 네모로 잘리지 않게 1칸 추가 팽창하고
+  // LinearFilter 로 올려 강 하구·내만 전환부에서 부드럽게 이어지게 합니다.
+  const expanded = dilateMask3x3(mask, size);
   const total = size * size;
   const texBytes = new Uint8Array(total * 4);
   for (let i = 0; i < total; i++) {
-    const v = mask[i];
+    const v = expanded[i];
     const o = i * 4;
     texBytes[o] = v;
     texBytes[o + 1] = v;
@@ -785,8 +792,8 @@ function createSeaDataTexture(mask: Uint8Array, size: number): THREE.DataTexture
     texBytes[o + 3] = 255;
   }
   const tex = new THREE.DataTexture(texBytes, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.NoColorSpace;

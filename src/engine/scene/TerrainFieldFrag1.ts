@@ -562,7 +562,8 @@ void main() {
 #endif
   }
   // 바다 폴리곤이 빠진 MVT 타일이 만/연안 0m 해역을 가짜 육지로 뒤덮지 않도록, 실제 도시·건물·공항 육지 근거(mvtUrbanHere)와 고도 하한을 함께 확인합니다.
-  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.25 && mvtUrbanHere >= 0.45 && vElevM >= -0.5;
+  // waterHi 는 0.5 가 정확한 벡터 해안선(±2.75 px SDF)이므로 0.50 에서 육지 경계를 자릅니다.
+  bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.50 && mvtUrbanHere >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && isSeaZone && !mvtDryLand && vElevM <= 0.0) discard;
 #ifdef TERRAIN_DIST_OUT
   // §117 지형 거리 판 — 색 대신 눈에서 이 점까지 거리(km)를 적습니다.

@@ -455,7 +455,12 @@ ${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShore
   sheen = max(sheen, lakeShoreWet * 0.25 * slopeFlat * uLookSheen);
   vec3 inlandWaterAlb = mix(vec3(0.024, 0.056, 0.058), vec3(0.010, 0.036, 0.054), smoothstep(0.35, 0.92, waterRawFlat));
   outLitAlb = mix(outLitAlb, inlandWaterAlb, waterMix);
+  // 볼륨 수면 셰이더(volSurfaceCloudGlsl)가 이미 vtSunH(sin(sunAlt))를 곱하므로,
+  // 수면 픽셀의 litOut 은 ndl 대신 그림자 투과율(1 - shade)로 맞춰 SeaPlane(1.0)과 밝기 단차를 없앱니다.
+  float waterDirectVis = clamp(mix(1.0 - shade, 1.0 - moonShade, moonShare), 0.0, 1.0);
+  litOut = mix(litOut, waterDirectVis, waterMix);
   amb = mix(amb, 1.0, waterMix);
+  fill = mix(fill, uLookFill, waterMix * (1.0 - nightW));
   sheen = mix(sheen, 0.0, waterMix);
 ${FAR_CITY_GROUND_GLSL}  gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, sheen, fill);

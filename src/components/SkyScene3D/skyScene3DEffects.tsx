@@ -421,7 +421,7 @@ export function useSky3D4(c: C4) {
           }
           terrainFieldRef.current.setUrbanMask(mask);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
-          buildingFieldRef.current?.setStreetProps(mask);
+          buildingFieldRef.current?.setStreetProps(mask, maskLat, maskLng);
           seaPlaneRef.current?.setWaterMask?.(
             isPartial ? null : terrainFieldRef.current.waterMaskTex(),
             mask.halfM,

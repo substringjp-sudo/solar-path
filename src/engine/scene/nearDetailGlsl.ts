@@ -210,13 +210,13 @@ float nd_dash(float x, float on, float per, float fw) {
   float k = nd_line(mod(x, per), 0.5 * on, on, fw);
   return mix(k, on / per, smoothstep(0.5 * per, per, fw));
 }
-/** x = 흰 칠, y = 노란 칠, z = 길 가장자리까지 거리(m, 길 밖이면 -1). */
+/** x = 흰 칠, y = 노란 칠, z = 길 가장자리까지 거리(m, 길 밖이면 -100). */
 vec3 nd_roadMarks(vec2 g, vec2 dgx, vec2 dgy) {
   vec2 c = (g + uUrbanEyeOffset + ${f1(NEAR_GROUND_HALF_M)}) * ${f1(NEAR_GROUND_CELLS / (2 * NEAR_GROUND_HALF_M))};
-  if (c.x < 0.0 || c.y < 0.0 || c.x >= ${f1(NEAR_GROUND_CELLS)} || c.y >= ${f1(NEAR_GROUND_CELLS)}) return vec3(0.0, 0.0, -1.0);
+  if (c.x < 0.0 || c.y < 0.0 || c.x >= ${f1(NEAR_GROUND_CELLS)} || c.y >= ${f1(NEAR_GROUND_CELLS)}) return vec3(0.0, 0.0, -100.0);
   ivec2 ci = ivec2(floor(c));
   vec4 b = texelFetch(uPaveTex, ivec2(ci.x * 2 + 1, ${PAVE_SIZE} + ci.y), 0) * 255.0;
-  if (b.a < 127.5) return vec3(0.0, 0.0, -1.0);
+  if (b.a < 127.5) return vec3(0.0, 0.0, -100.0);
   vec4 a = texelFetch(uPaveTex, ivec2(ci.x * 2, ${PAVE_SIZE} + ci.y), 0) * 255.0;
   int fl = int(b.a + 0.5);
   float ang = (a.b * 256.0 + a.a) / 65535.0 * 6.28318531;
@@ -261,15 +261,20 @@ vec3 nd_roadMarks(vec2 g, vec2 dgx, vec2 dgy) {
   float fade = 1.0 - smoothstep(0.75, 0.98, edge);
   return vec3(white * fade, yellow * fade, halfW - ao);
 }
-/** 벽이 하늘을 가리는 몫을 뺀 하늘빛(0.5 = 벽에 닿음, 1 = 트임). 벽 높이 8 m 로 봅니다. */
-float nd_wallAo(vec2 g) {
+/** 가장 가까운 건물 벽까지 거리(m). 근경 범위 밖이거나 자료 로드 전에는 NEAR_BLD_DIST_M. */
+float nd_bldDistM(vec2 g) {
   vec2 c = (g + uUrbanEyeOffset + ${f1(NEAR_GROUND_HALF_M)}) * ${f1(NEAR_GROUND_CELLS / (2 * NEAR_GROUND_HALF_M))};
-  if (c.x < 1.0 || c.y < 1.0 || c.x >= ${f1(NEAR_GROUND_CELLS - 1)} || c.y >= ${f1(NEAR_GROUND_CELLS - 1)}) return 1.0;
+  if (c.x < 1.0 || c.y < 1.0 || c.x >= ${f1(NEAR_GROUND_CELLS - 1)} || c.y >= ${f1(NEAR_GROUND_CELLS - 1)}) return ${f1(NEAR_BLD_DIST_M)};
   vec2 uv = (c + vec2(0.0, ${f1(PAVE_SIZE + NEAR_GROUND_CELLS)})) / vec2(${f1(PAVE_SIZE)}, ${f1(PAVE_SIZE + 2 * NEAR_GROUND_CELLS)});
-  float d = texture2D(uPaveTex, uv).r * ${f1(NEAR_BLD_DIST_M)};
-  float occ = 0.5 * (1.0 - d / sqrt(d * d + 64.0));
+  vec4 s = texture2D(uPaveTex, uv);
+  if (s.a < 0.5) return ${f1(NEAR_BLD_DIST_M)};
   float edge = max(abs(c.x / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0), abs(c.y / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0));
-  occ *= (1.0 - smoothstep(${f1(NEAR_BLD_DIST_M * 0.55)}, ${f1(NEAR_BLD_DIST_M * 0.98)}, d)) * (1.0 - smoothstep(0.75, 0.98, edge));
+  return mix(s.r * ${f1(NEAR_BLD_DIST_M)}, ${f1(NEAR_BLD_DIST_M)}, smoothstep(0.75, 0.98, edge));
+}
+/** 벽이 하늘을 가리는 몫을 뺀 하늘빛(0.5 = 벽에 닿음, 1 = 트임). 벽 높이 8 m 로 봅니다. */
+float nd_wallAo(float d) {
+  float occ = 0.5 * (1.0 - d / sqrt(d * d + 64.0));
+  occ *= 1.0 - smoothstep(${f1(NEAR_BLD_DIST_M * 0.55)}, ${f1(NEAR_BLD_DIST_M * 0.98)}, d);
   return (1.0 - occ) * (1.0 - 0.30 * exp(-d / 0.45) * step(0.01, occ));
 }
 #endif
@@ -278,12 +283,19 @@ float nd_wallAo(vec2 g) {
 /** 땅 빛 판: 포장 색을 섞은 뒤(눈 · 비 앞). */
 export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
 #ifdef NEAR_DETAIL
-  float ndWallAo = nd_wallAo(vGround);
+  float ndBldD = nd_bldDistM(vGround);
+  float ndWallAo = nd_wallAo(ndBldD);
   amb *= ndWallAo;
   fill *= mix(1.0, ndWallAo, 1.0 - nightW);
   vec3 ndM = nd_roadMarks(vGround, ndGx, ndGy);
   {
-    float w = paveA;
+    // 건물 벽 안쪽·바로 앞(0.95 m 이내)은 아스팔트·차선이 건물 밑으로 파고들지 않게 시멘트 대지로 밀어냅니다.
+    float ndBldClear = smoothstep(0.45, 1.15, ndBldD);
+    float ndBldNear = 1.0 - smoothstep(1.5, 4.5, ndBldD);
+    float ndRoadTrim = mix(1.0, ndM.z > -90.0 ? smoothstep(-0.25, 0.25, ndM.z) : 1.0, ndBldNear);
+    float ndKeep = ndBldClear * ndRoadTrim;
+    float w = paveA * ndKeep;
+    outLitAlb = mix(outLitAlb, concreteLit, max(paveA * (1.0 - ndKeep), roadEdgeLine * (1.0 - ndBldClear)));
     outLitAlb = mix(outLitAlb, vec3(0.046, 0.047, 0.050) * paveGrain, w);
     outLitAlb = mix(outLitAlb, vec3(0.40, 0.40, 0.39), ndM.x * w);
     outLitAlb = mix(outLitAlb, vec3(0.40, 0.25, 0.045), ndM.y * w);

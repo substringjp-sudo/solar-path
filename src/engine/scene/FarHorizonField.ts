@@ -18,7 +18,7 @@ import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT, TERRAIN_DIST_GLSL } from './Scen
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { TERRAIN_SKY_DIR_CORE_GLSL } from './terrainSkyDir';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
-import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL } from './groundProjection';
+import { EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL } from './groundProjection';
 import {
   FAR_HORIZON_AZ_BINS,
   FAR_HORIZON_BANDS,
@@ -38,6 +38,7 @@ uniform float uEyeHeightM;
 
 varying float vValid;
 varying float vElevM;
+varying float vPeakElevM;
 varying float vDistM;
 varying float vSlantM;
 varying vec3  vNormal;
@@ -71,6 +72,7 @@ void main() {
   float dzM = hNow - eyeElevM - distM * distM / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL});
   vSlantM = sqrt(distM * distM + dzM * dzM);
   vElevM = hNow;
+  vPeakElevM = max(1.0, peakElevM);
   vDistM = distM;
   vValid = aValid;
   vNormal = normalize(vec3(-gradES.x, 1.0, -gradES.y));
@@ -87,6 +89,8 @@ ${ATMOSPHERE_GLSL}
 ${GROUND_DISPLAY_GLSL}
 ${TERRAIN_DIST_GLSL}
 ${TERRAIN_SKY_DIR_CORE_GLSL}
+uniform float uObsElevM;
+uniform float uEyeHeightM;
 uniform float uDepthOnly;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
@@ -104,6 +108,24 @@ uniform vec3  uHazeRadiance;
 #if !defined(FAR_LIT_OUT) && !defined(FAR_DIST_OUT)
 ${GROUND_AERIAL_LUT_GLSL}
 #endif
+#ifndef FAR_DIST_OUT
+${TERRAIN_NOISE_GLSL}
+// 원거리 산악 사면의 지맥(spur)·능선·계곡 3D 기복 (0=깊은 계곡, 1=돌출 지맥)
+float farRidgeFbm(vec2 worldXZ, float elevM) {
+  vec2 p1 = worldXZ * 0.00032 + vec2(elevM * 0.00062, -elevM * 0.00048);
+  float r1 = 1.0 - abs(2.0 * tn_gnoise(p1) - 1.0);
+  r1 = r1 * r1;
+
+  vec2 p2 = TN_ROT * (worldXZ * 0.00078) + vec2(-elevM * 0.00110, elevM * 0.00085);
+  float r2 = 1.0 - abs(2.0 * tn_gnoise(p2) - 1.0);
+  r2 = r2 * r2;
+
+  vec2 p3 = TN_ROT * (TN_ROT * (worldXZ * 0.00185)) + vec2(elevM * 0.00190, elevM * 0.00150);
+  float r3 = 1.0 - abs(2.0 * tn_noise(p3) - 1.0);
+
+  return r1 * 0.56 + r2 * 0.30 + r3 * 0.14;
+}
+#endif
 uniform float uOzoneDU;
 uniform float uBeta;
 uniform float uAngstrom;
@@ -116,6 +138,7 @@ uniform float uSnowLatSign;
 
 varying float vValid;
 varying float vElevM;
+varying float vPeakElevM;
 varying float vDistM;
 varying float vSlantM;
 varying vec3  vNormal;
@@ -142,7 +165,47 @@ void main() {
   }
 #endif
 
-  vec3 n = normalize(vNormal);
+  // 시선 고도각에서 실제 물리 고도(m)를 역산 — 능선 정상(vPeakElevM)에서 산기슭(0 m)까지 정확한 수직 계조 확보
+  vec3 viewDir = normalize(vViewDir);
+  float fragElevRad = asin(clamp(viewDir.y, -1.0, 1.0));
+  float eyeElevM = uObsElevM + uEyeHeightM;
+  float elevAtFragM = clamp(
+    eyeElevM + vDistM * tan(fragElevRad) + (vDistM * vDistM) / (2.0 * ${EARTH_RADIUS_EFFECTIVE_M_GLSL}),
+    0.0,
+    max(1.0, vPeakElevM)
+  );
+  float dropM = max(0.0, vPeakElevM - elevAtFragM);
+  float ridgeProx = exp(-dropM / max(180.0, vPeakElevM * 0.24));
+  float hFrac = clamp(elevAtFragM / max(60.0, vPeakElevM), 0.0, 1.0);
+
+  // 3D 연속 월드 XZ + 고도 기반 절차적 산악 지맥·골짜기 법선 합성 (좌우 세로 줄무늬 해소)
+  vec2 horizDir = normalize(viewDir.xz + vec2(1e-6, 0.0));
+  vec2 worldXZ = horizDir * vDistM;
+  vec2 tangXZ = vec2(-horizDir.y, horizDir.x);
+  float epsH = clamp(vDistM * 0.0035, 140.0, 450.0);
+  float epsV = clamp(vPeakElevM * 0.05, 40.0, 160.0);
+
+  float relief = farRidgeFbm(worldXZ, elevAtFragM);
+  float reliefH = farRidgeFbm(worldXZ + tangXZ * epsH, elevAtFragM);
+  float reliefV = farRidgeFbm(worldXZ, elevAtFragM + epsV);
+  float dR_dTang = clamp((reliefH - relief) * 2.6, -0.85, 0.85);
+  float dR_dElev = clamp((reliefV - relief) * 2.3, -0.75, 0.75);
+
+  vec3 nDem = normalize(vNormal);
+  vec3 towardCam = vec3(-horizDir.x, 0.0, -horizDir.y);
+  vec3 tangRight = vec3(tangXZ.x, 0.0, tangXZ.y);
+  // 능선 아래 사면은 꼭대기 1픽셀 법선을 그대로 늘리지 않고 관측자 쪽 사면 기본 기울기와 자연스럽게 혼합
+  vec3 faceBaseN = normalize(vec3(0.0, 1.12, 0.0) + towardCam * 0.46);
+  float faceBlend = smoothstep(0.0, 0.80, 1.0 - ridgeProx) * 0.56;
+  vec3 macroN = normalize(mix(nDem, faceBaseN, faceBlend));
+
+  float reliefAmp = mix(0.52, 0.92, 1.0 - ridgeProx * 0.40);
+  vec3 n = macroN
+    - tangRight * dR_dTang * reliefAmp
+    + (towardCam * 0.58 - vec3(0.0, 0.68, 0.0)) * dR_dElev * reliefAmp;
+  n.y = max(n.y, 0.18);
+  n = normalize(n);
+
   float ny = max(n.y, 1e-3);
   float slope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
 
@@ -157,27 +220,33 @@ void main() {
   float ndlSunRaw = max(0.0, dot(n, sun));
   float ndlMoonRaw = max(0.0, dot(n, moon));
   float lowSunW = smoothstep(0.38, 0.03, max(0.0, sin(uSunAltRad)));
-  float grazingCatch = pow(ndlSunRaw, 0.52) * smoothstep(0.0, 0.14, ndlSunRaw);
-  float ndlSunEff = mix(ndlSunRaw, max(ndlSunRaw, grazingCatch), lowSunW * 0.80);
+  // 저고도 태양의 급격한 스침각 증폭을 완화해 방위 간 세로 단차를 방지
+  float grazingCatch = pow(ndlSunRaw, 0.72) * smoothstep(0.0, 0.28, ndlSunRaw);
+  float ndlSunEff = mix(ndlSunRaw, max(ndlSunRaw, grazingCatch), lowSunW * 0.50);
+  // 능선 상단과 돌출 지맥은 직사광을 받고, 계곡·산기슭은 자체 음영으로 자연스럽게 감쇠
+  float spurExposure = smoothstep(0.18, 0.78, relief);
+  float vertSunVis = mix(0.34, 1.0, smoothstep(0.0, 0.85, hFrac) * 0.62 + spurExposure * 0.38);
+  float lowSunCrest = mix(1.0, mix(0.24, 1.0, smoothstep(0.08, 0.92, ridgeProx * 0.62 + spurExposure * 0.38)), lowSunW * 0.72);
+  ndlSunEff *= vertSunVis * lowSunCrest;
   float ndlSun = ndlSunEff * directVis;
-  float ndlMoon = ndlMoonRaw * directVis;
+  float ndlMoon = ndlMoonRaw * vertSunVis * directVis;
 
-  // 원거리 고산 표면 분류: 수목한계선 위 암반 + 계절 설선 위 만년설(후지산·히말라야 등)
+  // 원거리 고산 표면 분류: 실제 픽셀 고도(elevAtFragM) 기반 수목한계선 위 암반 + 계절 설선 위 만년설
   float treelineM = min(1750.0, max(950.0, uSnowLineM - 350.0));
-  float alpineRock = smoothstep(treelineM - 250.0, treelineM + 350.0, vElevM);
-  float steepRock = smoothstep(0.45, 0.90, slope);
+  float alpineRock = smoothstep(treelineM - 250.0, treelineM + 350.0, elevAtFragM);
+  float steepRock = smoothstep(0.48, 0.92, slope);
   float rockMask = clamp(max(steepRock, alpineRock * 0.85), 0.0, 1.0);
 
   float snowMask = 0.0;
   // 지면 적설(uSnowCover)이 없는 건조한 겨울철에는 수목한계선 아래 중·고산(1,000~1,700 m)이 통째로 하얗게 칠해지지 않도록
   // 만년설 기준선을 고산대(+650 m) 위로 올려 실제 만년설봉(후지산·히말라야 등)에만 잔설이 맺히게 합니다.
   float farSnowLineM = mix(uSnowLineM + 650.0, uSnowLineM, smoothstep(0.0, 0.25, uSnowCover));
-  if (uSnowCover > 0.001 || vElevM > farSnowLineM - uSnowBeltM * 1.5) {
-    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.45);
+  if (uSnowCover > 0.001 || elevAtFragM > farSnowLineM - uSnowBeltM * 1.5) {
+    float leeBias = -n.z * uSnowLatSign * (uSnowBeltM * 0.45) + (relief - 0.5) * (uSnowBeltM * 0.35);
     float elevSnow = smoothstep(
       farSnowLineM - uSnowBeltM * 0.90,
       farSnowLineM + uSnowBeltM * 1.15,
-      vElevM + leeBias
+      elevAtFragM + leeBias
     );
     float rawSnow = max(uSnowCover, elevSnow);
     float slopeHold = 1.0 - smoothstep(0.55, 1.05, slope) * 0.55;
@@ -192,7 +261,7 @@ void main() {
   float moonShare = moonLum / max(max(sunLum, surfLum) + moonLum, 1e-6);
   // 볼륨 합성(volumetricShaders.ts)이 vtCloudEffT를 한 번 곱하므로, FAR_LIT_OUT에서는 directVis를 중복 곱하지 않습니다.
   // 초원거리 저줌 메시에는 미세 능선/수관 자체 그림자가 없으므로 직사광을 소폭 눌러(0.76×) 하늘보다 밝게 튀지 않게 합니다.
-  float litOut = clamp(mix(ndlSunEff * 0.76, ndlMoonRaw, moonShare), 0.0, 1.0);
+  float litOut = clamp(mix(ndlSunEff * 0.76, ndlMoonRaw * vertSunVis, moonShare), 0.0, 1.0);
 
   // TerrainFieldShaders.ts 의 볼륨 선형 알베도 규약과 일치 (초원거리 눈은 미세 그림자 평균을 반영해 과포화 방지)
   vec3 forestLit = vec3(0.022, 0.036, 0.020);
@@ -201,14 +270,15 @@ void main() {
   vec3 outLitAlb = mix(forestLit, rockLit, rockMask);
   outLitAlb = mix(outLitAlb, snowLit, snowMask);
 
+  float valleyAo = mix(0.76, 1.04, relief) * mix(0.84, 1.02, hFrac);
   float ambTrap = mix(0.74, 0.94, rockMask);
-  ambTrap = mix(ambTrap, 0.98, snowMask);
+  ambTrap = mix(ambTrap, 0.98, snowMask) * valleyAo;
   // 2026-12-17 방위별 하늘빛(terrainSkyDir.ts, 가림 굽기 없음): 균일한 하늘이면 예전 0.55 + 0.45·n.y 와 같음(땅 반사 0.1).
   float skyR, gndB, skyT; terrainSkyDirCore(float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), n, skyR, gndB, skyT);
   float amb = (skyR + 0.1 * gndB) * ambTrap;
   // 구름을 뚫은 햇빛의 면 방향 몫 — 가까운 지형(TerrainFieldFrag3)과 같은 식. 밤 도시빛은 이 거리에 없음.
   float fill = ${TERRAIN_LOOK.cloudFill.toFixed(3)} * clamp(clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0) / clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0), 0.0, 2.0)
-    * mix(1.0, 0.72, forestMask) * (1.0 - smoothstep(0.035, -0.105, uSunAltRad));
+    * mix(1.0, 0.72, forestMask) * valleyAo * (1.0 - smoothstep(0.035, -0.105, uSunAltRad));
 
   gl_FragColor = vec4(sqrt(clamp(outLitAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, 0.0, fill);
@@ -429,6 +499,49 @@ export function createFarHorizonField(opts: {
         continue;
       }
 
+      // 동일 산괴 내 인접 방위 5-탭 가우시안 평활 + 거시 능선 기울기 보정으로 1픽셀 DEM 법선 튐 제거
+      const smGradE = new Float32Array(azBins);
+      const smGradS = new Float32Array(azBins);
+      const kWeights = [1, 2, 3, 2, 1];
+      const dAzRad = (Math.PI * 2) / azBins;
+      for (let i = 0; i < azBins; i++) {
+        const elev = band.elevM[i];
+        const dist = band.distM[i];
+        if (!(elev > 1.0 && dist > 500)) continue;
+        let sumE = 0;
+        let sumS = 0;
+        let sumW = 0;
+        for (let k = -2; k <= 2; k++) {
+          const j = (i + k + azBins) % azBins;
+          const je = band.elevM[j];
+          const jd = band.distM[j];
+          if (je > 1.0 && jd > 500 && Math.abs(jd - dist) < dist * 0.20) {
+            const w = kWeights[k + 2];
+            sumE += band.gradE[j] * w;
+            sumS += band.gradS[j] * w;
+            sumW += w;
+          }
+        }
+        let gE = sumW > 0 ? sumE / sumW : band.gradE[i];
+        let gS = sumW > 0 ? sumS / sumW : band.gradS[i];
+
+        const jPrev = (i + azBins - 1) % azBins;
+        const jNext = (i + 1) % azBins;
+        if (
+          band.elevM[jPrev] > 1.0 && band.distM[jPrev] > 500 &&
+          band.elevM[jNext] > 1.0 && band.distM[jNext] > 500 &&
+          Math.abs(band.distM[jPrev] - dist) < dist * 0.20 &&
+          Math.abs(band.distM[jNext] - dist) < dist * 0.20
+        ) {
+          const azRad = (i / azBins) * Math.PI * 2;
+          const ridgeSlope = (band.elevM[jNext] - band.elevM[jPrev]) / Math.max(100, 2 * dist * dAzRad);
+          gE = gE * 0.72 + ridgeSlope * Math.cos(azRad) * 0.28;
+          gS = gS * 0.72 + ridgeSlope * Math.sin(azRad) * 0.28;
+        }
+        smGradE[i] = Math.max(-0.75, Math.min(0.75, gE));
+        smGradS[i] = Math.max(-0.75, Math.min(0.75, gS));
+      }
+
       for (let c = 0; c < cols; c++) {
         const i = c % azBins;
         const elev = band.elevM[i];
@@ -439,8 +552,8 @@ export function createFarHorizonField(opts: {
 
         if (isLand) {
           anyValid = true;
-          const gE = band.gradE[i];
-          const gS = band.gradS[i];
+          const gE = smGradE[i];
+          const gS = smGradS[i];
           peakArr[vBot * 4] = elev;
           peakArr[vBot * 4 + 1] = dist;
           peakArr[vBot * 4 + 2] = gE;

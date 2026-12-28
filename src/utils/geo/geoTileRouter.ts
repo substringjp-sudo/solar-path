@@ -7,6 +7,7 @@
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
 import { EtagMismatch, PMTiles, type RangeResponse, type Source } from 'pmtiles';
+import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
 
 function isReactNativeRuntime(): boolean {
@@ -305,6 +306,72 @@ function getArchive(url: string): PMTiles {
   return archive;
 }
 
+function readVarintFast(b: Uint8Array, st: { p: number }): number {
+  let val = 0;
+  let mult = 1;
+  while (st.p < b.length) {
+    const byte = b[st.p++];
+    val += (byte & 0x7f) * mult;
+    if ((byte & 0x80) === 0) return val;
+    mult *= 128;
+  }
+  return val;
+}
+
+function skipFieldFast(b: Uint8Array, st: { p: number }, wt: number): void {
+  if (wt === 0) readVarintFast(b, st);
+  else if (wt === 1) st.p += 8;
+  else if (wt === 2) st.p += readVarintFast(b, st);
+  else if (wt === 5) st.p += 4;
+  else st.p = b.length;
+}
+
+/** MVT(.pbf, gzip 포함) 바이트에 특정 이름의 레이어가 있는지 feature 파싱 없이 빠르게 확인합니다. */
+function hasMvtLayer(raw: Uint8Array, target: string): boolean {
+  let bytes = raw;
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    try {
+      bytes = gunzipSync(bytes);
+    } catch {
+      return false;
+    }
+  }
+  const tLen = target.length;
+  const st = { p: 0 };
+  while (st.p < bytes.length) {
+    const tag = readVarintFast(bytes, st);
+    const fn = Math.floor(tag / 8);
+    const wt = tag & 7;
+    if (fn === 3 && wt === 2) {
+      const len = readVarintFast(bytes, st);
+      const end = Math.min(bytes.length, st.p + len);
+      const lst = { p: st.p };
+      while (lst.p < end) {
+        const lt = readVarintFast(bytes, lst);
+        const lfn = Math.floor(lt / 8);
+        const lwt = lt & 7;
+        if (lfn === 1 && lwt === 2) {
+          const nLen = readVarintFast(bytes, lst);
+          if (nLen === tLen && lst.p + nLen <= end) {
+            let match = true;
+            for (let i = 0; i < tLen; i++) {
+              if (bytes[lst.p + i] !== target.charCodeAt(i)) { match = false; break; }
+            }
+            if (match) return true;
+          }
+          break;
+        } else {
+          skipFieldFast(bytes, lst, lwt);
+        }
+      }
+      st.p = end;
+    } else {
+      skipFieldFast(bytes, st, wt);
+    }
+  }
+  return false;
+}
+
 async function fetchFromArchive(
   kind: GeoTileKind,
   z: number,
@@ -317,20 +384,33 @@ async function fetchFromArchive(
   if (!manifest || signal?.aborted) return null;
   const safeSignal = ensureSignalThrowIfAborted(signal);
 
+  const candidates: GeoTileLayerEntry[] = [];
   for (const entry of manifest.layers) {
     if (entry.kind !== kind) continue;
     if (z < entry.minZoom || z > entry.maxZoom) continue;
     if (!tileIntersectsBbox(z, x, y, entry.bbox)) continue;
+    candidates.push(entry);
+  }
+  if (candidates.length === 0) return null;
+
+  let fallback: Uint8Array | null = null;
+  const checkTransport = kind === 'mvt' && candidates.length > 1;
+  for (const entry of candidates) {
     try {
       const res = await getArchive(entry.url).getZxy(z, x, y, safeSignal);
       if (res?.data && res.data.byteLength > 0) {
-        return new Uint8Array(res.data);
+        const bytes = new Uint8Array(res.data);
+        if (!checkTransport) return bytes;
+        // 권역 bbox가 겹치는 경계(예: 관동·중부 경계의 누마즈)에서 건물·바다만 있고 도로(transportation)가 비어 있는
+        // 이웃 권역 타일이 먼저 걸리면, 도로가 포함된 온전한 권역 타일을 이어서 찾습니다.
+        if (hasMvtLayer(bytes, 'transportation')) return bytes;
+        if (!fallback) fallback = bytes;
       }
     } catch {
       if (signal?.aborted) return null;
     }
   }
-  return null;
+  return fallback;
 }
 
 /** 등록된 자체 MVT PMTiles에서 `{z}/{x}/{y}` PBF 바이트를 읽습니다. 없거나 실패 시 `null`. */

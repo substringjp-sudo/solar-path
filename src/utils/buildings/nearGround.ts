@@ -8,6 +8,7 @@
  * 차로 수 · 정지선 · 횡단보도 자리는 지도에 없어 도로 종류와 교차 관계에서 정합니다(실제 위치와 다를 수 있음).
  */
 import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, tileListForRadius, tilePointToLonLat, PAVE_SIZE, ROAD_WIDTH_M } from './mvtTiles';
+import { clipToTile } from './bridgeDecks';
 import { isLeftDrive, isYellowCentre, laneCountFor } from './roadLampAlign';
 export { isLeftDrive, isYellowCentre, laneCountFor };
 
@@ -29,32 +30,226 @@ export interface RoadLine {
   widthM: number;
   oneway: boolean;
   bridge: boolean;
+  ramp?: boolean;
+  cls?: string;
 }
 
-interface Seg { ax: number; az: number; dx: number; dz: number; len: number; s0: number; road: number }
+interface Seg {
+  ax: number; az: number; dx: number; dz: number; len: number; s0: number; road: number;
+  t0x: number; t0z: number; t1x: number; t1z: number;
+  h0: number; h1: number;
+}
 interface Junction { s: number; clearM: number; cross: boolean }
 
 const angleGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
-function buildSegs(roads: RoadLine[]): Seg[] {
+/** 타일 경계에서 잘린 같은 등급·폭 도로 조각을 이어 붙여 가짜 끝점과 경계 겹침을 없앱니다. */
+function stitchRoadLines(roads: RoadLine[]): RoadLine[] {
+  const valid = roads.filter((r) => r.pts.length >= 2);
+  const n = valid.length;
+  const used = new Uint8Array(n);
+  const TOL = 1.8;
+  const CELL = 4;
+  const grid = new Map<number, number[]>();
+  const keyOf = (x: number, z: number) => (Math.floor(x / CELL) + 16384) * 32768 + Math.floor(z / CELL) + 16384;
+  const addEnd = (idx: number, p: { x: number; z: number }) => {
+    const k = keyOf(p.x, p.z);
+    const l = grid.get(k);
+    if (l) l.push(idx); else grid.set(k, [idx]);
+  };
+  for (let i = 0; i < n; i++) {
+    const pts = valid[i].pts;
+    addEnd(i, pts[0]);
+    addEnd(i, pts[pts.length - 1]);
+  }
+  const out: RoadLine[] = [];
+  for (let start = 0; start < n; start++) {
+    if (used[start]) continue;
+    used[start] = 1;
+    const base = valid[start];
+    let pts = base.pts.slice();
+    for (let side = 0; side < 2; side++) {
+      for (;;) {
+        const end = pts[pts.length - 1], prev = pts[pts.length - 2];
+        const l0 = Math.hypot(end.x - prev.x, end.z - prev.z) || 1;
+        const cx = Math.floor(end.x / CELL) + 16384;
+        const cz = Math.floor(end.z / CELL) + 16384;
+        let best = -1, bestDot = 0.72, flip = false;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const bucket = grid.get((cx + dx) * 32768 + (cz + dz));
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+              const i = bucket[b];
+              if (used[i]) continue;
+              const cand = valid[i];
+              if (cand.widthM !== base.widthM || cand.oneway !== base.oneway || Boolean(cand.ramp) !== Boolean(base.ramp) || cand.bridge !== base.bridge) continue;
+              const q = cand.pts;
+              for (const rev of [false, true]) {
+                const s = rev ? q[q.length - 1] : q[0];
+                const nxt = rev ? q[q.length - 2] : q[1];
+                if (Math.hypot(s.x - end.x, s.z - end.z) > TOL) continue;
+                const l1 = Math.hypot(nxt.x - s.x, nxt.z - s.z) || 1;
+                const dot = ((end.x - prev.x) * (nxt.x - s.x) + (end.z - prev.z) * (nxt.z - s.z)) / (l0 * l1);
+                if (dot > bestDot) { bestDot = dot; best = i; flip = rev; }
+              }
+            }
+          }
+        }
+        if (best < 0) break;
+        used[best] = 1;
+        const q = valid[best].pts;
+        const tail = flip ? q.slice().reverse() : q;
+        pts = pts.concat(tail.slice(1));
+      }
+      pts.reverse();
+    }
+    out.push({ ...base, pts });
+  }
+  return out;
+}
+
+/** MVT 정수 격자 양자화(0.47~0.95 m)로 생긴 미세 지그재그 꼭짓점을 걷어냅니다(Douglas-Peucker). */
+function simplifyPolyline(pts: { x: number; z: number }[], tolM: number): { x: number; z: number }[] {
+  if (pts.length <= 2) return pts;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = 1;
+  keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length > 0) {
+    const [a, b] = stack.pop()!;
+    if (b <= a + 1) continue;
+    const pa = pts[a], pb = pts[b];
+    const ex = pb.x - pa.x, ez = pb.z - pa.z;
+    const len = Math.hypot(ex, ez);
+    let maxD = -1, idx = -1;
+    for (let i = a + 1; i < b; i++) {
+      const p = pts[i];
+      const d = len > 1e-4
+        ? Math.abs((p.x - pa.x) * ez - (p.z - pa.z) * ex) / len
+        : Math.hypot(p.x - pa.x, p.z - pa.z);
+      if (d > maxD) { maxD = d; idx = i; }
+    }
+    if (maxD > tolM && idx >= 0) {
+      keep[idx] = 1;
+      stack.push([a, idx], [idx, b]);
+    }
+  }
+  const out: { x: number; z: number }[] = [];
+  for (let i = 0; i < pts.length; i++) if (keep[i]) out.push(pts[i]);
+  return out;
+}
+
+/** 완만한 곡선 꺾임(5°~70°)을 Chaikin 모서리 깎기로 둥글려 각도·오프셋 튐을 없앱니다(양끝·직각 코너 유지). */
+function smoothPolyline(pts: { x: number; z: number }[], passes = 2): { x: number; z: number }[] {
+  let cur = pts;
+  for (let pass = 0; pass < passes; pass++) {
+    if (cur.length < 3) break;
+    const next: { x: number; z: number }[] = [cur[0]];
+    for (let i = 1; i < cur.length - 1; i++) {
+      const a = cur[i - 1], b = cur[i], c = cur[i + 1];
+      const l0 = Math.hypot(b.x - a.x, b.z - a.z);
+      const l1 = Math.hypot(c.x - b.x, c.z - b.z);
+      if (l0 < 0.5 || l1 < 0.5) { next.push(b); continue; }
+      const d0x = (b.x - a.x) / l0, d0z = (b.z - a.z) / l0;
+      const d1x = (c.x - b.x) / l1, d1z = (c.z - b.z) / l1;
+      const dot = d0x * d1x + d0z * d1z;
+      if (dot > 0.996 || dot < 0.35) { next.push(b); continue; }
+      const cut = Math.min(l0 * 0.25, l1 * 0.25, 6.0);
+      next.push(
+        { x: b.x - d0x * cut, z: b.z - d0z * cut },
+        { x: b.x + d1x * cut, z: b.z + d1z * cut },
+      );
+    }
+    next.push(cur[cur.length - 1]);
+    cur = next;
+  }
+  return cur;
+}
+
+/** 건물 거리 필드에서 (x, z) 위치의 최근접 건물까지 거리(m)를 쌍선형 보간으로 읽습니다. */
+function sampleBldDist(bldDist: Float32Array, x: number, z: number): number {
+  const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N;
+  const fx = (x + H) / cell - 0.5;
+  const fz = (z + H) / cell - 0.5;
+  if (fx < 0 || fx > N - 1 || fz < 0 || fz > N - 1) return NEAR_BLD_DIST_M;
+  const x0 = Math.floor(fx), z0 = Math.floor(fz);
+  const x1 = Math.min(N - 1, x0 + 1), z1 = Math.min(N - 1, z0 + 1);
+  const tx = fx - x0, tz = fz - z0;
+  const d00 = bldDist[z0 * N + x0], d10 = bldDist[z0 * N + x1];
+  const d01 = bldDist[z1 * N + x0], d11 = bldDist[z1 * N + x1];
+  return (d00 * (1 - tx) + d10 * tx) * (1 - tz) + (d01 * (1 - tx) + d11 * tx) * tz;
+}
+
+/** 긴 직선 세그먼트를 maxStepM 간격으로 나눠 건물 인접 구간만 자연스럽게 폭을 줄일 수 있게 합니다. */
+function subdividePolyline(pts: { x: number; z: number }[], maxStepM = 8): { x: number; z: number }[] {
+  if (pts.length < 2) return pts;
+  const out: { x: number; z: number }[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len > maxStepM) {
+      const steps = Math.ceil(len / maxStepM);
+      for (let k = 1; k < steps; k++) {
+        const t = k / steps;
+        out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+function buildSegs(roads: RoadLine[], bldDist?: Float32Array): Seg[] {
   const segs: Seg[] = [];
   roads.forEach((r, road) => {
+    const baseHalf = r.widthM * 0.5;
+    const pts = bldDist && r.widthM >= 6 ? subdividePolyline(r.pts, 8) : r.pts;
+    const halfs = new Float32Array(pts.length).fill(baseHalf);
+    if (bldDist && r.widthM >= 6) {
+      const minHalf = Math.min(baseHalf, 2.6);
+      for (let i = 0; i < pts.length; i++) {
+        const d = sampleBldDist(bldDist, pts[i].x, pts[i].z);
+        halfs[i] = Math.min(baseHalf, Math.max(minHalf, d - 0.65));
+      }
+      // 건물 쪽으로 다시 넓어지지 않게(min 유지) 하면서 앞뒤 폭 변화를 부드럽게 이어 줍니다.
+      for (let pass = 0; pass < 2; pass++) {
+        const tmp = halfs.slice();
+        for (let i = 1; i < pts.length - 1; i++) {
+          tmp[i] = Math.min(halfs[i], 0.25 * halfs[i - 1] + 0.5 * halfs[i] + 0.25 * halfs[i + 1]);
+        }
+        halfs.set(tmp);
+      }
+    }
+    const startIdx = segs.length;
     let s = 0;
-    for (let i = 1; i < r.pts.length; i++) {
-      const a = r.pts[i - 1], b = r.pts[i];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
       const len = Math.hypot(b.x - a.x, b.z - a.z);
       if (len < 0.3) continue;
-      segs.push({ ax: a.x, az: a.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, len, s0: s, road });
+      const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len;
+      segs.push({ ax: a.x, az: a.z, dx, dz, len, s0: s, road, t0x: dx, t0z: dz, t1x: dx, t1z: dz, h0: halfs[i - 1], h1: halfs[i] });
       s += len;
+    }
+    // 같은 도로의 연속 세그먼트 경계에 이등분 접선을 부여해 곡선부에서도 off·ang 이 매끄럽게 이어지게 합니다.
+    for (let i = startIdx + 1; i < segs.length; i++) {
+      const p = segs[i - 1], q = segs[i];
+      if (p.dx * q.dx + p.dz * q.dz <= 0.65) continue;
+      const bx = p.dx + q.dx, bz = p.dz + q.dz;
+      const bl = Math.hypot(bx, bz);
+      if (bl < 1e-4) continue;
+      const tx = bx / bl, tz = bz / bl;
+      p.t1x = tx; p.t1z = tz;
+      q.t0x = tx; q.t0z = tz;
     }
   });
   return segs;
 }
 
-/** 교차점: 폭 7 m 이상 도로가 세 방향 이상으로 만나는 자리. 도로마다 (따라간 거리, 비울 길이, 횡단보도) 목록. */
+/** 교차점: 폭 7 m 이상 비램프 도로가 세 방향 이상(분기각 > 42°)으로 만나는 자리. 도로마다 (따라간 거리, 비울 길이, 횡단보도) 목록. */
 export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
   const out: Junction[][] = roads.map(() => []);
-  const main = segs.filter((s) => roads[s.road].widthM >= 7);
+  const main = segs.filter((s) => roads[s.road].widthM >= 7 && !roads[s.road].ramp);
   const CELL = 40;
   const grid = new Map<number, number[]>();
   const keyOf = (x: number, z: number) => (Math.floor(x / CELL) + 2048) * 4096 + Math.floor(z / CELL) + 2048;
@@ -77,7 +272,7 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
   };
   const cand: { x: number; z: number }[] = [];
   for (const r of roads) {
-    if (r.widthM < 7) continue;
+    if (r.widthM < 7 || r.ramp) continue;
     cand.push(r.pts[0], r.pts[r.pts.length - 1]);
   }
   for (const list of grid.values()) {
@@ -86,7 +281,7 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
         const a = main[list[i]], b = main[list[j]];
         if (a.road === b.road || roads[a.road].bridge || roads[b.road].bridge) continue;
         const det = a.dx * b.dz - a.dz * b.dx;
-        if (Math.abs(det) < 0.2) continue;
+        if (Math.abs(det) < 0.35) continue;
         const ex = b.ax - a.ax, ez = b.az - a.az;
         const t = (ex * b.dz - ez * b.dx) / det, u = (ex * a.dz - ez * a.dx) / det;
         if (t < 0 || t > a.len || u < 0 || u > b.len) continue;
@@ -109,7 +304,7 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
       const deg = (Math.atan2(s.dz, s.dx) * 180) / Math.PI;
       const w = roads[s.road].widthM;
       const add = (d: number) => {
-        const same = arms.find((q) => angleGap(q.deg, d) < 24);
+        const same = arms.find((q) => angleGap(q.deg, d) < 28);
         if (same) same.w = Math.max(same.w, w); else arms.push({ deg: d, w });
       };
       if (s.len - t > TOL) add(deg);
@@ -118,13 +313,17 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
     }
     if (arms.length < 3) continue;
     for (const h of hits) {
-      const own = roads[h.road].widthM;
+      const roadObj = roads[h.road];
+      const own = roadObj.widthM;
+      // 고속도로(motorway)는 평면 정지선·횡단보도를 그리지 않습니다.
+      if (roadObj.cls === 'motorway') continue;
       let other = 0;
-      for (const a of arms) if (angleGap(a.deg, h.deg) > 28 && angleGap(a.deg, h.deg + 180) > 28) other = Math.max(other, a.w);
+      // 예각 분기(대피로·진출입로 합류/분기 < 42°)는 평면 교차로로 보지 않습니다.
+      for (const a of arms) if (angleGap(a.deg, h.deg) > 42 && angleGap(a.deg, h.deg + 180) > 42) other = Math.max(other, a.w);
       if (other === 0) continue;
       const list = out[h.road];
       if (list.some((q) => Math.abs(q.s - h.s) < 6)) continue;
-      list.push({ s: h.s, clearM: other * 0.5 + 1.2, cross: Math.max(own, other) >= 10 });
+      list.push({ s: h.s, clearM: other * 0.5 + 1.2, cross: Math.max(own, other) >= 10 && own < 20 });
     }
   }
   return out;
@@ -137,53 +336,66 @@ const put16 = (d: Uint8Array, o: number, v01: number) => {
 };
 
 /** 차선 칸 채우기: 행 0..CELLS-1, 칸마다 2 텍셀. */
-export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[], regionFlags: number): void {
-  const segs = buildSegs(roads);
+export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[], regionFlags: number, bldDist?: Float32Array): void {
+  const segs = buildSegs(roads, bldDist);
   const junctions = findJunctions(roads, segs);
   const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N;
-  const best = new Float32Array(N * N).fill(1);
+  const best = new Float32Array(N * N).fill(Infinity);
   const totals = roads.map(() => 0);
   for (const s of segs) totals[s.road] = Math.max(totals[s.road], s.s0 + s.len);
   for (const s of segs) {
     const r = roads[s.road];
-    const half = r.widthM * 0.5;
-    const pad = half + cell;
+    const baseLanes = laneCountFor(r.widthM);
+    const maxHalf = Math.max(s.h0, s.h1);
+    const pad = maxHalf + cell;
     const bx = s.ax + s.dx * s.len, bz = s.az + s.dz * s.len;
     const c0 = Math.max(0, Math.floor((Math.min(s.ax, bx) - pad + H) / cell)), c1 = Math.min(N - 1, Math.ceil((Math.max(s.ax, bx) + pad + H) / cell));
     const r0 = Math.max(0, Math.floor((Math.min(s.az, bz) - pad + H) / cell)), r1 = Math.min(N - 1, Math.ceil((Math.max(s.az, bz) + pad + H) / cell));
+    const rampPenalty = r.ramp ? 40 : 0;
     for (let j = r0; j <= r1; j++) {
       const z = (j + 0.5) * cell - H;
       for (let i = c0; i <= c1; i++) {
         const x = (i + 0.5) * cell - H;
         const t = (x - s.ax) * s.dx + (z - s.az) * s.dz;
         const tc = Math.min(s.len, Math.max(0, t));
-        const dist = Math.hypot(s.ax + s.dx * tc - x, s.az + s.dz * tc - z);
-        const score = dist - half;                       // 도로 안쪽으로 깊을수록 작음
+        const u = tc / s.len;
+        const half = s.h0 + (s.h1 - s.h0) * u;
+        const px = s.ax + s.dx * tc, pz = s.az + s.dz * tc;
+        const dist = Math.hypot(x - px, z - pz);
+        if (dist - half > cell) continue;
+        // 본선(넓은 비램프 도로) 안쪽은 램프·대피로·이면도로가 침범하지 못하게 우선순위를 부여합니다.
+        const score = dist <= half
+          ? rampPenalty - r.widthM * 2 + dist / Math.max(1, half)
+          : 100 + rampPenalty + (dist - half);
         const k = j * N + i;
-        if (score > cell || score >= best[k]) continue;
+        if (score >= best[k]) continue;
         best[k] = score;
-        const along = s.s0 + t;
+        const along = s.s0 + tc;
         let d = 300 + (totals[s.road] - along), sign = 1, cross = false;
         let bestJ = Infinity;
         for (const q of junctions[s.road]) {
           const e = Math.abs(q.s - along) - q.clearM;
           if (e < bestJ) { bestJ = e; d = e; sign = q.s >= along ? 1 : -1; cross = q.cross; }
         }
-        const dx = s.dx * sign, dz = s.dz * sign;
-        const off = (x - s.ax) * -dz + (z - s.az) * dx;  // 교차로를 향해 갈 때 오른쪽이 +
+        const tx0 = s.t0x + (s.t1x - s.t0x) * u, tz0 = s.t0z + (s.t1z - s.t0z) * u;
+        const tl = Math.hypot(tx0, tz0) || 1;
+        const dx = (tx0 / tl) * sign, dz = (tz0 / tl) * sign;
+        const off = (x - px) * -dz + (z - pz) * dx;       // 교차로를 향해 갈 때 오른쪽이 +
+        const effW = half * 2;
+        const lanes = baseLanes === 0 ? 0 : Math.min(baseLanes, effW >= 19 ? 6 : effW >= 11.5 ? 4 : effW >= 6.2 ? 2 : 0);
         const o = (j * texW + i * 2) * 4;
         put16(out, o, (off + 16) / 32);
         put16(out, o + 2, ((Math.atan2(dz, dx) / (2 * Math.PI)) + 1) % 1);
         put16(out, o + 4, (d + 32) / 512);
-        out[o + 6] = Math.round(half * 10);
-        out[o + 7] = FLAG_VALID | regionFlags | (r.oneway ? FLAG_ONEWAY : 0) | (cross ? FLAG_CROSS : 0) | (laneCountFor(r.widthM) << 2);
+        out[o + 6] = Math.min(255, Math.round(half * 10));
+        out[o + 7] = FLAG_VALID | regionFlags | (r.oneway ? FLAG_ONEWAY : 0) | (cross ? FLAG_CROSS : 0) | (lanes << 2);
       }
     }
   }
 }
 
-/** 건물 바닥 윤곽까지의 거리(0 = 닿음, 1 = NEAR_BLD_DIST_M 이상). 안쪽은 0. */
-export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: number, footprints: Float32Array[]): void {
+/** 건물 바닥 윤곽까지의 거리(0 = 닿음, 1 = NEAR_BLD_DIST_M 이상). 안쪽은 0. 거리 배열(m)을 함께 반환합니다. */
+export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: number, footprints: Float32Array[]): Float32Array {
   const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N, R = NEAR_BLD_DIST_M;
   const dist = new Float32Array(N * N).fill(R);
   const xs: number[] = [];
@@ -225,35 +437,66 @@ export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: nu
       }
     }
   }
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) out[((rowOff + j) * texW + i) * 4] = Math.round((dist[j * N + i] / R) * 255);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const o = ((rowOff + j) * texW + i) * 4;
+      out[o] = Math.round((dist[j * N + i] / R) * 255);
+      out[o + 3] = 255;
+    }
+  }
+  return dist;
 }
 
-/** 포장 지도와 같은 타일(줌 13)의 도로 중심선 — 관측자 기준 동(x) · 남(z) m. */
-async function loadRoadLines(lat: number, lon: number, signal?: AbortSignal): Promise<RoadLine[]> {
+/** 줌 14(실패·부재 시 줌 13)의 도로 중심선 — 타일 경계 클립 · 이어붙이기 · 지그재그 완화 후 반환. */
+async function loadRoadLinesFromZoom(
+  lat: number, lon: number, zoom: number, signal?: AbortSignal,
+): Promise<RoadLine[]> {
   const reach = NEAR_GROUND_HALF_M + 60;
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  const roads: RoadLine[] = [];
-  for (const tc of tileListForRadius(lat, lon, reach, 13)) {
+  const rawRoads: RoadLine[] = [];
+  for (const tc of tileListForRadius(lat, lon, reach, zoom)) {
     const raw = await fetchMvtTileRaw(tc, { signal }).catch(() => null);
     if (signal?.aborted || !raw) continue;
     const layer = decodeMvtTile(raw, new Set(['transportation'])).transportation;
     if (!layer) continue;
+    const ext = layer.extent || 4096;
     for (const f of layer.features) {
       if (f.type !== 2) continue;
-      const w = ROAD_WIDTH_M[String(f.props.class ?? '').toLowerCase()];
+      const cls = String(f.props.class ?? '').toLowerCase();
+      const rawW = ROAD_WIDTH_M[cls];
       const brunnel = String(f.props.brunnel ?? '');
-      if (!w || brunnel === 'tunnel') continue;
+      if (!rawW || brunnel === 'tunnel') continue;
+      const isRamp = f.props.ramp === 1 || f.props.ramp === '1' || f.props.ramp === true;
+      const w = isRamp ? Math.min(rawW, cls === 'motorway' ? 8.5 : cls === 'trunk' ? 8 : 7.5) : rawW;
+      const rawLayer = Number(f.props.layer);
+      const isElevated = brunnel === 'bridge' || (Number.isFinite(rawLayer) && rawLayer >= 1);
+      // 3D 상판(bridgeDecks.ts)으로 올라가는 고가·교량은 지면 차선에 겹쳐 쓰지 않습니다.
+      if (isElevated && (isRamp ? w >= 5 : w >= 10)) continue;
+      const oneway = isRamp || Math.abs(Number(f.props.oneway ?? 0)) === 1;
       for (const line of f.rings) {
-        const pts = line.map((p) => {
-          const c = tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, layer.extent || 4096);
-          return { x: (c.lon - lon) * mLon, z: -(c.lat - lat) * mLat };
-        });
-        if (pts.length < 2 || !pts.some((p, i) => i > 0 && Math.min(Math.abs(p.x), Math.abs(pts[i - 1].x)) < reach && Math.min(Math.abs(p.z), Math.abs(pts[i - 1].z)) < reach)) continue;
-        roads.push({ pts, widthM: w, oneway: Math.abs(Number(f.props.oneway ?? 0)) === 1, bridge: brunnel === 'bridge' });
+        for (const piece of clipToTile(line, ext)) {
+          const pts = piece.map((p) => {
+            const c = tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
+            return { x: (c.lon - lon) * mLon, z: -(c.lat - lat) * mLat };
+          });
+          if (pts.length < 2 || !pts.some((p, i) => i > 0 && Math.min(Math.abs(p.x), Math.abs(pts[i - 1].x)) < reach && Math.min(Math.abs(p.z), Math.abs(pts[i - 1].z)) < reach)) continue;
+          rawRoads.push({ pts, widthM: w, oneway, bridge: brunnel === 'bridge', ramp: isRamp, cls });
+        }
       }
     }
   }
-  return roads;
+  if (rawRoads.length === 0) return [];
+  const tolM = zoom >= 14 ? 0.65 : 0.95;
+  return stitchRoadLines(rawRoads).map((r) => ({
+    ...r,
+    pts: smoothPolyline(simplifyPolyline(r.pts, tolM), 2),
+  }));
+}
+
+async function loadRoadLines(lat: number, lon: number, signal?: AbortSignal): Promise<RoadLine[]> {
+  const z14 = await loadRoadLinesFromZoom(lat, lon, 14, signal);
+  if (z14.length > 0 || signal?.aborted) return z14;
+  return loadRoadLinesFromZoom(lat, lon, 13, signal);
 }
 
 /** 땅에 닿아 서 있는 건물 바닥 윤곽(줌 14, 3D 건물과 같은 자료). 부품만 그리는 겉 윤곽(hide_3d)과 떠 있는 부분은 뺍니다. */
@@ -289,7 +532,7 @@ export async function buildNearGround(
   const out = new Uint8Array(PAVE_SIZE * NEAR_GROUND_ROWS * 4);
   const [roads, footprints] = await Promise.all([loadRoadLines(lat, lon, signal), loadFootprints(lat, lon, signal)]);
   const region = (isLeftDrive(lat, lon) ? FLAG_LEFT_DRIVE : 0) | (isYellowCentre(lat, lon) ? FLAG_YELLOW : 0);
-  rasterRoadMarks(out, PAVE_SIZE, roads, region);
-  rasterBuildingDistance(out, PAVE_SIZE, NEAR_GROUND_CELLS, footprints);
+  const bldDist = rasterBuildingDistance(out, PAVE_SIZE, NEAR_GROUND_CELLS, footprints);
+  rasterRoadMarks(out, PAVE_SIZE, roads, region, bldDist);
   return out;
 }

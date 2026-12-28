@@ -428,7 +428,8 @@ ${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.1
   float roadDryGuard = 1.0 - smoothstep(0.1, 0.5, vIsRoad);
   float flatWaterGuard = (1.0 - smoothstep(0.04, 0.12, slope)) * (1.0 - smoothstep(0.54, 0.68, convex));
   float waterRawFlat = waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard * roadDryGuard;
-  float waterMix = smoothstep(0.30, 0.68, waterRawFlat);
+  float waterAa = mix(0.18, clamp(pixG * 0.06, 0.015, 0.10), wHi.y);
+  float waterMix = smoothstep(0.50 - waterAa, 0.50 + waterAa, waterRawFlat);
   float lakeShoreWet = smoothstep(0.08, 0.45, waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * roadDryGuard) * (1.0 - waterMix) * (1.0 - smoothstep(0.14, 0.34, slope));
 
   // ── 구름 특유의 십자(+) 무늬가 겹쳐진 지면 스티플 직조 질감 (0.6 m ~ 4.5 km 전 구간) ──

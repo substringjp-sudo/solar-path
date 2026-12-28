@@ -42,25 +42,44 @@ struct LampVsOut {
   @location(0) worldPos: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) part: f32,
-  @location(3) meta: vec2<f32>,
+  @location(3) meta: vec3<f32>,
+  @location(4) cardUv: vec2<f32>,
 };
+
+fn clumpPuff(uv: vec2<f32>, c: vec2<f32>, rad: vec2<f32>, phase: f32) -> f32 {
+  let d = (uv - c) / rad;
+  let ang = atan2(d.y, d.x);
+  let wobble = 1.0 + 0.085 * sin(ang * 7.0 + phase) + 0.055 * cos(ang * 13.0 - phase * 1.7);
+  return length(d) / wobble;
+}
 
 @vertex
 fn vsMain(in: LampVsIn) -> LampVsOut {
   var out: LampVsOut;
   let d = length(in.lamp.xy);
-  if (d < 0.4 || d > 400.0) {
-    out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
-    return out;
+  let isClump = in.part > 6.5;
+  var scaleFade = 1.0;
+  if (isClump) {
+    if (d < 200.0 || d > 2450.0) {
+      out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+      return out;
+    }
+    scaleFade = smoothstep(200.0, 320.0, d) * (1.0 - smoothstep(2050.0, 2450.0, d));
+  } else {
+    if (d < 0.4 || d > 400.0) {
+      out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+      return out;
+    }
+    scaleFade = 1.0 - smoothstep(300.0, 400.0, d);
   }
-  let scaleFade = 1.0 - smoothstep(300.0, 400.0, d);
   let dirLen = length(in.lamp.zw);
   let instScale = select(1.0, dirLen, dirLen > 0.1);
   let f = select(vec2<f32>(1.0, 0.0), in.lamp.zw / dirLen, dirLen > 0.1);
   let r = vec2<f32>(-f.y, f.x);
   let l = in.local * (scaleFade * instScale);
   let xz = in.lamp.xy + f * l.x + r * l.z;
-  let y = lampBaseElevM(in.lamp.xy, in.deckAB, in.deckT) + l.y - earthCurvatureDrop(in.lamp.xy);
+  let sink = select(0.0, 2.2, isClump);
+  let y = lampBaseElevM(in.lamp.xy, in.deckAB, in.deckT) + l.y - sink - earthCurvatureDrop(in.lamp.xy);
   out.worldPos = vec3<f32>(xz.x, y, xz.y);
   out.pos = projectWorld(out.worldPos);
   let n = f * in.normal.x + r * in.normal.z;
@@ -68,16 +87,76 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
   out.part = in.part;
   let seed = fract(sin(dot(in.lamp.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453);
   let sigPhase = select(0.0, 1.0, abs(f.x) > abs(f.y));
-  out.meta = vec2<f32>(seed, sigPhase);
+  out.meta = vec3<f32>(seed, sigPhase, in.local.y);
+  let uCard = select(in.local.z, in.local.x, abs(in.normal.z) > 0.5) / 11.0;
+  out.cardUv = select(vec2<f32>(0.0), vec2<f32>(uCard, in.local.y / 15.0), isClump);
   return out;
 }
 
 @fragment
-fn fsMain(in: LampVsOut) -> @location(0) vec4<f32> {
+fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4<f32> {
+  if (in.part > 6.5) {
+    let u = in.cardUv.x;
+    let v = in.cardUv.y;
+    if (v < 0.0 || v > 1.0 || abs(u) > 1.0) { discard; }
+    let ph = in.meta.x * 19.7;
+    var inside = false;
+    if (in.part > 7.12 && in.part < 7.38) {
+      let s0 = 1.0 + 0.12 * sin(v * 28.0 + ph);
+      let s1 = 1.0 + 0.12 * sin(v * 24.0 + ph * 1.3 + 2.1);
+      let s2 = 1.0 + 0.12 * sin(v * 26.0 + ph * 0.8 + 4.2);
+      let w0 = max(0.0, (0.96 - v) * 0.62) * s0;
+      let w1 = max(0.0, (0.78 - v) * 0.58) * s1;
+      let w2 = max(0.0, (0.83 - v) * 0.58) * s2;
+      inside = (abs(u) < w0) || (abs(u + 0.48) < w1) || (abs(u - 0.46) < w2);
+    } else if (in.part > 7.62) {
+      let m0 = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.0, 0.50), vec2<f32>(0.24, 0.46), ph);
+      let m1 = clumpPuff(vec2<f32>(u, v), vec2<f32>(-0.46, 0.40), vec2<f32>(0.22, 0.36), ph + 2.3);
+      let m2 = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.44, 0.43), vec2<f32>(0.22, 0.40), ph + 4.7);
+      inside = min(m0, min(m1, m2)) < 1.0;
+    } else {
+      let m0 = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.0, 0.58), vec2<f32>(0.46, 0.38), ph);
+      let m1 = clumpPuff(vec2<f32>(u, v), vec2<f32>(-0.50, 0.42), vec2<f32>(0.40, 0.34), ph + 1.9);
+      let m2 = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.48, 0.44), vec2<f32>(0.40, 0.35), ph + 3.7);
+      let m3 = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.08 * sin(ph), 0.30), vec2<f32>(0.68, 0.28), ph + 5.3);
+      inside = min(min(m0, m1), min(m2, m3)) < 1.0;
+    }
+    if (!inside) { discard; }
+
+    var cardFwd = normalize(vec3<f32>(in.normal.x, 0.0, in.normal.z) + vec3<f32>(1e-5, 0.0, 0.0));
+    if (!frontFacing) { cardFwd = -cardFwd; }
+    let cardRight = normalize(vec3<f32>(-cardFwd.z, 0.0, cardFwd.x));
+    let nx = clamp(u * 0.72, -0.78, 0.78);
+    let ny = clamp((v - 0.34) * 1.18, -0.22, 0.86);
+    let nz = sqrt(max(0.06, 1.0 - nx * nx - ny * ny * 0.45));
+    let n = normalize(cardRight * nx + vec3<f32>(0.0, ny, 0.0) + cardFwd * nz);
+
+    var leafAlb: vec3<f32>;
+    if (in.part < 7.12) {
+      leafAlb = mix(vec3<f32>(0.046, 0.108, 0.035), vec3<f32>(0.086, 0.148, 0.046), in.meta.x);
+    } else if (in.part < 7.38) {
+      leafAlb = mix(vec3<f32>(0.025, 0.065, 0.031), vec3<f32>(0.046, 0.092, 0.042), in.meta.x);
+    } else if (in.part < 7.62) {
+      leafAlb = mix(vec3<f32>(0.056, 0.132, 0.035), vec3<f32>(0.102, 0.172, 0.046), in.meta.x);
+    } else {
+      leafAlb = mix(vec3<f32>(0.040, 0.075, 0.040), vec3<f32>(0.078, 0.106, 0.058), in.meta.x);
+    }
+    let light = computeBrunetonLighting(in.worldPos, max(in.worldPos.y, 0.0));
+    let sunDir = normalize(world.sun.xyz);
+    let crownAO = mix(0.50, 1.04, smoothstep(0.08, 0.85, v));
+    let wrapNl = clamp((dot(n, sunDir) + 0.34) / 1.34, 0.0, 1.0);
+    let treeIrr = light.sunIrr * wrapNl + light.skyIrr * (0.55 + 0.45 * ny);
+    let backRim = pow(max(dot(-n, sunDir), 0.0), 2.2) * smoothstep(0.2, 0.9, v);
+    let rad = leafAlb * crownAO * treeIrr / PI
+        + leafAlb * (light.sunIrr / PI) * vec3<f32>(1.24, 1.38, 0.58) * (backRim * 0.14);
+    return vec4<f32>(applyAerialPerspective(rad, in.worldPos), 1.0);
+  }
+
   let n = normalize(in.normal);
   let light = computeBrunetonLighting(in.worldPos, max(in.worldPos.y, 0.0));
   let glow = world.building.y;
-  let nl = max(dot(n, normalize(world.sun.xyz)), 0.0);
+  let sunDir = normalize(world.sun.xyz);
+  let nl = max(dot(n, sunDir), 0.0);
   let irr = light.sunIrr * nl + light.skyIrr * (0.55 + 0.45 * n.y);
   var rad: vec3<f32>;
   if (in.part > 5.5) {
@@ -90,20 +169,35 @@ fn fsMain(in: LampVsOut) -> @location(0) vec4<f32> {
     let lit = 1.0 - in.meta.y;
     rad = vec3<f32>(0.14, 0.03, 0.03) * irr / PI
         + vec3<f32>(1.00, 0.14, 0.08) * lit * (0.55 + 0.95 * glow) * ${EMIT};
-  } else if (in.part > 3.5) {
+  } else if (in.part > 3.9) {
     // 4: 신호등 암회색 함체
     rad = vec3<f32>(0.028, 0.030, 0.034) * (0.80 + 0.20 * n.y) * irr / PI
         + vec3<f32>(0.014, 0.015, 0.018) * (glow * ${EMIT});
   } else if (in.part > 2.5) {
-    // 3: 가로수·공원 나무 수관 (녹색 잎 + 개체별 톤 편차)
-    let leafAlb = mix(vec3<f32>(0.046, 0.108, 0.038), vec3<f32>(0.088, 0.148, 0.052), in.meta.x);
-    let shade = 0.72 + 0.28 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    rad = leafAlb * shade * irr / PI
+    // 3.00 활엽수 / 3.25 소나무·침엽수 / 3.50 야자수 / 3.75 지중해·건조수
+    var leafAlb: vec3<f32>;
+    if (in.part < 3.12) {
+      leafAlb = mix(vec3<f32>(0.048, 0.114, 0.036), vec3<f32>(0.090, 0.156, 0.048), in.meta.x);
+    } else if (in.part < 3.38) {
+      leafAlb = mix(vec3<f32>(0.026, 0.068, 0.032), vec3<f32>(0.048, 0.096, 0.044), in.meta.x);
+    } else if (in.part < 3.62) {
+      leafAlb = mix(vec3<f32>(0.064, 0.140, 0.036), vec3<f32>(0.112, 0.184, 0.048), in.meta.x);
+    } else {
+      leafAlb = mix(vec3<f32>(0.042, 0.078, 0.042), vec3<f32>(0.082, 0.110, 0.062), in.meta.x);
+    }
+    let crownH = smoothstep(1.6, 6.8, in.meta.z);
+    let crownAO = mix(0.56, 1.04, crownH) * (0.70 + 0.30 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let wrapNl = clamp((dot(n, sunDir) + 0.32) / 1.32, 0.0, 1.0);
+    let treeIrr = light.sunIrr * wrapNl + light.skyIrr * (0.55 + 0.45 * n.y);
+    let backRim = pow(max(dot(-n, sunDir), 0.0), 2.2) * (0.35 + 0.65 * crownH);
+    rad = leafAlb * crownAO * treeIrr / PI
+        + leafAlb * (light.sunIrr / PI) * vec3<f32>(1.28, 1.42, 0.62) * (backRim * 0.16)
         + vec3<f32>(0.010, 0.016, 0.010) * (glow * 0.65 * ${EMIT});
   } else if (in.part > 1.5) {
-    // 2: 나무 줄기 (갈색 수피)
-    let barkAlb = mix(vec3<f32>(0.095, 0.065, 0.042), vec3<f32>(0.135, 0.092, 0.060), in.meta.x);
-    rad = barkAlb * (0.78 + 0.22 * n.y) * irr / PI;
+    // 2: 나무 줄기·가지 (갈색 수피)
+    let barkAlb = mix(vec3<f32>(0.088, 0.060, 0.038), vec3<f32>(0.132, 0.086, 0.056), in.meta.x);
+    let trunkGrad = mix(0.68, 1.02, smoothstep(0.0, 3.2, in.meta.z));
+    rad = barkAlb * trunkGrad * (0.78 + 0.22 * n.y) * irr / PI;
   } else if (in.part > 0.5) {
     // 1: 가로등 전구
     rad = vec3<f32>(0.42, 0.44, 0.48) * irr / PI

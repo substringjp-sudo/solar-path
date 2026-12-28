@@ -274,6 +274,76 @@ static void stampSegmentMonoCpp(
   }
 }
 
+/** 물·공항 폴리곤의 실제 해안선 변까지의 정확한 유클리드 거리²(px²)를 기록합니다(타일 절단선·구멍 연결선은 제외). */
+static void stampWaterEdgeSdfCpp(
+    float* minDist2, const uint8_t* waterMask, int size, double halfM,
+    const float* pts, int n, double sdfW) {
+  if (n < 2) return;
+  double scale = (double)size / (2.0 * halfM);
+  double rOut = sdfW + 0.5;
+  double rOut2 = rOut * rOut;
+  auto maskAt = [&](double px, double pz) -> uint8_t {
+    int ix = std::max(0, std::min(size - 1, (int)std::floor(px)));
+    int iz = std::max(0, std::min(size - 1, (int)std::floor(pz)));
+    return waterMask[(size_t)iz * size + ix];
+  };
+  for (int i = 0; i < n; i++) {
+    int j = (i + 1) % n;
+    double ax = (pts[i * 2] + halfM) * scale;
+    double az = (pts[i * 2 + 1] + halfM) * scale;
+    double bx = (pts[j * 2] + halfM) * scale;
+    double bz = (pts[j * 2 + 1] + halfM) * scale;
+    double dx = bx - ax, dz = bz - az;
+    double L2 = dx * dx + dz * dz;
+    if (L2 < 1e-6) continue;
+    int x0 = std::max(0, (int)std::floor(std::min(ax, bx) - rOut - 1.0));
+    int x1 = std::min(size - 1, (int)std::ceil(std::max(ax, bx) + rOut + 1.0));
+    int z0 = std::max(0, (int)std::floor(std::min(az, bz) - rOut - 1.0));
+    int z1 = std::min(size - 1, (int)std::ceil(std::max(az, bz) + rOut + 1.0));
+    if (x0 > x1 || z0 > z1) continue;
+
+    double L = std::sqrt(L2);
+    double nx = -dz / L, nz = dx / L;
+    double invL2 = 1.0 / L2;
+    double absDz = std::abs(dz);
+    bool useScanSpan = absDz > 1e-3;
+    double invDz = useScanSpan ? dx / dz : 0.0;
+    double rowHalfSpan = useScanSpan ? (rOut * L) / absDz + 1.0 : 0.0;
+
+    for (int zz = z0; zz <= z1; zz++) {
+      double pz = zz + 0.5;
+      int rx0 = x0, rx1 = x1;
+      if (useScanSpan) {
+        double xc = ax + (pz - az) * invDz;
+        int sx0 = (int)std::floor(xc - rowHalfSpan);
+        int sx1 = (int)std::ceil(xc + rowHalfSpan);
+        if (sx0 > rx0) rx0 = sx0;
+        if (sx1 < rx1) rx1 = sx1;
+        if (rx0 > rx1) continue;
+      }
+      size_t rowBase = (size_t)zz * size;
+      for (int xx = rx0; xx <= rx1; xx++) {
+        double px = xx + 0.5;
+        double t = ((px - ax) * dx + (pz - az) * dz) * invL2;
+        if (t < 0.0) t = 0.0;
+        else if (t > 1.0) t = 1.0;
+        double qx = ax + t * dx, qz = az + t * dz;
+        double ex = px - qx, ez = pz - qz;
+        double d2 = ex * ex + ez * ez;
+        size_t o = rowBase + xx;
+        if (d2 >= (double)minDist2[o] || d2 >= rOut2) continue;
+        // 양쪽이 모두 물(타일 절단선·구멍 연결선)이거나 모두 육지인 내부 변은 건너뜁니다.
+        double tc = L > 1.0 ? std::max(0.05, std::min(0.95, t)) : 0.5;
+        double cx = ax + tc * dx, cz = az + tc * dz;
+        bool isBoundary = (maskAt(cx + nx * 0.75, cz + nz * 0.75) != maskAt(cx - nx * 0.75, cz - nz * 0.75))
+            || (maskAt(cx + nx * 0.45, cz + nz * 0.45) != maskAt(cx - nx * 0.45, cz - nz * 0.45));
+        if (!isBoundary) continue;
+        minDist2[o] = (float)d2;
+      }
+    }
+  }
+}
+
 // 도시 마스크 전체 래스터화 → 비압축 UMK2 바이너리 패킹 반환.
 // cmdMeta: stride 4 floats [op, param0, param1, ptCount]
 //   op 0: urban landuse poly
@@ -495,37 +565,77 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }, cancel)) return {};
   }
 
-  // Pass 3: 물(3), 하천(6), 공항 폴리곤(4), 공항 선(7)
+  // Pass 3a: 물(3) · 공항 폴리곤(4) 이진 채우기 → 해안선 벡터 변 기반 선형 SDF(±2.75 px) 변환
+  std::vector<uint8_t> waterMask((size_t)pSize * pSize, 0);
   for (int c = 0; c < cmdCount; c++) {
     if ((c & 31) == 0 && cancel.isCancelled()) return {};
     int op = (int)cmdMeta[c * 4];
-    if (op != 3 && op != 4 && op != 6 && op != 7) continue;
+    if (op != 3 && op != 4) continue;
     int n = (int)cmdMeta[c * 4 + 3];
-    if (cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+    if (n < 3 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
     const float* pts = cmdCoords + cmdOff[c];
-    if (op == 3 && n >= 3) {
+    if (op == 3) {
       fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 255, xs);
-      fillPolygonXZCpp(waterHi.data(), pSize, pHalf, pts, n, 255, xs);
-    } else if (op == 6 && n >= 2) {
-      // 선형 하천(개울·상류 하천)은 고해상도 waterHi(3.125 m/px)에만 얇은 AA(1 px)로 기록합니다.
-      // 저해상도 waterGrid(25 m/px)에 최소 14 m + 2.75 px SDF 로 강제 확장하면 좁은 개울이
-      // 수십 m 폭의 강으로 부풀고 DEM 수면 평탄화까지 걸려 지형이 과도하게 깎입니다.
-      double rM = (double)cmdMeta[c * 4 + 1];
-      for (int i = 1; i < n; i++) {
-        double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
-        double bx = pts[i * 2], bz = pts[i * 2 + 1];
-        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255, 1.0);
-      }
-    } else if (op == 4 && n >= 3) {
+      fillPolygonXZCpp(waterMask.data(), pSize, pHalf, pts, n, 255, xs);
+    } else if (op == 4) {
       int sub = (int)cmdMeta[c * 4 + 1];
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
       fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 0, xs);
-      fillPolygonXZCpp(waterHi.data(), pSize, pHalf, pts, n, 0, xs);
+      fillPolygonXZCpp(waterMask.data(), pSize, pHalf, pts, n, 0, xs);
       if (sub == 1 || sub == 2) {
         int ch = sub == 1 ? 1 : 0;
         fillPolygonMaxStride2Cpp(pave.data(), pSize, pHalf, ch, pts, n, 255, xs);
       }
-    } else if (op == 7 && n >= 2) {
+    }
+  }
+  {
+    const double sdfW = PAVE_SDF_HALF_PX_CPP;
+    const float sdfW2 = (float)(sdfW * sdfW);
+    const double inv2SdfW = 1.0 / (2.0 * sdfW);
+    std::vector<float> waterMinDist2((size_t)pSize * pSize, (float)((sdfW + 0.5) * (sdfW + 0.5)));
+    for (int c = 0; c < cmdCount; c++) {
+      if ((c & 31) == 0 && cancel.isCancelled()) return {};
+      int op = (int)cmdMeta[c * 4];
+      if (op != 3 && op != 4) continue;
+      int n = (int)cmdMeta[c * 4 + 3];
+      if (n < 3 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+      stampWaterEdgeSdfCpp(waterMinDist2.data(), waterMask.data(), pSize, pHalf, cmdCoords + cmdOff[c], n, sdfW);
+    }
+    if (!parallelFor(pSize, [&](int y) {
+      size_t row = (size_t)y * pSize;
+      for (int x = 0; x < pSize; x++) {
+        size_t idx = row + x;
+        float d2 = waterMinDist2[idx];
+        bool isWater = waterMask[idx] >= 128;
+        if (d2 >= sdfW2) {
+          waterHi[idx] = isWater ? 255 : 0;
+          continue;
+        }
+        double d = std::sqrt((double)d2);
+        double cov = isWater ? (0.5 + d * inv2SdfW) : (0.5 - d * inv2SdfW);
+        int vi = (int)std::llround(cov * 255.0);
+        waterHi[idx] = (uint8_t)std::max(0, std::min(255, vi));
+      }
+    }, cancel)) return {};
+  }
+
+  // Pass 3b: 선형 하천(6), 공항 선(7) — SDF waterHi 위에 덮어씀
+  for (int c = 0; c < cmdCount; c++) {
+    if ((c & 31) == 0 && cancel.isCancelled()) return {};
+    int op = (int)cmdMeta[c * 4];
+    if (op != 6 && op != 7) continue;
+    int n = (int)cmdMeta[c * 4 + 3];
+    if (n < 2 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
+    const float* pts = cmdCoords + cmdOff[c];
+    if (op == 6) {
+      // 선형 하천(개울·상류 하천)은 고해상도 waterHi(3.125 m/px)에만 SDF(1.5 px)로 기록합니다.
+      double rM = (double)cmdMeta[c * 4 + 1];
+      for (int i = 1; i < n; i++) {
+        double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
+        double bx = pts[i * 2], bz = pts[i * 2 + 1];
+        stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255, 1.5);
+      }
+    } else if (op == 7) {
       double rM = (double)cmdMeta[c * 4 + 1];
       int ch = (int)cmdMeta[c * 4 + 2];
       for (int i = 1; i < n; i++) {

@@ -435,7 +435,7 @@ export async function fetchMvtTileRaw(
   opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
 ): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
-  const diskKey = `sea2/${key}`;   // 자체 타일에 바다를 채운 뒤(12-24) 기기에 남은 예전 타일을 읽지 않게
+  const diskKey = `sea3/${key}`;   // 권역 경계 겹침에서 도로(transportation)가 빠진 이전 캐시 타일을 읽지 않게
   if (!opts.forceRefresh) {
     const hit = rawTileCache.get(key);
     if (hit) {
@@ -702,7 +702,7 @@ export async function fetchUrbanMask(
 ): Promise<UrbanMaskResult | null> {
   const mask = await buildUrbanMask(lat, lon, opts);
   if (!mask || opts.signal?.aborted) return mask;
-  const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal).catch(() => null)) ?? undefined;
+  const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal, mask).catch(() => null)) ?? undefined;
   const withSignals = signals && !mask.signals ? { ...mask, signals } : mask;
   if (opts.signal?.aborted) return withSignals;
   return clearPaveUnderDecks(withSignals, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리·고가 상판 아래 도로 칠은 지움
@@ -717,7 +717,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v7_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v9_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {
