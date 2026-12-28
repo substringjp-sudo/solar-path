@@ -17,6 +17,9 @@ const V_STEP_MIN_M = 2.5;
 const ROOF_STEP_RATIO = 0.18;
 const ROOF_STEP_MIN_M = 3.0;
 const ROOF_MAX_DEPTH = 3;
+const WALL_TRI_RATIO = 0.14;
+const WALL_TRI_MIN_M = 2.0;
+const WALL_TRI_MAX_DEPTH = 4;
 /** 카메라가 재분할 임계치(45m)만큼 이동하기 전에도 근경 품질을 유지하기 위한 안전 여유 거리(m). */
 const EYE_MARGIN_M = 35;
 const EXTRA_SKIRT_M = 0;   // SKIRT_DEPTH_M 이 이미 19.2 m(6층)로 확장되어 중복 연장 생략
@@ -119,6 +122,56 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
     sty.push(styleId, styleId, styleId);
   };
 
+  const emitWallTri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    ua: number, va: number,
+    ub: number, vb: number,
+    uc: number, vc: number,
+    nx: number, ny: number, nz: number,
+    gx: number, gz: number,
+    cols: number, rows: number,
+    styleId: number,
+    depth: number,
+  ) => {
+    if (depth < WALL_TRI_MAX_DEPTH) {
+      const eAB = Math.hypot(bx - ax, by - ay, bz - az);
+      const eBC = Math.hypot(cx - bx, cy - by, cz - bz);
+      const eCA = Math.hypot(ax - cx, ay - cy, az - cz);
+      const maxE = Math.max(eAB, eBC, eCA);
+      if (maxE > WALL_TRI_MIN_M) {
+        const dMin = Math.min(
+          effDist(ax, az),
+          effDist(bx, bz),
+          effDist(cx, cz),
+          effDist((ax + bx + cx) / 3, (az + bz + cz) / 3),
+        );
+        const allow = Math.max(WALL_TRI_MIN_M, WALL_TRI_RATIO * dMin);
+        if (maxE > allow) {
+          const mabx = (ax + bx) * 0.5, maby = (ay + by) * 0.5, mabz = (az + bz) * 0.5;
+          const mbcx = (bx + cx) * 0.5, mbcy = (by + cy) * 0.5, mbcz = (bz + cz) * 0.5;
+          const mcax = (cx + ax) * 0.5, mcay = (cy + ay) * 0.5, mcaz = (cz + az) * 0.5;
+          const hasWin = cols > 0 && rows > 0 && ua >= 0 && ub >= 0 && uc >= 0;
+          const uab = hasWin ? (ua + ub) * 0.5 : ua, vab = hasWin ? (va + vb) * 0.5 : va;
+          const ubc = hasWin ? (ub + uc) * 0.5 : ub, vbc = hasWin ? (vb + vc) * 0.5 : vb;
+          const uca = hasWin ? (uc + ua) * 0.5 : uc, vca = hasWin ? (vc + va) * 0.5 : vc;
+          const d1 = depth + 1;
+          emitWallTri(ax, ay, az, mabx, maby, mabz, mcax, mcay, mcaz, ua, va, uab, vab, uca, vca, nx, ny, nz, gx, gz, cols, rows, styleId, d1);
+          emitWallTri(mabx, maby, mabz, bx, by, bz, mbcx, mbcy, mbcz, uab, vab, ub, vb, ubc, vbc, nx, ny, nz, gx, gz, cols, rows, styleId, d1);
+          emitWallTri(mcax, mcay, mcaz, mbcx, mbcy, mbcz, cx, cy, cz, uca, vca, ubc, vbc, uc, vc, nx, ny, nz, gx, gz, cols, rows, styleId, d1);
+          emitWallTri(mabx, maby, mabz, mbcx, mbcy, mbcz, mcax, mcay, mcaz, uab, vab, ubc, vbc, uca, vca, nx, ny, nz, gx, gz, cols, rows, styleId, d1);
+          return;
+        }
+      }
+    }
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    gnd.push(gx, gz, gx, gz, gx, gz);
+    wall.push(ua, va, cols, rows, ub, vb, cols, rows, uc, vc, cols, rows);
+    sty.push(styleId, styleId, styleId);
+  };
+
   for (let i = 0; i + 2 < nV;) {
     if (Math.abs(N[3 * i + 1]) > 0.5) {
       const styleId = S ? S[i] : 0;
@@ -137,6 +190,25 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
     }
 
     const n = wallRun(sunk, i);
+    if (n === 3) {
+      const styleId = S ? S[i] : 0;
+      emitWallTri(
+        P[3 * i], P[3 * i + 1], P[3 * i + 2],
+        P[3 * (i + 1)], P[3 * (i + 1) + 1], P[3 * (i + 1) + 2],
+        P[3 * (i + 2)], P[3 * (i + 2) + 1], P[3 * (i + 2) + 2],
+        W[4 * i], W[4 * i + 1],
+        W[4 * (i + 1)], W[4 * (i + 1) + 1],
+        W[4 * (i + 2)], W[4 * (i + 2) + 1],
+        N[3 * i], N[3 * i + 1], N[3 * i + 2],
+        G[2 * i], G[2 * i + 1],
+        W[4 * i + 2], W[4 * i + 3],
+        styleId,
+        0,
+      );
+      i += 3;
+      continue;
+    }
+
     let k0 = i, k1 = i;
     let yMin = Infinity, yMax = -Infinity, vMin = Infinity, vMax = -Infinity;
     for (let k = i; k < i + n; k++) {
@@ -149,9 +221,10 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
       if (v > vMax) vMax = v;
     }
     const u0 = W[4 * k0], len = W[4 * k1] - u0;
-    const cols = nearDetail ? Math.floor((len + 0.05) / CELL_M) : 0;
-    const du = nearDetail && cols >= 1 ? u0 + (len - cols * CELL_M) / 2 : 0;
-    const colOf = (k: number) => (nearDetail && cols >= 1 ? cols : W[4 * k + 2]);
+    const hasWin = W[4 * i + 2] > 0 && W[4 * i + 3] > 0 && u0 >= 0;
+    const cols = nearDetail && hasWin ? Math.floor((len + 0.05) / CELL_M) : 0;
+    const du = nearDetail && hasWin && cols >= 1 ? u0 + (len - cols * CELL_M) / 2 : 0;
+    const colOf = (k: number) => (nearDetail && hasWin && cols >= 1 ? cols : W[4 * k + 2]);
 
     const ax = P[3 * k0], az = P[3 * k0 + 2], ex = P[3 * k1] - ax, ez = P[3 * k1 + 2] - az;
     const hCuts = [0];

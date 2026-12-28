@@ -73,28 +73,147 @@ vec3 nd_wallRay() {
   vec3 r = normalize(vViewDir);
   return vec3(dot(r.xz, vec2(-nXZ.y, nXZ.x)), r.y, max(0.12, -dot(r.xz, nXZ)));
 }
-// 방 안쪽: 얕은 상자(깊이 1 m)만 보이고 천장에 창과 나란한 형광등 한 줄. x = 낮 반사율, y = 밤 불빛 비율.
-vec2 nd_room(vec2 fp, vec3 r, vec4 rect, vec3 id, vec2 fwM) {
+// 방 안쪽: 창문마다 고유한 깊이(0.85~3.3 m)·벽 위치·중간 칸막이/가구·실내 색감·블라인드/커튼을 배치해 반사가 약할 때 은은한 내부 공간감을 만듭니다.
+// 반환: rgb = 낮 유리 너머 내부 반사율(선형), a = 밤 불빛 비율.
+vec4 nd_room(vec2 fp, vec3 r, vec4 rect, vec3 id, vec2 fwM, bool office) {
+  float hDepth = bf_hash13(id + vec3(7.1, 19.3, 3.7));
+  float hGeom  = bf_hash13(id + vec3(13.7, 5.3, 29.1));
+  float hTone  = bf_hash13(id + vec3(23.3, 41.7, 11.9));
+  float hLit   = bf_hash13(id + vec3(37.1, 17.9, 53.3));
+  float hFurn  = bf_hash13(id + vec3(61.3, 29.7, 13.1));
+  float hTreat = bf_hash13(id + vec3(3.0, 11.0, 5.0));
+
+  // 창문 개구부(rect) 기준으로 방 좌우·상하 벽 위치를 개체마다 다르게 잡아 작은 창문에서도 옆벽·천장·바닥 입체감이 드러납니다.
+  float wSpan = max((rect.y - rect.x) * ${CELL}, 0.45);
+  float hSpan = max((rect.w - rect.z) * ${CELL}, 0.45);
+  float xMin = rect.x * ${CELL} - mix(0.06, 0.92, fract(hGeom * 3.17)) * wSpan;
+  float xMax = rect.y * ${CELL} + mix(0.06, 0.92, fract(hGeom * 7.43 + 0.31)) * wSpan;
+  float yMin = max(0.04, rect.z * ${CELL} - mix(0.05, 0.42, fract(hGeom * 5.21)) * hSpan);
+  float yMax = min(${CELL} - 0.04, rect.w * ${CELL} + mix(0.04, 0.34, fract(hGeom * 2.89 + 0.19)) * hSpan);
+  float roomD = mix(0.85, 3.30, hDepth * hDepth);
+
   vec2 o = fp * ${CELL};
-  vec2 tw = vec2(r.x > 0.0 ? ${CELL} - o.x : -o.x, r.y > 0.0 ? 2.95 - o.y : 0.05 - o.y);
-  float tx = abs(r.x) > 1e-4 ? tw.x / r.x : 1e3, ty = abs(r.y) > 1e-4 ? tw.y / r.y : 1e3, tz = 1.0 / r.z;
+  vec2 tw = vec2(r.x > 0.0 ? xMax - o.x : xMin - o.x, r.y > 0.0 ? yMax - o.y : yMin - o.y);
+  float tx = abs(r.x) > 1e-4 ? tw.x / r.x : 1e3;
+  float ty = abs(r.y) > 1e-4 ? tw.y / r.y : 1e3;
+  float tz = roomD / r.z;
   tx = max(tx, 0.0); ty = max(ty, 0.0);
-  float t = min(min(tx, ty), tz), z = t * r.z;
-  vec2 c = tz <= min(tx, ty) ? vec2(0.11, 0.60) : (ty < tx ? (r.y > 0.0 ? vec2(0.17, 0.72) : vec2(0.08, 0.45)) : vec2(0.12, 0.68));
-  if (r.y > 0.0 && ty <= tx && ty < tz) {
-    float x = o.x + r.x * t;
-    float tube = nd_box(z, 0.38, 0.62, max(fwM.y / max(r.y, 0.15), 0.01)) * nd_box(x, 0.55, ${CELL} - 0.55, max(fwM.x, 0.01));
-    c = mix(c, vec2(0.60, 2.30), tube);
+  float t = min(min(tx, ty), tz);
+  float z = t * r.z;
+  float zFrac = clamp(z / roomD, 0.0, 1.0);
+  float depthFade = mix(1.0, 0.44, zFrac);
+
+  float uRoom = clamp((o.x + r.x * t - xMin) / max(xMax - xMin, 0.2), 0.0, 1.0);
+  float vRoom = clamp((o.y + r.y * t - yMin) / max(yMax - yMin, 0.2), 0.0, 1.0);
+
+  // 방마다 미세하게 다른 실내 마감 색감(따뜻한 회벽 / 중성 백색 / 차가운 그늘 / 우드 톤)
+  vec3 roomTint = hTone < 0.28 ? vec3(1.08, 0.99, 0.88)
+    : (hTone < 0.58 ? vec3(0.95, 1.00, 1.04)
+    : (hTone < 0.82 ? vec3(0.85, 0.92, 1.01) : vec3(1.10, 0.93, 0.78)));
+  float roomBright = mix(0.72, 1.36, hLit);
+  float dayLamp = smoothstep(office ? 0.42 : 0.62, 0.92, hLit);
+
+  float dayL = 0.10;
+  float nightL = 0.60;
+  vec3 surfTint = vec3(1.0);
+  if (tz <= min(tx, ty)) {
+    // 뒷벽: 위쪽이 약간 밝고 구석 AO가 잡히며 일부 방은 벽면 선반·액자 띠를 배치
+    float cornerAo = 0.80 + 0.20 * (1.0 - abs(uRoom * 2.0 - 1.0));
+    float backBand = (hFurn > 0.74 && vRoom > 0.42 && vRoom < 0.72 && uRoom > 0.22 && uRoom < 0.78) ? 0.76 : 1.0;
+    dayL = mix(0.068, 0.132, vRoom) * cornerAo * depthFade * backBand;
+    nightL = mix(0.42, 0.72, vRoom) * cornerAo;
+  } else if (ty < tx) {
+    if (r.y > 0.0) {
+      // 천장 + 개체별 형광등/다운라이트
+      dayL = 0.175 * mix(1.0, 0.60, zFrac);
+      nightL = 0.74;
+      float xHit = o.x + r.x * t;
+      float zLamp0 = roomD * mix(0.22, 0.42, fract(hLit * 3.7));
+      float zLamp1 = min(roomD * 0.85, zLamp0 + mix(0.22, 0.44, fract(hDepth * 5.1)));
+      float marginX = (xMax - xMin) * 0.20;
+      float tube = nd_box(z, zLamp0, zLamp1, max(fwM.y / max(r.y, 0.15), 0.015))
+                 * nd_box(xHit, xMin + marginX, xMax - marginX, max(fwM.x, 0.015));
+      dayL = mix(dayL, mix(0.28, 0.56, dayLamp), tube);
+      nightL = mix(nightL, 2.30, tube);
+      surfTint = mix(vec3(1.0), office ? vec3(0.95, 0.99, 1.05) : vec3(1.08, 0.96, 0.82), tube * 0.7);
+    } else {
+      // 바닥
+      dayL = 0.062 * mix(1.0, 0.50, zFrac);
+      nightL = 0.40;
+      surfTint = vec3(0.96, 0.90, 0.84);
+    }
+  } else {
+    // 옆벽: 좌우 비대칭 명암으로 창 너머 공간의 방향성 부여
+    float sideBias = r.x > 0.0 ? 1.12 : 0.84;
+    dayL = 0.125 * sideBias * depthFade;
+    nightL = 0.64 * sideBias;
   }
-  float h = bf_hash13(id + vec3(3.0, 11.0, 5.0));
-  // 셋 중 한 집은 블라인드 · 커튼을 위에서부터 내림
-  float drop = h < 0.36 ? mix(rect.w - 0.06, rect.z, h / 0.36 * 1.25) : 2.0;
-  return fp.y > drop ? vec2(0.20, 0.80) : c;
+
+  // 중간 깊이(zMid) 칸막이·기둥 또는 하단 책상/가구 실루엣으로 창문마다 다른 2단 시차 깊이감 생성
+  if (hFurn < 0.68) {
+    float zMid = roomD * mix(0.36, 0.66, fract(hFurn * 4.13));
+    float tMid = zMid / r.z;
+    if (tMid < t) {
+      float mx = (o.x + r.x * tMid - xMin) / max(xMax - xMin, 0.2);
+      float my = (o.y + r.y * tMid - yMin) / max(yMax - yMin, 0.2);
+      float midFade = mix(1.0, 0.54, zMid / roomD);
+      if (hFurn < 0.34) {
+        // 좌/우 한쪽 내부 칸막이·기둥
+        bool leftPart = fract(hFurn * 11.7) < 0.5;
+        float pEdge = mix(0.26, 0.44, fract(hFurn * 5.9));
+        bool hitPart = leftPart ? (mx < pEdge) : (mx > 1.0 - pEdge);
+        if (hitPart) {
+          float edgeRim = 1.0 - smoothstep(0.0, 0.06, abs(mx - (leftPart ? pEdge : 1.0 - pEdge)));
+          dayL = (0.092 + 0.028 * edgeRim) * midFade;
+          nightL = 0.56;
+          surfTint = vec3(0.96, 0.98, 1.00);
+        }
+      } else {
+        // 방 하단 책상·선반·가구 실루엣
+        float furnH = mix(0.28, 0.46, fract(hFurn * 6.7));
+        if (my < furnH && mx > 0.08 && mx < 0.92) {
+          float topEdge = smoothstep(furnH - 0.055, furnH, my);
+          dayL = mix(0.050, 0.112, topEdge) * midFade;
+          nightL = mix(0.34, 0.58, topEdge);
+          surfTint = vec3(0.94, 0.88, 0.82);
+        }
+      }
+    }
+  }
+
+  vec3 roomRgb = roomTint * surfTint * (dayL * roomBright);
+  // 낮에도 은은히 실내등이 켜진 방(오피스·저층 상가 등)은 얇은 내부 조명 기운을 보탬
+  if (dayLamp > 0.05) {
+    vec3 lampCol = office ? vec3(0.90, 0.96, 1.04) : vec3(1.06, 0.92, 0.72);
+    roomRgb += lampCol * (0.028 * dayLamp * mix(0.55, 1.0, vRoom));
+  }
+
+  // 창가 블라인드(상단 하강) · 좌우 커튼(비오피스 위주)으로 창문마다 표정 차별화
+  float gx = (fp.x - rect.x) / max(rect.y - rect.x, 0.05);
+  float gy = (fp.y - rect.z) / max(rect.w - rect.z, 0.05);
+  if (hTreat < 0.34) {
+    float drop = mix(0.88, 0.18, hTreat / 0.34);
+    if (gy > drop) {
+      float slat = 0.90 + 0.10 * sin(fp.y * 92.0);
+      vec3 blindCol = mix(vec3(0.165, 0.168, 0.172), vec3(0.195, 0.185, 0.168), hTone) * slat;
+      return vec4(blindCol, 0.78 * slat);
+    }
+  } else if (hTreat < 0.58 && (!office || hTreat < 0.42)) {
+    float cw = mix(0.15, 0.30, fract(hTreat * 9.3));
+    float cMode = fract(hTreat * 17.1);
+    bool inCurt = (cMode < 0.35 && gx < cw) || (cMode >= 0.35 && cMode < 0.70 && gx > 1.0 - cw) || (cMode >= 0.70 && (gx < cw * 0.78 || gx > 1.0 - cw * 0.78));
+    if (inCurt) {
+      float fold = 0.86 + 0.14 * sin(gx * 44.0 + hTone * 6.28);
+      vec3 curtCol = mix(vec3(0.135, 0.125, 0.115), vec3(0.185, 0.178, 0.168), hTone) * fold;
+      return vec4(curtCol, 0.70 * fold);
+    }
+  }
+  return vec4(roomRgb, nightL);
 }
-struct NdWin { float glass; float frame; float reveal; float sill; float slab; vec2 room; vec2 id; };
+struct NdWin { float glass; float frame; float reveal; float sill; float revealShade; float headShadow; float ledge; float ledgeShade; float slab; vec4 room; vec2 id; };
 NdWin nd_window(vec2 p, vec2 fwM) {
   NdWin w;
-  w.glass = 0.0; w.frame = 0.0; w.reveal = 0.0; w.sill = 0.0; w.slab = 0.0; w.room = vec2(0.0, 1.0);
+  w.glass = 0.0; w.frame = 0.0; w.reveal = 0.0; w.sill = 0.0; w.revealShade = 0.52; w.headShadow = 0.0; w.ledge = 0.0; w.ledgeShade = 0.0; w.slab = 0.0; w.room = vec4(0.0, 0.0, 0.0, 1.0);
   vec2 cell = p / ${CELL};
   vec2 id = floor(cell), f = cell - id;
   w.id = id;
@@ -104,29 +223,29 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   vec4 r = nd_paneRect(id.y);
   bool office = vStyle > 0.5 && vStyle < 1.5;
   vec3 ray = nd_wallRay();
-  vec2 fp = f + ray.xy / ray.z * ((office ? 0.05 : 0.16) / ${CELL});
+  vec2 fp = f + ray.xy / ray.z * ((office ? 0.09 : 0.26) / ${CELL});
   float mO = nd_box(f.x, r.x, r.y, fw.x) * nd_box(f.y, r.z, r.w, fw.y);
   float mP = nd_box(fp.x, r.x, r.y, fw.x) * nd_box(fp.y, r.z, r.w, fw.y) * step(1e-3, mO);
   mP = min(mP, mO);
-  vec2 b = vec2(office ? 0.008 : 0.017);
+  vec2 b = vec2(office ? 0.011 : 0.022);
   float g = nd_box(fp.x, r.x + b.x, r.y - b.x, fw.x) * nd_box(fp.y, r.z + b.y, r.w - b.y, fw.y);
   float mVar = nd_bldHash(4.3);
   float mid = 0.5 * (r.x + r.y);
   if (office) {
-    if (mVar < 0.38) g *= 1.0 - nd_box(fp.x, mid - 0.007, mid + 0.007, fw.x);
+    if (mVar < 0.38) g *= 1.0 - nd_box(fp.x, mid - 0.008, mid + 0.008, fw.x);
     else if (mVar < 0.68) {
       float q1 = mix(r.x, r.y, 0.333), q2 = mix(r.x, r.y, 0.667);
-      g *= (1.0 - nd_box(fp.x, q1 - 0.006, q1 + 0.006, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.006, q2 + 0.006, fw.x));
+      g *= (1.0 - nd_box(fp.x, q1 - 0.007, q1 + 0.007, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.007, q2 + 0.007, fw.x));
     }
   } else if (vStyle < 2.5 && !(vStyle > 1.5 && id.y < 0.5)) {
     if (mVar < 0.40) {
-      g *= 1.0 - nd_box(fp.x, mid - 0.010, mid + 0.010, fw.x);
+      g *= 1.0 - nd_box(fp.x, mid - 0.012, mid + 0.012, fw.x);
     } else if (mVar < 0.72) {
       float q1 = mix(r.x, r.y, 0.333), q2 = mix(r.x, r.y, 0.667);
-      g *= (1.0 - nd_box(fp.x, q1 - 0.008, q1 + 0.008, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.008, q2 + 0.008, fw.x));
+      g *= (1.0 - nd_box(fp.x, q1 - 0.010, q1 + 0.010, fw.x)) * (1.0 - nd_box(fp.x, q2 - 0.010, q2 + 0.010, fw.x));
     } else if (mVar < 0.88) {
       float tY = mix(r.z, r.w, 0.68);
-      g *= (1.0 - nd_box(fp.x, mid - 0.009, mid + 0.009, fw.x)) * (1.0 - nd_box(fp.y, tY - 0.009, tY + 0.009, fw.y));
+      g *= (1.0 - nd_box(fp.x, mid - 0.011, mid + 0.011, fw.x)) * (1.0 - nd_box(fp.y, tY - 0.011, tY + 0.011, fw.y));
     }
   }
   g = min(g, mP);
@@ -137,7 +256,20 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   w.frame = mix(mP - g, area * 0.08, far);
   w.reveal = mix(mO - mP, area * 0.06, far);
   w.sill = step(fp.y, r.z);
-  w.room = mix(nd_room(fp, ray, r, vec3(id, nd_seed()), fwM), vec2(0.11, 0.72), far);
+  float headHit = step(r.w, fp.y);
+  w.revealShade = mix(mix(0.52, 0.30, headHit), 1.18, w.sill);
+  float headBand = smoothstep(r.w - (r.w - r.z) * 0.24, r.w, fp.y);
+  w.headShadow = headBand * (office ? 0.28 : 0.58) * (1.0 - far);
+  if (!office && vStyle < 2.5 && !(vStyle > 1.5 && id.y < 0.5)) {
+    float xLedge = nd_box(f.x, max(0.0, r.x - 0.025), min(1.0, r.y + 0.025), fw.x);
+    w.ledge = xLedge * nd_box(f.y, max(0.0, r.z - 0.036), r.z, fw.y) * (1.0 - mO) * (1.0 - far);
+    w.ledgeShade = xLedge * nd_box(f.y, max(0.0, r.z - 0.072), max(0.0, r.z - 0.036), fw.y) * (1.0 - mO) * (1.0 - far);
+  }
+  vec3 winId3 = vec3(id, nd_seed());
+  float farTone = bf_hash13(winId3 + vec3(23.3, 41.7, 11.9));
+  float farLit  = bf_hash13(winId3 + vec3(37.1, 17.9, 53.3));
+  vec3 farRoomCol = mix(vec3(0.088, 0.094, 0.104), vec3(0.125, 0.116, 0.102), farTone) * mix(0.74, 1.28, farLit);
+  w.room = mix(nd_room(fp, ray, r, winId3, fwM, office), vec4(farRoomCol, 0.72), far);
   return w;
 }
 // 유리면 법선(창마다 ±1.4° 좌우로 틀어짐)으로 되비친 시선이 하늘에 닿나(1) 건너편 건물에 막히나(0).
@@ -166,7 +298,7 @@ export const NEAR_WINDOW_LIGHT_GLSL = /* glsl */ `
   if (ndK > 0.0) {
     NdWin nw = nd_window(wallXY, vec2(abs(dwx.x) + abs(dwy.x), abs(dwx.y) + abs(dwy.y)));
     // 창이 넓어진 만큼 휘도를 낮춰 방 안쪽(천장 · 벽 · 바닥)과 불빛 색이 읽히게
-    paneCore = mix(paneCore, nw.glass * nw.room.y * (vStyle > 0.5 && vStyle < 1.5 ? 0.30 : 0.42), ndK);
+    paneCore = mix(paneCore, nw.glass * nw.room.a * (vStyle > 0.5 && vStyle < 1.5 ? 0.30 : 0.42), ndK);
     wallBleed *= 1.0 - 0.7 * ndK * nw.glass; sillBounce *= 1.0 - ndK;
   }
 #endif
@@ -187,12 +319,16 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
     float frTone = nd_bldHash(7.9);
     vec3 frameCol = vStyle > 0.5 && vStyle < 1.5
       ? mix(vec3(0.045, 0.052, 0.062), vec3(0.14, 0.15, 0.16), frTone)
-      : mix(vec3(0.09, 0.09, 0.095), vec3(0.24, 0.23, 0.21), frTone);
+      : mix(vec3(0.08, 0.08, 0.085), vec3(0.22, 0.21, 0.19), frTone);
+    float hs = 1.0 - nw.headShadow * ndFade;
     vec3 a = litAlb * (1.0 - 0.20 * nw.slab * ndFade);
-    a = mix(a, litAlb * mix(0.52, 1.10, nw.sill), nw.reveal * ndFade);
-    a = mix(a, frameCol, nw.frame * ndFade);
-    a = mix(a, vec3(0.94, 1.0, 1.02) * nw.room.x, gl);
-    gl_FragColor = vec4(sqrt(clamp(a, 0.0, 1.0)), litDirect * (1.0 - 0.65 * nw.reveal * ndFade * (1.0 - nw.sill)));
+    a *= 1.0 - 0.28 * nw.ledgeShade * ndFade;
+    a = mix(a, litAlb * 1.16, nw.ledge * ndFade);
+    a = mix(a, litAlb * nw.revealShade, nw.reveal * ndFade);
+    a = mix(a, frameCol * mix(1.0, hs, 0.65), nw.frame * ndFade);
+    a = mix(a, nw.room.rgb * hs, gl);
+    float directWin = litDirect * (1.0 - 0.78 * nw.reveal * ndFade * (1.0 - nw.sill)) * (1.0 - 0.50 * nw.headShadow * (nw.frame + nw.glass) * ndFade);
+    gl_FragColor = vec4(sqrt(clamp(a, 0.0, 1.0)), directWin);
     if (gl > 0.03) {
       float sky = vDistM < 900.0 ? nd_reflSky(azP, vGroundRel, vLocalH) : step(0.0, vViewDir.y);
       pc_fragColor1.g = 0.5 * bldHeightCode + 0.48 * sky;

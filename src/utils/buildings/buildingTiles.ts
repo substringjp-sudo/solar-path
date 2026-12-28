@@ -1076,7 +1076,7 @@ export function buildMergedBuildingGeometry(
     }
     const winBaseH = minH > 0.2 ? minH : 0;
     const winCols = Math.floor(wallPerimM / WINDOW_CELL_M);
-    const winRows = Math.floor(Math.max(0, eaveH - winBaseH) / WINDOW_CELL_M);
+    const winRows = Math.floor(Math.max(0, eaveH - winBaseH - 0.15) / WINDOW_CELL_M);
     const vBot = baseH - winBaseH;
     const vEave = eaveH - winBaseH;
     let uAcc = 0;
@@ -1303,7 +1303,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v6_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v7_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1314,7 +1314,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v6_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v7_${key}`, gz);
   } catch { /* ignore */ }
 }
 

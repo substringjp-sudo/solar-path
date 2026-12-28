@@ -100,6 +100,10 @@ static bool flattenBuildingDensityPass(
     float wk = w[k];
     if (wk <= 0.001f) continue;
     float v = rawHeights[k] + wk * (scratchB[k] - rawHeights[k]);
+    // 해수면(<= 0.05 m) 항구 내항·운하 화소가 주변 건물 형태학 닫기(closing)로 메워져 육지로 솟는 현상을 차단합니다.
+    if (rawHeights[k] <= 0.05f && coverArr[k] < 0.5f && v > rawHeights[k]) {
+      v = rawHeights[k];
+    }
     float d = rawHeights[k] - v;
     heights[k] = v;
     if (wk > 0.01f) {

@@ -32,13 +32,17 @@ build-plateau-3d-pmtiles.py — 일본 국토교통성 Project PLATEAU CityGML �
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import gzip
 import importlib.util
 import io
+import json
 import math
 import struct
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
@@ -469,6 +473,126 @@ def iter_citygml_buildings(stream: io.BufferedIOBase, source_label: str) -> Iter
                 measured_height=measured_h,
                 polygons=polys,
             )
+
+
+PLATEAU_API_BASE = "https://api.plateauview.mlit.go.jp/datacatalog/citygml"
+
+
+def fetch_plateau_api_gmls(
+    condition: str,
+    cache_dir: Path,
+    min_lod: int = 2,
+    max_files: Optional[int] = None,
+    workers: int = 6,
+    dry_run: bool = False,
+) -> Tuple[List[str], Dict[str, object]]:
+    """PLATEAU 공식 CityGML API로 건물(bldg) .gml 파일 목록을 조회하고 LOD>=min_lod 메시만 병렬 다운로드합니다."""
+    encoded_cond = urllib.parse.quote(condition.strip(), safe=":,/")
+    url = f"{PLATEAU_API_BASE}/{encoded_cond}?types=bldg"
+    req = urllib.request.Request(url, headers={"User-Agent": "ForeScape-PLATEAU-Builder/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    if isinstance(data, dict) and isinstance(data.get("cities"), list):
+        cities = data["cities"]
+    elif isinstance(data, dict) and isinstance(data.get("files"), dict):
+        cities = [data]
+    elif isinstance(data, list):
+        cities = data
+    else:
+        cities = []
+
+    candidates: List[Dict[str, object]] = []
+    total_meshes = 0
+    lod_counts: Dict[int, int] = {}
+    total_bldg_lod2 = 0
+    total_bldg_lod3 = 0
+    city_labels: List[str] = []
+
+    for city in cities:
+        if not isinstance(city, dict):
+            continue
+        ccode = str(city.get("cityCode") or "unknown")
+        cname = str(city.get("cityName") or ccode)
+        year = str(city.get("year") or "latest")
+        city_labels.append(f"{cname}({ccode}, {year})")
+        files_map = city.get("files") or {}
+        bldg_list = files_map.get("bldg") if isinstance(files_map, dict) else None
+        if not isinstance(bldg_list, list):
+            continue
+        for item in bldg_list:
+            if not isinstance(item, dict) or not item.get("url"):
+                continue
+            total_meshes += 1
+            ml = int(item.get("maxLod") or 0)
+            lod_counts[ml] = lod_counts.get(ml, 0) + 1
+            if isinstance(item.get("lod2"), int):
+                total_bldg_lod2 += item["lod2"]
+            if isinstance(item.get("lod3"), int):
+                total_bldg_lod3 += item["lod3"]
+            if ml >= min_lod:
+                candidates.append({
+                    "cityCode": ccode,
+                    "year": year,
+                    "code": str(item.get("code") or ""),
+                    "maxLod": ml,
+                    "url": str(item["url"]),
+                    "fileSize": int(item.get("fileSize") or 0),
+                    "lod2": item.get("lod2"),
+                    "lod3": item.get("lod3"),
+                })
+
+    # LOD3 포함 메시를 우선 배치
+    candidates.sort(key=lambda x: (-int(x["maxLod"]), str(x["code"])))  # type: ignore[arg-type]
+    if max_files is not None and max_files > 0:
+        candidates = candidates[:max_files]
+
+    dl_bytes = sum(int(c["fileSize"]) for c in candidates)
+    summary: Dict[str, object] = {
+        "cities": city_labels,
+        "total_meshes": total_meshes,
+        "selected_meshes": len(candidates),
+        "lod_counts": lod_counts,
+        "lod2_features": total_bldg_lod2,
+        "lod3_features": total_bldg_lod3,
+        "download_mb": round(dl_bytes / (1024 * 1024), 2),
+    }
+    print(
+        f"[plateau-api] {', '.join(city_labels) or condition}: "
+        f"전체 bldg 메시={total_meshes}개 (maxLod 분포={lod_counts}), "
+        f"LOD>={min_lod} 선별={len(candidates)}개 (약 {summary['download_mb']} MB, "
+        f"LOD2={total_bldg_lod2}채 / LOD3={total_bldg_lod3}채)"
+    )
+    if dry_run or not candidates:
+        return [], summary
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _download_one(c: Dict[str, object]) -> str:
+        sub = cache_dir / f"{c['cityCode']}_{c['year']}"
+        sub.mkdir(parents=True, exist_ok=True)
+        fname = Path(urllib.parse.urlparse(str(c["url"])).path).name or f"{c['code']}_bldg.gml"
+        dst = sub / fname
+        if dst.exists() and dst.stat().st_size > 256:
+            return str(dst)
+        tmp = dst.with_suffix(dst.suffix + ".part")
+        r = urllib.request.Request(str(c["url"]), headers={"User-Agent": "ForeScape-PLATEAU-Builder/1.0"})
+        with urllib.request.urlopen(r, timeout=60) as resp, open(tmp, "wb") as out_fp:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                out_fp.write(chunk)
+        tmp.replace(dst)
+        return str(dst)
+
+    local_paths: List[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for idx, p in enumerate(pool.map(_download_one, candidates), 1):
+            local_paths.append(p)
+            if idx == len(candidates) or idx % 10 == 0:
+                print(f"[plateau-api] 다운로드 {idx}/{len(candidates)} 완료")
+    return local_paths, summary
 
 
 def iter_input_buildings(inputs: Sequence[str]) -> Iterator[ParsedBuilding]:
@@ -1422,6 +1546,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Project PLATEAU CityGML → ForeScape P3D1 PMTiles v3 빌더")
     ap.add_argument("--self-test", action="store_true", help="합성 도쿄돔 CityGML로 전체 파이프라인 자가 검증")
     ap.add_argument("--input", nargs="+", help="CityGML .gml 파일, 디렉토리, 또는 .zip 경로(복수 가능)")
+    ap.add_argument("--plateau-city", type=str, default=None, help="PLATEAU API 지자체 코드(예: 13113 시부야구, 22203 누마즈시; 콤마 복수 가능)")
+    ap.add_argument("--plateau-bbox", type=str, default=None, help="PLATEAU API 좌표 범위 minLon,minLat,maxLon,maxLat")
+    ap.add_argument("--plateau-condition", type=str, default=None, help="PLATEAU API 원시 조건 문자열(예: m:533945)")
+    ap.add_argument("--cache-dir", type=str, default=".cache/plateau", help="PLATEAU API .gml 캐시 디렉토리")
+    ap.add_argument("--min-api-lod", type=int, default=2, help="API 다운로드 최소 maxLod (기본 2: LOD1 전용 메시 생략)")
+    ap.add_argument("--max-api-files", type=int, default=None, help="API 다운로드 최대 메시 파일 수(빠른 샘플 테스트용)")
+    ap.add_argument("--dry-run-api", action="store_true", help="API 메타데이터(메시 수·LOD 분포·용량)만 조회하고 종료")
     ap.add_argument("--out", default="dist/r2-geo", help="출력 디렉토리 (기본 dist/r2-geo)")
     ap.add_argument("--prefix", default="jp_plateau", help="출력 PMTiles 파일명 접두사")
     ap.add_argument("--layer-prefix", default="jp-plateau", help="manifest.json 레이어 ID 접두사")
@@ -1437,11 +1568,33 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test()
-    if not args.input:
-        ap.error("--input 또는 --self-test 중 하나를 지정하세요.")
+
+    input_paths: List[str] = list(args.input or [])
+    api_cond: Optional[str] = None
+    if args.plateau_condition:
+        api_cond = args.plateau_condition.strip()
+    elif args.plateau_city:
+        api_cond = args.plateau_city.strip()
+    elif args.plateau_bbox:
+        api_cond = f"r:{args.plateau_bbox.strip()}"
+
+    if api_cond:
+        api_paths, _ = fetch_plateau_api_gmls(
+            condition=api_cond,
+            cache_dir=Path(args.cache_dir),
+            min_lod=args.min_api_lod,
+            max_files=args.max_api_files,
+            dry_run=args.dry_run_api,
+        )
+        if args.dry_run_api:
+            return 0
+        input_paths.extend(api_paths)
+
+    if not input_paths:
+        ap.error("--input, --plateau-city, --plateau-bbox, --plateau-condition 또는 --self-test 중 하나를 지정하세요.")
 
     res = run_build(
-        inputs=args.input,
+        inputs=input_paths,
         out_dir=Path(args.out),
         prefix=args.prefix,
         layer_prefix=args.layer_prefix,

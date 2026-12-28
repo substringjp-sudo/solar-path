@@ -929,7 +929,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       }
       double winBaseH = minH > 0.2 ? minH : 0.0;
       double winCols = std::floor(wallPerimM / bld_detail::WINDOW_CELL_M);
-      double winRows = std::floor(std::max(0.0, eaveH - winBaseH) / bld_detail::WINDOW_CELL_M);
+      double winRows = std::floor(std::max(0.0, eaveH - winBaseH - 0.15) / bld_detail::WINDOW_CELL_M);
       double vBot = baseH - winBaseH;
       double vEave = eaveH - winBaseH;
       double uAcc = 0.0;

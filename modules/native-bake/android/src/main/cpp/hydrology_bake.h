@@ -109,7 +109,13 @@ static bool flattenHydrologyPass(
     double gz = ((j + 0.5) / DEM_TILE_SIZE_PX_D - observerV) * tileSpanM;
     size_t row = (size_t)j * n;
     for (int i = 0; i < n; i++) {
-      if (oceanDilated[row + i]) continue;
+      if (oceanDilated[row + i]) {
+        // 외해·내항의 해수면(<= 0.05 m) 화소는 수계 레벨링은 건너뛰되, 후속 도로·발자국 패스가 메우지 못하도록 보호 마스크에 기록합니다.
+        if (std::isfinite(heights[row + i]) && heights[row + i] <= 0.05f) {
+          waterMaskOut[row + i] = 1;
+        }
+        continue;
+      }
       double gx = ((i + 0.5) / DEM_TILE_SIZE_PX_D - observerU) * tileSpanM;
       float f = 0.0f;
       for (const auto& g : waterGrids) {

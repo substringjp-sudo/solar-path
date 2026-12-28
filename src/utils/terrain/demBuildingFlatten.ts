@@ -298,7 +298,9 @@ export function flattenHeights(
   for (let k = 0; k < n * n; k++) {
     const wk = w[k];
     if (wk <= 0.001) continue;
-    const v = h[k] + wk * (f[k] - h[k]);
+    let v = h[k] + wk * (f[k] - h[k]);
+    // 해수면(<= 0.05 m) 항구 내항·운하 화소가 주변 건물 형태학 닫기(closing)로 메워져 육지로 솟는 현상을 차단합니다.
+    if (h[k] <= 0.05 && cover[k] < 0.5 && v > h[k]) v = h[k];
     const d = h[k] - v;
     out[k] = v;
     if (wk > 0.01) {
@@ -510,6 +512,52 @@ function footprintsToGrid(grid: DemGrid, footprints: Float32Array[]): Float32Arr
  * 건물 높이 지우기 → 물 고르기 → 도로 다듬기(기울기 한계, `road_grade_bake.h`) → 건물 바닥.
  * 도로 중심선이 없으면(지도 일부를 못 받음) 도로는 예전처럼 포장 덮개 다림질로 합니다.
  */
+/** 해수면(<= 0.05 m) 비건물 화소가 형태학 닫기나 도로 다듬기로 솟은 경우 원본 해수면 고도로 되돌립니다. */
+function preserveSeaLevelHarborRgba(
+  rawRgba: Uint8Array,
+  outRgba: Uint8Array,
+  n: number,
+  grid: DemGrid,
+  cover: BuildingCover,
+): void {
+  const SEA_MAX_RAW = 8388621; // round((0.05 + 32768) * 256)
+  const cs = cover.size;
+  const ch = cover.halfM;
+  const cScale = cs > 0 && ch > 0 ? cs / (2 * ch) : 0;
+  const cxTable = new Int32Array(n);
+  const cyTable = new Int32Array(n);
+  if (cScale > 0) {
+    for (let i = 0; i < n; i++) {
+      const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - grid.observerU) * grid.tileSpanM;
+      const gz = ((i + 0.5) / DEM_TILE_SIZE_PX - grid.observerV) * grid.tileSpanM;
+      cxTable[i] = Math.floor((gx + ch) * cScale);
+      cyTable[i] = Math.floor((gz + ch) * cScale);
+    }
+  }
+  for (let j = 0; j < n; j++) {
+    const cy = cScale > 0 ? cyTable[j] : -1;
+    const cyValid = cy >= 0 && cy < cs;
+    const cRow = cyValid ? cy * cs : 0;
+    const row = j * n;
+    for (let i = 0; i < n; i++) {
+      const o = (row + i) * 4;
+      if (rawRgba[o + 3] < 128) continue;
+      const rawV = (rawRgba[o] << 16) | (rawRgba[o + 1] << 8) | rawRgba[o + 2];
+      if (rawV > SEA_MAX_RAW) continue;
+      const outV = (outRgba[o] << 16) | (outRgba[o + 1] << 8) | outRgba[o + 2];
+      if (outV <= rawV) continue;
+      if (cyValid) {
+        const cx = cxTable[i];
+        if (cx >= 0 && cx < cs && cover.data[cRow + cx] >= 128) continue;
+      }
+      outRgba[o] = rawRgba[o];
+      outRgba[o + 1] = rawRgba[o + 1];
+      outRgba[o + 2] = rawRgba[o + 2];
+      outRgba[o + 3] = rawRgba[o + 3];
+    }
+  }
+}
+
 export async function shapeTerrainRgba(
   rgba: Uint8Array, grid: DemGrid, cover: BuildingCover, shouldAbort?: () => boolean,
 ): Promise<{ rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array } | null> {
@@ -524,7 +572,9 @@ export async function shapeTerrainRgba(
     pave: cover.pave,
     roads,
   });
-  return shouldAbort?.() ? null : res;
+  if (shouldAbort?.() || !res) return null;
+  preserveSeaLevelHarborRgba(rgba, res.rgba, n, grid, cover);
+  return res;
 }
 
 /** 패치의 원본 Terrarium RGBA 를 읽습니다. 네이티브 rawRgba 가 있으면 GPU readRenderTargetPixels 를 건너뜁니다. */
@@ -820,7 +870,7 @@ const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats;
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v8_${roads3dOn() ? 's_' : ''}${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v9_${roads3dOn() ? 's_' : ''}${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}_${cover.roads ? 1 : 0}`
   );

@@ -126,57 +126,141 @@ fn bHash31(p: vec3<f32>) -> f32 {
   return fract((q.x + q.y) * q.z);
 }
 
-// 3D 방 내부 시차(Interior Mapping): 깊이 1.1m 방 상자(천장·형광등·옆벽·뒷벽·바닥 + 블라인드/커튼)
-// 반환: x = 주간 실내 반사율, y = 야간 실내 발광 비율
-fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec3<f32>, cellM: f32) -> vec2<f32> {
+// 3D 방 내부 시차(Interior Mapping): 창문마다 고유한 깊이(0.85~3.3m)·벽 위치·중간 칸막이/가구·실내 색감·블라인드/커튼
+// 반환: rgb = 주간 유리 너머 내부 반사율, a = 야간 실내 발광 비율
+fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec3<f32>, cellM: f32, isOffice: bool) -> vec4<f32> {
+  let hDepth = bHash31(winId + vec3<f32>(7.1, 19.3, 3.7));
+  let hGeom  = bHash31(winId + vec3<f32>(13.7, 5.3, 29.1));
+  let hTone  = bHash31(winId + vec3<f32>(23.3, 41.7, 11.9));
+  let hLit   = bHash31(winId + vec3<f32>(37.1, 17.9, 53.3));
+  let hFurn  = bHash31(winId + vec3<f32>(61.3, 29.7, 13.1));
+  let hTreat = bHash31(winId + vec3<f32>(3.0, 11.0, 5.0));
+
+  // 창문 개구부 기준으로 방 좌우·상하 벽 위치를 개체마다 다르게 배치해 작은 창문에도 입체 공간감을 부여
+  let wSpan = max((rect.y - rect.x) * cellM, 0.45);
+  let hSpan = max((rect.w - rect.z) * cellM, 0.45);
+  let xMin = rect.x * cellM - mix(0.06, 0.92, fract(hGeom * 3.17)) * wSpan;
+  let xMax = rect.y * cellM + mix(0.06, 0.92, fract(hGeom * 7.43 + 0.31)) * wSpan;
+  let yMin = max(0.04, rect.z * cellM - mix(0.05, 0.42, fract(hGeom * 5.21)) * hSpan);
+  let yMax = min(cellM - 0.04, rect.w * cellM + mix(0.04, 0.34, fract(hGeom * 2.89 + 0.19)) * hSpan);
+  let roomD = mix(0.85, 3.30, hDepth * hDepth);
+
   let o = fp * cellM;
-  let twX = select(-o.x, cellM - o.x, wallRay.x > 0.0);
-  let twY = select(0.05 - o.y, 2.95 - o.y, wallRay.y > 0.0);
+  let twX = select(xMin - o.x, xMax - o.x, wallRay.x > 0.0);
+  let twY = select(yMin - o.y, yMax - o.y, wallRay.y > 0.0);
   let tx = max(select(1e3, twX / wallRay.x, abs(wallRay.x) > 1e-4), 0.0);
   let ty = max(select(1e3, twY / wallRay.y, abs(wallRay.y) > 1e-4), 0.0);
-  let tz = 1.10 / max(wallRay.z, 0.12);
+  let tz = roomD / max(wallRay.z, 0.12);
 
   let t = min(min(tx, ty), tz);
   let z = t * wallRay.z;
-  let roomVar = bHash31(winId + vec3<f32>(7.0, 19.0, 31.0));
-  let depthBias = mix(0.84, 1.14, roomVar);
+  let zFrac = clamp(z / roomD, 0.0, 1.0);
+  let depthFade = mix(1.0, 0.44, zFrac);
 
-  // 뒷벽 / 천장 / 바닥 / 옆벽 기본 명암 + 깊이 AO
-  var c = vec2<f32>(0.11, 0.62);
+  let uRoom = clamp((o.x + wallRay.x * t - xMin) / max(xMax - xMin, 0.2), 0.0, 1.0);
+  let vRoom = clamp((o.y + wallRay.y * t - yMin) / max(yMax - yMin, 0.2), 0.0, 1.0);
+
+  var roomTint = vec3<f32>(1.10, 0.93, 0.78);
+  if (hTone < 0.28) {
+    roomTint = vec3<f32>(1.08, 0.99, 0.88);
+  } else if (hTone < 0.58) {
+    roomTint = vec3<f32>(0.95, 1.00, 1.04);
+  } else if (hTone < 0.82) {
+    roomTint = vec3<f32>(0.85, 0.92, 1.01);
+  }
+  let roomBright = mix(0.74, 1.36, hLit);
+  let dayLamp = smoothstep(select(0.62, 0.42, isOffice), 0.92, hLit);
+
+  var dayL: f32 = 0.11;
+  var nightL: f32 = 0.62;
+  var surfTint = vec3<f32>(1.0);
   if (tz <= min(tx, ty)) {
-    // 뒷벽 (살짝 깊이 음영 + 구석 음영)
-    let backX = clamp((o.x + wallRay.x * t) / cellM, 0.0, 1.0);
-    let backY = clamp((o.y + wallRay.y * t) / cellM, 0.0, 1.0);
-    let cornerAo = 0.86 + 0.14 * (1.0 - abs(backX * 2.0 - 1.0));
-    c = vec2<f32>(mix(0.065, 0.125, backY), mix(0.42, 0.74, backY)) * cornerAo * depthBias;
+    let cornerAo = 0.80 + 0.20 * (1.0 - abs(uRoom * 2.0 - 1.0));
+    let backBand = select(1.0, 0.76, hFurn > 0.74 && vRoom > 0.42 && vRoom < 0.72 && uRoom > 0.22 && uRoom < 0.78);
+    dayL = mix(0.072, 0.138, vRoom) * cornerAo * depthFade * backBand;
+    nightL = mix(0.42, 0.74, vRoom) * cornerAo;
   } else if (ty < tx) {
     if (wallRay.y > 0.0) {
-      // 천장 + 중앙 형광등 띠
-      let x = o.x + wallRay.x * t;
-      let tubeZ = smoothstep(0.30, 0.36, z) * (1.0 - smoothstep(0.64, 0.70, z));
-      let tubeX = smoothstep(0.45, 0.55, x) * (1.0 - smoothstep(cellM - 0.55, cellM - 0.45, x));
+      dayL = 0.185 * mix(1.0, 0.60, zFrac);
+      nightL = 0.74;
+      let xHit = o.x + wallRay.x * t;
+      let zLamp0 = roomD * mix(0.22, 0.42, fract(hLit * 3.7));
+      let zLamp1 = min(roomD * 0.85, zLamp0 + mix(0.22, 0.44, fract(hDepth * 5.1)));
+      let marginX = (xMax - xMin) * 0.20;
+      let tubeZ = smoothstep(zLamp0 - 0.04, zLamp0 + 0.04, z) * (1.0 - smoothstep(zLamp1 - 0.04, zLamp1 + 0.04, z));
+      let tubeX = smoothstep(xMin + marginX - 0.05, xMin + marginX + 0.05, xHit) * (1.0 - smoothstep(xMax - marginX - 0.05, xMax - marginX + 0.05, xHit));
       let tube = tubeZ * tubeX;
-      c = mix(vec2<f32>(0.15, 0.74) * depthBias, vec2<f32>(0.62, 2.35), tube);
+      dayL = mix(dayL, mix(0.30, 0.58, dayLamp), tube);
+      nightL = mix(nightL, 2.35, tube);
+      surfTint = mix(vec3<f32>(1.0), select(vec3<f32>(1.08, 0.96, 0.82), vec3<f32>(0.95, 0.99, 1.05), isOffice), tube * 0.7);
     } else {
-      // 바닥
-      let depthFade = 1.0 - 0.22 * clamp(z / 1.10, 0.0, 1.0);
-      c = vec2<f32>(0.068, 0.40) * depthFade * depthBias;
+      dayL = 0.068 * mix(1.0, 0.50, zFrac);
+      nightL = 0.40;
+      surfTint = vec3<f32>(0.96, 0.90, 0.84);
     }
   } else {
-    // 옆벽 (창가 쪽은 밝고 안쪽은 차분한 깊이 감쇠)
-    let depthFade = 1.0 - 0.24 * clamp(z / 1.10, 0.0, 1.0);
-    c = vec2<f32>(0.108, 0.64) * depthFade * depthBias;
+    let sideBias = select(0.84, 1.12, wallRay.x > 0.0);
+    dayL = 0.132 * sideBias * depthFade;
+    nightL = 0.64 * sideBias;
   }
 
-  // 약 36% 창문은 위에서부터 블라인드·커튼을 내림
-  let bh = bHash31(winId + vec3<f32>(3.0, 11.0, 5.0));
-  let drop = select(2.0, mix(rect.w - 0.05, rect.z + 0.06, bh / 0.36), bh < 0.36);
-  if (fp.y > drop) {
-    let slat = 0.88 + 0.12 * sin(fp.y * 95.0);
-    let blindTone = mix(0.86, 1.08, roomVar);
-    return vec2<f32>(0.19 * slat * blindTone, 0.78 * slat * blindTone);
+  // 중간 깊이 칸막이·기둥 또는 하단 책상/가구 실루엣으로 2단 시차 깊이감 생성
+  if (hFurn < 0.68) {
+    let zMid = roomD * mix(0.36, 0.66, fract(hFurn * 4.13));
+    let tMid = zMid / max(wallRay.z, 0.12);
+    if (tMid < t) {
+      let mx = (o.x + wallRay.x * tMid - xMin) / max(xMax - xMin, 0.2);
+      let my = (o.y + wallRay.y * tMid - yMin) / max(yMax - yMin, 0.2);
+      let midFade = mix(1.0, 0.54, zMid / roomD);
+      if (hFurn < 0.34) {
+        let leftPart = fract(hFurn * 11.7) < 0.5;
+        let pEdge = mix(0.26, 0.44, fract(hFurn * 5.9));
+        let hitPart = select(mx > 1.0 - pEdge, mx < pEdge, leftPart);
+        if (hitPart) {
+          let edgeRim = 1.0 - smoothstep(0.0, 0.06, abs(mx - select(1.0 - pEdge, pEdge, leftPart)));
+          dayL = (0.098 + 0.030 * edgeRim) * midFade;
+          nightL = 0.56;
+          surfTint = vec3<f32>(0.96, 0.98, 1.00);
+        }
+      } else {
+        let furnH = mix(0.28, 0.46, fract(hFurn * 6.7));
+        if (my < furnH && mx > 0.08 && mx < 0.92) {
+          let topEdge = smoothstep(furnH - 0.055, furnH, my);
+          dayL = mix(0.054, 0.118, topEdge) * midFade;
+          nightL = mix(0.34, 0.58, topEdge);
+          surfTint = vec3<f32>(0.94, 0.88, 0.82);
+        }
+      }
+    }
   }
-  return c;
+
+  var roomRgb = roomTint * surfTint * (dayL * roomBright);
+  if (dayLamp > 0.05) {
+    let lampCol = select(vec3<f32>(1.06, 0.92, 0.72), vec3<f32>(0.90, 0.96, 1.04), isOffice);
+    roomRgb += lampCol * (0.032 * dayLamp * mix(0.55, 1.0, vRoom));
+  }
+
+  // 창가 블라인드 · 좌우 커튼
+  let gx = (fp.x - rect.x) / max(rect.y - rect.x, 0.05);
+  let gy = (fp.y - rect.z) / max(rect.w - rect.z, 0.05);
+  if (hTreat < 0.34) {
+    let drop = mix(0.88, 0.18, hTreat / 0.34);
+    if (gy > drop) {
+      let slat = 0.90 + 0.10 * sin(fp.y * 92.0);
+      let blindCol = mix(vec3<f32>(0.175, 0.178, 0.182), vec3<f32>(0.210, 0.198, 0.180), hTone) * slat;
+      return vec4<f32>(blindCol, 0.78 * slat);
+    }
+  } else if (hTreat < 0.58 && (!isOffice || hTreat < 0.42)) {
+    let cw = mix(0.15, 0.30, fract(hTreat * 9.3));
+    let cMode = fract(hTreat * 17.1);
+    let inCurt = (cMode < 0.35 && gx < cw) || (cMode >= 0.35 && cMode < 0.70 && gx > 1.0 - cw) || (cMode >= 0.70 && (gx < cw * 0.78 || gx > 1.0 - cw * 0.78));
+    if (inCurt) {
+      let fold = 0.86 + 0.14 * sin(gx * 44.0 + hTone * 6.28);
+      let curtCol = mix(vec3<f32>(0.145, 0.135, 0.125), vec3<f32>(0.200, 0.192, 0.180), hTone) * fold;
+      return vec4<f32>(curtCol, 0.70 * fold);
+    }
+  }
+  return vec4<f32>(roomRgb, nightL);
 }
 
 @fragment
@@ -448,10 +532,10 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
           if (pane > 0.5) {
             let winId = vec3<f32>(colIdx + bSeed.x * 0.37, rowIdx + bSeed.y * 0.41, h0 * 19.0);
-            let room = wgRoomInterior(fp, wallRay, rect, winId, winCellM);
+            let room = wgRoomInterior(fp, wallRay, rect, winId, winCellM, st == 1);
 
-            // 유리 너머 방 내부 반사율 (낮에도 방 깊이·블라인드가 은은히 비침)
-            let interiorAlb = vec3<f32>(0.88, 0.94, 0.98) * room.x * mix(0.65, 1.0, 1.0 - smoothstep(250.0, 900.0, distM));
+            // 유리 너머 방 내부 반사율 (낮에도 반사가 약할 때 방 깊이·가구·커튼·블라인드가 은은히 비침)
+            let interiorAlb = room.rgb * mix(0.72, 1.0, 1.0 - smoothstep(250.0, 900.0, distM));
             albedo = mix(albedo, interiorAlb, distFade);
             glassMask = distFade;
 
@@ -482,7 +566,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
               litCol = mix(litCol, coolCol, smoothstep(0.62, 1.0, tempRnd));
               let interiorGrad = 0.80 + 0.28 * clamp((fp.y - rect.z) / max(0.05, rect.w - rect.z), 0.0, 1.0);
               let brightVar = mix(0.48, 1.32, winRnd * 0.65 + roomRnd * 0.35);
-              emission = litCol * glow * brightVar * interiorGrad * room.y * 0.014 * distFade;
+              emission = litCol * glow * brightVar * interiorGrad * room.a * 0.014 * distFade;
             }
           }
         }

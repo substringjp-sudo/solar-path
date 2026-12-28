@@ -58,16 +58,18 @@ fn vsMain(
   let layerIdx = f32(instIdx);
   let baseLayerT = (layerIdx + 1.0) / 5.0;
 
-  // 군락(52 m) + 개체 클러스터(19 m) 수고 난수화 + 층별 잎 간격 난수화(인접 층 역전 방지 ±0.072)
-  let hStand = csValueNoise2(groundXZ * (1.0 / 52.0) + vec2<f32>(11.7, 23.4));
-  let hTree  = csValueNoise2(groundXZ * (1.0 / 19.0) + vec2<f32>(37.2, 8.9));
-  let heightVar = mix(0.58, 1.44, clamp(hStand * 0.56 + hTree * 0.44, 0.0, 1.0));
+  // 군락(48 m) + 개체 클러스터(17 m) 수고 난수화(대비 확장으로 0.42~1.65배 분포) + 층별 잎 간격 난수화(±0.092)
+  let hStand = csValueNoise2(groundXZ * (1.0 / 48.0) + vec2<f32>(11.7, 23.4));
+  let hTree  = csValueNoise2(groundXZ * (1.0 / 17.0) + vec2<f32>(37.2, 8.9));
+  let hMix = smoothstep(0.20, 0.80, hStand * 0.55 + hTree * 0.45);
+  let heightVar = mix(0.42, 1.65, hMix);
 
   let layerSeed = vec2<f32>(layerIdx * 17.31 + 3.7, layerIdx * 29.17 + 9.1);
-  let spLo = csValueNoise2(groundXZ * (1.0 / 38.0) + layerSeed);
-  let spHi = csValueNoise2(groundXZ * (1.0 / 15.0) + layerSeed * 1.63);
-  let layerJitter = ((spLo * 0.55 + spHi * 0.45) - 0.5) * 0.144;
-  let layerT = clamp(baseLayerT + layerJitter, 0.08, 1.07);
+  let spLo = csValueNoise2(groundXZ * (1.0 / 34.0) + layerSeed);
+  let spHi = csValueNoise2(groundXZ * (1.0 / 13.0) + layerSeed * 1.63);
+  let spVal = smoothstep(0.22, 0.78, spLo * 0.55 + spHi * 0.45);
+  let layerJitter = (spVal - 0.5) * 0.184;
+  let layerT = clamp(baseLayerT + layerJitter, 0.06, 1.09);
 
   let biomeArid = clamp(terrainExtra.biomeMeta.x, 0.0, 1.0);
   let biomeTrop = clamp(terrainExtra.biomeMeta.y, 0.0, 1.0);
@@ -253,11 +255,11 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   let alpineDensity = 1.0 - smoothstep(treelineM - 240.0, treelineM + 260.0, in.elevM);
   let rockCut = smoothstep(0.66, 1.15, tanSlope);
   let forestMask = clamp(rawForest * aridSuppress * (1.0 - rockCut) * (1.0 - urbanMask) * (1.0 - paveAny) * (1.0 - waterMask) * alpineDensity, 0.0, 1.0);
-  if (forestMask < 0.20) {
+  if (forestMask < 0.24) {
     discard;
   }
 
-  // 2) 5겹 수관 돔 — 도메인 워핑 + 2옥타브 잎사귀 클러스터 윤곽 침식 + 거친 잎 법선
+  // 2) 5겹 수관 돔 — 도메인 워핑 + 층별 수관 기울기 + 중심 줄기/가지 골격 + 2옥타브 잎사귀 클러스터
   let standN = 0.55 * csValueNoise2(in.groundXZ * (1.0 / 68.0) + vec2<f32>(19.3, 7.1))
              + 0.45 * csValueNoise2(in.groundXZ * (1.0 / 16.0) + vec2<f32>(5.2, 13.8));
   let coniferW = clamp(max(biomeBor * 0.88, smoothstep(treelineM - 650.0, treelineM + 100.0, in.elevM) * 0.72) + (1.0 - standN) * 0.38 * (1.0 - biomeTrop), 0.0, 1.0);
@@ -271,7 +273,11 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
     csValueNoise2(in.groundXZ * (1.0 / 19.0) + vec2<f32>(4.7, 11.3)),
     csValueNoise2(in.groundXZ * (1.0 / 19.0) + vec2<f32>(17.9, 2.4))
   ) - vec2<f32>(0.5)) * 4.8;
-  let wWarp = in.groundXZ + warpOff;
+  let leanOff = (vec2<f32>(
+    csValueNoise2(in.groundXZ * (1.0 / 27.0) + vec2<f32>(23.1, 5.8)),
+    csValueNoise2(in.groundXZ * (1.0 / 27.0) + vec2<f32>(8.4, 31.6))
+  ) - vec2<f32>(0.5)) * (2.6 * layerT);
+  let wWarp = in.groundXZ + warpOff + leanOff;
   let rotP = vec2<f32>(0.8 * wWarp.x - 0.6 * wWarp.y, 0.6 * wWarp.x + 0.8 * wWarp.y);
 
   let c1 = csCrownLayer(wWarp / scaleM + vec2<f32>(3.1, 8.7), radSq, peakPow);
@@ -284,6 +290,13 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   let pick2 = smoothstep(-0.08, 0.08, h2 - h1);
   let crownId = mix(c1.id, c2.id, pick2 * 0.5);
 
+  // 성긴 숲 가장자리는 개체 단위 확률로 통째로 솎아내어 먼지처럼 떠다니는 반토막 조각을 방지합니다.
+  let treeProb = fract(crownId * 5.31 + 0.17);
+  if (forestMask < 0.24 + treeProb * 0.42) {
+    discard;
+  }
+  let treeFullness = mix(0.76, 1.0, smoothstep(0.28, 0.72, forestMask));
+
   let fineLeafVis = 1.0 - smoothstep(450.0, 1800.0, distM);
   let layerLeafOff = vec2<f32>(layerIdx * 13.7, layerIdx * 29.3);
   let pLeaf1 = rotP / (2.8 * distScale) + vec2<f32>(7.4, 21.3) + layerLeafOff;
@@ -294,22 +307,36 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   let groveN = csValueNoise2(in.groundXZ / (scaleM * 3.4) + vec2<f32>(27.3, 9.4));
 
   let hRand = fract(crownId * 4.37 + groveN * 0.45);
-  let treeHScale = mix(0.56, 1.42, hRand * (0.55 + 0.45 * hRand));
-  let tierFreq = mix(9.5, 22.5, fract(crownId * 9.73 + 0.31));
+  let treeHScale = mix(0.38, 1.68, hRand * (0.42 + 0.58 * hRand));
+  let tierFreq = mix(6.5, 26.0, fract(crownId * 9.73 + 0.31));
   let tierPhase = fract(crownId * 6.19 + groveN * 1.73) * 6.2831;
-  let treeLayerJit = (fract(sin(crownId * 91.7 + layerIdx * 37.3) * 43758.5453) - 0.5) * 0.16;
-  let effLayerT = clamp(layerT + treeLayerJit, 0.06, 1.04);
+  let treeLayerJit = (fract(sin(crownId * 91.7 + layerIdx * 37.3) * 43758.5453) - 0.5) * 0.28;
+  let effLayerT = clamp(layerT + treeLayerJit, 0.04, 1.08);
   let shadeLayerT = clamp(effLayerT, 0.0, 1.0);
   let tierWave = sin(effLayerT * tierFreq + tierPhase);
-  let branchTier = mix(0.94 + 0.12 * tierWave, 0.86 + 0.22 * tierWave, coniferW);
-  let silhouetteRagged = mix(0.54, 1.30, tuftN) * branchTier;
+  let branchTier = mix(0.86 + 0.24 * tierWave, 0.78 + 0.34 * tierWave, coniferW);
+  let silhouetteRagged = mix(0.54, 1.32, tuftN) * branchTier;
+
+  // 중심 줄기(trunkCore) + 5갈래 방사형 주가지(limbCore) 골격으로 공중 부유감을 없애고 내부 수관 구조를 연결
+  let cGrad = mix(c1.grad, g2w, pick2);
+  let trunkCore = smoothstep(mix(0.56, 0.70, shadeLayerT), mix(0.70, 0.82, shadeLayerT), crownH)
+                * (1.0 - smoothstep(0.62, 0.86, shadeLayerT));
+  let limbAng = atan2(cGrad.y, cGrad.x);
+  let limbSeed = crownId * 19.7 + floor(shadeLayerT * 3.5) * 2.1;
+  let limbWave = abs(sin(limbAng * 2.5 + limbSeed));
+  let limbCore = smoothstep(0.84, 0.95, limbWave)
+               * smoothstep(0.30, 0.52, crownH)
+               * (1.0 - smoothstep(0.66, 0.84, crownH))
+               * (1.0 - smoothstep(0.50, 0.82, shadeLayerT));
+  let woodMask = clamp(max(trunkCore, limbCore * 0.90), 0.0, 1.0);
 
   let distFade = smoothstep(46.0, 125.0, distM) * (1.0 - smoothstep(6200.0, 8500.0, distM));
-  let density = crownH * treeHScale * silhouetteRagged * forestMask * distFade;
+  let density = crownH * treeHScale * silhouetteRagged * treeFullness * distFade;
   let layerThresh = mix(0.15, 0.66, pow(shadeLayerT, 1.08)) + (0.5 - tuftN) * 0.14;
-  if (density < layerThresh) {
+  if (density < layerThresh && woodMask * distFade < 0.30) {
     discard;
   }
+  let isWood = clamp(woodMask * max(1.0 - smoothstep(layerThresh - 0.04, layerThresh + 0.20, density), trunkCore * (1.0 - shadeLayerT * 0.65)), 0.0, 1.0);
 
   // 3) Bruneton 물리 조명 + 거친 잎 법선 + 층간 자기 음영(AO) + 고산 설선 눈 얹힘 + 공중 원근
   let nMacro = normalize(in.normalMacro);
@@ -346,10 +373,13 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   albedo = mix(albedo, vec3<f32>(0.034, 0.064, 0.046), biomeBor * 0.72);
   albedo *= mix(vec3<f32>(0.86, 0.95, 1.06), vec3<f32>(1.10, 1.05, 0.88), crownTop) * layerAo;
 
+  let barkAlb = vec3<f32>(0.052, 0.036, 0.024) * mix(0.72, 1.08, shadeLayerT) * (0.88 + 0.24 * crownTint);
+  albedo = mix(albedo, barkAlb, isWood);
+
   let snowNoise = csValueNoise2(in.groundXZ * 0.004 + vec2<f32>(3.7, 9.2)) * 220.0;
   let snowW = smoothstep(treelineM + 250.0, treelineM + 850.0, in.elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
   let crownSnow = clamp(snowW * mix(0.28, 0.92, shadeLayerT) * (0.70 + 0.40 * tuftN), 0.0, 0.88);
-  albedo = mix(albedo, vec3<f32>(0.54, 0.58, 0.64) * mix(0.88, 1.08, shadeLayerT), crownSnow);
+  albedo = mix(albedo, vec3<f32>(0.54, 0.58, 0.64) * mix(0.88, 1.08, shadeLayerT), crownSnow * (1.0 - isWood * 0.65));
 
   let vDotSun = dot(-rd, sunDir);
   let phaseSun = mix(0.58, 1.08, smoothstep(-0.85, 0.85, vDotSun));

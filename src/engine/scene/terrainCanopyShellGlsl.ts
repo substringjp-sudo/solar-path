@@ -110,17 +110,19 @@ void main() {
 #endif
   float layerIdx = floor(baseLayerT * 5.0 + 0.5) - 1.0;
 
-  // 월드 좌표 기반 수고 난수화(군락 52 m + 개체 클러스터 19 m) + 층별 잎 간격 난수화(인접 층 역전 방지 ±0.072)
+  // 월드 좌표 기반 수고 난수화(군락 48 m + 개체 클러스터 17 m, 대비 확장으로 0.42~1.65배 분포) + 층별 잎 간격 난수화(±0.092)
   vec2 wGround = g + uNoiseEyeOffset;
-  float hStand = cs_vNoise2(wGround / 52.0 + vec2(11.7, 23.4));
-  float hTree  = cs_vNoise2(wGround / 19.0 + vec2(37.2, 8.9));
-  float heightVar = mix(0.58, 1.44, clamp(hStand * 0.56 + hTree * 0.44, 0.0, 1.0));
+  float hStand = cs_vNoise2(wGround / 48.0 + vec2(11.7, 23.4));
+  float hTree  = cs_vNoise2(wGround / 17.0 + vec2(37.2, 8.9));
+  float hMix = smoothstep(0.20, 0.80, hStand * 0.55 + hTree * 0.45);
+  float heightVar = mix(0.42, 1.65, hMix);
 
   vec2 layerSeed = vec2(layerIdx * 17.31 + 3.7, layerIdx * 29.17 + 9.1);
-  float spLo = cs_vNoise2(wGround / 38.0 + layerSeed);
-  float spHi = cs_vNoise2(wGround / 15.0 + layerSeed * 1.63);
-  float layerJitter = ((spLo * 0.55 + spHi * 0.45) - 0.5) * 0.144;
-  float layerT = clamp(baseLayerT + layerJitter, 0.08, 1.07);
+  float spLo = cs_vNoise2(wGround / 34.0 + layerSeed);
+  float spHi = cs_vNoise2(wGround / 13.0 + layerSeed * 1.63);
+  float spVal = smoothstep(0.22, 0.78, spLo * 0.55 + spHi * 0.45);
+  float layerJitter = (spVal - 0.5) * 0.184;
+  float layerT = clamp(baseLayerT + layerJitter, 0.06, 1.09);
 
   // 고산 수목한계선 왜소화(Krummholz) · 급경사 절벽 차단 · 해안 저지대 차단 · 거리 게이트(48 m ~ 8.6 km)
   float treelineM = clamp(uSnowLineM - 350.0, 950.0, 2600.0);
@@ -316,9 +318,9 @@ void main() {
 #endif
   float forestBase = max(mtnForest, lcWeights.r * (1.0 - lcWeights.a));
   float forestMask = clamp(forestBase * (1.0 - rockCut) * (1.0 - urbanMask) * (1.0 - paveAny) * (1.0 - waterMask) * alpineDensity, 0.0, 1.0);
-  if (forestMask < 0.20) discard;
+  if (forestMask < 0.24) discard;
 
-  // 3) 5겹 캐노피 쉘 — 도메인 워핑 + 다엽(multi-lobe) 잎사귀 클러스터 침식 + 거친 잎 법선
+  // 3) 5겹 캐노피 쉘 — 도메인 워핑 + 층별 수관 기울기 + 중심 줄기/가지 골격 + 다엽 잎사귀 클러스터
   float tempW = clamp(uTemperateFactor * (1.0 - biomeArid * 0.45), 0.0, 1.0);
   float springW = cs_seasonBell(uSeasonPhase, 0.26, 0.16) * tempW;
   float autumnW = cs_seasonBell(uSeasonPhase, 0.78, 0.17) * tempW;
@@ -331,12 +333,16 @@ void main() {
   float coniferW = clamp(max(biomeBor * 0.88, smoothstep(850.0, 1650.0, vElevM) * 0.72) + (1.0 - decidBase) * 0.38 * (1.0 - biomeTrop), 0.0, 1.0);
   float winterBare = clamp(winterW * decidBase, 0.0, 1.0);
 
-  // 도메인 워핑(±2.4 m)으로 격자 정렬 및 규칙적 원반 배열을 근본적으로 깨뜨립니다.
+  // 도메인 워핑(±2.4 m) + 높이에 비례하는 수관 기울기(±1.3 m)로 수직 원반 적층 정렬을 깨뜨립니다.
   vec2 warpOff = (vec2(
     tn_gnoise(wGround / 19.0 + vec2(4.7, 11.3)),
     tn_gnoise(wGround / 19.0 + vec2(17.9, 2.4))
   ) - 0.5) * 4.8;
-  vec2 wWarp = wGround + warpOff;
+  vec2 leanOff = (vec2(
+    tn_gnoise(wGround / 27.0 + vec2(23.1, 5.8)),
+    tn_gnoise(wGround / 27.0 + vec2(8.4, 31.6))
+  ) - 0.5) * (2.6 * vLayerT);
+  vec2 wWarp = wGround + warpOff + leanOff;
   vec2 wRot = TN_ROT * wWarp;
 
   // 중거리(3~8.5 km)에서는 앨리어싱 방지를 위해 수관 셀 스케일을 부드럽게 키워 울창한 산림 덩어리를 유지합니다.
@@ -358,6 +364,11 @@ void main() {
   float pick2 = smoothstep(-0.08, 0.08, h2 - h1);
   float crownId = mix(c1.y, c2.y, pick2 * 0.5);
 
+  // 성긴 숲 가장자리는 개체 단위 확률로 통째로 솎아내어 먼지처럼 떠다니는 반토막 조각을 방지합니다.
+  float treeProb = fract(crownId * 5.31 + 0.17);
+  if (forestMask < 0.24 + treeProb * 0.42) discard;
+  float treeFullness = mix(0.76, 1.0, smoothstep(0.28, 0.72, forestMask));
+
   // 2옥타브 잎사귀 클러스터(2.8 m 큰 가지뭉치 + 1.15 m 잔잎 요철) + 층별 위상 오프셋으로 겹친 층의 수평 정렬 윤곽을 제거
   float fineLeafVis = 1.0 - smoothstep(450.0, 1800.0, vDistM);
   vec2 layerLeafOff = vec2(vLayerIdx * 13.7, vLayerIdx * 29.3);
@@ -368,23 +379,37 @@ void main() {
   float tuftN = mix(leafC, leafC * 0.62 + leafF * 0.38, fineLeafVis);
   float groveN = tn_gnoise(wGround / (scaleM * 3.4) + vec2(27.3, 9.4));
 
-  // 개체별 수고 난수화(0.56~1.42×) + 개체별 잎 층 간격·위상 난수화로 겹친 나무 간 수평 띠 제거 및 돌출 수관(emergent) 생성
+  // 개체별 수고 난수화(0.38~1.68×) + 넓은 잎 층 간격·위상 난수화로 수평 띠 제거 및 돌출 수관(emergent) 생성
   float hRand = fract(crownId * 4.37 + groveN * 0.45);
-  float treeHScale = mix(0.56, 1.42, hRand * (0.55 + 0.45 * hRand));
-  float tierFreq = mix(9.5, 22.5, fract(crownId * 9.73 + 0.31));
+  float treeHScale = mix(0.38, 1.68, hRand * (0.42 + 0.58 * hRand));
+  float tierFreq = mix(6.5, 26.0, fract(crownId * 9.73 + 0.31));
   float tierPhase = fract(crownId * 6.19 + groveN * 1.73) * 6.2831;
-  float treeLayerJit = (fract(sin(crownId * 91.7 + vLayerIdx * 37.3) * 43758.5453) - 0.5) * 0.16;
-  float effLayerT = clamp(vLayerT + treeLayerJit, 0.06, 1.04);
+  float treeLayerJit = (fract(sin(crownId * 91.7 + vLayerIdx * 37.3) * 43758.5453) - 0.5) * 0.28;
+  float effLayerT = clamp(vLayerT + treeLayerJit, 0.04, 1.08);
   float shadeLayerT = clamp(effLayerT, 0.0, 1.0);
   float tierWave = sin(effLayerT * tierFreq + tierPhase);
-  float branchTier = mix(0.94 + 0.12 * tierWave, 0.86 + 0.22 * tierWave, coniferW);
-  float silhouetteRagged = mix(0.54, 1.30, tuftN) * branchTier;
+  float branchTier = mix(0.86 + 0.24 * tierWave, 0.78 + 0.34 * tierWave, coniferW);
+  float silhouetteRagged = mix(0.54, 1.32, tuftN) * branchTier;
+
+  // 중심 줄기(trunkCore) + 5갈래 방사형 주가지(limbCore) 골격으로 공중 부유감을 없애고 내부 수관 구조를 연결
+  vec2 cGrad = mix(g1, g2w, pick2);
+  float trunkCore = smoothstep(mix(0.56, 0.70, shadeLayerT), mix(0.70, 0.82, shadeLayerT), crownH)
+                  * (1.0 - smoothstep(0.62, 0.86, shadeLayerT));
+  float limbAng = atan(cGrad.y, cGrad.x);
+  float limbSeed = crownId * 19.7 + floor(shadeLayerT * 3.5) * 2.1;
+  float limbWave = abs(sin(limbAng * 2.5 + limbSeed));
+  float limbCore = smoothstep(0.84, 0.95, limbWave)
+                 * smoothstep(0.30, 0.52, crownH)
+                 * (1.0 - smoothstep(0.66, 0.84, crownH))
+                 * (1.0 - smoothstep(0.50, 0.82, shadeLayerT));
+  float woodMask = clamp(max(trunkCore, limbCore * 0.90), 0.0, 1.0);
 
   float distFade = smoothstep(46.0, 125.0, vDistM) * (1.0 - smoothstep(6200.0, 8500.0, vDistM));
-  float density = crownH * treeHScale * silhouetteRagged * forestMask * mix(1.0, 0.76, winterBare) * distFade;
+  float density = crownH * treeHScale * silhouetteRagged * treeFullness * mix(1.0, 0.76, winterBare) * distFade;
   // 5겹(난수화된 effLayerT): 하층은 촘촘한 기저 잎덩어리, 중층은 불규칙한 가지, 최상층은 키 큰 돌출 나무 꼭대기만 남김
   float layerThresh = mix(0.15, 0.66, pow(shadeLayerT, 1.08)) + (0.5 - tuftN) * 0.14;
-  if (density < layerThresh) discard;
+  if (density < layerThresh && woodMask * distFade < 0.30) discard;
+  float isWood = clamp(woodMask * max(1.0 - smoothstep(layerThresh - 0.04, layerThresh + 0.20, density), trunkCore * (1.0 - shadeLayerT * 0.65)), 0.0, 1.0);
 
 #ifndef TERRAIN_LIT_OUT
   if (uDepthOnly > 0.5) {
@@ -447,7 +472,9 @@ void main() {
   float elevTint = clamp(vElevM / 650.0, 0.0, 1.0);
   vec3 outAlb = forestCol * (0.90 + 0.20 * crownTint) * layerAo * mix(1.04, 0.94, valleyMoist)
               * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
-  outAlb = mix(outAlb, vec3(0.44, 0.48, 0.55) * mix(0.88, 1.08, shadeLayerT), crownSnow);
+  vec3 barkAlb = vec3(0.032, 0.022, 0.015) * mix(0.72, 1.08, shadeLayerT) * (0.88 + 0.24 * crownTint);
+  outAlb = mix(outAlb, barkAlb, isWood);
+  outAlb = mix(outAlb, vec3(0.44, 0.48, 0.55) * mix(0.88, 1.08, shadeLayerT), crownSnow * (1.0 - isWood * 0.65));
 
   vec3 viewToEye = -normalize(vViewDir);
   float vDotSun = dot(viewToEye, sun);

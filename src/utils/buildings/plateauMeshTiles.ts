@@ -174,6 +174,8 @@ export function decodeP3d1Tile(bytes: Uint8Array): DecodedP3d1Tile | null {
   };
 }
 
+const WINDOW_CELL_M = 3.2;
+
 function pointInRingXZ(x: number, z: number, ring: { x: number; z: number }[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -184,6 +186,50 @@ function pointInRingXZ(x: number, z: number, ring: { x: number; z: number }[]): 
     }
   }
   return inside;
+}
+
+/**
+ * 두 건물 발자국 고리가 실제로 내부 면적을 공유하며 겹치는지 검사합니다.
+ * - 단순 무게중심 포함 여부만 보면 L자형·복합단지·살짝 어긋난 건물에서 OSM과 PLATEAU가 동시에 렌더링되어
+ *   벽면 폴리곤이 겹치거나 튀어나옵니다.
+ * - 각 꼭짓점과 변의 중점을 무게중심 쪽으로 0.6 m 안쪽으로 당겨 검사하므로, 벽만 맞닿은 인접 건물은
+ *   오탐하지 않으면서 부분 중첩 건물은 확실하게 억제합니다.
+ */
+function ringsOverlapInteriorXZ(
+  ringA: { x: number; z: number }[],
+  cxA: number,
+  czA: number,
+  ringB: { x: number; z: number }[],
+  cxB: number,
+  czB: number,
+): boolean {
+  if (pointInRingXZ(cxA, czA, ringB) || pointInRingXZ(cxB, czB, ringA)) return true;
+
+  const checkInwardSamples = (
+    src: { x: number; z: number }[],
+    scx: number,
+    scz: number,
+    target: { x: number; z: number }[],
+  ): boolean => {
+    const n = src.length;
+    for (let i = 0; i < n; i++) {
+      const p = src[i];
+      const dx = scx - p.x, dz = scz - p.z;
+      const d = Math.hypot(dx, dz);
+      const t = d > 1e-3 ? Math.min(0.35, 0.6 / d) : 0;
+      if (pointInRingXZ(p.x + dx * t, p.z + dz * t, target)) return true;
+
+      const q = src[(i + 1) % n];
+      const mx = (p.x + q.x) * 0.5, mz = (p.z + q.z) * 0.5;
+      const mdx = scx - mx, mdz = scz - mz;
+      const md = Math.hypot(mdx, mdz);
+      const mt = md > 1e-3 ? Math.min(0.35, 0.6 / md) : 0;
+      if (pointInRingXZ(mx + mdx * mt, mz + mdz * mt, target)) return true;
+    }
+    return false;
+  };
+
+  return checkInwardSamples(ringA, cxA, czA, ringB) || checkInwardSamples(ringB, cxB, czB, ringA);
 }
 
 /**
@@ -275,12 +321,13 @@ export async function fetchPlateau3dOverlay(
         }
         if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
 
-        // LOD2 패스에서 이미 LOD3로 배치된 건물과 발자국 중심이 겹치는 경우도 중복 방지
+        // LOD2 패스에서 이미 LOD3로 배치된 건물과 발자국이 겹치는 경우도 중복 방지
         if (!isLod3 && footprints.length > 0) {
           let dup = false;
           for (let f = 0; f < footprints.length; f++) {
             const fp = footprints[f];
-            if (gx >= fp.minX && gx <= fp.maxX && gz >= fp.minZ && gz <= fp.maxZ && pointInRingXZ(gx, gz, fp.ring)) {
+            if (maxX < fp.minX || minX > fp.maxX || maxZ < fp.minZ || minZ > fp.maxZ) continue;
+            if (ringsOverlapInteriorXZ(ring, gx, gz, fp.ring, fp.cx, fp.cz)) {
               dup = true;
               break;
             }
@@ -293,36 +340,110 @@ export async function fetchPlateau3dOverlay(
         if (v1 <= v0) continue;
 
         const styleId = tile.styleAndFlags[b] & 3;
-        for (let v = v0; v < v1; v++) {
-          const p3 = v * 3;
-          const ex = tileDx + tile.minE + tile.posQ[p3] * scaleE;
-          const hy = tile.minH + tile.posQ[p3 + 1] * scaleH;
-          const sz = tileDz + tile.minS + tile.posQ[p3 + 2] * scaleS;
-          posOut.push(ex, hy, sz);
+        const bWinStart = winOut.length;
 
-          let nx = tile.normQ[p3] / 127;
-          let ny = tile.normQ[p3 + 1] / 127;
-          let nz = tile.normQ[p3 + 2] / 127;
-          const nLen = Math.hypot(nx, ny, nz);
-          if (nLen > 1e-4) {
-            nx /= nLen; ny /= nLen; nz /= nLen;
-          } else {
-            nx = 0; ny = 1; nz = 0;
-          }
-          normOut.push(nx, ny, nz);
-          gndOut.push(gx, gz);
+        // 건물 내부 각 수직 벽면 구간의 실제 상단 높이(vMax)를 추적해 저층부/단차 벽에서 최상단 창문이 잘리지 않게 행 수를 보정
+        interface WallTriSpan {
+          winIdx: number;
+          planeKey: number;
+          uMin: number;
+          uMax: number;
+          vMin: number;
+          vMax: number;
+          origRows: number;
+        }
+        const wallSpans: WallTriSpan[] = [];
 
-          const w2 = v * 2;
-          const rawU = tile.wallUV[w2];
-          const rawV = tile.wallUV[w2 + 1];
-          const cols = tile.wallGrid[w2];
-          const rows = tile.wallGrid[w2 + 1];
-          if (rawU < 0 || rawV < 0 || cols === 0 || rows === 0) {
-            winOut.push(-1, -1, 0, 0);
-          } else {
-            winOut.push(rawU * 0.1, rawV * 0.1, cols, rows);
+        for (let v = v0; v < v1; v += 3) {
+          if (v + 2 >= v1) break;
+          let triUMin = Infinity, triUMax = -Infinity, triVMin = Infinity, triVMax = -Infinity;
+          let triHasWin = true;
+          let triNy = 0, triNx = 0, triNz = 0, triEx = 0, triSz = 0;
+          let triOrigRows = 0;
+          const triWinStart = winOut.length;
+
+          for (let k = 0; k < 3; k++) {
+            const vi = v + k;
+            const p3 = vi * 3;
+            const ex = tileDx + tile.minE + tile.posQ[p3] * scaleE;
+            const hy = tile.minH + tile.posQ[p3 + 1] * scaleH;
+            const sz = tileDz + tile.minS + tile.posQ[p3 + 2] * scaleS;
+            posOut.push(ex, hy, sz);
+
+            let nx = tile.normQ[p3] / 127;
+            let ny = tile.normQ[p3 + 1] / 127;
+            let nz = tile.normQ[p3 + 2] / 127;
+            const nLen = Math.hypot(nx, ny, nz);
+            if (nLen > 1e-4) {
+              nx /= nLen; ny /= nLen; nz /= nLen;
+            } else {
+              nx = 0; ny = 1; nz = 0;
+            }
+            normOut.push(nx, ny, nz);
+            gndOut.push(gx, gz);
+            if (k === 0) {
+              triNx = nx; triNy = ny; triNz = nz; triEx = ex; triSz = sz;
+            }
+
+            const w2 = vi * 2;
+            const rawU = tile.wallUV[w2];
+            const rawV = tile.wallUV[w2 + 1];
+            const cols = tile.wallGrid[w2];
+            const rows = tile.wallGrid[w2 + 1];
+            if (rawU < 0 || rawV < 0 || cols === 0 || rows === 0) {
+              winOut.push(-1, -1, 0, 0);
+              triHasWin = false;
+            } else {
+              const uM = rawU * 0.1;
+              const vM = rawV * 0.1;
+              winOut.push(uM, vM, cols, rows);
+              if (uM < triUMin) triUMin = uM;
+              if (uM > triUMax) triUMax = uM;
+              if (vM < triVMin) triVMin = vM;
+              if (vM > triVMax) triVMax = vM;
+              triOrigRows = rows;
+            }
+            styleOut.push(styleId);
           }
-          styleOut.push(styleId);
+
+          if (triHasWin && Math.abs(triNy) <= 0.5 && triOrigRows > 0) {
+            const pDot = Math.round((triEx * triNx + triSz * triNz) * 2);
+            const planeKey = ((Math.round(triNx * 16) + 32) << 20) ^ ((Math.round(triNz * 16) + 32) << 12) ^ (pDot & 0xfff);
+            wallSpans.push({
+              winIdx: triWinStart,
+              planeKey,
+              uMin: triUMin,
+              uMax: triUMax,
+              vMin: triVMin,
+              vMax: triVMax,
+              origRows: triOrigRows,
+            });
+          }
+        }
+
+        // 같은 벽 평면에서 수직으로 이어진 삼각형들의 실제 꼭대기(topV)를 구해 행 수를 클램핑
+        if (wallSpans.length > 0 && winOut.length > bWinStart) {
+          for (let s = 0; s < wallSpans.length; s++) {
+            const cur = wallSpans[s];
+            let sectionTopV = cur.vMax;
+            for (let o = 0; o < wallSpans.length; o++) {
+              if (o === s) continue;
+              const oth = wallSpans[o];
+              if (oth.planeKey !== cur.planeKey) continue;
+              if (oth.uMax > cur.uMin + 0.15 && oth.uMin < cur.uMax - 0.15 && oth.vMax > sectionTopV) {
+                if (oth.vMin <= sectionTopV + 0.45) {
+                  sectionTopV = oth.vMax;
+                }
+              }
+            }
+            const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, sectionTopV - 0.18) / WINDOW_CELL_M));
+            if (safeRows !== cur.origRows) {
+              const wi = cur.winIdx;
+              winOut[wi + 3] = safeRows;
+              winOut[wi + 7] = safeRows;
+              winOut[wi + 11] = safeRows;
+            }
+          }
         }
 
         pickBuilder.add(gx, gz, tile.topH[b], tile.botH[b], ring);
@@ -361,8 +482,8 @@ export async function fetchPlateau3dOverlay(
 
 /**
  * PLATEAU 3D 건물이 배치된 발자국과 겹치는 OSM/MVT 건물 요소를 제외합니다.
- * OSM 건물의 중심점이 PLATEAU 발자국 내부(±1.5m 여유 AABB)에 들어가거나,
- * 반대로 PLATEAU 중심점이 OSM 발자국 내부에 들어가면 OSM 요소를 숨깁니다.
+ * 무게중심뿐 아니라 발자국 내부 샘플(꼭짓점·변 중점 0.6 m 내측)까지 검사해
+ * 부분 중첩된 복합 건물이나 어긋난 OSM/PLATEAU 이중 렌더링을 방지합니다.
  */
 export function suppressOverlappingOsmElements(
   elements: OsmBuildingElement[],
@@ -403,7 +524,7 @@ export function suppressOverlappingOsmElements(
       if (oMaxX < fp.minX - pad || oMinX > fp.maxX + pad || oMaxZ < fp.minZ - pad || oMinZ > fp.maxZ + pad) {
         continue;
       }
-      if (pointInRingXZ(ocx, ocz, fp.ring) || pointInRingXZ(fp.cx, fp.cz, osmRing)) {
+      if (ringsOverlapInteriorXZ(osmRing, ocx, ocz, fp.ring, fp.cx, fp.cz)) {
         overlapped = true;
         break;
       }

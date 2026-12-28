@@ -220,9 +220,10 @@ function subdividePolyline(pts: { x: number; z: number }[], maxStepM = 8): { x: 
 
 function buildSegs(roads: RoadLine[], bldDist?: Float32Array): Seg[] {
   const segs: Seg[] = [];
+  const MAX_TAPER = 0.08; // 1:12.5 완만한 도로 폭 테이퍼 기울기(m/m)
   roads.forEach((r, road) => {
     const baseHalf = r.widthM * 0.5;
-    const pts = bldDist && r.widthM >= 6 ? subdividePolyline(r.pts, 8) : r.pts;
+    const pts = bldDist && r.widthM >= 6 ? subdividePolyline(r.pts, 4) : r.pts;
     const halfs = new Float32Array(pts.length).fill(baseHalf);
     if (bldDist && r.widthM >= 6) {
       const minHalf = Math.min(baseHalf, 2.6);
@@ -230,11 +231,19 @@ function buildSegs(roads: RoadLine[], bldDist?: Float32Array): Seg[] {
         const d = sampleBldDist(bldDist, pts[i].x, pts[i].z);
         halfs[i] = Math.min(baseHalf, Math.max(minHalf, d - 0.65));
       }
-      // 건물 쪽으로 다시 넓어지지 않게(min 유지) 하면서 앞뒤 폭 변화를 부드럽게 이어 줍니다.
-      for (let pass = 0; pass < 2; pass++) {
+      // 양방향 기울기 제한(1:12.5)으로 좁아지거나 넓어지는 구간이 급격히 꺾이지 않게 완만히 이어 줍니다.
+      for (let i = 1; i < pts.length; i++) {
+        const step = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        halfs[i] = Math.min(halfs[i], halfs[i - 1] + MAX_TAPER * step);
+      }
+      for (let i = pts.length - 2; i >= 0; i--) {
+        const step = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+        halfs[i] = Math.min(halfs[i], halfs[i + 1] + MAX_TAPER * step);
+      }
+      for (let pass = 0; pass < 4; pass++) {
         const tmp = halfs.slice();
         for (let i = 1; i < pts.length - 1; i++) {
-          tmp[i] = Math.min(halfs[i], 0.25 * halfs[i - 1] + 0.5 * halfs[i] + 0.25 * halfs[i + 1]);
+          tmp[i] = Math.min(baseHalf, 0.25 * halfs[i - 1] + 0.5 * halfs[i] + 0.25 * halfs[i + 1]);
         }
         halfs.set(tmp);
       }
@@ -360,10 +369,23 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
   const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N;
   const best = new Float32Array(N * N).fill(Infinity);
   const totals = roads.map(() => 0);
-  for (const s of segs) totals[s.road] = Math.max(totals[s.road], s.s0 + s.len);
+  const widthSum = new Float32Array(roads.length);
+  const lenSum = new Float32Array(roads.length);
+  for (const s of segs) {
+    totals[s.road] = Math.max(totals[s.road], s.s0 + s.len);
+    widthSum[s.road] += (s.h0 + s.h1) * s.len;
+    lenSum[s.road] += s.len;
+  }
+  // 도로별 평균 유효 폭으로 차로 수를 일관되게 정해, 부분 협소 구간에서 차선이 6→4→2로 뚝 끊기는 현상을 방지합니다.
+  const roadLanes = new Uint8Array(roads.length);
+  for (let ri = 0; ri < roads.length; ri++) {
+    const baseLanes = laneCountFor(roads[ri].widthM);
+    const avgW = lenSum[ri] > 0 ? widthSum[ri] / lenSum[ri] : roads[ri].widthM;
+    roadLanes[ri] = baseLanes === 0 ? 0 : Math.min(baseLanes, avgW >= 19 ? 6 : avgW >= 11.5 ? 4 : avgW >= 6.2 ? 2 : 0);
+  }
   for (const s of segs) {
     const r = roads[s.road];
-    const baseLanes = laneCountFor(r.widthM);
+    const stableLanes = roadLanes[s.road];
     const maxHalf = Math.max(s.h0, s.h1);
     // 고속도로·램프를 제외한 일반 도로는 차도 밖 ±4.4 m(최대 off 15.2 m 이내)까지 인도 좌표를 확장 기록합니다.
     const swExt = r.cls === 'motorway' || r.ramp ? cell : Math.min(SIDEWALK_EXT_M, Math.max(cell, 15.2 - maxHalf));
@@ -402,7 +424,7 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
         const dx = (tx0 / tl) * sign, dz = (tz0 / tl) * sign;
         const off = (x - px) * -dz + (z - pz) * dx;       // 교차로를 향해 갈 때 오른쪽이 +
         const effW = half * 2;
-        const lanes = baseLanes === 0 ? 0 : Math.min(baseLanes, effW >= 19 ? 6 : effW >= 11.5 ? 4 : effW >= 6.2 ? 2 : 0);
+        const lanes = effW < 5.0 ? 0 : stableLanes;
         const o = (j * texW + i * 2) * 4;
         put16(out, o, (off + 16) / 32);
         put16(out, o + 2, ((Math.atan2(dz, dx) / (2 * Math.PI)) + 1) % 1);
@@ -414,8 +436,7 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
   }
 }
 
-/** 건물 바닥 윤곽까지의 거리(0 = 닿음, 1 = NEAR_BLD_DIST_M 이상). 안쪽은 0. 거리 배열(m)을 함께 반환합니다. */
-export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: number, footprints: Float32Array[]): Float32Array {
+function computeBuildingDistGrid(footprints: Float32Array[]): Float32Array {
   const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N, R = NEAR_BLD_DIST_M;
   const dist = new Float32Array(N * N).fill(R);
   const xs: number[] = [];
@@ -457,6 +478,13 @@ export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: nu
       }
     }
   }
+  return dist;
+}
+
+/** 건물 바닥 윤곽까지의 거리(0 = 닿음, 1 = NEAR_BLD_DIST_M 이상). 안쪽은 0. 거리 배열(m)을 함께 반환합니다. */
+export function rasterBuildingDistance(out: Uint8Array, texW: number, rowOff: number, footprints: Float32Array[]): Float32Array {
+  const N = NEAR_GROUND_CELLS, R = NEAR_BLD_DIST_M;
+  const dist = computeBuildingDistGrid(footprints);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const o = ((rowOff + j) * texW + i) * 4;
@@ -707,9 +735,10 @@ async function loadNearTransport(lat: number, lon: number, signal?: AbortSignal)
 }
 
 /** 땅에 닿아 서 있는 건물 바닥 윤곽(줌 14, 3D 건물과 같은 자료). 부품만 그리는 겉 윤곽(hide_3d)과 떠 있는 부분은 뺍니다. */
-async function loadFootprints(lat: number, lon: number, signal?: AbortSignal): Promise<Float32Array[]> {
+async function loadFootprints(lat: number, lon: number, signal?: AbortSignal): Promise<{ all: Float32Array[]; major: Float32Array[] }> {
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  const out: Float32Array[] = [];
+  const all: Float32Array[] = [];
+  const major: Float32Array[] = [];
   for (const tc of tileListForRadius(lat, lon, NEAR_GROUND_HALF_M + NEAR_BLD_DIST_M, 14)) {
     const raw = await fetchMvtTileRaw(tc, { signal }).catch(() => null);
     if (signal?.aborted || !raw) continue;
@@ -718,18 +747,31 @@ async function loadFootprints(lat: number, lon: number, signal?: AbortSignal): P
     for (const f of layer.features) {
       if (f.type !== 3 || f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
       if (Number(f.props.render_min_height ?? 0) > 1.5) continue;
+      const h = Number(f.props.render_height ?? 9);
       for (const ring of extractOuterRings(f.rings)) {
-        const r = new Float32Array(ring.length * 2);
+        const n = ring.length;
+        const r = new Float32Array(n * 2);
         ring.forEach((p, i) => {
           const c = tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, layer.extent || 4096);
           r[2 * i] = (c.lon - lon) * mLon;
           r[2 * i + 1] = -(c.lat - lat) * mLat;
         });
-        out.push(r);
+        all.push(r);
+        // 지하철 출입구 캐노피·버스정류장·키오스크 같은 소형 저층 구조물은 간선도로 폭 축소 대상에서 제외(접촉 AO는 유지)
+        let area2 = 0, perim = 0;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const ax = r[2 * i], az = r[2 * i + 1], bx = r[2 * j], bz = r[2 * j + 1];
+          area2 += ax * bz - bx * az;
+          perim += Math.hypot(bx - ax, bz - az);
+        }
+        const areaM2 = Math.abs(area2) * 0.5;
+        const isSmallStreetStruct = h <= 7.5 && (areaM2 < 120 || (4 * areaM2) / Math.max(1, perim) < 5.2);
+        if (!isSmallStreetStruct) major.push(r);
       }
     }
   }
-  return out;
+  return { all, major };
 }
 
 /** 포장 텍스처 아래에 붙일 바이트(RGBA, 폭 PAVE_SIZE × NEAR_GROUND_ROWS). 못 받은 타일 자리는 비워 둡니다(선 없음 · 그늘 없음). */
@@ -739,9 +781,10 @@ export async function buildNearGround(
   const out = new Uint8Array(PAVE_SIZE * NEAR_GROUND_ROWS * 4);
   const [transport, footprints] = await Promise.all([loadNearTransport(lat, lon, signal), loadFootprints(lat, lon, signal)]);
   const region = (isLeftDrive(lat, lon) ? FLAG_LEFT_DRIVE : 0) | (isYellowCentre(lat, lon) ? FLAG_YELLOW : 0);
-  const bldDist = rasterBuildingDistance(out, PAVE_SIZE, NEAR_GROUND_CELLS, footprints);
+  const bldDist = rasterBuildingDistance(out, PAVE_SIZE, NEAR_GROUND_CELLS, footprints.all);
+  const roadBldDist = footprints.major.length === footprints.all.length ? bldDist : computeBuildingDistGrid(footprints.major);
   rasterPlazaSdf(out, PAVE_SIZE, NEAR_GROUND_CELLS, transport.plazas);
   rasterFootwaySdf(out, PAVE_SIZE, NEAR_GROUND_CELLS, transport.footways);
-  rasterRoadMarks(out, PAVE_SIZE, transport.roads, region, bldDist);
+  rasterRoadMarks(out, PAVE_SIZE, transport.roads, region, roadBldDist);
   return out;
 }
