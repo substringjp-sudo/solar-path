@@ -108,10 +108,10 @@ TIERS: Dict[str, List[str]] = {
     "major": [
         "shibuya", "shinjuku", "minato", "chiyoda", "chuo", "toshima", "taito", "sumida", "koto", "shinagawa",
         "yokohama", "kawasaki", "saitama", "chiba",
-        "sapporo", "sendai", "nagoya", "kyoto", "osaka", "kobe",
+        "sapporo", "sendai", "nagoya", "kyoto", "osaka",
         "hiroshima", "fukuoka", "naha",
     ],
-    "major-plus": [k for k in PRESETS.keys() if not k.startswith("131") or k in ("shibuya", "shinjuku", "minato", "chiyoda", "chuo", "toshima", "taito", "sumida", "koto", "shinagawa")],
+    "major-plus": [k for k in PRESETS.keys() if k != "kobe" and (not k.startswith("131") or k in ("shibuya", "shinjuku", "minato", "chiyoda", "chuo", "toshima", "taito", "sumida", "koto", "shinagawa"))],
 }
 
 CODE_TO_PRESET = {v[0]: (k, v[1], v[2]) for k, v in PRESETS.items()}
