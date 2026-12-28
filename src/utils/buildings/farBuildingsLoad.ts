@@ -17,10 +17,13 @@ import {
   LAMP_SPACING_M,
   MAX_RENDER_HEIGHT_M,
   ringSignedArea,
+  tileListForRadius,
   tilePointToLonLat,
   type MvtLayer,
   type TileCoord,
 } from './mvtTiles';
+import { decodeFar1Tile } from './far1TileCodec';
+import { fetchCustomFarCityTile, hasCustomFarCityAt } from '../geo/geoTileRouter';
 import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
@@ -407,6 +410,102 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const loadTile: LoadTileFn = args.loadTile ?? ((tc, sig) => loadTileFromNetwork(tc, sig, Boolean(args.forceRefresh)));
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
   const perTileCap = args.perTileCap ?? FAR_PER_TILE_CAP;
+
+  // 사전 베이킹된 원거리 야경빛/실루엣(FAR1) PMTiles가 등록된 권역이면 z=14 MVT 수십~백여 장 대신 z=12/13 FAR1을 먼저 사용합니다.
+  if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {
+    const farLayer = await hasCustomFarCityAt(lat, lon);
+    if (farLayer && !signal?.aborted) {
+      const farZ = farLayer.maxZoom;
+      const farOuterM = args.outerM ?? FAR_OUTER_M;
+      const rawFarTiles = tileListForRadius(lat, lon, farOuterM, farZ).filter((tc) => {
+        if (!args.keepTile) return true;
+        const kt = args.keepTile;
+        const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
+        const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+        const mLat = (nw.lat + se.lat) * 0.5;
+        const mLon = (nw.lon + se.lon) * 0.5;
+        return kt(mLat, mLon) || kt(nw.lat, nw.lon) || kt(nw.lat, se.lon) || kt(se.lat, nw.lon) || kt(se.lat, se.lon);
+      });
+      const farPlan: FarTilePlan = { tiles: rawFarTiles, considered: rawFarTiles.length, hidden: 0 };
+      const seq = ++farLoadSeq;
+      const farKeyOf = (tc: TileCoord) => `far1:${tileKey(tc)}`;
+      const farWanted = rawFarTiles.filter((t) => !tiles.has(farKeyOf(t)));
+      const farReused = !args.forceRefresh ? farWanted.filter((t) => farDecoded.has(farKeyOf(t))) : [];
+      for (const t of farReused) farDecoded.get(farKeyOf(t))!.load = seq;
+      const farTodo = farReused.length ? farWanted.filter((t) => !farDecoded.has(farKeyOf(t))) : farWanted;
+
+      let fNext = 0;
+      let fDone = 0;
+      let fBytes = 0;
+      let fFetched = 0;
+      let fFailed = 0;
+
+      const applyFar1Decoded = (tc: TileCoord, d: Omit<FarDecoded, 'load'>) => {
+        const key = farKeyOf(tc);
+        const picks = selectVisibleFar(profile, sample, lat, lon, d.cands, {
+          outerM: farOuterM,
+          minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
+          maxBuildings: perTileCap,
+          fairCap: true,
+          clusterBlocks: false,
+        });
+        tiles.set(key, { key, picks, roadLamps: d.roadLamps, roadSegs: d.roadSegs, bytes: d.bytes });
+        fFetched++;
+      };
+
+      for (let i = 0; i < farReused.length && !signal?.aborted; i++) {
+        applyFar1Decoded(farReused[i], farDecoded.get(farKeyOf(farReused[i]))!);
+      }
+      if (farTodo.length) args.onProgress?.({ tilesDone: 0, tilesTotal: farTodo.length, bytes: 0 });
+
+      const fConc = Math.max(1, Math.min(args.fetchConcurrency ?? args.concurrency ?? CONCURRENCY, Math.max(1, farTodo.length)));
+      const fWorker = async () => {
+        for (;;) {
+          if (signal?.aborted) return;
+          const idx = fNext++;
+          if (idx >= farTodo.length) return;
+          const tc = farTodo[idx];
+          try {
+            const raw = await fetchCustomFarCityTile(tc.z, tc.x, tc.y, signal);
+            if (!raw || raw.byteLength === 0) {
+              fDone++;
+              args.onProgress?.({ tilesDone: fDone, tilesTotal: farTodo.length, bytes: fBytes });
+              continue;
+            }
+            const decoded = decodeFar1Tile(raw);
+            if (decoded && !signal?.aborted) {
+              const d = {
+                cands: decoded.candidates,
+                roadLamps: decoded.roadLamps,
+                roadSegs: decoded.roadSegs,
+                bytes: raw.byteLength,
+              };
+              rememberFarTile(farKeyOf(tc), { ...d, load: seq });
+              applyFar1Decoded(tc, d);
+              fBytes += raw.byteLength;
+            } else if (!decoded) {
+              fFailed++;
+            }
+          } catch {
+            if (signal?.aborted) return;
+            fFailed++;
+          }
+          fDone++;
+          args.onProgress?.({ tilesDone: fDone, tilesTotal: farTodo.length, bytes: fBytes });
+        }
+      };
+      if (farTodo.length > 0) {
+        await Promise.all(Array.from({ length: fConc }, fWorker));
+      }
+      if (fFetched > 0 || farReused.length > 0) {
+        return { tiles, plan: farPlan, bytes: fBytes, fetched: fFetched, failed: fFailed, truncated: false };
+      }
+      if (__DEV__) {
+        console.warn('[FarLights] far-city(FAR1) 타일 없음 — 기존 z=14 MVT로 폴백합니다.');
+      }
+    }
+  }
+
   const plan: FarTilePlan = args.explicitTiles
     ? { tiles: args.explicitTiles, considered: args.explicitTiles.length, hidden: 0 }
     : planFarTiles(profile, sample, lat, lon, {

@@ -1303,7 +1303,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v8_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v9_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1314,7 +1314,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v8_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v9_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1668,7 +1668,7 @@ async function fetchBuildingMesh(
   }
 
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 30_000 : 24_000);
+  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 24_000 : 18_000);
   const onAbort = () => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -1683,7 +1683,7 @@ async function fetchBuildingMesh(
     let elements: OsmBuildingElement[];
     let partialMvt = false;
     const mvtCtl = new AbortController();
-    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 20_000 : 12_000);
+    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 14_000 : 8_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
     try {

@@ -169,7 +169,7 @@ class ReactNativeXhrSource implements Source {
   }
 }
 
-export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers' | 'bldg3d-lod2' | 'bldg3d-lod3';
+export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers' | 'bldg3d-lod2' | 'bldg3d-lod3' | 'far-city';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -276,7 +276,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
             (
               l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
-              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3'
+              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city'
             ) &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
@@ -488,6 +488,33 @@ export async function fetchCustomBldg3dTile(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive(lod === 3 ? 'bldg3d-lod3' : 'bldg3d-lod2', z, x, y, signal);
+}
+
+/** 현재 좌표에 등록된 사전 베이킹 원거리 야경빛/실루엣(FAR1) 레이어가 있는지 확인합니다. */
+export async function hasCustomFarCityAt(
+  lat: number,
+  lon: number,
+): Promise<{ minZoom: number; maxZoom: number } | null> {
+  const manifest = await loadManifest();
+  if (!manifest) return null;
+  const pad = 0.02; // ~2 km 여유
+  for (const entry of manifest.layers) {
+    if (entry.kind !== 'far-city') continue;
+    const [minLon, minLat, maxLon, maxLat] = entry.bbox;
+    if (lon + pad < minLon || lon - pad > maxLon || lat + pad < minLat || lat - pad > maxLat) continue;
+    return { minZoom: entry.minZoom, maxZoom: entry.maxZoom };
+  }
+  return null;
+}
+
+/** 등록된 사전 베이킹 원거리 야경빛/실루엣(FAR1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomFarCityTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('far-city', z, x, y, signal);
 }
 
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */

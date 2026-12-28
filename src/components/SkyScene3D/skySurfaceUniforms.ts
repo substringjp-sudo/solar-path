@@ -464,7 +464,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         }
       }
 
-      await new Promise(r => setTimeout(r, 800));
+      await new Promise(r => setTimeout(r, 150));
       // 먼 땅 높이(60 km)가 오기 전에 타일을 고르면 가까운 자료 밖의 타일이 모두 '땅에 가림'으로 빠져 도시가 몇 km 에서 끊깁니다 — 올 때까지 기다립니다.
       // 저화질(도트) 모드는 먼 땅 높이를 받지 않으므로 기다리지 않습니다(저장도 안 함 — 보통 모드가 잘린 도시를 읽지 않게).
       const farDemWaitMs = (skySettingsRef.current.pixelArtRows ?? 0) > 0 ? 0 : FAR_DEM_WAIT_MS;
@@ -490,8 +490,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         maxTiles: Platform.OS === 'web' ? 128 : 96,
         promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
-        concurrency: Platform.OS === 'web' ? 4 : 2,
-        fetchConcurrency: Platform.OS === 'web' ? 6 : 4,
+        concurrency: Platform.OS === 'web' ? 4 : 3,
+        fetchConcurrency: Platform.OS === 'web' ? 8 : 6,
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
       };
@@ -512,8 +512,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           const secondWave = appliedCount > 0 && appliedCount < 12 && p.tilesDone >= Math.min(12, p.tilesTotal);
           const nextWave =
             appliedCount >= 12 &&
-            p.tilesDone - appliedCount >= 24 &&
-            now - farLightApplyAtRef.current >= 3000;
+            p.tilesDone - appliedCount >= 10 &&
+            now - farLightApplyAtRef.current >= 1200;
           if (firstWave || secondWave || nextWave) {
             if (appliedCount === 0) {
               publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
@@ -536,7 +536,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       });
       // 일부 타일이 네트워크 오류·시간 초과로 실패한 경우 실패한 타일만 1회 자동 재시도합니다.
       if (loadRes.failed > 0 && !ctl.signal.aborted && buildingFieldRef.current) {
-        await new Promise(r => setTimeout(r, 1200));
+        await new Promise(r => setTimeout(r, 400));
         if (!ctl.signal.aborted && buildingFieldRef.current) {
           const retryRes = await loadFarBuildings({
             ...baseFarLoadOpts,
