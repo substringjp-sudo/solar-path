@@ -26,7 +26,7 @@ on:
       tier:
         description: "Tier to build (sfc, 3d, aq, all)"
         required: false
-        default: "sfc"
+        default: "all"
       upload_r2:
         description: "Upload output to Cloudflare R2 (requires R2 secrets)"
         type: boolean
@@ -93,7 +93,7 @@ jobs:
       - name: Build WX1 tiles
         run: |
           TIER="${{ inputs.tier }}"
-          if [ -z "$TIER" ]; then TIER="sfc"; fi
+          if [ -z "$TIER" ]; then TIER="all"; fi
           python3 tools/weather/ingest-openmeteo-wx1.py \
             --base-url "http://127.0.0.1:8080/v1/forecast" \
             --date "${{ steps.meta.outputs.date }}" \
