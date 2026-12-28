@@ -209,74 +209,109 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
       continue;
     }
 
-    let k0 = i, k1 = i;
-    let yMin = Infinity, yMax = -Infinity, vMin = Infinity, vMax = -Infinity;
-    for (let k = i; k < i + n; k++) {
-      if (W[4 * k] < W[4 * k0]) k0 = k;
-      if (W[4 * k] > W[4 * k1]) k1 = k;
-      const y = P[3 * k + 1], v = W[4 * k + 1];
-      if (y < yMin) yMin = y;
-      if (y > yMax) yMax = y;
-      if (v < vMin) vMin = v;
-      if (v > vMax) vMax = v;
+    // subdivideFootprintXZ가 긴 평면 외벽을 18m(중거리 36m) 간격으로 쪼갠 연속 쿼드를 하나의 벽면으로 묶어
+    // 창문 열(u) 오프셋이 분할선마다 0으로 초기화되며 불 켜짐 패턴이 옆으로 반복되는 현상을 막습니다.
+    const quadMetrics = (base: number) => {
+      let qk0 = base, qk1 = base;
+      let qyMin = Infinity, qyMax = -Infinity, qvMin = Infinity, qvMax = -Infinity;
+      for (let k = base; k < base + 6; k++) {
+        if (W[4 * k] < W[4 * qk0]) qk0 = k;
+        if (W[4 * k] > W[4 * qk1]) qk1 = k;
+        const y = P[3 * k + 1], v = W[4 * k + 1];
+        if (y < qyMin) qyMin = y;
+        if (y > qyMax) qyMax = y;
+        if (v < qvMin) qvMin = v;
+        if (v > qvMax) qvMax = v;
+      }
+      const qu0 = W[4 * qk0], qu1 = W[4 * qk1];
+      return { k0: qk0, k1: qk1, u0: qu0, u1: qu1, len: qu1 - qu0, yMin: qyMin, yMax: qyMax, vMin: qvMin, vMax: qvMax };
+    };
+
+    const firstM = quadMetrics(i);
+    const hasWin = W[4 * i + 2] > 0 && W[4 * i + 3] > 0 && firstM.u0 >= 0;
+    const baseStyle = S ? S[i] : 0;
+    const baseRows = W[4 * i + 3];
+    const quads: Array<{ idx: number; m: ReturnType<typeof quadMetrics> }> = [{ idx: i, m: firstM }];
+    let groupU1 = firstM.u1;
+    let next = i + n;
+    while (hasWin && next + 5 < nV) {
+      if (Math.abs(N[3 * next + 1]) > 0.5) break;
+      if (wallRun(sunk, next) !== 6) break;
+      if (G[2 * next] !== G[2 * i] || G[2 * next + 1] !== G[2 * i + 1]) break;
+      if (Math.abs(N[3 * next] - N[3 * i]) + Math.abs(N[3 * next + 2] - N[3 * i + 2]) > 1e-3) break;
+      if ((S ? S[next] : 0) !== baseStyle || Math.abs(W[4 * next + 3] - baseRows) > 1e-2) break;
+      const nm = quadMetrics(next);
+      if (nm.u0 < 0 || W[4 * next + 2] <= 0 || Math.abs(nm.u0 - groupU1) > 0.05) break;
+      if (
+        Math.abs(nm.yMin - firstM.yMin) > 0.05 ||
+        Math.abs(nm.yMax - firstM.yMax) > 0.05 ||
+        Math.abs(nm.vMin - firstM.vMin) > 0.05 ||
+        Math.abs(nm.vMax - firstM.vMax) > 0.05
+      ) break;
+      quads.push({ idx: next, m: nm });
+      groupU1 = nm.u1;
+      next += 6;
     }
-    const u0 = W[4 * k0], len = W[4 * k1] - u0;
-    const hasWin = W[4 * i + 2] > 0 && W[4 * i + 3] > 0 && u0 >= 0;
-    const cols = nearDetail && hasWin ? Math.floor((len + 0.05) / CELL_M) : 0;
-    const du = nearDetail && hasWin && cols >= 1 ? u0 + (len - cols * CELL_M) / 2 : 0;
+
+    const groupLen = groupU1 - firstM.u0;
+    const cols = nearDetail && hasWin ? Math.floor((groupLen + 0.05) / CELL_M) : 0;
+    const du = nearDetail && hasWin && cols >= 1 ? firstM.u0 + (groupLen - cols * CELL_M) / 2 : 0;
     const colOf = (k: number) => (nearDetail && hasWin && cols >= 1 ? cols : W[4 * k + 2]);
 
-    const ax = P[3 * k0], az = P[3 * k0 + 2], ex = P[3 * k1] - ax, ez = P[3 * k1 + 2] - az;
-    const hCuts = [0];
-    if (n === 6 && len > H_STEP_MIN_M) {
-      const at = (q: number) => Math.max(H_STEP_MIN_M, H_STEP_RATIO * effDist(ax + ex * q, az + ez * q));
-      for (let t = 0; t < 1;) {
-        const step = Math.min(at(t), at(Math.min(1, t + at(t) / len)));
-        t = t + step / len > 1 - 0.35 * (step / len) ? 1 : t + step / len;
-        hCuts.push(t);
+    for (let qi = 0; qi < quads.length; qi++) {
+      const qIdx = quads[qi].idx;
+      const { k0, k1, u0, len, yMin, yMax, vMin, vMax } = quads[qi].m;
+      const ax = P[3 * k0], az = P[3 * k0 + 2], ex = P[3 * k1] - ax, ez = P[3 * k1 + 2] - az;
+      const hCuts = [0];
+      if (len > H_STEP_MIN_M) {
+        const at = (q: number) => Math.max(H_STEP_MIN_M, H_STEP_RATIO * effDist(ax + ex * q, az + ez * q));
+        for (let t = 0; t < 1;) {
+          const step = Math.min(at(t), at(Math.min(1, t + at(t) / len)));
+          t = t + step / len > 1 - 0.35 * (step / len) ? 1 : t + step / len;
+          hCuts.push(t);
+        }
+      } else {
+        hCuts.push(1);
       }
-    } else {
-      hCuts.push(1);
-    }
 
-    const hSpan = yMax - yMin;
-    const vSpan = vMax - vMin;
-    let vStrips = 1;
-    if (n === 6 && hSpan > V_STEP_MIN_M) {
-      const dWall = Math.min(
-        effDist(ax, az),
-        effDist(ax + ex, az + ez),
-        effDist(ax + ex * 0.5, az + ez * 0.5),
-      );
-      const vStep = Math.max(V_STEP_MIN_M, V_STEP_RATIO * dWall);
-      if (hSpan > vStep * 1.15) {
-        vStrips = Math.min(20, Math.ceil(hSpan / vStep));
+      const hSpan = yMax - yMin;
+      const vSpan = vMax - vMin;
+      let vStrips = 1;
+      if (hSpan > V_STEP_MIN_M) {
+        const dWall = Math.min(
+          effDist(ax, az),
+          effDist(ax + ex, az + ez),
+          effDist(ax + ex * 0.5, az + ez * 0.5),
+        );
+        const vStep = Math.max(V_STEP_MIN_M, V_STEP_RATIO * dWall);
+        if (hSpan > vStep * 1.15) {
+          vStrips = Math.min(20, Math.ceil(hSpan / vStep));
+        }
       }
-    }
 
-    if (hCuts.length === 2 && vStrips === 1) {
-      for (let k = i; k < i + n; k++) copy(k, du, colOf(k));
-      i += n;
-      continue;
-    }
+      if (hCuts.length === 2 && vStrips === 1) {
+        for (let k = qIdx; k < qIdx + 6; k++) copy(k, du, colOf(k));
+        continue;
+      }
 
-    const yMidThresh = yMin + hSpan * 0.5;
-    for (let r = 0; r < vStrips; r++) {
-      const s0 = r / vStrips;
-      const s1 = (r + 1) / vStrips;
-      for (let c = 1; c < hCuts.length; c++) {
-        for (let k = i; k < i + n; k++) {
-          const t = W[4 * k] - u0 < 0.5 * len ? hCuts[c - 1] : hCuts[c];
-          const s = P[3 * k + 1] < yMidThresh ? s0 : s1;
-          pos.push(ax + ex * t, yMin + hSpan * s, az + ez * t);
-          nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
-          gnd.push(G[2 * k], G[2 * k + 1]);
-          wall.push(u0 + len * t - du, vMin + vSpan * s, colOf(k), W[4 * k + 3]);
-          sty.push(S ? S[k] : 0);
+      const yMidThresh = yMin + hSpan * 0.5;
+      for (let r = 0; r < vStrips; r++) {
+        const s0 = r / vStrips;
+        const s1 = (r + 1) / vStrips;
+        for (let c = 1; c < hCuts.length; c++) {
+          for (let k = qIdx; k < qIdx + 6; k++) {
+            const t = W[4 * k] - u0 < 0.5 * len ? hCuts[c - 1] : hCuts[c];
+            const s = P[3 * k + 1] < yMidThresh ? s0 : s1;
+            pos.push(ax + ex * t, yMin + hSpan * s, az + ez * t);
+            nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
+            gnd.push(G[2 * k], G[2 * k + 1]);
+            wall.push(u0 + len * t - du, vMin + vSpan * s, colOf(k), W[4 * k + 3]);
+            sty.push(S ? S[k] : 0);
+          }
         }
       }
     }
-    i += n;
+    i = next;
   }
   return {
     ...src,

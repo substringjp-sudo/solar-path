@@ -15,6 +15,7 @@
  *  - PLATEAU 건물이 배치된 발자국 아래의 OSM/MVT 건물만 정밀 억제해 이중 렌더링/Z-fighting을 막습니다.
  */
 import { gunzipSync } from 'fflate';
+import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { fetchCustomBldg3dTile, hasCustomBldg3dAt } from '../geo/geoTileRouter';
 import { tileListForRadius } from './mvtTiles';
 import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
@@ -72,6 +73,19 @@ interface DecodedP3d1Tile {
 
 function align4(n: number): number {
   return (n + 3) & ~3;
+}
+
+/** P3D1 바이너리 타일(gzip)을 네이티브 백그라운드 스레드에서 우선 해제 후 디코딩합니다. */
+async function decodeP3d1TileAsync(bytes: Uint8Array): Promise<DecodedP3d1Tile | null> {
+  let raw = bytes;
+  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+    try {
+      raw = (await nativeGunzipAsync(raw)) ?? gunzipSync(raw);
+    } catch {
+      return null;
+    }
+  }
+  return decodeP3d1Tile(raw);
 }
 
 /** P3D1 바이너리 타일(gzip 또는 raw)을 디코딩합니다. 형식이 맞지 않으면 `null`. */
@@ -189,13 +203,25 @@ function pointInRingXZ(x: number, z: number, ring: { x: number; z: number }[]): 
 }
 
 /**
- * 두 건물 발자국 고리가 실제로 내부 면적을 공유하며 겹치는지 검사합니다.
- * - 단순 무게중심 포함 여부만 보면 L자형·복합단지·살짝 어긋난 건물에서 OSM과 PLATEAU가 동시에 렌더링되어
- *   벽면 폴리곤이 겹치거나 튀어나옵니다.
- * - 각 꼭짓점과 변의 중점을 무게중심 쪽으로 0.6 m 안쪽으로 당겨 검사하므로, 벽만 맞닿은 인접 건물은
- *   오탐하지 않으면서 부분 중첩 건물은 확실하게 억제합니다.
+ * 두 건물 발자국 고리가 겹치는지 내측 당김 휴리스틱 없이 직접 검사합니다.
+ * - 무게중심 포함(동일 발자국 경계 타이 방어) + 모든 원본 꼭짓점/변 중점 포함 + 변 간 엄격 교차 검사.
+ * - 오목·L자형·폭이 좁은 복도형처럼 도형 구조가 달라도 빠짐없이 검출하며,
+ *   경계에서 애매하게 겹치는 경우에도 PLATEAU(LOD2/LOD3)가 우선 보이고 OSM이 숨겨지도록 합니다.
  */
-function ringsOverlapInteriorXZ(
+function edgesProperlyCrossXZ(
+  ax: number, az: number, bx: number, bz: number,
+  cx: number, cz: number, dx: number, dz: number,
+): boolean {
+  const eps = 1e-4;
+  const o1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+  const o2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
+  const o3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx);
+  const o4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx);
+  return ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+         ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps));
+}
+
+function ringsOverlapExactXZ(
   ringA: { x: number; z: number }[],
   cxA: number,
   czA: number,
@@ -205,31 +231,105 @@ function ringsOverlapInteriorXZ(
 ): boolean {
   if (pointInRingXZ(cxA, czA, ringB) || pointInRingXZ(cxB, czB, ringA)) return true;
 
-  const checkInwardSamples = (
-    src: { x: number; z: number }[],
-    scx: number,
-    scz: number,
-    target: { x: number; z: number }[],
-  ): boolean => {
-    const n = src.length;
-    for (let i = 0; i < n; i++) {
-      const p = src[i];
-      const dx = scx - p.x, dz = scz - p.z;
-      const d = Math.hypot(dx, dz);
-      const t = d > 1e-3 ? Math.min(0.35, 0.6 / d) : 0;
-      if (pointInRingXZ(p.x + dx * t, p.z + dz * t, target)) return true;
+  const nA = ringA.length;
+  const nB = ringB.length;
+  for (let i = 0; i < nA; i++) {
+    const p = ringA[i];
+    if (pointInRingXZ(p.x, p.z, ringB)) return true;
+    const q = ringA[(i + 1) % nA];
+    if (pointInRingXZ((p.x + q.x) * 0.5, (p.z + q.z) * 0.5, ringB)) return true;
+  }
+  for (let j = 0; j < nB; j++) {
+    const p = ringB[j];
+    if (pointInRingXZ(p.x, p.z, ringA)) return true;
+    const q = ringB[(j + 1) % nB];
+    if (pointInRingXZ((p.x + q.x) * 0.5, (p.z + q.z) * 0.5, ringA)) return true;
+  }
 
-      const q = src[(i + 1) % n];
-      const mx = (p.x + q.x) * 0.5, mz = (p.z + q.z) * 0.5;
-      const mdx = scx - mx, mdz = scz - mz;
-      const md = Math.hypot(mdx, mdz);
-      const mt = md > 1e-3 ? Math.min(0.35, 0.6 / md) : 0;
-      if (pointInRingXZ(mx + mdx * mt, mz + mdz * mt, target)) return true;
+  for (let i = 0; i < nA; i++) {
+    const a1 = ringA[i];
+    const a2 = ringA[(i + 1) % nA];
+    for (let j = 0; j < nB; j++) {
+      const b1 = ringB[j];
+      const b2 = ringB[(j + 1) % nB];
+      if (edgesProperlyCrossXZ(a1.x, a1.z, a2.x, a2.z, b1.x, b1.z, b2.x, b2.z)) {
+        return true;
+      }
     }
-    return false;
-  };
+  }
+  return false;
+}
 
-  return checkInwardSamples(ringA, cxA, czA, ringB) || checkInwardSamples(ringB, cxB, czB, ringA);
+const FP_GRID_CELL_M = 64;
+
+interface FootprintGrid {
+  cells: Map<number, number[]>;
+  pad: number;
+}
+
+function fpCellKey(cx: number, cz: number): number {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+function createFootprintGrid(pad = 0): FootprintGrid {
+  return { cells: new Map(), pad };
+}
+
+function insertFootprintGrid(grid: FootprintGrid, fp: PlateauFootprintXZ, idx: number): void {
+  const x0 = Math.floor((fp.minX - grid.pad) / FP_GRID_CELL_M);
+  const x1 = Math.floor((fp.maxX + grid.pad) / FP_GRID_CELL_M);
+  const z0 = Math.floor((fp.minZ - grid.pad) / FP_GRID_CELL_M);
+  const z1 = Math.floor((fp.maxZ + grid.pad) / FP_GRID_CELL_M);
+  for (let gx = x0; gx <= x1; gx++) {
+    for (let gz = z0; gz <= z1; gz++) {
+      const key = fpCellKey(gx, gz);
+      let list = grid.cells.get(key);
+      if (!list) {
+        list = [];
+        grid.cells.set(key, list);
+      }
+      list.push(idx);
+    }
+  }
+}
+
+function hasOverlappingFootprint(
+  grid: FootprintGrid,
+  footprints: PlateauFootprintXZ[],
+  seenStamp: Uint32Array,
+  stamp: number,
+  ring: { x: number; z: number }[],
+  cx: number,
+  cz: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  const pad = grid.pad;
+  const x0 = Math.floor((minX - pad) / FP_GRID_CELL_M);
+  const x1 = Math.floor((maxX + pad) / FP_GRID_CELL_M);
+  const z0 = Math.floor((minZ - pad) / FP_GRID_CELL_M);
+  const z1 = Math.floor((maxZ + pad) / FP_GRID_CELL_M);
+  for (let gx = x0; gx <= x1; gx++) {
+    for (let gz = z0; gz <= z1; gz++) {
+      const list = grid.cells.get(fpCellKey(gx, gz));
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        if (seenStamp[f] === stamp) continue;
+        seenStamp[f] = stamp;
+        const fp = footprints[f];
+        if (maxX < fp.minX - pad || minX > fp.maxX + pad || maxZ < fp.minZ - pad || minZ > fp.maxZ + pad) {
+          continue;
+        }
+        if (ringsOverlapExactXZ(ring, cx, cz, fp.ring, fp.cx, fp.cz)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -243,9 +343,11 @@ export async function fetchPlateau3dOverlay(
   maxRadiusM = PLATEAU_LOD2_RADIUS_M,
   signal?: AbortSignal,
 ): Promise<PlateauOverlayResult | null> {
+  const t0 = Date.now();
   const avail = await hasCustomBldg3dAt(centerLat, centerLon);
   if (!avail.lod2 && !avail.lod3) return null;
   if (signal?.aborted) return null;
+  const tManifest = Date.now();
 
   const lod3MaxR = Math.min(maxRadiusM, PLATEAU_LOD3_RADIUS_M);
   const lod2MaxR = Math.min(maxRadiusM, PLATEAU_LOD2_RADIUS_M);
@@ -257,18 +359,19 @@ export async function fetchPlateau3dOverlay(
     Promise.all(
       lod3Coords.map(async (tc) => {
         const bytes = await fetchCustomBldg3dTile(3, tc.z, tc.x, tc.y, signal);
-        return bytes ? decodeP3d1Tile(bytes) : null;
+        return bytes ? decodeP3d1TileAsync(bytes) : null;
       }),
     ),
     Promise.all(
       lod2Coords.map(async (tc) => {
         const bytes = await fetchCustomBldg3dTile(2, tc.z, tc.x, tc.y, signal);
-        return bytes ? decodeP3d1Tile(bytes) : null;
+        return bytes ? decodeP3d1TileAsync(bytes) : null;
       }),
     ),
   ]);
 
   if (signal?.aborted) return null;
+  const tFetch = Date.now();
 
   const mPerDegLat = 110574.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
@@ -280,6 +383,9 @@ export async function fetchPlateau3dOverlay(
   const styleOut: number[] = [];
   const pickBuilder = createPickIndexBuilder();
   const footprints: PlateauFootprintXZ[] = [];
+  const lod3Grid = createFootprintGrid(0);
+  let lod3SeenStamp = new Uint32Array(0);
+  let lod3Stamp = 0;
   const seenHashes = new Set<number>();
 
   let lod3Count = 0;
@@ -321,18 +427,12 @@ export async function fetchPlateau3dOverlay(
         }
         if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
 
-        // LOD2 패스에서 이미 LOD3로 배치된 건물과 발자국이 겹치는 경우도 중복 방지
-        if (!isLod3 && footprints.length > 0) {
-          let dup = false;
-          for (let f = 0; f < footprints.length; f++) {
-            const fp = footprints[f];
-            if (maxX < fp.minX || minX > fp.maxX || maxZ < fp.minZ || minZ > fp.maxZ) continue;
-            if (ringsOverlapInteriorXZ(ring, gx, gz, fp.ring, fp.cx, fp.cz)) {
-              dup = true;
-              break;
-            }
+        // LOD2 패스에서 이미 LOD3로 배치된 건물과 발자국이 겹치는 경우도 중복 방지 (64m 공간 그리드)
+        if (!isLod3 && lod3Grid.cells.size > 0) {
+          lod3Stamp++;
+          if (hasOverlappingFootprint(lod3Grid, footprints, lod3SeenStamp, lod3Stamp, ring, gx, gz, minX, maxX, minZ, maxZ)) {
+            continue;
           }
-          if (dup) continue;
         }
 
         const v0 = tile.vertStart[b];
@@ -421,33 +521,81 @@ export async function fetchPlateau3dOverlay(
           }
         }
 
-        // 같은 벽 평면에서 수직으로 이어진 삼각형들의 실제 꼭대기(topV)를 구해 행 수를 클램핑
+        // 같은 벽 평면(planeKey)끼리 묶고 가로(u) 4m 버킷으로 좁혀 수직 연결 상단(sectionTopV)을 빠르게 계산 (기존 O(T²) → 근사 O(T))
         if (wallSpans.length > 0 && winOut.length > bWinStart) {
+          const byPlane = new Map<number, WallTriSpan[]>();
           for (let s = 0; s < wallSpans.length; s++) {
-            const cur = wallSpans[s];
-            let sectionTopV = cur.vMax;
-            for (let o = 0; o < wallSpans.length; o++) {
-              if (o === s) continue;
-              const oth = wallSpans[o];
-              if (oth.planeKey !== cur.planeKey) continue;
-              if (oth.uMax > cur.uMin + 0.15 && oth.uMin < cur.uMax - 0.15 && oth.vMax > sectionTopV) {
-                if (oth.vMin <= sectionTopV + 0.45) {
-                  sectionTopV = oth.vMax;
+            const sp = wallSpans[s];
+            let list = byPlane.get(sp.planeKey);
+            if (!list) {
+              list = [];
+              byPlane.set(sp.planeKey, list);
+            }
+            list.push(sp);
+          }
+          const U_BIN_M = 4.0;
+          for (const bucket of byPlane.values()) {
+            if (bucket.length === 1) {
+              const cur = bucket[0];
+              const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, cur.vMax - 0.18) / WINDOW_CELL_M));
+              if (safeRows !== cur.origRows) {
+                const wi = cur.winIdx;
+                winOut[wi + 3] = safeRows;
+                winOut[wi + 7] = safeRows;
+                winOut[wi + 11] = safeRows;
+              }
+              continue;
+            }
+            const uBins = new Map<number, WallTriSpan[]>();
+            for (let s = 0; s < bucket.length; s++) {
+              const sp = bucket[s];
+              const b0 = Math.floor(sp.uMin / U_BIN_M);
+              const b1 = Math.floor(sp.uMax / U_BIN_M);
+              for (let bi = b0; bi <= b1; bi++) {
+                let bl = uBins.get(bi);
+                if (!bl) {
+                  bl = [];
+                  uBins.set(bi, bl);
                 }
+                bl.push(sp);
               }
             }
-            const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, sectionTopV - 0.18) / WINDOW_CELL_M));
-            if (safeRows !== cur.origRows) {
-              const wi = cur.winIdx;
-              winOut[wi + 3] = safeRows;
-              winOut[wi + 7] = safeRows;
-              winOut[wi + 11] = safeRows;
+            for (const bl of uBins.values()) {
+              bl.sort((a, b) => a.vMin - b.vMin);
+            }
+            for (let s = 0; s < bucket.length; s++) {
+              const cur = bucket[s];
+              let sectionTopV = cur.vMax;
+              const b0 = Math.floor(cur.uMin / U_BIN_M);
+              const b1 = Math.floor(cur.uMax / U_BIN_M);
+              for (let bi = b0; bi <= b1; bi++) {
+                const bl = uBins.get(bi);
+                if (!bl) continue;
+                for (let o = 0; o < bl.length; o++) {
+                  const oth = bl[o];
+                  if (oth.vMin > sectionTopV + 0.45) break;
+                  if (oth === cur) continue;
+                  if (oth.uMax > cur.uMin + 0.15 && oth.uMin < cur.uMax - 0.15 && oth.vMax > sectionTopV) {
+                    sectionTopV = oth.vMax;
+                  }
+                }
+              }
+              const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, sectionTopV - 0.18) / WINDOW_CELL_M));
+              if (safeRows !== cur.origRows) {
+                const wi = cur.winIdx;
+                winOut[wi + 3] = safeRows;
+                winOut[wi + 7] = safeRows;
+                winOut[wi + 11] = safeRows;
+              }
             }
           }
         }
 
         pickBuilder.add(gx, gz, tile.topH[b], tile.botH[b], ring);
-        footprints.push({ cx: gx, cz: gz, minX, maxX, minZ, maxZ, ring });
+        const fpIdx = footprints.length;
+        const fpObj: PlateauFootprintXZ = { cx: gx, cz: gz, minX, maxX, minZ, maxZ, ring };
+        footprints.push(fpObj);
+        if (isLod3) insertFootprintGrid(lod3Grid, fpObj, fpIdx);
         seenHashes.add(hash);
         if (isLod3) lod3Count++;
         else lod2Count++;
@@ -457,11 +605,19 @@ export async function fetchPlateau3dOverlay(
 
   // 1) 0 ~ 200m: LOD3 우선 배치
   appendTileBuildings(lod3Raw, lod3MaxR, true);
+  lod3SeenStamp = new Uint32Array(footprints.length);
   // 2) 0 ~ 1km: LOD3에 없는 건물 + 200m~1km 구간을 LOD2로 채움 (자동 폴백)
   appendTileBuildings(lod2Raw, lod2MaxR, false);
 
   const buildingCount = lod3Count + lod2Count;
   if (buildingCount === 0 || posOut.length === 0) return null;
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    const tEnd = Date.now();
+    console.log(
+      `[plateau] manifest=${tManifest - t0}ms fetch+decode=${tFetch - tManifest}ms build=${tEnd - tFetch}ms ` +
+      `tiles=(${lod3Coords.length}+${lod2Coords.length}) bld=(${lod3Count}+${lod2Count}) verts=${posOut.length / 3}`,
+    );
+  }
 
   return {
     mesh: {
@@ -482,8 +638,8 @@ export async function fetchPlateau3dOverlay(
 
 /**
  * PLATEAU 3D 건물이 배치된 발자국과 겹치는 OSM/MVT 건물 요소를 제외합니다.
- * 무게중심뿐 아니라 발자국 내부 샘플(꼭짓점·변 중점 0.6 m 내측)까지 검사해
- * 부분 중첩된 복합 건물이나 어긋난 OSM/PLATEAU 이중 렌더링을 방지합니다.
+ * 내측 당김 휴리스틱 없이 무게중심·원본 꼭짓점·변 중점 포함 여부와 변 간 교차를 직접 검사해
+ * 도형 구조가 달라도 웬만하면 PLATEAU(LOD2/LOD3)가 우선 보이고 OSM이 숨겨지게 합니다.
  */
 export function suppressOverlappingOsmElements(
   elements: OsmBuildingElement[],
@@ -492,9 +648,17 @@ export function suppressOverlappingOsmElements(
   centerLon: number,
 ): OsmBuildingElement[] {
   if (footprints.length === 0 || elements.length === 0) return elements;
+  const t0 = Date.now();
   const mPerDegLat = 110574.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const pad = 1.5;
+
+  const grid = createFootprintGrid(pad);
+  for (let f = 0; f < footprints.length; f++) {
+    insertFootprintGrid(grid, footprints[f], f);
+  }
+  const seenStamp = new Uint32Array(footprints.length);
+  let stamp = 0;
 
   const kept: OsmBuildingElement[] = [];
   for (let i = 0; i < elements.length; i++) {
@@ -518,18 +682,15 @@ export function suppressOverlappingOsmElements(
     const ocx = sx / g.length;
     const ocz = sz / g.length;
 
-    let overlapped = false;
-    for (let f = 0; f < footprints.length; f++) {
-      const fp = footprints[f];
-      if (oMaxX < fp.minX - pad || oMinX > fp.maxX + pad || oMaxZ < fp.minZ - pad || oMinZ > fp.maxZ + pad) {
-        continue;
-      }
-      if (ringsOverlapInteriorXZ(osmRing, ocx, ocz, fp.ring, fp.cx, fp.cz)) {
-        overlapped = true;
-        break;
-      }
+    stamp++;
+    if (!hasOverlappingFootprint(grid, footprints, seenStamp, stamp, osmRing, ocx, ocz, oMinX, oMaxX, oMinZ, oMaxZ)) {
+      kept.push(el);
     }
-    if (!overlapped) kept.push(el);
+  }
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.log(
+      `[plateau] suppressOsm=${Date.now() - t0}ms osm=${elements.length}->${kept.length} fp=${footprints.length}`,
+    );
   }
   return kept;
 }
