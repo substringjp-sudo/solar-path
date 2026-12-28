@@ -108,7 +108,7 @@ uniform vec3  uHazeRadiance;
 #if !defined(FAR_LIT_OUT) && !defined(FAR_DIST_OUT)
 ${GROUND_AERIAL_LUT_GLSL}
 #endif
-#ifndef FAR_DIST_OUT
+// 거리 패스(FAR_DIST_OUT)는 main 에서 먼저 return 하지만 뒤 코드도 컴파일되므로 아래 함수는 늘 있어야 함.
 ${TERRAIN_NOISE_GLSL}
 // 원거리 산악 사면의 지맥(spur)·능선·계곡 3D 기복 (0=깊은 계곡, 1=돌출 지맥)
 float farRidgeFbm(vec2 worldXZ, float elevM) {
@@ -125,7 +125,6 @@ float farRidgeFbm(vec2 worldXZ, float elevM) {
 
   return r1 * 0.56 + r2 * 0.30 + r3 * 0.14;
 }
-#endif
 uniform float uOzoneDU;
 uniform float uBeta;
 uniform float uAngstrom;
