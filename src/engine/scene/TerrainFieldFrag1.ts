@@ -109,10 +109,9 @@ uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
 uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LAMP_OUT) && !defined(TERRAIN_MAIN_LITE)
+// 가로등 빛 패스(TERRAIN_LAMP_OUT)도 숲을 가리려고 읽으므로 패스 조건 밖에 선언합니다. 안 쓰는 패스에서는 컴파일러가 버립니다.
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 uniform float uLandcoverValid;
-#endif
 uniform vec2  uUrbanEyeOffset;
 uniform vec2  uNoiseEyeOffset;
 ${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
