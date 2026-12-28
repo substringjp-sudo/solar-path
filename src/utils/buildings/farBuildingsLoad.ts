@@ -373,6 +373,30 @@ export interface FarLoadResult {
 }
 
 /**
+ * 읽어 둔 먼 타일의 후보(관측 위치와 무관). 자리를 옮기면 겹치는 타일은 다시 받거나 풀지 않고 선별만 새로 합니다.
+ * 후보 수로 메모리를 막고, 이번 읽기에서 쓴 타일은 밀어내지 않습니다(순서대로 돌며 서로 밀어내면 하나도 못 씀).
+ */
+type FarDecoded = { cands: FarBuildingCandidate[]; roadLamps?: Float32Array; roadSegs?: Float32Array; bytes: number; load: number };
+const FAR_DECODED_MAX_CANDIDATES = 250_000;
+const farDecoded = new Map<string, FarDecoded>();
+let farDecodedCount = 0;
+let farLoadSeq = 0;
+
+function rememberFarTile(key: string, v: FarDecoded): void {
+  const old = farDecoded.get(key);
+  if (old) { farDecodedCount -= old.cands.length + 1; farDecoded.delete(key); }
+  for (const [k, e] of farDecoded) {
+    if (farDecodedCount + v.cands.length + 1 <= FAR_DECODED_MAX_CANDIDATES) break;
+    if (e.load === v.load) continue;
+    farDecodedCount -= e.cands.length + 1;
+    farDecoded.delete(k);
+  }
+  if (farDecodedCount + v.cands.length + 1 > FAR_DECODED_MAX_CANDIDATES) return;
+  farDecoded.set(key, v);
+  farDecodedCount += v.cands.length + 1;
+}
+
+/**
  * 보는 방향의 먼 타일을 계획하고 받아 보이는 건물만 남깁니다. 실패한 타일은 건너뛰고 `failed` 로 셉니다(나머지는 씁니다).
  * 취소(signal)하면 지금까지 받은 것을 돌려줍니다.
  */
@@ -392,7 +416,13 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         keepTile: args.keepTile,
         maxTiles: args.maxTiles ?? FAR_MAX_TILES,
       });
-  const todo = plan.tiles.filter(t => !tiles.has(tileKey(t)));
+  const loadSeq = ++farLoadSeq;
+  const reusable = !args.loadTile && !args.forceRefresh;
+  const decodedKey = (tc: TileCoord) => `${tileKey(tc)}|${args.dropRings ? 1 : 0}${(args.promoteComplex3DMaxDistM ?? 0) > 0 ? 1 : 0}`;
+  const wanted = plan.tiles.filter(t => !tiles.has(tileKey(t)));
+  const reused = reusable ? wanted.filter(t => farDecoded.has(decodedKey(t))) : [];
+  for (const t of reused) farDecoded.get(decodedKey(t))!.load = loadSeq;   // 새 타일에 밀려나지 않게 먼저 표시
+  const todo = reused.length ? wanted.filter(t => !farDecoded.has(decodedKey(t))) : wanted;
   let next = 0, done = 0, bytes = 0, fetched = 0, failed = 0, truncated = false;
 
   const conc = Math.max(1, Math.min(args.concurrency ?? CONCURRENCY, Math.max(1, todo.length)));
@@ -407,6 +437,29 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       const keep = p.item.ring.length >= 3 && p.distM <= promoteDistM && p.visibleDeg > 0.02 && (p.item.isComplexShape || isVolumeLandmark(p.item));
       return keep ? p : { ...p, item: { ...p.item, ring: [] } };
     });
+  };
+
+  /** 타일 후보를 지금 자리에서 다시 골라 결과에 넣습니다. */
+  const keepTileResult = (tc: TileCoord, d: Omit<FarDecoded, 'load'>) => {
+    const picks = selectVisibleFar(profile, sample, lat, lon, d.cands, {
+      outerM: args.outerM,
+      minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
+      maxBuildings: perTileCap,
+      fairCap: args.dropRings,
+      clusterBlocks: useClusterBlocks,
+    });
+    tiles.set(tileKey(tc), { key: tileKey(tc), picks: stripOrPromote(picks), roadLamps: d.roadLamps, roadSegs: d.roadSegs, bytes: d.bytes });
+    fetched++;
+  };
+  const addDecoded = (tc: TileCoord, layer: MvtLayer | null, transportLayer: MvtLayer | null | undefined, size: number) => {
+    const d = {
+      cands: layer ? candidatesFromLayer(tc, layer, !!args.dropRings, keepPromoted) : [],
+      roadLamps: transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined,
+      roadSegs: transportLayer ? roadSegmentsFromLayer(tc, transportLayer) : undefined,
+      bytes: size,
+    };
+    if (!args.loadTile) rememberFarTile(decodedKey(tc), { ...d, load: loadSeq });
+    keepTileResult(tc, d);
   };
 
   const waitIfPaused = async (maxWaitMs = 1500) => {
@@ -443,6 +496,12 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       if (signal) signal.removeEventListener('abort', onParentAbort);
     }
   };
+
+  for (let i = 0; i < reused.length && !signal?.aborted; i++) {
+    keepTileResult(reused[i], farDecoded.get(decodedKey(reused[i]))!);
+    if (i % 8 === 7) await new Promise(r => setTimeout(r, 0));
+  }
+  if (todo.length) args.onProgress?.({ tilesDone: 0, tilesTotal: todo.length, bytes: 0 });
 
   if (fetchConc > conc) {
     // 네트워크(N병렬)와 JS protobuf 디코드(M병렬)를 분리해 다운로드 대기와 JS 점유를 겹치지 않게 합니다.
@@ -490,21 +549,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         if (signal?.aborted) return;
         try {
           const layers = decodeMvtTile(item.raw, FAR_TILE_LAYERS);
-          const layer = layers.building ?? null;
-          const transportLayer = layers.transportation ?? null;
-          const cands = layer ? candidatesFromLayer(item.tc, layer, !!args.dropRings, keepPromoted) : [];
-          const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
-            outerM: args.outerM,
-            minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
-            maxBuildings: perTileCap,
-            fairCap: args.dropRings,
-            clusterBlocks: useClusterBlocks,
-          });
-          const kept = stripOrPromote(picks);
-          const roadLamps = transportLayer ? roadLampsFromLayer(item.tc, transportLayer) : undefined;
-          const roadSegs = transportLayer ? roadSegmentsFromLayer(item.tc, transportLayer) : undefined;
-          tiles.set(tileKey(item.tc), { key: tileKey(item.tc), picks: kept, roadLamps, roadSegs, bytes: item.raw.length });
-          fetched++;
+          addDecoded(item.tc, layers.building ?? null, layers.transportation, item.raw.length);
         } catch {
           if (signal?.aborted) return;
           failed++;
@@ -532,19 +577,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           bytes += b;
           await waitIfPaused();
           if (signal?.aborted) return;
-          const cands = layer ? candidatesFromLayer(tc, layer, !!args.dropRings, keepPromoted) : [];
-          const picks = selectVisibleFar(profile, sample, lat, lon, cands, {
-            outerM: args.outerM,
-            minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
-            maxBuildings: perTileCap,
-            fairCap: args.dropRings,
-            clusterBlocks: useClusterBlocks,
-          });
-          const kept = stripOrPromote(picks);
-          const roadLamps = transportLayer ? roadLampsFromLayer(tc, transportLayer) : undefined;
-          const roadSegs = transportLayer ? roadSegmentsFromLayer(tc, transportLayer) : undefined;
-          tiles.set(tileKey(tc), { key: tileKey(tc), picks: kept, roadLamps, roadSegs, bytes: b });
-          fetched++;
+          addDecoded(tc, layer, transportLayer, b);
         } catch {
           if (signal?.aborted) return;
           failed++;

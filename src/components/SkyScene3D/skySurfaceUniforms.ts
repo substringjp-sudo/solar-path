@@ -477,8 +477,6 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       const sample = sceneHeightSampler(rendererRef.current, patch, maskPatch);
       if (!sample) return;
       const eye = (sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 1.6);
-      showedStatus = true;
-      setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: 0, total: 0 } });
       let appliedCount = 0, waveApplying = false;
       farLightApplyAtRef.current = 0;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
@@ -502,7 +500,9 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         forceRefresh,
         onProgress: (p) => {
           if (ctl.signal.aborted) return;
-          setVolumetricStatus({ farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
+          // 새로 받을 타일이 있을 때만 불립니다 — 전부 읽어 둔 것이면 '준비 중'을 띄우지 않습니다.
+          showedStatus = true;
+          setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
           if (!buildingFieldRef.current || waveApplying) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
           const now = Date.now();

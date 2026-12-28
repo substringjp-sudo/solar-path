@@ -427,7 +427,7 @@ async function fetchBinaryBytes(url: string, signal: AbortSignal): Promise<Uint8
 
 /**
  * 단일 OpenFreeMap `.pbf` 타일을 가져옵니다(메모리 LRU + 디스크 영구 캐시, 실패 시 null 또는 throw).
- * `cache: false` 면 캐시에 **넣지 않습니다**(있으면 읽습니다). 먼 건물처럼 한 번에 수십 장을 받는 쪽이 24 장짜리 캐시에서
+ * `cache: false` 면 메모리 캐시에 **넣지 않습니다**(있으면 읽고, 기기에는 저장합니다). 먼 건물처럼 한 번에 수십 장을 받는 쪽이 24 장짜리 캐시에서
  * 가까운 건물·도시 마스크가 쓰는 타일을 밀어내지 않게.
  */
 export async function fetchMvtTileRaw(
@@ -510,8 +510,9 @@ export async function fetchMvtTileRaw(
         if (oldest !== undefined) rawTileCache.delete(oldest);
         else break;
       }
-      try { getMvtDiskCacheAdapter()?.write(diskKey, bytes); } catch { /* ignore disk write error */ }
     }
+    // `cache: false` 는 메모리 캐시만 건너뜁니다. 기기 저장은 늘 해야 먼 타일을 다시 받지 않습니다.
+    try { getMvtDiskCacheAdapter()?.write(diskKey, bytes); } catch { /* ignore disk write error */ }
     return bytes;
   } finally {
     clearTimeout(timer);
