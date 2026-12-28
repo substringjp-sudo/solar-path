@@ -128,7 +128,7 @@ jobs:
           fi
           aws s3 sync dist/r2-wx "s3://${R2_BUCKET}/wx" \
             --endpoint-url "$R2_ENDPOINT" \
-            --cache-control "public, max-age=604800, immutable" \
+            --cache-control "public, max-age=1800" \
             --exclude "manifest.json"
           aws s3 cp dist/r2-wx/manifest.json "s3://${R2_BUCKET}/wx/manifest.json" \
             --endpoint-url "$R2_ENDPOINT" \

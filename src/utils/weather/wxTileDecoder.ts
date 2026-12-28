@@ -217,8 +217,10 @@ function readRealAt(
 }
 
 /**
- * (lat, lon, hour) 위치의 값을 쌍선형 보간하여 반환합니다.
- * 타일 경계 밖은 가장자리 값으로 클램프되고, 일부 꼭짓점이 결측이면 유효한 꼭짓점만으로 가중 평균합니다.
+ * (lat, lon, hour) 위치의 값을 샘플링하여 반환합니다.
+ * - 범주형 변수(WEATHER_CODE)는 평균하면 잘못된 코드가 되므로 최인접(nearest) 격자점을 반환합니다.
+ * - 연속형 변수는 쌍선형 보간하며, 일부 꼭짓점이 결측이면 유효한 꼭짓점만으로 가중 평균합니다.
+ * 타일 경계 밖은 가장자리 값으로 클램프됩니다.
  */
 export function sampleWxTile(
   tile: WxTile,
@@ -254,6 +256,19 @@ export function sampleWxTile(
     { val: readRealAt(v, base + y1 * nx + x0, useSentinel), w: (1 - tx) * ty },
     { val: readRealAt(v, base + y1 * nx + x1, useSentinel), w: tx * ty },
   ];
+
+  // 범주형 WMO 날씨 코드는 가중치가 가장 큰(최인접) 유효 격자점을 그대로 반환
+  if (varId === WX_VAR_ID.WEATHER_CODE) {
+    let bestVal = NaN;
+    let bestW = -1;
+    for (const c of corners) {
+      if (Number.isFinite(c.val) && c.w > bestW) {
+        bestW = c.w;
+        bestVal = c.val;
+      }
+    }
+    return bestVal;
+  }
 
   let wSum = 0;
   let vSum = 0;
