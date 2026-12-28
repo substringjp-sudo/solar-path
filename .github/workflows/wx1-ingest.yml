@@ -1,0 +1,139 @@
+name: WX1 Weather Tile Ingest
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Target UTC date (YYYY-MM-DD, empty = today UTC)"
+        required: false
+        default: ""
+      lat_min:
+        description: "South tile latitude"
+        required: false
+        default: "32.0"
+      lon_min:
+        description: "West tile longitude"
+        required: false
+        default: "124.0"
+      tile_deg:
+        description: "Tile width/height in degrees"
+        required: false
+        default: "8.0"
+      res_deg:
+        description: "Grid resolution in degrees"
+        required: false
+        default: "0.25"
+      tier:
+        description: "Tier to build (sfc, 3d, aq, all)"
+        required: false
+        default: "sfc"
+      upload_r2:
+        description: "Upload output to Cloudflare R2 (requires R2 secrets)"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    # 00Z/06Z/12Z/18Z 런 직후 하루 4회 실행 (UTC)
+    - cron: "15 1,7,13,19 * * *"
+
+concurrency:
+  group: wx1-ingest
+  cancel-in-progress: false
+
+jobs:
+  build-wx1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve target date & run
+        id: meta
+        run: |
+          TARGET_DATE="${{ inputs.date }}"
+          if [ -z "$TARGET_DATE" ]; then
+            TARGET_DATE="$(date -u +%Y-%m-%d)"
+          fi
+          HOUR_UTC="$(date -u +%H)"
+          RUN_HOUR="00"
+          if [ "$HOUR_UTC" -ge 18 ]; then RUN_HOUR="18"
+          elif [ "$HOUR_UTC" -ge 12 ]; then RUN_HOUR="12"
+          elif [ "$HOUR_UTC" -ge 6 ]; then RUN_HOUR="06"
+          fi
+          echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+          echo "run=${TARGET_DATE}T${RUN_HOUR}Z" >> "$GITHUB_OUTPUT"
+
+      - name: Start self-hosted Open-Meteo container
+        env:
+          OPEN_METEO_REMOTE_DATA_DIRECTORY: ${{ secrets.OPEN_METEO_REMOTE_DATA_DIRECTORY }}
+        run: |
+          if [ -z "$OPEN_METEO_REMOTE_DATA_DIRECTORY" ]; then
+            echo "::error::Repository secret OPEN_METEO_REMOTE_DATA_DIRECTORY is not set."
+            exit 1
+          fi
+          docker compose -f tools/weather/docker-compose.yml up -d
+          for i in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:8080/v1/forecast?latitude=37.5&longitude=127.0&hourly=temperature_2m&forecast_days=1" >/dev/null; then
+              echo "Open-Meteo API is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Open-Meteo container did not become ready in time."
+          docker compose -f tools/weather/docker-compose.yml logs --tail=50
+          exit 1
+
+      - name: Build WX1 tiles
+        run: |
+          TIER="${{ inputs.tier }}"
+          if [ -z "$TIER" ]; then TIER="sfc"; fi
+          python3 tools/weather/ingest-openmeteo-wx1.py \
+            --base-url "http://127.0.0.1:8080/v1/forecast" \
+            --date "${{ steps.meta.outputs.date }}" \
+            --run "${{ steps.meta.outputs.run }}" \
+            --lat-min "${{ inputs.lat_min || '32.0' }}" \
+            --lon-min "${{ inputs.lon_min || '124.0' }}" \
+            --tile-deg "${{ inputs.tile_deg || '8.0' }}" \
+            --res-deg "${{ inputs.res_deg || '0.25' }}" \
+            --tier "$TIER" \
+            --delay-s 0 \
+            --out-dir dist/r2-wx
+
+      - name: Upload WX1 build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wx1-tiles-${{ steps.meta.outputs.run }}
+          path: dist/r2-wx
+          retention-days: 7
+
+      - name: Sync to Cloudflare R2
+        if: ${{ inputs.upload_r2 == true || github.event_name == 'schedule' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [ -z "$R2_ENDPOINT" ] || [ -z "$R2_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::R2 secrets not configured; skipping R2 upload."
+            exit 0
+          fi
+          aws s3 sync dist/r2-wx "s3://${R2_BUCKET}/wx" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --cache-control "public, max-age=604800, immutable" \
+            --exclude "manifest.json"
+          aws s3 cp dist/r2-wx/manifest.json "s3://${R2_BUCKET}/wx/manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --cache-control "public, max-age=300"
+
+      - name: Tear down Open-Meteo container
+        if: always()
+        run: docker compose -f tools/weather/docker-compose.yml down -v || true

@@ -1,0 +1,27 @@
+# Local self-hosted Open-Meteo API for WX1 tile ingestion (no rate limit).
+# Set REMOTE_DATA_DIRECTORY (e.g., via .env) to the Open-Meteo AWS S3 data URL
+# from the official Open-Meteo getting-started docs before starting:
+#   docker compose -f tools/weather/docker-compose.yml up -d
+#
+# Ingest 0.25 deg tiles (sfc/3d):
+#   python3 tools/weather/ingest-openmeteo-wx1.py \
+#     --base-url http://127.0.0.1:8080/v1/forecast \
+#     --date 2026-12-28 \
+#     --res-deg 0.25 \
+#     --out-dir dist/r2-wx
+
+volumes:
+  open-meteo-data:
+
+services:
+  open-meteo:
+    image: ghcr.io/open-meteo/open-meteo
+    container_name: open-meteo
+    volumes:
+      - open-meteo-data:/app/data
+    environment:
+      REMOTE_DATA_DIRECTORY: ${OPEN_METEO_REMOTE_DATA_DIRECTORY:?Set OPEN_METEO_REMOTE_DATA_DIRECTORY in .env or shell}
+      CACHE_SIZE: 8GB
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: always
