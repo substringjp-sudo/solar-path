@@ -1,3 +1,4 @@
+- 2026-12-28 · release(web) — `5b3020f7` 웹 배포. 전 세계 고도 수정본을 새로 받도록 저장 이름 일곱을 올리고(`geo5_` · `dem_png_v3_` · `tbk1_v7_` · `dem_flat_v8_` · `farlights_v13_` · `farpromoted_v4_` · `regmesh_v3_`), `7f65bb85` 의 먼 산 거리 패스 셰이더 컴파일 오류를 고침. 푸시는 아직 — [지형](terrain-ground.md)
 - 2026-12-28 · release(data) — 전 세계 먼 땅 고도 수정본(그린란드 제외, 5.12 GB)을 서버에 올리고 목록에 넣음. 웹 · 앱은 다시 배포하지 않음 — [지형](terrain-ground.md)
 - 2026-12-28 · data(geo) — 먼 땅 고도 고치기를 전 세계로 돌려 7.66 GB 파일을 만듦(아직 서버에 안 올림) — [지형](terrain-ground.md)
 - 2026-12-27 · release(web) — `8bf026c8` 까지 푸시 · 웹 배포. 먼 땅 고도 수정본을 서버에 올리고, 고도에서 나온 저장 이름 일곱 가지를 올려 옛 땅을 버림. 뒤에 들어온 `4929ab9f`(깊이 정밀도)는 배포에 없음 — [지형](terrain-ground.md)
