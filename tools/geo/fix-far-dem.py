@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import gzip
 import importlib.util
 import io
 import json
@@ -27,6 +28,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import sys
 import threading
 import time
@@ -277,6 +279,43 @@ def chunk(job) -> str:
     return f"{bx}/{by} {ll(ZB, bx + .5, by + .5)} 고친 타일 {rec['tiles']} · 자리 {len(rec['spots'])} · 남김 {len(rec['skipped'])} · 기준 없음 {len(rec['unknown'])} · {rec['sec']}초"
 
 
+def write_stream(out: Path, files: dict, bbox, min_zoom: int, max_zoom: int, metadata: dict) -> None:
+    """타일 파일들을 메모리에 올리지 않고 PMTiles v3 하나로 — `demb.write_pmtiles_v3` 와 같은 배치(겹치는 타일 합치기만 안 함)."""
+    order = sorted((demb.zxy_to_tileid(*t), f) for t, f in files.items())
+    entries, off = [], 0
+    for tid, f in order:
+        n = f.stat().st_size
+        entries.append((tid, off, n, 1))
+        off += n
+    limit = 16384 - 127
+    root, leaves, step = demb._serialize_directory(entries), b"", 4096
+    while len(root) > limit:
+        top, parts, at = [], [], 0
+        for i in range(0, len(entries), step):
+            d = demb._serialize_directory(entries[i:i + step])
+            top.append((entries[i][0], at, len(d), 0))
+            parts.append(d)
+            at += len(d)
+        root, leaves = demb._serialize_directory(top), b"".join(parts)
+        step *= 2
+    meta = gzip.compress(json.dumps(metadata, ensure_ascii=False).encode(), compresslevel=6)
+    h = bytearray(127)
+    h[0:8] = b"PMTiles\x03"
+    mo = 127 + len(root)
+    struct.pack_into("<11Q", h, 8, 127, len(root), mo, len(meta), mo + len(meta), len(leaves), mo + len(meta) + len(leaves), off, len(order), len(entries), len(order))
+    h[96:102] = bytes((1, 2, 1, 2, min_zoom, max_zoom))
+    struct.pack_into("<4i", h, 102, *(int(round(v * 1e7)) for v in bbox))
+    h[118] = min_zoom
+    struct.pack_into("<2i", h, 119, int(round((bbox[0] + bbox[2]) * 5e6)), int(round((bbox[1] + bbox[3]) * 5e6)))
+    tmp = out.with_suffix(".tmp")
+    with open(tmp, "wb") as fh:
+        for part in (h, root, meta, leaves):
+            fh.write(part)
+        for _, f in order:
+            fh.write(f.read_bytes())
+    tmp.replace(out)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--regions", default="", help="regions.json 이름(쉼표). 'jp' 는 jp-* 전부")
@@ -357,13 +396,13 @@ def main() -> int:
     for f in (work / "tiles").glob("*.png"):
         t = tuple(map(int, f.stem.split("_")))
         if t[1:] in want.get(t[0], ()):
-            fixed[t] = f.read_bytes()
+            fixed[t] = f
     if fixed and not fail and len(recs) == len(group) or args.pack_only:
         bb = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
-        demb.write_pmtiles_v3(out_dir / args.filename, fixed, bb, ZB, 10, metadata={
+        write_stream(out_dir / args.filename, fixed, bb, ZB, 10, metadata={
             "name": Path(args.filename).stem, "format": "png", "encoding": "terrarium", "attribution": "Mapzen/AWS Terrain Tiles; Copernicus GLO-90"})
         print(f"[far-dem] 묶음 → {out_dir / args.filename}")
-    print(f"[far-dem] 덩이 {len(recs)}/{len(group)} · 실패 {fail} · 고친 타일 {len(fixed)}장 {sum(map(len, fixed.values())) / 1e6:.0f} MB · 자리 {len(spots)}곳")
+    print(f"[far-dem] 덩이 {len(recs)}/{len(group)} · 실패 {fail} · 고친 타일 {len(fixed)}장 {sum(f.stat().st_size for f in fixed.values()) / 1e6:.0f} MB · 자리 {len(spots)}곳")
     return 1 if fail else 0
 
 
