@@ -77,13 +77,29 @@ def wind_to_uv(speed: Optional[float], from_deg: Optional[float]) -> Tuple[Optio
     return (speed * math.sin(rad), speed * math.cos(rad))
 
 
-def fetch_json(url: str, timeout_s: float = 20.0) -> Any:
+def fetch_json(url: str, timeout_s: float = 30.0, retries: int = 3) -> Any:
     req = urllib.request.Request(
         url,
         headers={"User-Agent": "ForeScape-WX1-Ingest/0.1"},
     )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last_err: Optional[Exception] = None
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            last_err = err
+            if err.code not in (429, 500, 502, 503, 504) or attempt >= retries:
+                raise
+        except (urllib.error.URLError, TimeoutError, OSError) as err:
+            last_err = err
+            if attempt >= retries:
+                raise
+        wait_s = 1.5 * (2 ** attempt)
+        print(f"[INGEST][RETRY {attempt + 1}/{retries}] {last_err} — sleeping {wait_s:.1f}s")
+        time.sleep(wait_s)
+    assert last_err is not None
+    raise last_err
 
 
 def build_grid_points(lat_min: float, lon_min: float, tile_deg: float, res_deg: float) -> Tuple[int, int, List[Tuple[float, float]]]:
@@ -227,18 +243,25 @@ def main() -> int:
     for tier in tiers:
         specs = builder.TIER_SPECS[tier]
         url = args.aq_base_url if tier == "aq" else args.base_url
-        data_by_key, stats = fetch_tier_grid(
-            base_url=url,
-            tier=tier,
-            specs=specs,
-            points=points,
-            date_str=args.date,
-            hours=args.hours,
-            max_points_per_req=args.max_points_per_req,
-            max_vars_per_req=args.max_vars_per_req,
-            delay_s=args.delay_s,
-            dry_run=args.dry_run,
-        )
+        effective_delay_s = max(args.delay_s, 0.5) if (tier == "aq" and url.startswith("https://")) else args.delay_s
+        try:
+            data_by_key, stats = fetch_tier_grid(
+                base_url=url,
+                tier=tier,
+                specs=specs,
+                points=points,
+                date_str=args.date,
+                hours=args.hours,
+                max_points_per_req=args.max_points_per_req,
+                max_vars_per_req=args.max_vars_per_req,
+                delay_s=effective_delay_s,
+                dry_run=args.dry_run,
+            )
+        except Exception as err:
+            if tier == "aq" and args.tier == "all":
+                print(f"[INGEST][WARN] tier=aq failed ({err}); continuing without aq.")
+                continue
+            raise
         total_est_weight += stats["est_weight"]
         if args.dry_run:
             print(f"[DRY-RUN] tier={tier} total_reqs={stats['requests']} est_weight~{stats['est_weight']}")
