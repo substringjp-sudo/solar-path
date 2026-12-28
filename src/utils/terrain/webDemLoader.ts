@@ -54,7 +54,7 @@ async function fetchDemTileBitmap(
   tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
   const zxy = parseZxyFromTileUrl(url);
-  const cacheKey = zxy ? `dem_png_v2_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
+  const cacheKey = zxy ? `dem_png_v3_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
   if (cacheKey && !signal?.aborted) {
     const cachedBytes = await readAuxBinaryCache(cacheKey);
     if (cachedBytes && cachedBytes.byteLength > 0 && !signal?.aborted) {
