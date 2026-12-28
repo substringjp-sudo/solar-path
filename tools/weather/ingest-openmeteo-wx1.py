@@ -269,6 +269,8 @@ def main() -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(blob)
         tier_meta[tier] = {
+            "originLat": args.lat_min,
+            "originLon": args.lon_min,
             "resDeg": args.res_deg,
             "tileDeg": args.tile_deg,
             "nx": nx,

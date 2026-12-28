@@ -26,6 +26,7 @@ import { REGION_AIR_VARS, REGION_ANCHORS, REGION_WX_VARS, attachRegionalAir, bui
 import type { RegionalAirAnchorHourly } from './weatherTypes';
 export { computeHourlySnowDepthCm } from './weatherSnow';
 import { computeHourlySnowDepthCm } from './weatherSnow';
+import { tryFetchWx1WeatherRing } from './wxTileLoader';
 
 const AUX_WEATHER_DISK_TTL_MS = 3 * 3600_000;
 
@@ -1103,6 +1104,18 @@ export const fetchDayWeatherRing = async (
   }
 
   const ringPromise = (async () => {
+    if (!forceRefresh) {
+      const r2Ring = await tryFetchWx1WeatherRing(lat, lon, targetDateStr, signal).catch(() => null);
+      if (r2Ring && r2Ring.length > 0) {
+        if (__DEV__) console.log(`[WeatherAPI] WX1 R2 tile hit for ${cacheKey} (points=${r2Ring.length})`);
+        setCapped(ringCache, cacheKey, r2Ring, MAX_RING_MEM_CACHE);
+        setCapped(MEM_RING_CACHE, cacheKey, { data: r2Ring, time: Date.now() }, MAX_RING_MEM_CACHE);
+        persistRing(cacheKey, lat, lon, r2Ring);
+        INFLIGHT_REQUESTS.delete(cacheKey);
+        return r2Ring;
+      }
+    }
+
     // 1) 출력용 전체 가상 격자(관측점 1 + 5개 고리 × 8방위 = 41점)와 실제 API 조회용 체스판 부분집합(27점)을 분리합니다.
     const virtualPoints: { dist: number; az: number; lat: number; lon: number }[] = [
       { dist: 0, az: 0, lat, lon },
