@@ -297,6 +297,14 @@ export function glStage0(k: GK0) {
     terrainField.litMesh.visible = true;
     scene.add(terrainField.litMesh);
     assignLayer(terrainField.litMesh, LAYER_TERRAIN_LIT);
+    // 근·중거리 산림 3겹 인스턴스 캐노피 쉘 (지형 직후, 건물·빌보드와 깊이 경쟁)
+    terrainField.canopyShellMesh.renderOrder = -0.478;
+    terrainField.canopyShellMesh.visible = true;
+    scene.add(terrainField.canopyShellMesh);
+    assignLayer(terrainField.canopyShellMesh, LAYER_MID);
+    terrainField.canopyShellLitMesh.visible = true;
+    scene.add(terrainField.canopyShellLitMesh);
+    assignLayer(terrainField.canopyShellLitMesh, LAYER_TERRAIN_LIT);
     // 2026-11-18 가로등 빛 웅덩이(더하기) — 지형·건물 깊이 뒤에.
     terrainField.lampMesh.renderOrder = -0.47;
     scene.add(terrainField.lampMesh);
@@ -320,6 +328,9 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.mesh, LAYER_MID);
     // 원거리 건물 실루엣(depthWrite: true)을 원거리 도로(farRoadMesh)·3D 창문(windowMesh)·원거리 불빛 점보다 먼저 그려,
     // 볼륨 하늘 모드(colorWrite: false)에서도 앞쪽 건물이 뒤쪽 도로·창문·불빛을 깊이 버퍼로 정확히 가리게 합니다.
+    buildingField.forestClumpGroup.renderOrder = -0.471;
+    scene.add(buildingField.forestClumpGroup);
+    assignLayer(buildingField.forestClumpGroup, LAYER_MID);
     buildingField.farLightSilhouettes.renderOrder = -0.470;
     scene.add(buildingField.farLightSilhouettes);
     assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
@@ -357,6 +368,8 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
     scene.add(buildingField.litMesh);
     assignLayer(buildingField.litMesh, LAYER_TERRAIN_LIT);
+    scene.add(buildingField.forestClumpLitGroup);
+    assignLayer(buildingField.forestClumpLitGroup, LAYER_TERRAIN_LIT);
     scene.add(buildingField.farLightSilhouettesLit);
     assignLayer(buildingField.farLightSilhouettesLit, LAYER_TERRAIN_LIT);
     scene.add(buildingField.farLightShadowsLit);
@@ -477,6 +490,8 @@ export function glStage0(k: GK0) {
       { id: 'ter:lit', label: 'terrain:lit', object: terrainField.litMesh, camera, targetScene: scene, priority: 10 },
       { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
       { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:shellLit', label: 'terrain:shellLit', object: terrainField.canopyShellLitMesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:shell', label: 'terrain:shell', object: terrainField.canopyShellMesh, camera, targetScene: scene, priority: 13 },
       { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:lit', label: 'farHorizon:lit', object: farHorizonField.litMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:dist', label: 'farHorizon:dist', object: farHorizonField.distMesh, camera, targetScene: scene, priority: 13 },
@@ -491,6 +506,8 @@ export function glStage0(k: GK0) {
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:sig3d', label: 'bld:sig3d', object: buildingField.signalMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:tree3d', label: 'bld:tree3d', object: buildingField.treeMesh3D, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:clump', label: 'bld:clump', object: buildingField.forestClumpGroup, camera, targetScene: scene, priority: 24 },
+      { id: 'bld:clumpLit', label: 'bld:clumpLit', object: buildingField.forestClumpLitGroup, camera, targetScene: scene, priority: 24 },
       { id: 'bld:farRoad', label: 'bld:farRoad', object: buildingField.farRoadMesh, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSilLit', label: 'bld:farSilLit', object: buildingField.farLightSilhouettesLit, camera, targetScene: scene, priority: 25 },

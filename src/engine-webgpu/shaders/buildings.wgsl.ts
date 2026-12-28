@@ -19,8 +19,13 @@ const BLD_SH_SUN = PIPELINE_THRESHOLDS.lod.buildingShadowSunY;
 export const BUILDINGS_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
 
-// x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: reserved
-@group(1) @binding(0) var<uniform> bldShadowMeta: vec4<f32>;
+struct BuildingExtraUniforms {
+  // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: reserved
+  shadowMeta: vec4<f32>,
+  // (한국, 일본, 유럽, 북미/기타) 건축 지붕 권역 가중치 합=1
+  roofRegion: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> bldExtra: BuildingExtraUniforms;
 @group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
 
 const BLD_SH_STEPS = array<f32, 8>(10.0, 20.0, 36.0, 58.0, 88.0, 128.0, 180.0, 250.0);
@@ -177,6 +182,7 @@ fn wgRoomInterior(fp: vec2<f32>, wallRay: vec3<f32>, rect: vec4<f32>, winId: vec
 @fragment
 fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let wallFw = clamp(fwidth(in.wallCoord.xy), vec2<f32>(0.0), vec2<f32>(64.0));
+  let roofPixM = clamp(max(length(dpdx(in.worldPos.xz)), length(dpdy(in.worldPos.xz))), 0.015, 8.0);
   let toSurf = in.worldPos - world.eye.xyz;
   let distM = length(toSurf);
   let rd = toSurf / max(distM, 1e-4);
@@ -195,37 +201,187 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let h1 = bHash21(bSeed + vec2<f32>(17.3, 41.9));
   let h2 = bHash21(bSeed + vec2<f32>(83.1, 12.7));
   let h3 = bHash21(bSeed + vec2<f32>(5.9, 97.3));
+  let seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
 
   let isRoof = in.wallCoord.x < -0.5;
   let st = i32(in.style + 0.5);
 
-  // 건축 양식별 기본 외벽/지붕 알베도
+  // 건축 양식별 기본 외벽 알베도
   var wallCol: vec3<f32>;
-  var roofCol: vec3<f32>;
   var glassReflect = 0.32;
   if (st == 1) {
     // 오피스 커튼월
     wallCol = mix(vec3<f32>(0.15, 0.19, 0.24), vec3<f32>(0.23, 0.27, 0.32), h0);
-    roofCol = vec3<f32>(0.17, 0.18, 0.19);
     glassReflect = 0.88;
   } else if (st == 2) {
     // 상가 벽돌·석재
     wallCol = mix(vec3<f32>(0.29, 0.21, 0.17), vec3<f32>(0.34, 0.30, 0.25), h0);
-    roofCol = vec3<f32>(0.21, 0.20, 0.19);
     glassReflect = 0.58;
   } else if (st == 3) {
     // 창고·산업
     wallCol = mix(vec3<f32>(0.25, 0.26, 0.28), vec3<f32>(0.32, 0.33, 0.34), h0);
-    roofCol = vec3<f32>(0.24, 0.25, 0.27);
     glassReflect = 0.36;
   } else {
     // 아파트·주거
     wallCol = mix(vec3<f32>(0.31, 0.30, 0.28), vec3<f32>(0.40, 0.38, 0.35), h0);
-    roofCol = vec3<f32>(0.22, 0.23, 0.24);
     glassReflect = 0.54;
   }
 
-  var albedo = select(wallCol, roofCol, isRoof);
+  var albedo = wallCol;
+  if (isRoof) {
+    if (N.y < 0.0) {
+      // 처마 밑면(soffit) 어두운 콘크리트
+      albedo = vec3<f32>(0.110, 0.114, 0.122) * (0.94 + 0.12 * h0);
+    } else {
+      let rr = bldExtra.roofRegion;
+      let isSloped = step(N.y, 0.99);
+      let bRoofPick = bHash21(bSeed + vec2<f32>(43.7, 29.1));
+      let bRoofSub = bHash21(bSeed + vec2<f32>(61.3, 19.7));
+      let rPos = in.worldPos.xz - in.groundPos;
+      let distFadeR = 1.0 - smoothstep(950.0, 2400.0, distM);
+      let rDetFade = (1.0 - smoothstep(260.0, 720.0, distM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
+      let isResOrCom = st == 0 || st == 2;
+
+      // ① 권역별 평지붕 기본 색감 (한국 녹색·회색 우레탄 / 일본 회색 방수시트 / 유럽 역청·징크 / 북미 EPDM·TPO)
+      var krFlat: vec3<f32>;
+      if (isResOrCom) {
+        if (bRoofPick < 0.56) {
+          krFlat = mix(vec3<f32>(0.104, 0.180, 0.134), vec3<f32>(0.126, 0.202, 0.152), h1);
+        } else if (bRoofPick < 0.88) {
+          krFlat = mix(vec3<f32>(0.168, 0.172, 0.180), vec3<f32>(0.190, 0.192, 0.198), h1);
+        } else {
+          krFlat = vec3<f32>(0.200, 0.138, 0.124);
+        }
+      } else if (st == 1) {
+        krFlat = mix(vec3<f32>(0.166, 0.174, 0.186), vec3<f32>(0.186, 0.192, 0.200), h1);
+      } else {
+        krFlat = mix(vec3<f32>(0.154, 0.168, 0.186), vec3<f32>(0.176, 0.184, 0.194), h1);
+      }
+      var jpFlat: vec3<f32>;
+      if (st == 0 || st == 1) {
+        jpFlat = mix(vec3<f32>(0.172, 0.180, 0.192), vec3<f32>(0.156, 0.178, 0.170), step(0.76, bRoofPick) * 0.85);
+      } else if (st == 2) {
+        jpFlat = mix(vec3<f32>(0.180, 0.186, 0.194), vec3<f32>(0.164, 0.170, 0.176), h1);
+      } else {
+        jpFlat = vec3<f32>(0.158, 0.170, 0.184);
+      }
+      let euFlat = mix(vec3<f32>(0.160, 0.156, 0.152), vec3<f32>(0.170, 0.176, 0.186), bRoofPick);
+      let naFlat = select(
+        mix(vec3<f32>(0.138, 0.142, 0.148), vec3<f32>(0.168, 0.164, 0.158), h1),
+        mix(vec3<f32>(0.140, 0.144, 0.150), vec3<f32>(0.214, 0.220, 0.228), step(0.55, bRoofPick)),
+        st == 1 || st == 3,
+      );
+      let flatRoofTone = krFlat * rr.x + jpFlat * rr.y + euFlat * rr.z + naFlat * rr.w;
+
+      // ② 권역별 경사지붕 기본 색감 (한국 슬레이트·적갈·청강판 / 일본 이부시 기와 / 유럽 테라코타 / 북미 슁글)
+      var krSlope: vec3<f32>;
+      if (st == 3) {
+        krSlope = mix(vec3<f32>(0.120, 0.162, 0.204), vec3<f32>(0.118, 0.168, 0.140), h1);
+      } else if (bRoofPick < 0.42) {
+        krSlope = mix(vec3<f32>(0.138, 0.146, 0.162), vec3<f32>(0.162, 0.168, 0.178), h1);
+      } else if (bRoofPick < 0.76) {
+        krSlope = mix(vec3<f32>(0.230, 0.138, 0.110), vec3<f32>(0.200, 0.128, 0.106), h1);
+      } else {
+        krSlope = mix(vec3<f32>(0.118, 0.160, 0.198), vec3<f32>(0.118, 0.168, 0.142), h1);
+      }
+      var jpSlope: vec3<f32>;
+      if (bRoofPick < 0.62) {
+        jpSlope = mix(vec3<f32>(0.124, 0.134, 0.154), vec3<f32>(0.148, 0.156, 0.170), h1);
+      } else if (bRoofPick < 0.84) {
+        jpSlope = mix(vec3<f32>(0.108, 0.112, 0.120), vec3<f32>(0.130, 0.134, 0.142), h1);
+      } else {
+        jpSlope = mix(vec3<f32>(0.208, 0.146, 0.112), vec3<f32>(0.186, 0.150, 0.124), h1);
+      }
+      let euSlope = select(
+        mix(vec3<f32>(0.132, 0.140, 0.156), vec3<f32>(0.160, 0.164, 0.176), h1),
+        mix(vec3<f32>(0.264, 0.142, 0.102), vec3<f32>(0.224, 0.128, 0.098), h1),
+        bRoofPick < 0.68,
+      );
+      let naSlope = select(
+        mix(vec3<f32>(0.178, 0.156, 0.138), vec3<f32>(0.162, 0.146, 0.132), h1),
+        mix(vec3<f32>(0.126, 0.132, 0.140), vec3<f32>(0.156, 0.162, 0.170), h1),
+        bRoofPick < 0.55,
+      );
+      let slopedRoofTone = krSlope * rr.x + jpSlope * rr.y + euSlope * rr.z + naSlope * rr.w;
+
+      var roofAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * h0);
+      var roofSolarMask = 0.0;
+
+      if (isSloped > 0.5) {
+        let slopeDir = normalize(N.xz + vec2<f32>(1e-5, 1e-5));
+        let ridgeDir = vec2<f32>(-slopeDir.y, slopeDir.x);
+        let uAlong = dot(rPos, ridgeDir);
+        let vSlope = dot(rPos, slopeDir) / max(0.35, N.y);
+
+        let useMetal = select(rr.x * step(0.76, bRoofPick), 1.0, st == 3);
+        let useTile = (1.0 - clamp(useMetal, 0.0, 1.0)) * clamp(rr.y * 0.90 + rr.z * 0.72 + rr.x * 0.38, 0.0, 1.0);
+        if (rDetFade > 0.005) {
+          if (useMetal > 0.5) {
+            let seamP = abs(fract(uAlong / 0.58 + 0.5) - 0.5) * 0.58;
+            let seamLine = 1.0 - smoothstep(0.025, max(0.045, roofPixM * 0.65), seamP);
+            let panelTone = (bHash31(vec3<f32>(floor(uAlong / 0.58), bSeed.x, bSeed.y)) - 0.5) * 0.07;
+            roofAlb *= 1.0 + (panelTone - seamLine * 0.18) * rDetFade;
+          } else if (bRoofSub < useTile) {
+            let courseIdx = floor(vSlope / 0.38);
+            let courseF = fract(vSlope / 0.38);
+            let lipShade = (1.0 - smoothstep(0.0, max(0.14, roofPixM / 0.38), courseF)) * 0.22;
+            let courseGrad = (courseF - 0.5) * 0.08;
+            let flute = cos(uAlong * 19.63495) * 0.075 * (1.0 - smoothstep(0.10, 0.28, roofPixM));
+            let tileVar = (bHash31(vec3<f32>(floor(uAlong / 0.32), courseIdx, seedVal)) - 0.5) * 0.09;
+            roofAlb *= 1.0 + (courseGrad + flute + tileVar - lipShade) * rDetFade;
+          } else {
+            let rowIdx = floor(vSlope / 0.30);
+            let rowF = fract(vSlope / 0.30);
+            let tabU = uAlong / 0.52 + (rowIdx - 2.0 * floor(rowIdx * 0.5)) * 0.5;
+            let tabF = fract(tabU);
+            let rowSeam = (1.0 - smoothstep(0.0, max(0.14, roofPixM / 0.30), rowF)) * 0.20;
+            let tabSeam = (1.0 - smoothstep(0.0, max(0.08, roofPixM / 0.52), min(tabF, 1.0 - tabF))) * 0.10;
+            let tabVar = (bHash31(vec3<f32>(floor(tabU), rowIdx, seedVal + 5.3)) - 0.5) * 0.11;
+            roofAlb *= 1.0 + (tabVar - rowSeam - tabSeam) * rDetFade;
+          }
+        }
+        let slopeWeath = sin(uAlong * 0.37 + seedVal) * cos(vSlope * 0.41 + seedVal * 0.7) * 0.045;
+        roofAlb *= 1.0 + slopeWeath * distFadeR;
+      } else {
+        let rAng = floor(bRoofSub * 4.0) * 0.392699;
+        let rc = cos(rAng);
+        let rs = sin(rAng);
+        let rp = vec2<f32>(rc * rPos.x - rs * rPos.y, rs * rPos.x + rc * rPos.y);
+
+        if (rDetFade > 0.005) {
+          if (st == 3) {
+            let rib = cos(rp.x * 10.47198) * 0.055 * (1.0 - smoothstep(0.14, 0.42, roofPixM));
+            let jointY = 1.0 - smoothstep(0.03, max(0.06, roofPixM * 0.7), abs(fract(rp.y / 4.2 + 0.5) - 0.5) * 4.2);
+            roofAlb *= 1.0 + (rib - jointY * 0.14) * rDetFade;
+          } else {
+            let gCell = abs(fract(rp / 3.8 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 3.8;
+            let gSeam = 1.0 - smoothstep(0.035, max(0.065, roofPixM * 0.75), min(gCell.x, gCell.y));
+            let slabCell = floor(rp / 3.8);
+            let slabVar = (bHash31(vec3<f32>(slabCell.x, slabCell.y, seedVal + 11.1)) - 0.5) * 0.055;
+            roofAlb *= 1.0 + (slabVar - gSeam * 0.11) * rDetFade;
+          }
+
+          // 옥상 태양광 패널 어레이 (중·저층 평지붕의 ~26%, 건물 중심부 영역)
+          if (bRoofSub < 0.26 && st != 3 && in.localY >= 6.5) {
+            let patchMask = (1.0 - smoothstep(4.2, 4.7, abs(rp.x))) * (1.0 - smoothstep(3.0, 3.5, abs(rp.y)));
+            if (patchMask > 0.01) {
+              let sp = fract(rp / vec2<f32>(1.65, 1.35));
+              let rowBand = step(0.22, sp.y);
+              let frameX = 1.0 - smoothstep(0.025, max(0.05, roofPixM / 1.65), min(sp.x, 1.0 - sp.x));
+              let frameY = 1.0 - smoothstep(0.030, max(0.06, roofPixM / 1.35), min(abs(sp.y - 0.22), 1.0 - sp.y));
+              let frameLine = max(frameX, frameY) * rowBand;
+              let pvCol = mix(vec3<f32>(0.038, 0.058, 0.094), vec3<f32>(0.210, 0.220, 0.234), frameLine * 0.80);
+              roofSolarMask = patchMask * rowBand * rDetFade;
+              roofAlb = mix(roofAlb, pvCol, roofSolarMask * 0.92);
+            }
+          }
+        }
+        let grime = sin(rp.x * 0.29 + seedVal) * sin(rp.y * 0.31 - seedVal * 1.3) * 0.05;
+        roofAlb *= 1.0 + grime * distFadeR * (1.0 - roofSolarMask);
+      }
+      albedo = roofAlb;
+    }
+  }
   var emission = vec3<f32>(0.0);
   var glassMask = 0.0;
   var glassTiltRad = 0.0;
@@ -416,7 +572,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     let surfaceElevM = in.baseElevM + localH;
     terrainShadow = sampleTerrainSunShadow(in.worldPos.xz, max(surfaceElevM, 0.0), sunDir, distM);
     if (terrainShadow > 0.001) {
-      terrainShadow *= sampleBuildingSunShadow(in.worldPos.xz, surfaceElevM, sunDir, distM, bldShadowMeta);
+      terrainShadow *= sampleBuildingSunShadow(in.worldPos.xz, surfaceElevM, sunDir, distM, bldExtra.shadowMeta);
     }
   }
   let directSun = localSunIrr * terrainShadow * ndotl * sunUpGate;
@@ -425,7 +581,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   var diffuseIrr: vec3<f32>;
   if (isRoof) {
     let roofAo = 0.92 + 0.08 * smoothstep(0.0, 10.0, localH);
-    let roofHemi = 0.94 + 0.06 * max(N.y, 0.0);
+    let roofHemi = mix(0.46, 0.94 + 0.06 * max(N.y, 0.0), step(0.0, N.y));
     diffuseIrr = (directSun + light.skyIrr * roofHemi) * roofAo;
   } else {
     let wallY = max(in.wallCoord.y, 0.0);

@@ -33,7 +33,29 @@ import {
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
 } from './BuildingFieldShaders';
 import { BUILDING_FRAG } from './BuildingFieldShadersMain';
-import { FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG, FAR_BLD_SIL_WINDOW_FRAG, FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG, CITY_LIGHT_VERT, CITY_LIGHT_FRAG, LAMP_3D_VERT, LAMP_3D_FRAG } from './BuildingFieldShadersFar';
+import { FAR_BLD_SIL_VERT, FAR_BLD_SIL_FRAG, FAR_BLD_SIL_LIT_FRAG, FAR_BLD_SIL_WINDOW_FRAG, FAR_BLD_SHADOW_VERT, FAR_BLD_SHADOW_LIT_FRAG, CITY_LIGHT_VERT, CITY_LIGHT_FRAG, LAMP_3D_VERT, LAMP_3D_FRAG, FOREST_CLUMP_LIT_FRAG } from './BuildingFieldShadersFar';
+
+/**
+ * 위경도 기반 건축 지붕 권역 가중치 (x=한국, y=일본, z=유럽, w=북미/기타, 합=1).
+ * 셰이더에서 평지붕 방수 도장(한국형 녹색 우레탄 등)·경사지붕 기와/테라코타/슁글 색감을 분기합니다.
+ */
+function computeRoofRegionWeights(lat: number, lon: number, out: THREE.Vector4): void {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    out.set(0, 0, 0, 1);
+    return;
+  }
+  const band = (v: number, lo: number, hi: number, pad: number) =>
+    smooth01((v - (lo - pad)) / pad) * (1 - smooth01((v - hi) / pad));
+  const kr = band(lat, 33.0, 39.2, 0.8) * band(lon, 124.4, 129.45, 0.45);
+  const jp = band(lat, 24.0, 46.0, 1.0) * band(lon, 129.55, 146.5, 0.55) * (1 - kr);
+  const eu = band(lat, 35.0, 71.0, 2.0) * band(lon, -11.0, 40.0, 2.5);
+  const sum = kr + jp + eu;
+  if (sum >= 1) {
+    out.set(kr / sum, jp / sum, eu / sum, 0);
+  } else {
+    out.set(kr, jp, eu, 1 - sum);
+  }
+}
 
 /**
  * 현지 시각(0~24h)에 따른 야간 창문 점등 비율 (0~1).
@@ -152,6 +174,12 @@ export interface BuildingFieldHandle {
   lampMesh3D: THREE.Mesh;
   /** 근·중거리(420 m 이내) 보도 가로수 및 공원·녹지 나무 3D 인스턴스 그룹(수종별 5개 메시). */
   treeMesh3D: THREE.Group;
+  /** 중·원거리(140 m ~ 3.45 km) 산림 군락 3면 크로스카드 그룹(LAYER_MID 깊이·폴백 패스). */
+  forestClumpGroup: THREE.Group;
+  /** 중·원거리 산림 군락의 볼륨 MRT 쌍둥이 그룹(LAYER_TERRAIN_LIT — 지형과 동일한 물리 조도·연무). */
+  forestClumpLitGroup: THREE.Group;
+  /** 중·원거리 산림 군락 깊이·폴백 재질(볼륨 하늘 모드에서 colorWrite=false 전환용). */
+  forestClumpMaterial: THREE.ShaderMaterial;
   /** 근·중거리(420 m 이내) 간선도로 교차로 신호등 3D 인스턴스 메시. */
   signalMesh3D: THREE.Mesh;
   /** 도시 마스크로부터 근·중거리 가로수/공원 나무와 교차로 신호등을 갱신합니다. */
@@ -238,6 +266,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uSeasonPhase: { value: 0.45 },
     uTemperateFactor: { value: 1.0 },
     uBiomeParams: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uRoofRegion: { value: new THREE.Vector4(0, 0, 0, 1) },
     uSurfaceWeatherTex: { value: emptyBldHeightTex },
     uSurfaceWeatherValid: { value: 0 },
     // 밤 불빛 지도 — 값은 땅 재질에서 프레임마다 옮김(skyScene3DGlFrame). 먼 도시 점이 늘 읽으므로 물길 시험판과 무관하게 둠.
@@ -470,6 +499,19 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const forestClumpMaterial = lamp3DMaterial.clone();
   forestClumpMaterial.uniforms = uniforms;
   forestClumpMaterial.side = THREE.DoubleSide;
+  forestClumpMaterial.transparent = false;
+  forestClumpMaterial.blending = THREE.NoBlending;
+
+  const forestClumpLitMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: LAMP_3D_VERT,
+    fragmentShader: FOREST_CLUMP_LIT_FRAG,
+    side: THREE.DoubleSide,
+    transparent: false,
+    blending: THREE.NoBlending,
+    depthWrite: true,
+    depthTest: true,
+  });
 
   const treeProtos = buildTreePrototypes().map(makeProtoGeo);
   const forestClumpProtos = buildForestClumpPrototypes().map(makeProtoGeo);
@@ -486,15 +528,37 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     treeMesh3D.add(m);
     return m;
   });
-  const forestClumpMeshes: THREE.Mesh[] = forestClumpProtos.map((proto, i) => {
-    const m = new THREE.Mesh(makeEmptyInstGeo(proto), forestClumpMaterial);
+
+  const forestClumpGroup = new THREE.Group();
+  forestClumpGroup.name = 'forestClumps3D';
+  forestClumpGroup.frustumCulled = false;
+  forestClumpGroup.visible = false;
+  const forestClumpLitGroup = new THREE.Group();
+  forestClumpLitGroup.name = 'forestClumps3DLit';
+  forestClumpLitGroup.frustumCulled = false;
+  forestClumpLitGroup.visible = false;
+  forestClumpLitGroup.layers.set(LAYER_TERRAIN_LIT);
+
+  const forestClumpMeshes: THREE.Mesh[] = [];
+  const forestClumpLitMeshes: THREE.Mesh[] = [];
+  for (let i = 0; i < forestClumpProtos.length; i++) {
+    const sharedGeo = makeEmptyInstGeo(forestClumpProtos[i]);
+    const m = new THREE.Mesh(sharedGeo, forestClumpMaterial);
     m.name = `forestClumps3D_${i}`;
     m.frustumCulled = false;
-    m.renderOrder = -0.468;
+    m.renderOrder = -0.471;
     m.visible = false;
-    treeMesh3D.add(m);
-    return m;
-  });
+    forestClumpGroup.add(m);
+    forestClumpMeshes.push(m);
+
+    const mLit = new THREE.Mesh(sharedGeo, forestClumpLitMaterial);
+    mLit.name = `forestClumps3DLit_${i}`;
+    mLit.frustumCulled = false;
+    mLit.visible = false;
+    mLit.layers.set(LAYER_TERRAIN_LIT);
+    forestClumpLitGroup.add(mLit);
+    forestClumpLitMeshes.push(mLit);
+  }
   const treeSpeciesCounts = new Array<number>(treeProtos.length).fill(0);
   const forestClumpCounts = new Array<number>(forestClumpProtos.length).fill(0);
 
@@ -526,7 +590,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let lastPropFilterEastM = Number.NaN;
   let lastPropFilterSouthM = Number.NaN;
   const NEAR_LAMP_RADIUS_M = 435;
-  const FOREST_CLUMP_RADIUS_M = 2480;
+  const FOREST_CLUMP_RADIUS_M = 3480;
 
   let currentGeo = emptyGeo;
   let rawBuildingData: BuildingMeshData | null = null;
@@ -715,6 +779,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     let totalClumps = 0;
     for (let s = 0; s < forestClumpMeshes.length; s++) {
       const c = rebuildPropInstancedMesh(forestClumpMeshes[s], forestClumpProtos[s], rawForestClumpsBySpecies?.[s] ?? null, eastM, southM, FOREST_CLUMP_RADIUS_M);
+      forestClumpLitMeshes[s].geometry = forestClumpMeshes[s].geometry;
       forestClumpCounts[s] = c;
       totalClumps += c;
     }
@@ -818,9 +883,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       treeSpeciesMeshes[s].visible = showNearTrees && treeSpeciesCounts[s] > 0;
     }
     for (let s = 0; s < forestClumpMeshes.length; s++) {
-      forestClumpMeshes[s].visible = showClumps && forestClumpCounts[s] > 0;
+      const vis = showClumps && forestClumpCounts[s] > 0;
+      forestClumpMeshes[s].visible = vis;
+      forestClumpLitMeshes[s].visible = vis;
     }
-    treeMesh3D.visible = (showNearTrees && nearTreeCount > 0) || (showClumps && nearClumpCount > 0);
+    treeMesh3D.visible = showNearTrees && nearTreeCount > 0;
+    forestClumpGroup.visible = showClumps && nearClumpCount > 0;
+    forestClumpLitGroup.visible = forestClumpGroup.visible;
     signalMesh3D.visible = nearSignalCount > 0 && eyeH <= 220;
   };
 
@@ -860,6 +929,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     },
     lampMesh3D,
     treeMesh3D,
+    forestClumpGroup,
+    forestClumpLitGroup,
+    forestClumpMaterial,
     signalMesh3D,
     material,
     setFarBuildingLights: (data) => {
@@ -933,6 +1005,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       rawUrbanMask = mask ?? null;
       rawUrbanLat = lat;
       rawUrbanLon = lon;
+      if (lat != null && lon != null) {
+        computeRoofRegionWeights(lat, lon, uniforms.uRoofRegion.value as THREE.Vector4);
+      }
       rawTreePropsBySpecies = mask ? extractStreetTreesBySpecies(mask, decksNow(), { maxRadiusM: 420, lat, lon }) : null;
       rawForestClumpsBySpecies = mask ? extractForestClumps(mask, decksNow(), { lat, lon }) : null;
       rawSignalProps = mask?.signals ?? null;
@@ -975,6 +1050,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       syncVisibility();
     },
     setObserver: (lat, lon) => {
+      computeRoofRegionWeights(lat, lon, uniforms.uRoofRegion.value as THREE.Vector4);
       const dp = material.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
       if (!dp) return;
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
@@ -1066,6 +1142,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       for (const m of forestClumpMeshes) m.geometry.dispose();
       for (const p of forestClumpProtos) p.dispose();
       forestClumpMaterial.dispose();
+      forestClumpLitMaterial.dispose();
       signalMesh3D.geometry.dispose();
       signalProto.dispose();
       lamp3DMaterial.dispose();
@@ -1091,6 +1168,8 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.cityLightPoints.position.copy(camera.position);
   handle.lampMesh3D.position.copy(camera.position);
   handle.treeMesh3D.position.copy(camera.position);
+  handle.forestClumpGroup.position.copy(camera.position);
+  handle.forestClumpLitGroup.position.copy(camera.position);
   handle.signalMesh3D.position.copy(camera.position);
   handle.distMesh.visible = handle.mesh.visible;
   handle.litMesh.visible = handle.mesh.visible;

@@ -13,6 +13,7 @@ import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/f
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
 import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
+import { CANOPY_SHELL_WGSL } from './shaders/canopyShell.wgsl';
 import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
@@ -37,11 +38,11 @@ const WORLD_AIR_OFFSET = 48;
 const WORLD_HAZE_OFFSET = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
 const WORLD_UNIFORM_FLOATS = WORLD_HAZE_OFFSET + HAZE_FLOATS;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
-// TerrainExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (landcoverMeta + bldHeightMeta)
-const TERRAIN_EXTRA_FLOATS = 8;
+// TerrainExtraUniforms: 3 x vec4<f32> = 12 floats = 48 bytes (landcoverMeta + bldHeightMeta + biomeMeta)
+const TERRAIN_EXTRA_FLOATS = 12;
 const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
-// BuildingShadowUniforms: 1 x vec4<f32> = 4 floats = 16 bytes (bldHeightMeta)
-const BLD_SHADOW_UNIFORM_FLOATS = 4;
+// BuildingExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (bldHeightMeta + roofRegion)
+const BLD_SHADOW_UNIFORM_FLOATS = 8;
 const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
 const BLD_HEIGHT_SIZE = 512;
 const BLD_HEIGHT_HALF_M = 1200;
@@ -287,6 +288,10 @@ export interface WorldFrameParams {
   eyeHeightM: number;
   viewportHeight: number;
   dpr: number;
+  /** [aridity, tropical, boreal, treelineM] */
+  biomeMeta: readonly [number, number, number, number];
+  /** [korea, japan, europe, naGlobal] 권역별 지붕 가중치 (합=1) */
+  roofRegion: readonly [number, number, number, number];
 }
 
 export class WebGpuSceneWorld {
@@ -302,14 +307,18 @@ export class WebGpuSceneWorld {
   private readonly buildingShadowUniformBuffer: MinimalGPUBuffer;
   private readonly buildingShadowData = new Float32Array(BLD_SHADOW_UNIFORM_FLOATS);
   private readonly terrainPipeline: unknown;
+  private readonly canopyShellPipeline: unknown;
   private readonly buildingPipeline: unknown;
   private readonly farSilPipeline: unknown;
   private readonly farRoadPipeline: unknown;
 
-  // 지형 동심원 메쉬 버퍼
+  // 지형 및 3겹 캐노피 쉘 동심원 메쉬 버퍼
   private readonly terrainVb: MinimalGPUBuffer;
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
+  private readonly canopyShellVb: MinimalGPUBuffer;
+  private readonly canopyShellIb: MinimalGPUBuffer;
+  private readonly canopyShellIndexCount: number;
 
   // DEM / 바다 / 도시 / 포장·하천 / 토지피복·자연아틀라스 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
@@ -394,6 +403,22 @@ export class WebGpuSceneWorld {
     });
     device.queue.writeBuffer(this.terrainIb, 0, mesh.indices);
 
+    // 근·중거리 산림 5겹 캐노피 쉘 전용 경량 동심원 메쉬 (8.6 km 이내)
+    const shellMesh = buildRadialTerrainMesh(144, 56, 8600);
+    this.canopyShellIndexCount = shellMesh.indexCount;
+    this.canopyShellVb = device.createBuffer({
+      label: 'ForeScape.CanopyShellVB',
+      size: shellMesh.positionsXZ.byteLength,
+      usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+    });
+    device.queue.writeBuffer(this.canopyShellVb, 0, shellMesh.positionsXZ);
+    this.canopyShellIb = device.createBuffer({
+      label: 'ForeScape.CanopyShellIB',
+      size: shellMesh.indices.byteLength,
+      usage: GPU_BUFFER_USAGE.INDEX | GPU_BUFFER_USAGE.COPY_DST,
+    });
+    device.queue.writeBuffer(this.canopyShellIb, 0, shellMesh.indices);
+
     // 명시적 공용 BindGroupLayout (지형/건물/원거리 도시 파이프라인 공용, binding 0..12)
     const vf = GPU_SHADER_STAGE.VERTEX | GPU_SHADER_STAGE.FRAGMENT;
     this.bindGroupLayout = device.createBindGroupLayout({
@@ -423,7 +448,7 @@ export class WebGpuSceneWorld {
     this.terrainBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.TerrainSurfaceBGL',
       entries: [
-        { binding: 0, visibility: GPU_SHADER_STAGE.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 0, visibility: vf, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 3, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
@@ -470,6 +495,40 @@ export class WebGpuSceneWorld {
       },
       fragment: {
         module: terrainModule,
+        entryPoint: 'fsMain',
+        targets: [{ format }],
+      },
+      primitive: {
+        topology: 'triangle-list',
+        cullMode: 'none',
+      },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: true,
+        depthCompare: 'greater',
+      },
+    });
+
+    // 1.5) 근·중거리 산림 3겹 인스턴스 캐노피 쉘 파이프라인
+    const canopyShellModule = device.createShaderModule({
+      label: 'ForeScape.CanopyShellWGSL',
+      code: CANOPY_SHELL_WGSL,
+    });
+    this.canopyShellPipeline = device.createRenderPipeline({
+      label: 'ForeScape.CanopyShellPipeline',
+      layout: terrainPipelineLayout,
+      vertex: {
+        module: canopyShellModule,
+        entryPoint: 'vsMain',
+        buffers: [
+          {
+            arrayStride: 8,
+            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }],
+          },
+        ],
+      },
+      fragment: {
+        module: canopyShellModule,
         entryPoint: 'fsMain',
         targets: [{ format }],
       },
@@ -1034,6 +1093,10 @@ export class WebGpuSceneWorld {
     te[5] = bldShadowActive;
     te[6] = BLD_HEIGHT_SIZE;
     te[7] = this.cloudHalfValid ? 1 : 0;
+    te[8] = params.biomeMeta[0];
+    te[9] = params.biomeMeta[1];
+    te[10] = params.biomeMeta[2];
+    te[11] = params.biomeMeta[3];
     this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, te);
 
     const bs = this.buildingShadowData;
@@ -1041,6 +1104,10 @@ export class WebGpuSceneWorld {
     bs[1] = bldShadowActive;
     bs[2] = BLD_HEIGHT_SIZE;
     bs[3] = 0;
+    bs[4] = params.roofRegion[0];
+    bs[5] = params.roofRegion[1];
+    bs[6] = params.roofRegion[2];
+    bs[7] = params.roofRegion[3];
     this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, 0, bs);
   }
 
@@ -1056,6 +1123,14 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(0, this.terrainVb);
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
+
+      // 1.5) 근·중거리 산림 5겹 인스턴스 캐노피 쉘
+      pass.setPipeline(this.canopyShellPipeline);
+      pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.terrainBindGroup);
+      pass.setVertexBuffer(0, this.canopyShellVb);
+      pass.setIndexBuffer(this.canopyShellIb, 'uint32');
+      pass.drawIndexed(this.canopyShellIndexCount, 5, 0, 0, 0);
     }
 
     // 2) 원거리 간선도로 리본 (820m ~ 26km)
@@ -1144,6 +1219,8 @@ export class WebGpuSceneWorld {
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }
+    try { this.canopyShellVb.destroy(); } catch { /* ignore */ }
+    try { this.canopyShellIb.destroy(); } catch { /* ignore */ }
     try { this.nearDemTex.destroy(); } catch { /* ignore */ }
     try { this.farDemTex.destroy(); } catch { /* ignore */ }
     try { this.seaMaskTex.destroy(); } catch { /* ignore */ }

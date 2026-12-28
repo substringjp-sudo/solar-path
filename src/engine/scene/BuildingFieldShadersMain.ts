@@ -28,6 +28,7 @@ uniform float uSnowCover;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
 uniform float uObsElevM;
+uniform vec4  uRoofRegion;   // (한국, 일본, 유럽, 북미/기타) 권역 가중치 합=1
 uniform sampler2D uSurfaceWeatherTex;
 uniform float uSurfaceWeatherValid;
 
@@ -210,30 +211,157 @@ void bf_facadeMaterial(
   float bldSnowPatch = smoothstep(1.0 - rawBldSnow * 1.15, 1.0 - rawBldSnow * 0.35 + 0.08, bTone);
   float bldSnow = rawBldSnow * mix(bldSnowPatch, 1.0, smoothstep(0.45, 0.85, rawBldSnow));
 ${DECK_MATERIAL_GLSL}
+  vec2 roofWorldPos = vGroundRel + uBldEyeOffset;
+  float roofPixM = clamp(max(length(dFdx(roofWorldPos)), length(dFdy(roofWorldPos))), 0.015, 8.0);
   if (abs(n.y) > 0.5) {
+    if (n.y < 0.0) {
+      outMatAlb = vec3(0.082, 0.085, 0.092) * (0.94 + 0.12 * bTone);
+      return;
+    }
     float isSloped = step(n.y, 0.99);
-    vec3 flatRoofTone = vStyle < 0.5
-      ? mix(vec3(0.115, 0.122, 0.130), vec3(0.108, 0.128, 0.120), bWarm)
-      : (vStyle < 1.5
-        ? vec3(0.110, 0.118, 0.132)
-        : (vStyle < 2.5 ? vec3(0.125, 0.115, 0.105) : vec3(0.100, 0.106, 0.116)));
-    vec3 slopedRoofTone = vStyle < 0.5
-      ? mix(vec3(0.185, 0.112, 0.088), vec3(0.122, 0.128, 0.138), bWarm)
-      : (vStyle < 2.5
-        ? mix(vec3(0.172, 0.105, 0.085), vec3(0.132, 0.145, 0.132), bWarm)
-        : vec3(0.135, 0.145, 0.160));
+    float bRoofPick = bf_hash13(vec3(bSeed, 43.7));
+    float bRoofSub  = bf_hash13(vec3(bSeed, 61.3));
+    vec2 rPos = roofWorldPos - vBuildPos;
+    float rDetFade = (1.0 - smoothstep(260.0, 680.0, vDistM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
     float roofCross = crossFade > 0.001 ? bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1) : 0.0;
-    outMatAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
-    outMatAlb *= 1.0 + roofCross * 0.055 * crossFade;
+
+    // ── ① 권역별 평지붕 기본 색감 (한국 녹색·회색 우레탄 / 일본 회색 방수시트 / 유럽 역청·징크 / 북미 EPDM·TPO) ──
+    bool isResOrCom = vStyle < 0.5 || (vStyle > 1.5 && vStyle < 2.5);
+    vec3 krFlat = isResOrCom
+      ? (bRoofPick < 0.56
+          ? mix(vec3(0.076, 0.132, 0.098), vec3(0.092, 0.148, 0.112), bWarm)
+          : (bRoofPick < 0.88
+              ? mix(vec3(0.122, 0.126, 0.132), vec3(0.138, 0.140, 0.144), bWarm)
+              : vec3(0.146, 0.100, 0.090)))
+      : (vStyle < 1.5
+          ? mix(vec3(0.122, 0.128, 0.136), vec3(0.136, 0.140, 0.146), bWarm)
+          : mix(vec3(0.112, 0.122, 0.136), vec3(0.128, 0.134, 0.142), bWarm));
+    vec3 jpFlat = vStyle < 1.5
+      ? mix(vec3(0.126, 0.132, 0.140), vec3(0.114, 0.130, 0.124), step(0.76, bRoofPick) * 0.85)
+      : (vStyle < 2.5
+          ? mix(vec3(0.132, 0.136, 0.142), vec3(0.120, 0.124, 0.128), bWarm)
+          : vec3(0.115, 0.124, 0.134));
+    vec3 euFlat = mix(vec3(0.116, 0.114, 0.110), vec3(0.124, 0.128, 0.135), bRoofPick);
+    vec3 naFlat = (vStyle > 0.5 && vStyle < 1.5) || vStyle > 2.5
+      ? mix(vec3(0.102, 0.105, 0.110), vec3(0.156, 0.160, 0.166), step(0.55, bRoofPick))
+      : mix(vec3(0.100, 0.103, 0.108), vec3(0.122, 0.120, 0.116), bWarm);
+    vec3 flatRoofTone = krFlat * uRoofRegion.x + jpFlat * uRoofRegion.y + euFlat * uRoofRegion.z + naFlat * uRoofRegion.w;
+
+    // ── ② 권역별 경사지붕 기본 색감 (한국 슬레이트·적갈·청강판 / 일본 이부시 기와 / 유럽 테라코타 / 북미 아스팔트 슁글) ──
+    vec3 krSlope = vStyle > 2.5
+      ? mix(vec3(0.088, 0.118, 0.148), vec3(0.086, 0.122, 0.102), bWarm)
+      : (bRoofPick < 0.42
+          ? mix(vec3(0.100, 0.106, 0.118), vec3(0.118, 0.122, 0.130), bWarm)
+          : (bRoofPick < 0.76
+              ? mix(vec3(0.168, 0.100, 0.080), vec3(0.146, 0.094, 0.078), bWarm)
+              : mix(vec3(0.086, 0.116, 0.144), vec3(0.086, 0.122, 0.104), bWarm)));
+    vec3 jpSlope = bRoofPick < 0.62
+      ? mix(vec3(0.090, 0.098, 0.112), vec3(0.108, 0.114, 0.124), bWarm)
+      : (bRoofPick < 0.84
+          ? mix(vec3(0.078, 0.082, 0.088), vec3(0.095, 0.098, 0.104), bWarm)
+          : mix(vec3(0.152, 0.106, 0.082), vec3(0.136, 0.110, 0.090), bWarm));
+    vec3 euSlope = bRoofPick < 0.68
+      ? mix(vec3(0.192, 0.104, 0.074), vec3(0.164, 0.094, 0.072), bWarm)
+      : mix(vec3(0.096, 0.102, 0.114), vec3(0.116, 0.120, 0.128), bWarm);
+    vec3 naSlope = bRoofPick < 0.55
+      ? mix(vec3(0.092, 0.096, 0.102), vec3(0.114, 0.118, 0.124), bWarm)
+      : mix(vec3(0.130, 0.114, 0.100), vec3(0.118, 0.106, 0.096), bWarm);
+    vec3 slopedRoofTone = krSlope * uRoofRegion.x + jpSlope * uRoofRegion.y + euSlope * uRoofRegion.z + naSlope * uRoofRegion.w;
+
+    vec3 roofAlb = mix(flatRoofTone, slopedRoofTone, isSloped) * (0.93 + 0.14 * bTone);
+    float roofSolarMask = 0.0;
+
+    if (isSloped > 0.5) {
+      // 경사지붕 표면 패턴: 법선 수평 성분(n.xz)이 정확히 경사 하강 방향, 직교축이 용마루 방향
+      vec2 slopeDir = normalize(n.xz + vec2(1e-5));
+      vec2 ridgeDir = vec2(-slopeDir.y, slopeDir.x);
+      float uAlong = dot(rPos, ridgeDir);
+      float vSlope = dot(rPos, slopeDir) / max(0.35, n.y);
+
+      // 기와(0) / 징크·강판(1) / 아스팔트 슁글·슬레이트(2) 자동 선택
+      float useMetal = step(2.5, vStyle) + (1.0 - step(2.5, vStyle)) * uRoofRegion.x * step(0.76, bRoofPick);
+      float useTile  = (1.0 - clamp(useMetal, 0.0, 1.0)) * clamp(uRoofRegion.y * 0.90 + uRoofRegion.z * 0.72 + uRoofRegion.x * 0.38, 0.0, 1.0);
+      if (rDetFade > 0.005) {
+        if (useMetal > 0.5) {
+          // 징크·골판 강판 세로 이음매 (0.58 m 간격)
+          float seamP = abs(fract(uAlong / 0.58 + 0.5) - 0.5) * 0.58;
+          float seamLine = 1.0 - smoothstep(0.025, max(0.045, roofPixM * 0.65), seamP);
+          float panelTone = (bf_hash13(vec3(floor(uAlong / 0.58), bSeed)) - 0.5) * 0.07;
+          roofAlb *= 1.0 + (panelTone - seamLine * 0.18) * rDetFade;
+        } else if (bRoofSub < useTile) {
+          // 기와(기와골 + 수평 겹침 단차 그림자)
+          float courseIdx = floor(vSlope / 0.38);
+          float courseF = fract(vSlope / 0.38);
+          float lipShade = (1.0 - smoothstep(0.0, max(0.14, roofPixM / 0.38), courseF)) * 0.22;
+          float courseGrad = (courseF - 0.5) * 0.08;
+          float flute = cos(uAlong * 19.63495) * 0.075 * (1.0 - smoothstep(0.10, 0.28, roofPixM));
+          float tileVar = (bf_hash13(vec3(floor(uAlong / 0.32), courseIdx, seedVal)) - 0.5) * 0.09;
+          roofAlb *= 1.0 + (courseGrad + flute + tileVar - lipShade) * rDetFade;
+        } else {
+          // 엇갈림 아스팔트 슁글 / 슬레이트 타일
+          float rowIdx = floor(vSlope / 0.30);
+          float rowF = fract(vSlope / 0.30);
+          float tabU = uAlong / 0.52 + mod(rowIdx, 2.0) * 0.5;
+          float tabF = fract(tabU);
+          float rowSeam = (1.0 - smoothstep(0.0, max(0.14, roofPixM / 0.30), rowF)) * 0.20;
+          float tabSeam = (1.0 - smoothstep(0.0, max(0.08, roofPixM / 0.52), min(tabF, 1.0 - tabF))) * 0.10;
+          float tabVar = (bf_hash13(vec3(floor(tabU), rowIdx, seedVal + 5.3)) - 0.5) * 0.11;
+          roofAlb *= 1.0 + (tabVar - rowSeam - tabSeam) * rDetFade;
+        }
+      }
+      // 용마루·처마 높이 차에 따른 은은한 풍화 그라데이션
+      float slopeWeath = sin(uAlong * 0.37 + seedVal) * cos(vSlope * 0.41 + seedVal * 0.7) * 0.045;
+      roofAlb *= 1.0 + slopeWeath * distFadeM;
+    } else {
+      // 평지붕 디테일: 건물별 회전된 로컬 좌표로 방수 줄눈·공장 골판·옥상 태양광 패널 배치
+      float rAng = floor(bRoofSub * 4.0) * 0.392699;
+      float rc = cos(rAng), rs = sin(rAng);
+      vec2 rp = vec2(rc * rPos.x - rs * rPos.y, rs * rPos.x + rc * rPos.y);
+
+      if (rDetFade > 0.005) {
+        if (vStyle > 2.5) {
+          // 공장·창고 금속 지붕 골판 리브
+          float rib = cos(rp.x * 10.47198) * 0.055 * (1.0 - smoothstep(0.14, 0.42, roofPixM));
+          float jointY = 1.0 - smoothstep(0.03, max(0.06, roofPixM * 0.7), abs(fract(rp.y / 4.2 + 0.5) - 0.5) * 4.2);
+          roofAlb *= 1.0 + (rib - jointY * 0.14) * rDetFade;
+        } else {
+          // 옥상 방수·콘크리트 신축 줄눈 (3.8 m 격자) + 미세 얼룩
+          vec2 gCell = abs(fract(rp / 3.8 + 0.5) - 0.5) * 3.8;
+          float gSeam = 1.0 - smoothstep(0.035, max(0.065, roofPixM * 0.75), min(gCell.x, gCell.y));
+          float slabVar = (bf_hash13(vec3(floor(rp / 3.8), seedVal + 11.1)) - 0.5) * 0.055;
+          roofAlb *= 1.0 + (slabVar - gSeam * 0.11) * rDetFade;
+        }
+
+        // 옥상 태양광 패널 어레이 (중·저층 평지붕의 ~26%, 건물 중심부 영역에만 제한)
+        if (bRoofSub < 0.26 && vStyle < 2.5 && vLocalH >= 6.5) {
+          float patchMask = (1.0 - smoothstep(4.2, 4.7, abs(rp.x))) * (1.0 - smoothstep(3.0, 3.5, abs(rp.y)));
+          if (patchMask > 0.01) {
+            vec2 sp = fract(rp / vec2(1.65, 1.35));
+            float rowBand = step(0.22, sp.y); // 줄 사이 점검 통로(22%)
+            float frameX = 1.0 - smoothstep(0.025, max(0.05, roofPixM / 1.65), min(sp.x, 1.0 - sp.x));
+            float frameY = 1.0 - smoothstep(0.030, max(0.06, roofPixM / 1.35), min(abs(sp.y - 0.22), 1.0 - sp.y));
+            float frameLine = max(frameX, frameY) * rowBand;
+            vec3 pvCol = mix(vec3(0.028, 0.042, 0.068), vec3(0.155, 0.162, 0.172), frameLine * 0.80);
+            roofSolarMask = patchMask * rowBand * rDetFade;
+            roofAlb = mix(roofAlb, pvCol, roofSolarMask * 0.92);
+          }
+        }
+      }
+      // 넓은 옥상의 저주파 풍화 얼룩(배수구·빗물 자국)
+      float grime = sin(rp.x * 0.29 + seedVal) * sin(rp.y * 0.31 - seedVal * 1.3) * 0.05;
+      roofAlb *= 1.0 + grime * distFadeM * (1.0 - roofSolarMask);
+    }
+
+    outMatAlb = roofAlb * (1.0 + roofCross * 0.045 * crossFade);
     float roofSnowMask = 0.0;
     if (bldSnow > 0.001 && n.y > 0.25) {
-      float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y);
+      float roofHold = mix(0.92, 0.74, isSloped) * smoothstep(0.25, 0.72, n.y) * (1.0 - 0.35 * roofSolarMask);
       roofSnowMask = clamp(bldSnow * roofHold * (0.88 + 0.14 * bTone), 0.0, 0.94);
       vec3 roofSnowAlb = vec3(0.42, 0.45, 0.50) * (0.96 + 0.03 * roofCross * crossFade);
       outMatAlb = mix(outMatAlb, roofSnowAlb, roofSnowMask);
     }
     if (bldRainWet > 0.001) {
-      outMatAlb *= mix(1.0, 0.76, bldRainWet * (1.0 - roofSnowMask));
+      outMatAlb *= mix(1.0, 0.74, bldRainWet * (1.0 - roofSnowMask));
     }
     return;
   }

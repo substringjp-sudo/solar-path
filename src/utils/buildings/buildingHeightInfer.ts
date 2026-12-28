@@ -176,8 +176,14 @@ export function applyLowRiseHeightInference(
     }
     const m = approxRingMetricsM(geom, centerLat, centerLon);
     const rawH = el.tags?.height != null ? parseFloat(el.tags.height) : undefined;
+    const minHRaw = el.tags?.min_height ?? el.tags?.['building:min_height'];
+    const minH = minHRaw != null ? parseFloat(minHRaw) : 0;
+    const isElevatedPart = Number.isFinite(minH) && minH > 0.2;
+    const bClass = (el.tags?.building && el.tags.building !== 'yes')
+      ? el.tags.building
+      : el.tags?.['building:part'];
     const explicitInferFlag = el.tags?.['_infer_low'] === '1';
-    const needsInfer = explicitInferFlag || isUntaggedLowHeight(rawH, el.tags?.building);
+    const needsInfer = !isElevatedPart && (explicitInferFlag || isUntaggedLowHeight(rawH, bClass));
     metrics[i] = { ...m, needsInfer };
 
     const gx = Math.floor(m.cx / CELL_M);

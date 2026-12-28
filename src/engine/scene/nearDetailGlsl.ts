@@ -13,7 +13,13 @@
  * 켜지 않으면 `NEAR_DETAIL` 정의가 없어 이 조각은 컴파일에서 빠지고, 합성 셰이더는 끼우지 않습니다(그림이 화소까지 같음).
  */
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
-import { NEAR_BLD_DIST_M, NEAR_GROUND_CELLS, NEAR_GROUND_HALF_M } from '../../utils/buildings/nearGround';
+import {
+  NEAR_BLD_DIST_M,
+  NEAR_FOOTWAY_SDF_HALF_M,
+  NEAR_GROUND_CELLS,
+  NEAR_GROUND_HALF_M,
+  NEAR_PLAZA_SDF_HALF_M,
+} from '../../utils/buildings/nearGround';
 import { PAVE_SIZE } from '../../utils/buildings/mvtTiles';
 
 /** `NEAR_DETAIL` 정의가 있을 때 near, 없으면 old 를 쓰는 GLSL 조각. */
@@ -197,7 +203,7 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
 #endif
 `;
 
-/** 땅 셰이더: 차선 · 건물 거리 읽기(uPaveTex 아래쪽). vGround 미분은 부르는 쪽이 넘깁니다. */
+/** 땅 셰이더: 차선 · 인도 · 광장 · 건물 거리 읽기(uPaveTex 아래쪽). vGround 미분은 부르는 쪽이 넘깁니다. */
 export const NEAR_GROUND_READ_GLSL = /* glsl */ `
 #ifdef NEAR_DETAIL
 #define ND_PAVE_V(uv) vec2((uv).x, min((uv).y, ${f1(1 - 0.5 / PAVE_SIZE)}) * ${f1(PAVE_SIZE / (PAVE_SIZE + 2 * NEAR_GROUND_CELLS))})
@@ -210,8 +216,32 @@ float nd_dash(float x, float on, float per, float fw) {
   float k = nd_line(mod(x, per), 0.5 * on, on, fw);
   return mix(k, on / per, smoothstep(0.5 * per, per, fw));
 }
-/** x = 흰 칠, y = 노란 칠, z = 길 가장자리까지 거리(m, 길 밖이면 -100). */
-vec3 nd_roadMarks(vec2 g, vec2 dgx, vec2 dgy) {
+float nd_hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+/** 엇갈림(stagger) 보도블록·판석 격자: x = 줄눈(0..1), y = 블록별 톤 시드(0..1). */
+vec2 nd_paverGrid(vec2 uv, vec2 tileSz, vec2 fw, float stagger) {
+  float row = floor(uv.y / tileSz.y);
+  float xShift = mod(row, 2.0) * stagger * tileSz.x;
+  vec2 q = vec2(uv.x + xShift, uv.y) / tileSz;
+  vec2 id = floor(q);
+  vec2 f = fract(q);
+  vec2 fwC = max(fw / tileSz, vec2(1e-4));
+  float vis = 1.0 - smoothstep(0.22, 0.58, max(fwC.x, fwC.y));
+  float gx = 1.0 - nd_span(f.x, 0.036, 0.964, fwC.x);
+  float gy = 1.0 - nd_span(f.y, 0.036, 0.964, fwC.y);
+  return vec2(max(gx, gy) * vis, mix(0.5, nd_hash21(id), vis));
+}
+/**
+ * x = 흰 칠, y = 노란 칠, z = 길 가장자리까지 거리(m, 차도 안 > 0, 인도 < 0, 범위 밖 -100).
+ * swInfo = (off, d, halfW, swFlag * fade) [swFlag: 0=고속도로/없음, 1=일반 인도, 2=횡단보도 접속부].
+ * swFw = (fo, fa) 도로 수직·진행 방향 화소 발자국(m).
+ */
+vec3 nd_roadMarks(vec2 g, vec2 dgx, vec2 dgy, out vec4 swInfo, out vec2 swFw) {
+  swInfo = vec4(0.0);
+  swFw = vec2(1.0);
   vec2 c = (g + uUrbanEyeOffset + ${f1(NEAR_GROUND_HALF_M)}) * ${f1(NEAR_GROUND_CELLS / (2 * NEAR_GROUND_HALF_M))};
   if (c.x < 0.0 || c.y < 0.0 || c.x >= ${f1(NEAR_GROUND_CELLS)} || c.y >= ${f1(NEAR_GROUND_CELLS)}) return vec3(0.0, 0.0, -100.0);
   ivec2 ci = ivec2(floor(c));
@@ -259,17 +289,26 @@ vec3 nd_roadMarks(vec2 g, vec2 dgx, vec2 dgy) {
   }
   float edge = max(abs(c.x / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0), abs(c.y / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0));
   float fade = 1.0 - smoothstep(0.75, 0.98, edge);
+  float swFlag = halfW < 11.2 ? ((cross && d > -0.2 && d < cw + 0.8) ? 2.0 : 1.0) : 0.0;
+  swInfo = vec4(off, d, halfW, swFlag * fade);
+  swFw = vec2(fo, fa);
   return vec3(white * fade, yellow * fade, halfW - ao);
 }
-/** 가장 가까운 건물 벽까지 거리(m). 근경 범위 밖이거나 자료 로드 전에는 NEAR_BLD_DIST_M. */
-float nd_bldDistM(vec2 g) {
+/** x = 건물 벽 거리(m), y = 광장 SDF(m, 안쪽 > 0), z = 독립 보행로 SDF(m, 안쪽 > 0). */
+vec3 nd_groundMeta(vec2 g) {
   vec2 c = (g + uUrbanEyeOffset + ${f1(NEAR_GROUND_HALF_M)}) * ${f1(NEAR_GROUND_CELLS / (2 * NEAR_GROUND_HALF_M))};
-  if (c.x < 1.0 || c.y < 1.0 || c.x >= ${f1(NEAR_GROUND_CELLS - 1)} || c.y >= ${f1(NEAR_GROUND_CELLS - 1)}) return ${f1(NEAR_BLD_DIST_M)};
+  if (c.x < 1.0 || c.y < 1.0 || c.x >= ${f1(NEAR_GROUND_CELLS - 1)} || c.y >= ${f1(NEAR_GROUND_CELLS - 1)}) {
+    return vec3(${f1(NEAR_BLD_DIST_M)}, -${f1(NEAR_PLAZA_SDF_HALF_M)}, -${f1(NEAR_FOOTWAY_SDF_HALF_M)});
+  }
   vec2 uv = (c + vec2(0.0, ${f1(PAVE_SIZE + NEAR_GROUND_CELLS)})) / vec2(${f1(PAVE_SIZE)}, ${f1(PAVE_SIZE + 2 * NEAR_GROUND_CELLS)});
   vec4 s = texture2D(uPaveTex, uv);
-  if (s.a < 0.5) return ${f1(NEAR_BLD_DIST_M)};
+  if (s.a < 0.5) return vec3(${f1(NEAR_BLD_DIST_M)}, -${f1(NEAR_PLAZA_SDF_HALF_M)}, -${f1(NEAR_FOOTWAY_SDF_HALF_M)});
   float edge = max(abs(c.x / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0), abs(c.y / ${f1(NEAR_GROUND_CELLS / 2)} - 1.0));
-  return mix(s.r * ${f1(NEAR_BLD_DIST_M)}, ${f1(NEAR_BLD_DIST_M)}, smoothstep(0.75, 0.98, edge));
+  float fade = smoothstep(0.75, 0.98, edge);
+  float bldD = mix(s.r * ${f1(NEAR_BLD_DIST_M)}, ${f1(NEAR_BLD_DIST_M)}, fade);
+  float plazaSdf = s.g > 0.002 ? mix((s.g - 0.5) * ${f1(2 * NEAR_PLAZA_SDF_HALF_M)}, -${f1(NEAR_PLAZA_SDF_HALF_M)}, fade) : -${f1(NEAR_PLAZA_SDF_HALF_M)};
+  float footSdf = s.b > 0.002 ? mix((s.b - 0.5) * ${f1(2 * NEAR_FOOTWAY_SDF_HALF_M)}, -${f1(NEAR_FOOTWAY_SDF_HALF_M)}, fade) : -${f1(NEAR_FOOTWAY_SDF_HALF_M)};
+  return vec3(bldD, plazaSdf, footSdf);
 }
 /** 벽이 하늘을 가리는 몫을 뺀 하늘빛(0.5 = 벽에 닿음, 1 = 트임). 벽 높이 8 m 로 봅니다. */
 float nd_wallAo(float d) {
@@ -283,11 +322,17 @@ float nd_wallAo(float d) {
 /** 땅 빛 판: 포장 색을 섞은 뒤(눈 · 비 앞). */
 export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
 #ifdef NEAR_DETAIL
-  float ndBldD = nd_bldDistM(vGround);
+  vec3 ndMeta = nd_groundMeta(vGround);
+  float ndBldD = ndMeta.x;
+  float ndPlazaSdf = ndMeta.y;
+  float ndFootSdf = ndMeta.z;
   float ndWallAo = nd_wallAo(ndBldD);
   amb *= ndWallAo;
   fill *= mix(1.0, ndWallAo, 1.0 - nightW);
-  vec3 ndM = nd_roadMarks(vGround, ndGx, ndGy);
+  vec4 ndSwInfo;
+  vec2 ndSwFw;
+  vec3 ndM = nd_roadMarks(vGround, ndGx, ndGy, ndSwInfo, ndSwFw);
+  float ndPavedPed = 0.0;
   {
     // 건물 벽 안쪽·바로 앞(0.95 m 이내)은 아스팔트·차선이 건물 밑으로 파고들지 않게 시멘트 대지로 밀어냅니다.
     float ndBldClear = smoothstep(0.45, 1.15, ndBldD);
@@ -296,20 +341,99 @@ export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
     float ndKeep = ndBldClear * ndRoadTrim;
     float w = paveA * ndKeep;
     outLitAlb = mix(outLitAlb, concreteLit, max(paveA * (1.0 - ndKeep), roadEdgeLine * (1.0 - ndBldClear)));
-    outLitAlb = mix(outLitAlb, vec3(0.046, 0.047, 0.050) * paveGrain, w);
+
+    // 차도 아스팔트 + 연석 바로 안쪽(0~0.32 m) 단차 그림자(접촉 AO)
+    float ndGutterShade = (ndM.z > -0.05 && ndSwInfo.w > 0.05)
+      ? (1.0 - smoothstep(0.0, 0.34, max(0.0, ndM.z))) * 0.24 * clamp(ndSwInfo.w, 0.0, 1.0)
+      : 0.0;
+    outLitAlb = mix(outLitAlb, vec3(0.046, 0.047, 0.050) * paveGrain * (1.0 - ndGutterShade), w);
+    amb *= 1.0 - ndGutterShade * w * 0.65;
     outLitAlb = mix(outLitAlb, vec3(0.40, 0.40, 0.39), ndM.x * w);
     outLitAlb = mix(outLitAlb, vec3(0.40, 0.25, 0.045), ndM.y * w);
+
+    // ── ① 차도 옆 인도(연석 + 도로 정렬 보도블록 + 횡단보도 점자블록) ──
+    float ndSwDist = -ndM.z; // 차도 끝에서 인도 쪽으로의 거리(m)
+    float ndSwMask = (ndM.z > -90.0 && ndSwInfo.w > 0.05)
+      ? smoothstep(-0.08, 0.08, ndSwDist) * (1.0 - smoothstep(3.3, 4.2, ndSwDist)) * (1.0 - w) * smoothstep(0.25, 0.75, ndBldD) * clamp(ndSwInfo.w, 0.0, 1.0)
+      : 0.0;
+    if (ndSwMask > 0.005) {
+      vec2 pv = nd_paverGrid(vec2(ndSwDist, ndSwInfo.y), vec2(0.42, 0.28), ndSwFw, 0.5);
+      vec3 swCol = mix(vec3(0.112, 0.110, 0.106), vec3(0.128, 0.124, 0.118), pv.y) * paveGrain;
+      swCol *= 1.0 - 0.24 * pv.x;
+      // 0~0.24 m 화강석 연석(1 m 단위 줄눈) + 연석 안쪽 틈새 음영
+      float curbBand = 1.0 - smoothstep(0.18, 0.26, ndSwDist);
+      float curbJoint = (1.0 - nd_span(fract(ndSwInfo.y), 0.025, 0.975, max(ndSwFw.y, 1e-3))) * (1.0 - smoothstep(0.25, 0.65, ndSwFw.y));
+      vec3 curbCol = vec3(0.170, 0.168, 0.164) * paveGrain * (1.0 - 0.22 * curbJoint);
+      float curbSeam = nd_line(ndSwDist, 0.24, 0.045, max(ndSwFw.x, 0.02)) * (1.0 - smoothstep(0.18, 0.55, ndSwFw.x));
+      swCol = mix(swCol * (1.0 - 0.22 * curbSeam), curbCol, curbBand);
+      // 횡단보도 앞 인도 끝(0.34~0.92 m) 노란 점자블록 띠
+      if (ndSwInfo.w > 1.25) {
+        float tactW = nd_span(ndSwDist, 0.34, 0.92, max(ndSwFw.x, 0.02)) * smoothstep(1.25, 1.65, ndSwInfo.w);
+        float tactDots = 0.88 + 0.12 * sin(ndSwDist * 52.0) * sin(ndSwInfo.y * 52.0);
+        swCol = mix(swCol, vec3(0.34, 0.26, 0.048) * mix(1.0, tactDots, 1.0 - smoothstep(0.06, 0.20, max(ndSwFw.x, ndSwFw.y))), tactW * 0.92);
+      }
+      outLitAlb = mix(outLitAlb, swCol, ndSwMask);
+      ndPavedPed = max(ndPavedPed, ndSwMask);
+    }
+
+    // ── ② 독립 보행로·산책로(footway / pedestrian / steps / path) ──
+    float ndUrbOrPark = clamp(max(max(urbanMask, paveC), lcWeights.g), 0.0, 1.0);
+    float ndFootAa = clamp(pixG * 0.65, 0.08, 0.75);
+    float ndFootMask = smoothstep(-ndFootAa, ndFootAa, ndFootSdf) * (1.0 - w) * (1.0 - ndSwMask * 0.85) * smoothstep(0.25, 0.75, ndBldD) * smoothstep(0.12, 0.38, ndUrbOrPark);
+    if (ndFootMask > 0.005) {
+      vec2 fwPv = nd_paverGrid(wGround, vec2(0.50, 0.34), vec2(pixG), 0.5);
+      vec3 fwCol = mix(vec3(0.114, 0.110, 0.104), vec3(0.130, 0.124, 0.115), fwPv.y) * paveGrain * (1.0 - 0.22 * fwPv.x);
+      float fwEdge = 1.0 - smoothstep(0.08, 0.22, ndFootSdf);
+      fwCol = mix(fwCol, vec3(0.158, 0.155, 0.148) * paveGrain, fwEdge * 0.75);
+      outLitAlb = mix(outLitAlb, fwCol, ndFootMask);
+      ndPavedPed = max(ndPavedPed, ndFootMask);
+    }
+
+    // ── ③ 건물 주변 시멘트 마당/이면도로 보도(paveC) 2 m 대형 콘크리트 줄눈 ──
+    float ndApronMask = paveC * (1.0 - w) * (1.0 - ndSwMask) * (1.0 - ndFootMask) * smoothstep(0.30, 0.85, ndBldD);
+    if (ndApronMask > 0.005) {
+      vec2 apPv = nd_paverGrid(wGround, vec2(2.0, 2.0), vec2(pixG), 0.0);
+      vec3 apCol = outLitAlb * mix(0.97, 1.03, apPv.y) * (1.0 - 0.14 * apPv.x);
+      outLitAlb = mix(outLitAlb, apCol, ndApronMask);
+      ndPavedPed = max(ndPavedPed, ndApronMask * 0.7);
+    }
+
+    // ── ④ 보행자 광장(대형 화강석 판석 + 9 m 구획 프레임 + 외곽 화강석 보더 연석) ──
+    float ndPlazaAa = clamp(pixG * 0.65, 0.08, 0.85);
+    float ndPlazaMask = smoothstep(-ndPlazaAa, ndPlazaAa, ndPlazaSdf) * (1.0 - w * 0.90) * smoothstep(0.25, 0.75, ndBldD);
+    // 광장 바깥 0.35 m 미세 단차 그림자
+    float ndPlazaOuterShade = smoothstep(-0.40, -0.04, ndPlazaSdf) * (1.0 - ndPlazaMask) * (1.0 - w) * 0.16;
+    if (ndPlazaOuterShade > 0.002) {
+      outLitAlb *= 1.0 - ndPlazaOuterShade;
+      amb *= 1.0 - ndPlazaOuterShade * 0.7;
+    }
+    if (ndPlazaMask > 0.005) {
+      vec2 plUv = mat2(0.9659, -0.2588, 0.2588, 0.9659) * wGround;
+      vec2 plSlab = nd_paverGrid(plUv, vec2(1.8, 1.2), vec2(pixG), 0.5);
+      vec2 plMacro = nd_paverGrid(plUv, vec2(9.0, 9.0), vec2(pixG), 0.0);
+      vec3 plCol = mix(vec3(0.130, 0.125, 0.117), vec3(0.156, 0.148, 0.136), plSlab.y) * paveGrain;
+      plCol *= 1.0 - 0.20 * plSlab.x;
+      // 9 m 대형 광장 패턴 구획 띠(짙은 화강석 프레임)
+      plCol = mix(plCol, vec3(0.095, 0.093, 0.090) * paveGrain, plMacro.x * 0.72);
+      // 광장 외곽 0~0.55 m 밝은 화강석 보더 스톤
+      float plBorder = 1.0 - smoothstep(0.38, 0.58, ndPlazaSdf);
+      float plBorderSeam = nd_line(ndPlazaSdf, 0.52, 0.06, max(pixG, 0.04)) * (1.0 - smoothstep(0.25, 0.75, pixG));
+      plCol = mix(plCol * (1.0 - 0.18 * plBorderSeam), vec3(0.176, 0.172, 0.164) * paveGrain, plBorder * 0.85);
+      outLitAlb = mix(outLitAlb, plCol, ndPlazaMask);
+      ndPavedPed = max(ndPavedPed, ndPlazaMask);
+    }
   }
 #endif
 `;
 
-/** 땅 빛 판: 비 젖음 뒤 — 물 고이는 길가일수록 거울에 가깝게, 칠한 선은 덜. */
+/** 땅 빛 판: 비 젖음 뒤 — 물 고이는 길가일수록 거울에 가깝게, 칠한 선·석재 인도는 덜. */
 export const NEAR_GROUND_WET_GLSL = /* glsl */ `
 #ifdef NEAR_DETAIL
   if (rainWet > 0.001) {
     float ndGutter = ndM.z > -0.5 ? 1.0 - smoothstep(0.2, 2.6, ndM.z) : 0.35;
     float ndFilm = mix(0.62, 1.0, ndGutter) * (1.0 - 0.45 * max(ndM.x, ndM.y));
     sheen = max(sheen, rainWet * paveA * ndFilm * slopeFlat);
+    sheen = max(sheen, rainWet * ndPavedPed * 0.36 * slopeFlat);
   }
 #endif
 `;

@@ -26,6 +26,12 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
+import {
+  fetchPlateau3dOverlay,
+  mergePlateauIntoBuildingMesh,
+  PLATEAU_LOD2_RADIUS_M,
+  suppressOverlappingOsmElements,
+} from './plateauMeshTiles';
 
 const IS_WEB = isBrowserRuntime();
 
@@ -120,12 +126,37 @@ function parseLengthM(raw: string | undefined): number | null {
   const val = parseFloat(m[1]);
   if (!Number.isFinite(val) || val <= 0) return null;
   const meters = m[2] === 'ft' || m[2] === 'feet' || m[2] === "'" ? val * 0.3048 : val;
-  return Math.min(MAX_RENDER_HEIGHT_M, Math.max(2, meters));
+  return Math.min(MAX_RENDER_HEIGHT_M, Math.max(0.2, meters));
+}
+
+const ROOF_DIR_CARDINALS: Record<string, number> = {
+  n: 0, nne: 22.5, ne: 45, ene: 67.5,
+  e: 90, ese: 112.5, se: 135, sse: 157.5,
+  s: 180, ssw: 202.5, sw: 225, wsw: 247.5,
+  w: 270, wnw: 292.5, nw: 315, nnw: 337.5,
+};
+
+function parseRoofDirectionDeg(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (s in ROOF_DIR_CARDINALS) return ROOF_DIR_CARDINALS[s];
+  const n = parseFloat(s);
+  if (!Number.isFinite(n)) return null;
+  return ((n % 360) + 360) % 360;
 }
 
 /**
  * OSM 태그(`height` → `building:levels` → `building=*` 분류 기본값)로 건물 높이(m) 추정.
  */
+function buildingKindTag(tags?: Record<string, string | undefined>): string {
+  const b = (tags?.building ?? '').trim().toLowerCase();
+  if (b && b !== 'yes') return b;
+  const bp = (tags?.['building:part'] ?? '').trim().toLowerCase();
+  if (bp && bp !== 'yes' && bp !== 'no' && bp !== 'part') return bp;
+  return b || bp || 'yes';
+}
+
 export function estimateBuildingHeightM(tags?: Record<string, string | undefined>): number {
   if (!tags) return 9;
   const explicit = parseLengthM(tags.height) ?? parseLengthM(tags['building:height']);
@@ -141,7 +172,7 @@ export function estimateBuildingHeightM(tags?: Record<string, string | undefined
     }
   }
 
-  const kind = (tags.building ?? 'yes').trim().toLowerCase();
+  const kind = buildingKindTag(tags);
   return DEFAULT_HEIGHT_BY_TYPE[kind] ?? 9;
 }
 
@@ -252,8 +283,8 @@ function classifyBuildingStyle(
   cx: number,
   cz: number,
 ): number {
-  const kind = (tags?.building ?? '').trim().toLowerCase();
-  if (kind && kind !== 'yes') {
+  const kind = buildingKindTag(tags);
+  if (kind && kind !== 'yes' && kind !== 'part') {
     if (
       kind === 'apartments' || kind === 'residential' || kind === 'dormitory' ||
       kind === 'house' || kind === 'detached' || kind === 'semidetached_house' ||
@@ -286,7 +317,23 @@ function classifyBuildingStyle(
   return h < 0.48 ? 2 : 0;                      // 저층 상가(벽돌/석재)와 다세대 혼합
 }
 
-type RoofShape = 'flat' | 'gabled' | 'hipped' | 'pyramidal' | 'dome' | 'skillion';
+type RoofShape =
+  | 'flat'
+  | 'gabled'
+  | 'hipped'
+  | 'pyramidal'
+  | 'dome'
+  | 'skillion'
+  | 'mansard'
+  | 'half-hipped'
+  | 'sawtooth';
+
+function roofRegionCode(lat: number, lon: number): number {
+  if (lat >= 33.0 && lat <= 39.2 && lon >= 124.4 && lon <= 129.5) return 1; // Korea
+  if (lat >= 24.0 && lat <= 46.0 && lon > 129.5 && lon <= 146.5) return 2;  // Japan
+  if (lat >= 35.0 && lat <= 71.0 && lon >= -11.0 && lon <= 40.0) return 3; // Europe
+  return 0; // North America / Global
+}
 
 function classifyRoofShape(
   tags: Record<string, string | undefined> | undefined,
@@ -295,34 +342,198 @@ function classifyRoofShape(
   areaM2: number,
   cx: number,
   cz: number,
+  region: number,
 ): RoofShape {
   const rs = (tags?.['roof:shape'] ?? '').trim().toLowerCase();
-  if (rs === 'gabled' || rs === 'half-hipped') return 'gabled';
-  if (rs === 'hipped' || rs === 'mansard') return 'hipped';
+  if (rs === 'gabled') return 'gabled';
+  if (rs === 'half-hipped' || rs === 'gambrel') return 'half-hipped';
+  if (rs === 'hipped') return 'hipped';
+  if (rs === 'mansard') return 'mansard';
+  if (rs === 'sawtooth') return 'sawtooth';
   if (rs === 'pyramidal' || rs === 'cone' || rs === 'onion') return 'pyramidal';
   if (rs === 'dome' || rs === 'round') return 'dome';
   if (rs === 'skillion') return 'skillion';
   if (rs === 'flat') return 'flat';
 
-  const kind = (tags?.building ?? '').trim().toLowerCase();
+  const kind = buildingKindTag(tags);
   if (kind === 'church' || kind === 'cathedral') return 'pyramidal';
-  if (kind === 'temple' || kind === 'shrine') return 'hipped';
+  if (kind === 'temple' || kind === 'shrine') return 'half-hipped';
 
   const h = Math.abs(Math.sin(cx * 0.271 + cz * 0.193 + 1.7) * 43758.5453) % 1;
-  if (styleId === 0 && topH <= 9.5 && areaM2 < 240) {
-    if (h < 0.62) return 'gabled';
+  if (region === 1) { // Korea
+    if (styleId === 0 && topH <= 9.5 && areaM2 < 240) {
+      if (h < 0.38) return 'gabled';
+      if (h < 0.52) return 'hipped';
+      if (h < 0.58) return 'half-hipped';
+      return 'flat';
+    }
+    if (styleId === 2 && topH <= 12.5 && areaM2 < 450) {
+      if (h < 0.16) return 'gabled';
+      if (h < 0.24) return 'hipped';
+      return 'flat';
+    }
+    if (styleId === 3 && topH <= 11.5 && areaM2 >= 220) {
+      if (h < 0.42) return 'gabled';
+      if (h < 0.60) return 'sawtooth';
+      return 'flat';
+    }
+    return 'flat';
+  }
+  if (region === 2) { // Japan
+    if (styleId === 0 && topH <= 10.5 && areaM2 < 280) {
+      if (h < 0.54) return 'gabled';
+      if (h < 0.82) return 'hipped';
+      if (h < 0.92) return 'half-hipped';
+      return 'flat';
+    }
+    if (styleId === 2 && topH <= 12.5 && areaM2 < 450) {
+      if (h < 0.28) return 'gabled';
+      if (h < 0.46) return 'hipped';
+      return 'flat';
+    }
+    if (styleId === 3 && topH <= 11.5 && areaM2 >= 220) {
+      if (h < 0.48) return 'gabled';
+      if (h < 0.64) return 'sawtooth';
+      return 'flat';
+    }
+    return 'flat';
+  }
+  if (region === 3) { // Europe
+    if (styleId === 0 && topH <= 12.5 && areaM2 < 320) {
+      if (h < 0.52) return 'gabled';
+      if (h < 0.76) return 'hipped';
+      if (h < 0.90) return 'mansard';
+      return 'flat';
+    }
+    if ((styleId === 0 || styleId === 2) && topH > 12.5 && topH <= 24.0 && areaM2 < 750) {
+      if (h < 0.36) return 'mansard';
+      if (h < 0.60) return 'hipped';
+      return 'flat';
+    }
+    if (styleId === 2 && topH <= 12.5 && areaM2 < 450) {
+      if (h < 0.36) return 'gabled';
+      if (h < 0.58) return 'hipped';
+      if (h < 0.72) return 'mansard';
+      return 'flat';
+    }
+    if (styleId === 3 && topH <= 11.5 && areaM2 >= 220) {
+      if (h < 0.40) return 'gabled';
+      if (h < 0.62) return 'sawtooth';
+      return 'flat';
+    }
+    return 'flat';
+  }
+  // North America / Global
+  if (styleId === 0 && topH <= 9.5 && areaM2 < 260) {
+    if (h < 0.58) return 'gabled';
     if (h < 0.84) return 'hipped';
     return 'flat';
   }
   if (styleId === 2 && topH <= 12.5 && areaM2 < 450) {
-    if (h < 0.26) return 'gabled';
-    if (h < 0.42) return 'hipped';
+    if (h < 0.22) return 'gabled';
+    if (h < 0.36) return 'hipped';
     return 'flat';
   }
   if (styleId === 3 && topH <= 11.5 && areaM2 >= 220) {
-    return h < 0.50 ? 'gabled' : 'flat';
+    if (h < 0.42) return 'gabled';
+    if (h < 0.56) return 'sawtooth';
+    return 'flat';
   }
   return 'flat';
+}
+
+interface ObbFrame {
+  ax: number; az: number;
+  rx: number; rz: number;
+  ox: number; oz: number;
+  lenU: number; lenV: number;
+}
+
+function computeObbFrame(
+  pts: { x: number; z: number }[],
+  cx: number,
+  cz: number,
+  across: boolean,
+): ObbFrame {
+  let ax = 1, az = 0, bestL = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const l = Math.hypot(b.x - a.x, b.z - a.z);
+    if (l > bestL) { bestL = l; ax = (b.x - a.x) / l; az = (b.z - a.z) / l; }
+  }
+  let rx = -az, rz = ax;
+  const projRange = (ux: number, uz: number): [number, number] => {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of pts) {
+      const d = (p.x - cx) * ux + (p.z - cz) * uz;
+      if (d < lo) lo = d;
+      if (d > hi) hi = d;
+    }
+    return [lo, hi];
+  };
+  let [uMin, uMax] = projRange(ax, az);
+  let [vMin, vMax] = projRange(rx, rz);
+  let lenU = uMax - uMin, lenV = vMax - vMin;
+  if ((lenV > lenU) !== across) {
+    [ax, rx] = [rx, ax];
+    [az, rz] = [rz, az];
+    [uMin, vMin] = [vMin, uMin];
+    [uMax, vMax] = [vMax, uMax];
+    [lenU, lenV] = [lenV, lenU];
+  }
+  const uMid = 0.5 * (uMin + uMax);
+  const vMid = 0.5 * (vMin + vMax);
+  return {
+    ax, az, rx, rz,
+    ox: cx + ax * uMid + rx * vMid,
+    oz: cz + az * uMid + rz * vMid,
+    lenU: Math.max(0.5, lenU),
+    lenV: Math.max(0.5, lenV),
+  };
+}
+
+function clipPolyByLine(
+  poly: { x: number; z: number }[],
+  ox: number, oz: number, rx: number, rz: number, sideSign: number,
+): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = [];
+  const n = poly.length;
+  if (n < 3) return out;
+  const evalS = (p: { x: number; z: number }) => sideSign * ((p.x - ox) * rx + (p.z - oz) * rz);
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const da = evalS(a), db = evalS(b);
+    const inA = da >= -1e-6, inB = db >= -1e-6;
+    if (inA) out.push(a);
+    if ((inA && !inB) || (!inA && inB)) {
+      const denom = da - db;
+      if (Math.abs(denom) > 1e-9) {
+        const t = Math.max(0, Math.min(1, da / denom));
+        const ip = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+        const last = out[out.length - 1];
+        if (!last || Math.hypot(ip.x - last.x, ip.z - last.z) > 1e-4) out.push(ip);
+      }
+    }
+  }
+  if (out.length >= 2) {
+    const f = out[0], l = out[out.length - 1];
+    if (Math.hypot(l.x - f.x, l.z - f.z) < 1e-4) out.pop();
+  }
+  return out;
+}
+
+function makeEaveRing(
+  pts: { x: number; z: number }[],
+  cx: number,
+  cz: number,
+  outM: number,
+): { x: number; z: number }[] {
+  return pts.map((p) => {
+    const dx = p.x - cx, dz = p.z - cz;
+    const d = Math.hypot(dx, dz);
+    const sc = d > 1e-3 ? (d + outM) / d : 1;
+    return { x: cx + dx * sc, z: cz + dz * sc };
+  });
 }
 
 function isStarShapedCCW(pts: { x: number; z: number }[], cx: number, cz: number): boolean {
@@ -347,6 +558,7 @@ export function buildMergedBuildingGeometry(
   const mPerDegLat = 110574.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const maxR2 = maxRadiusM * maxRadiusM;
+  const region = roofRegionCode(centerLat, centerLon);
 
   const posOut: number[] = [];
   const normOut: number[] = [];
@@ -459,42 +671,116 @@ export function buildMergedBuildingGeometry(
     const roofTris = triangulatePolygonXZ(oriented);
     if (roofTris.length < 3) continue;
 
-    // 420m 밖의 원거리 건물은 명시적 roof:shape 태그가 없으면 평지붕으로 단순화해 박공/모임지붕 정점 수를 절약
-    let roofShape: RoofShape = (distSq > (IS_WEB ? 950 * 950 : 420 * 420) && !el.tags?.['roof:shape'])
+    const roofAcross = (el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across';
+    const roofDirDeg = parseRoofDirectionDeg(el.tags?.['roof:direction']);
+    // 원거리 건물이나 공중 적층 building:part(minH > 0.2)는 명시적 roof:shape 태그가 없으면 평지붕으로 유지
+    let roofShape: RoofShape = ((distSq > (IS_WEB ? 950 * 950 : 420 * 420) || minH > 0.2) && !el.tags?.['roof:shape'])
       ? 'flat'
-      : classifyRoofShape(el.tags, styleId, topH, areaM2, cx, cz);
+      : classifyRoofShape(el.tags, styleId, topH, areaM2, cx, cz, region);
     const span = Math.min(maxX - minX, maxZ - minZ);
     const explicitRoofH = parseLengthM(el.tags?.['roof:height']);
-    let ridgeH = explicitRoofH ?? (
-      roofShape === 'dome'
-        ? Math.min(5.2, Math.max(1.8, span * 0.30))
-        : roofShape === 'skillion'
-          ? Math.min(2.6, Math.max(1.0, span * 0.16))
-          : styleId === 3
-            ? Math.min(2.2, Math.max(1.1, span * 0.11))
-            : Math.min(3.6, Math.max(1.3, span * 0.24))
-    );
+    const maxRoofH = Math.max(0.4, topH - minH - 0.1);
+    const ridgeH = explicitRoofH != null
+      ? Math.min(explicitRoofH, maxRoofH)
+      : (
+        roofShape === 'dome'
+          ? Math.min(5.2, Math.max(1.8, span * 0.30))
+          : roofShape === 'skillion'
+            ? Math.min(2.6, Math.max(1.0, span * 0.16))
+            : roofShape === 'mansard'
+              ? Math.min(3.4, Math.max(1.8, span * 0.18))
+              : roofShape === 'sawtooth'
+                ? Math.min(2.2, Math.max(1.1, span * 0.12))
+                : styleId === 3
+                  ? Math.min(2.2, Math.max(1.1, span * 0.11))
+                  : Math.min(3.6, Math.max(1.3, span * 0.24))
+      );
     if (topH - minH < 2.2) roofShape = 'flat';
-    const eaveH = roofShape === 'flat' ? topH : Math.max(minH + 0.6, topH - ridgeH * 0.40);
-    const peakH = eaveH + ridgeH;
+    const eaveH = roofShape === 'flat'
+      ? topH
+      : explicitRoofH != null
+        ? Math.max(minH, topH - ridgeH)
+        : Math.max(minH + 0.6, topH - ridgeH * 0.40);
+    const peakH = roofShape === 'flat' ? topH : (explicitRoofH != null ? topH : eaveH + ridgeH);
 
     const starOk = roofShape !== 'flat' && roofShape !== 'skillion' ? isStarShapedCCW(oriented, cx, cz) : false;
-    if (roofShape === 'gabled' && oriented.length !== 4) {
+    const obb: ObbFrame = roofShape !== 'flat'
+      ? computeObbFrame(oriented, cx, cz, roofAcross)
+      : { ax: 1, az: 0, rx: 0, rz: 1, ox: cx, oz: cz, lenU: 1, lenV: 1 };
+
+    if (roofShape === 'sawtooth' && (oriented.length !== 4 || obb.lenU < 14)) {
+      roofShape = 'gabled';
+    }
+    if (roofShape === 'half-hipped' && oriented.length !== 4) {
       roofShape = starOk ? 'hipped' : 'flat';
-    } else if ((roofShape === 'hipped' || roofShape === 'pyramidal' || roofShape === 'dome') && !starOk) {
+    }
+    if (roofShape === 'mansard' && !starOk) {
+      roofShape = 'flat';
+    }
+    if ((roofShape === 'hipped' || roofShape === 'pyramidal' || roofShape === 'dome') && !starOk) {
       roofShape = 'flat';
     }
 
-    // 3. 지붕 기하 생성 (flat / gabled / hipped / pyramidal / dome / skillion)
+    let hasMultiGable = false;
+    let halfA: { x: number; z: number }[] = [];
+    let halfB: { x: number; z: number }[] = [];
+    let trisA: number[] = [];
+    let trisB: number[] = [];
+    if (roofShape === 'gabled' && oriented.length !== 4) {
+      if (oriented.length <= 12) {
+        halfA = clipPolyByLine(oriented, obb.ox, obb.oz, obb.rx, obb.rz, -1);
+        halfB = clipPolyByLine(oriented, obb.ox, obb.oz, obb.rx, obb.rz, +1);
+        trisA = triangulatePolygonXZ(halfA);
+        trisB = triangulatePolygonXZ(halfB);
+        if (halfA.length >= 3 && halfB.length >= 3 && trisA.length >= 3 && trisB.length >= 3) {
+          hasMultiGable = true;
+        } else {
+          roofShape = starOk ? 'hipped' : 'flat';
+        }
+      } else {
+        roofShape = starOk ? 'hipped' : 'flat';
+      }
+    }
+
+    const eaveR2 = IS_WEB ? 720 * 720 : 420 * 420;
+    const eaveOut = (distSq <= eaveR2 && span >= 4) ? Math.min(0.38, span * 0.08) : 0;
+    const eaveTipH = eaveOut > 0
+      ? Math.max(minH + 0.3, eaveH - eaveOut * (ridgeH / Math.max(1.5, obb.lenV * 0.5)))
+      : eaveH;
+
+    const emitSoffitEdge = (
+      a: { x: number; z: number }, b: { x: number; z: number },
+      ae: { x: number; z: number }, be: { x: number; z: number }, tipY: number,
+    ) => {
+      pushTri(a.x, eaveH, a.z, ae.x, tipY, ae.z, b.x, eaveH, b.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      pushTri(b.x, eaveH, b.z, ae.x, tipY, ae.z, be.x, tipY, be.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+    };
+
+    const multiGableAt = (x: number, z: number) => {
+      const v = Math.abs((x - obb.ox) * obb.rx + (z - obb.oz) * obb.rz);
+      const f = 1 - Math.min(1, v / Math.max(0.5, obb.lenV * 0.5));
+      return eaveH + ridgeH * f;
+    };
+
+    // 3. 지붕 기하 생성 (9종: flat / gabled / hipped / pyramidal / dome / skillion / mansard / half-hipped / sawtooth)
     let skillionHeightAt: ((x: number, z: number) => number) | null = null;
     if (roofShape === 'skillion') {
-      let cxx = 0, czz = 0, cxz = 0;
-      for (const p of oriented) {
-        const dx = p.x - cx, dz = p.z - cz;
-        cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+      let vx: number, vz: number;
+      if (roofDirDeg != null) {
+        // OSM S3DB roof:direction은 내리막(마루→처마) 방위각(0=N, 90=E). (+x=동, +z=남)에서 오르막 벡터는 (-sin, +cos).
+        const rad = (roofDirDeg * Math.PI) / 180;
+        vx = -Math.sin(rad);
+        vz = Math.cos(rad);
+      } else {
+        let cxx = 0, czz = 0, cxz = 0;
+        for (const p of oriented) {
+          const dx = p.x - cx, dz = p.z - cz;
+          cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+        }
+        const theta = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+        vx = -Math.sin(theta);
+        vz = Math.cos(theta);
       }
-      const theta = 0.5 * Math.atan2(2 * cxz, cxx - czz);
-      const vx = -Math.sin(theta), vz = Math.cos(theta);
       let vMin = Infinity, vMax = -Infinity;
       for (const p of oriented) {
         const pv = (p.x - cx) * vx + (p.z - cz) * vz;
@@ -515,17 +801,39 @@ export function buildMergedBuildingGeometry(
       const e12 = Math.hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
         + Math.hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
       let shift = e12 < e01 ? 1 : 0;
-      if ((el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across') shift = 1 - shift;
-      const p0 = oriented[shift % 4];
-      const p1 = oriented[(shift + 1) % 4];
-      const p2 = oriented[(shift + 2) % 4];
-      const p3 = oriented[(shift + 3) % 4];
-      const m0 = { x: (p0.x + p1.x) * 0.5, z: (p0.z + p1.z) * 0.5 };
-      const m1 = { x: (p2.x + p3.x) * 0.5, z: (p2.z + p3.z) * 0.5 };
-      pushRoofTri(p1.x, eaveH, p1.z, p2.x, eaveH, p2.z, m1.x, peakH, m1.z, cx, cz, styleId);
-      pushRoofTri(p1.x, eaveH, p1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
-      pushRoofTri(p3.x, eaveH, p3.z, p0.x, eaveH, p0.z, m0.x, peakH, m0.z, cx, cz, styleId);
-      pushRoofTri(p3.x, eaveH, p3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+      if (roofAcross) shift = 1 - shift;
+      const wp0 = oriented[shift % 4];
+      const wp1 = oriented[(shift + 1) % 4];
+      const wp2 = oriented[(shift + 2) % 4];
+      const wp3 = oriented[(shift + 3) % 4];
+      if (eaveOut > 0) {
+        const er = makeEaveRing(oriented, cx, cz, eaveOut);
+        const p0 = er[shift % 4], p1 = er[(shift + 1) % 4], p2 = er[(shift + 2) % 4], p3 = er[(shift + 3) % 4];
+        const m0 = { x: (p0.x + p1.x) * 0.5, z: (p0.z + p1.z) * 0.5 };
+        const m1 = { x: (p2.x + p3.x) * 0.5, z: (p2.z + p3.z) * 0.5 };
+        pushRoofTri(p1.x, eaveTipH, p1.z, p2.x, eaveTipH, p2.z, m1.x, peakH, m1.z, cx, cz, styleId);
+        pushRoofTri(p1.x, eaveTipH, p1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
+        pushRoofTri(p3.x, eaveTipH, p3.z, p0.x, eaveTipH, p0.z, m0.x, peakH, m0.z, cx, cz, styleId);
+        pushRoofTri(p3.x, eaveTipH, p3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+        emitSoffitEdge(wp1, wp2, p1, p2, eaveTipH);
+        emitSoffitEdge(wp3, wp0, p3, p0, eaveTipH);
+      } else {
+        const m0 = { x: (wp0.x + wp1.x) * 0.5, z: (wp0.z + wp1.z) * 0.5 };
+        const m1 = { x: (wp2.x + wp3.x) * 0.5, z: (wp2.z + wp3.z) * 0.5 };
+        pushRoofTri(wp1.x, eaveH, wp1.z, wp2.x, eaveH, wp2.z, m1.x, peakH, m1.z, cx, cz, styleId);
+        pushRoofTri(wp1.x, eaveH, wp1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
+        pushRoofTri(wp3.x, eaveH, wp3.z, wp0.x, eaveH, wp0.z, m0.x, peakH, m0.z, cx, cz, styleId);
+        pushRoofTri(wp3.x, eaveH, wp3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+      }
+    } else if (roofShape === 'gabled' && hasMultiGable) {
+      for (let t = 0; t < trisA.length; t += 3) {
+        const a = halfA[trisA[t]], b = halfA[trisA[t + 1]], c = halfA[trisA[t + 2]];
+        pushRoofTri(a.x, multiGableAt(a.x, a.z), a.z, c.x, multiGableAt(c.x, c.z), c.z, b.x, multiGableAt(b.x, b.z), b.z, cx, cz, styleId);
+      }
+      for (let t = 0; t < trisB.length; t += 3) {
+        const a = halfB[trisB[t]], b = halfB[trisB[t + 1]], c = halfB[trisB[t + 2]];
+        pushRoofTri(a.x, multiGableAt(a.x, a.z), a.z, c.x, multiGableAt(c.x, c.z), c.z, b.x, multiGableAt(b.x, b.z), b.z, cx, cz, styleId);
+      }
     } else if (roofShape === 'dome') {
       const midH = eaveH + ridgeH * 0.78;
       const ring55 = oriented.map(p => ({ x: cx + (p.x - cx) * 0.55, z: cz + (p.z - cz) * 0.55 }));
@@ -536,10 +844,144 @@ export function buildMergedBuildingGeometry(
         pushRoofTri(a.x, eaveH, a.z, a2.x, midH, a2.z, b2.x, midH, b2.z, cx, cz, styleId);
         pushRoofTri(a2.x, midH, a2.z, cx, peakH, cz, b2.x, midH, b2.z, cx, cz, styleId);
       }
-    } else if (roofShape === 'hipped' || roofShape === 'pyramidal') {
+    } else if (roofShape === 'mansard') {
+      const insetF = Math.min(0.22, Math.max(0.12, 1.4 / Math.max(2, span * 0.5)));
+      const innerRing = oriented.map(p => ({ x: p.x + (cx - p.x) * insetF, z: p.z + (cz - p.z) * insetF }));
       for (let i = 0; i < oriented.length; i++) {
-        const a = oriented[i], b = oriented[(i + 1) % oriented.length];
-        pushRoofTri(a.x, eaveH, a.z, cx, peakH, cz, b.x, eaveH, b.z, cx, cz, styleId);
+        const j = (i + 1) % oriented.length;
+        const a = oriented[i], b = oriented[j], ai = innerRing[i], bi = innerRing[j];
+        pushRoofTri(a.x, eaveH, a.z, bi.x, peakH, bi.z, b.x, eaveH, b.z, cx, cz, styleId);
+        pushRoofTri(a.x, eaveH, a.z, ai.x, peakH, ai.z, bi.x, peakH, bi.z, cx, cz, styleId);
+      }
+      for (let t = 0; t < roofTris.length; t += 3) {
+        const a = innerRing[roofTris[t]], b = innerRing[roofTris[t + 1]], c = innerRing[roofTris[t + 2]];
+        pushTri(a.x, peakH, a.z, c.x, peakH, c.z, b.x, peakH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      }
+    } else if (roofShape === 'half-hipped' && oriented.length === 4) {
+      const e01 = Math.hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
+        + Math.hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
+      const e12 = Math.hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
+        + Math.hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
+      let shift = e12 < e01 ? 1 : 0;
+      if (roofAcross) shift = 1 - shift;
+      let baseRing = oriented;
+      let baseY = eaveH;
+      if (eaveOut > 0) {
+        baseRing = makeEaveRing(oriented, cx, cz, eaveOut);
+        baseY = eaveTipH;
+        for (let k = 0; k < 4; k++) {
+          const kn = (k + 1) % 4;
+          emitSoffitEdge(oriented[k], oriented[kn], baseRing[k], baseRing[kn], eaveTipH);
+        }
+      }
+      const p0 = baseRing[shift % 4], p1 = baseRing[(shift + 1) % 4], p2 = baseRing[(shift + 2) % 4], p3 = baseRing[(shift + 3) % 4];
+      const midH = eaveH + ridgeH * 0.56;
+      const uF = 0.18, vF = 0.24;
+      const q0 = { x: p0.x + (p3.x - p0.x) * uF + (p1.x - p0.x) * vF, z: p0.z + (p3.z - p0.z) * uF + (p1.z - p0.z) * vF };
+      const q1 = { x: p1.x + (p2.x - p1.x) * uF + (p0.x - p1.x) * vF, z: p1.z + (p2.z - p1.z) * uF + (p0.z - p1.z) * vF };
+      const q2 = { x: p2.x + (p1.x - p2.x) * uF + (p3.x - p2.x) * vF, z: p2.z + (p1.z - p2.z) * uF + (p3.z - p2.z) * vF };
+      const q3 = { x: p3.x + (p0.x - p3.x) * uF + (p2.x - p3.x) * vF, z: p3.z + (p0.z - p3.z) * uF + (p2.z - p3.z) * vF };
+      const r0 = { x: (q0.x + q1.x) * 0.5, z: (q0.z + q1.z) * 0.5 };
+      const r1 = { x: (q2.x + q3.x) * 0.5, z: (q2.z + q3.z) * 0.5 };
+      pushRoofTri(p0.x, baseY, p0.z, q1.x, midH, q1.z, p1.x, baseY, p1.z, cx, cz, styleId);
+      pushRoofTri(p0.x, baseY, p0.z, q0.x, midH, q0.z, q1.x, midH, q1.z, cx, cz, styleId);
+      pushRoofTri(p2.x, baseY, p2.z, q3.x, midH, q3.z, p3.x, baseY, p3.z, cx, cz, styleId);
+      pushRoofTri(p2.x, baseY, p2.z, q2.x, midH, q2.z, q3.x, midH, q3.z, cx, cz, styleId);
+      pushRoofTri(p1.x, baseY, p1.z, q2.x, midH, q2.z, p2.x, baseY, p2.z, cx, cz, styleId);
+      pushRoofTri(p1.x, baseY, p1.z, q1.x, midH, q1.z, q2.x, midH, q2.z, cx, cz, styleId);
+      pushRoofTri(p3.x, baseY, p3.z, q0.x, midH, q0.z, p0.x, baseY, p0.z, cx, cz, styleId);
+      pushRoofTri(p3.x, baseY, p3.z, q3.x, midH, q3.z, q0.x, midH, q0.z, cx, cz, styleId);
+      pushRoofTri(q1.x, midH, q1.z, r1.x, peakH, r1.z, q2.x, midH, q2.z, cx, cz, styleId);
+      pushRoofTri(q1.x, midH, q1.z, r0.x, peakH, r0.z, r1.x, peakH, r1.z, cx, cz, styleId);
+      pushRoofTri(q3.x, midH, q3.z, r0.x, peakH, r0.z, q0.x, midH, q0.z, cx, cz, styleId);
+      pushRoofTri(q3.x, midH, q3.z, r1.x, peakH, r1.z, r0.x, peakH, r0.z, cx, cz, styleId);
+      const emitUpperGable = (ga: { x: number; z: number }, gb: { x: number; z: number }, apex: { x: number; z: number }) => {
+        const gex = gb.x - ga.x, gez = gb.z - ga.z;
+        const gLen = Math.hypot(gex, gez);
+        if (gLen < 0.15) return;
+        pushTri(ga.x, midH, ga.z, apex.x, peakH, apex.z, gb.x, midH, gb.z, gez / gLen, 0, -gex / gLen, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      };
+      emitUpperGable(q0, q1, r0);
+      emitUpperGable(q2, q3, r1);
+    } else if (roofShape === 'sawtooth' && oriented.length === 4) {
+      const e01 = Math.hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
+        + Math.hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
+      const e12 = Math.hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
+        + Math.hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
+      let shift = e12 < e01 ? 1 : 0;
+      if (roofAcross) shift = 1 - shift;
+      const p0 = oriented[shift % 4], p1 = oriented[(shift + 1) % 4], p2 = oriented[(shift + 2) % 4], p3 = oriented[(shift + 3) % 4];
+      const nTeeth = Math.max(2, Math.min(4, Math.round(obb.lenU / 9)));
+      let nxA = p0.z - p3.z, nzA = -(p0.x - p3.x);
+      const lA = Math.hypot(nxA, nzA); if (lA > 1e-4) { nxA /= lA; nzA /= lA; }
+      let nxB = p2.z - p1.z, nzB = -(p2.x - p1.x);
+      const lB = Math.hypot(nxB, nzB); if (lB > 1e-4) { nxB /= lB; nzB /= lB; }
+      for (let k = 0; k < nTeeth; k++) {
+        const t0 = k / nTeeth, t1 = (k + 1) / nTeeth, tP = t0 + (t1 - t0) * 0.25;
+        const a0 = { x: p0.x + (p3.x - p0.x) * t0, z: p0.z + (p3.z - p0.z) * t0 };
+        const b0 = { x: p1.x + (p2.x - p1.x) * t0, z: p1.z + (p2.z - p1.z) * t0 };
+        const aP = { x: p0.x + (p3.x - p0.x) * tP, z: p0.z + (p3.z - p0.z) * tP };
+        const bP = { x: p1.x + (p2.x - p1.x) * tP, z: p1.z + (p2.z - p1.z) * tP };
+        const a1 = { x: p0.x + (p3.x - p0.x) * t1, z: p0.z + (p3.z - p0.z) * t1 };
+        const b1 = { x: p1.x + (p2.x - p1.x) * t1, z: p1.z + (p2.z - p1.z) * t1 };
+        pushRoofTri(a0.x, eaveH, a0.z, b0.x, eaveH, b0.z, bP.x, peakH, bP.z, cx, cz, styleId);
+        pushRoofTri(a0.x, eaveH, a0.z, bP.x, peakH, bP.z, aP.x, peakH, aP.z, cx, cz, styleId);
+        pushRoofTri(aP.x, peakH, aP.z, bP.x, peakH, bP.z, b1.x, eaveH, b1.z, cx, cz, styleId);
+        pushRoofTri(aP.x, peakH, aP.z, b1.x, eaveH, b1.z, a1.x, eaveH, a1.z, cx, cz, styleId);
+        pushTri(a1.x, eaveH, a1.z, aP.x, peakH, aP.z, a0.x, eaveH, a0.z, nxA, 0, nzA, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        pushTri(b0.x, eaveH, b0.z, bP.x, peakH, bP.z, b1.x, eaveH, b1.z, nxB, 0, nzB, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      }
+    } else if (roofShape === 'hipped' || roofShape === 'pyramidal') {
+      let roofPts = oriented;
+      let baseY = eaveH;
+      if (eaveOut > 0) {
+        roofPts = makeEaveRing(oriented, cx, cz, eaveOut);
+        baseY = eaveTipH;
+        for (let i = 0; i < oriented.length; i++) {
+          const j = (i + 1) % oriented.length;
+          emitSoffitEdge(oriented[i], oriented[j], roofPts[i], roofPts[j], eaveTipH);
+        }
+      }
+      let useRidge = false;
+      let r0 = { x: cx, z: cz }, r1 = { x: cx, z: cz };
+      if (roofShape === 'hipped' && obb.lenU > obb.lenV * 1.12) {
+        const inset = Math.min(obb.lenU * 0.48, obb.lenV * 0.45);
+        let ridgeHalf = Math.max(0, obb.lenU * 0.5 - inset);
+        if (ridgeHalf >= 0.35) {
+          r0 = { x: obb.ox - obb.ax * ridgeHalf, z: obb.oz - obb.az * ridgeHalf };
+          r1 = { x: obb.ox + obb.ax * ridgeHalf, z: obb.oz + obb.az * ridgeHalf };
+          if (isStarShapedCCW(oriented, r0.x, r0.z) && isStarShapedCCW(oriented, r1.x, r1.z)) {
+            useRidge = true;
+          } else {
+            ridgeHalf *= 0.5;
+            if (ridgeHalf >= 0.35) {
+              r0 = { x: obb.ox - obb.ax * ridgeHalf, z: obb.oz - obb.az * ridgeHalf };
+              r1 = { x: obb.ox + obb.ax * ridgeHalf, z: obb.oz + obb.az * ridgeHalf };
+              useRidge = isStarShapedCCW(oriented, r0.x, r0.z) && isStarShapedCCW(oriented, r1.x, r1.z);
+            }
+          }
+        }
+      }
+      if (useRidge) {
+        for (let i = 0; i < roofPts.length; i++) {
+          const a = roofPts[i], b = roofPts[(i + 1) % roofPts.length];
+          const ua = (a.x - obb.ox) * obb.ax + (a.z - obb.oz) * obb.az;
+          const ub = (b.x - obb.ox) * obb.ax + (b.z - obb.oz) * obb.az;
+          const sa = ua >= 0 ? 1 : 0, sb = ub >= 0 ? 1 : 0;
+          if (sa === sb) {
+            const r = sa === 1 ? r1 : r0;
+            pushRoofTri(a.x, baseY, a.z, r.x, peakH, r.z, b.x, baseY, b.z, cx, cz, styleId);
+          } else {
+            const ra = sa === 1 ? r1 : r0, rb = sb === 1 ? r1 : r0;
+            pushRoofTri(a.x, baseY, a.z, ra.x, peakH, ra.z, b.x, baseY, b.z, cx, cz, styleId);
+            pushRoofTri(b.x, baseY, b.z, ra.x, peakH, ra.z, rb.x, peakH, rb.z, cx, cz, styleId);
+          }
+        }
+      } else {
+        for (let i = 0; i < roofPts.length; i++) {
+          const a = roofPts[i], b = roofPts[(i + 1) % roofPts.length];
+          pushRoofTri(a.x, baseY, a.z, cx, peakH, cz, b.x, baseY, b.z, cx, cz, styleId);
+        }
       }
     } else {
       for (let t = 0; t < roofTris.length; t += 3) {
@@ -649,22 +1091,43 @@ export function buildMergedBuildingGeometry(
       const u0 = uAcc;
       const u1 = uAcc + eLen;
       uAcc = u1;
-      const hA = skillionHeightAt ? skillionHeightAt(a.x, a.z) : eaveH;
-      const hB = skillionHeightAt ? skillionHeightAt(b.x, b.z) : eaveH;
-      const vTopA = hA - winBaseH;
-      const vTopB = hB - winBaseH;
-      pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
-      pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+      if (hasMultiGable) {
+        const va = (a.x - obb.ox) * obb.rx + (a.z - obb.oz) * obb.rz;
+        const vb = (b.x - obb.ox) * obb.rx + (b.z - obb.oz) * obb.rz;
+        const hA = multiGableAt(a.x, a.z);
+        const hB = multiGableAt(b.x, b.z);
+        if ((va < -1e-4 && vb > 1e-4) || (va > 1e-4 && vb < -1e-4)) {
+          const t = va / (va - vb);
+          const mx = a.x + ex * t, mz = a.z + ez * t;
+          const um = u0 + eLen * t;
+          const vTopA = hA - winBaseH, vTopM = peakH - winBaseH, vTopB = hB - winBaseH;
+          pushTri(a.x, baseH, a.z, a.x, hA, a.z, mx, peakH, mz, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, um, vTopM, winCols, winRows, styleId);
+          pushTri(a.x, baseH, a.z, mx, peakH, mz, mx, baseH, mz, nx, 0, nz, cx, cz, u0, vBot, um, vTopM, um, vBot, winCols, winRows, styleId);
+          pushTri(mx, baseH, mz, mx, peakH, mz, b.x, hB, b.z, nx, 0, nz, cx, cz, um, vBot, um, vTopM, u1, vTopB, winCols, winRows, styleId);
+          pushTri(mx, baseH, mz, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, um, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+        } else {
+          const vTopA = hA - winBaseH, vTopB = hB - winBaseH;
+          pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
+          pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+        }
+      } else {
+        const hA = skillionHeightAt ? skillionHeightAt(a.x, a.z) : eaveH;
+        const hB = skillionHeightAt ? skillionHeightAt(b.x, b.z) : eaveH;
+        const vTopA = hA - winBaseH;
+        const vTopB = hB - winBaseH;
+        pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
+        pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+      }
     }
 
-    // 박공(gabled) 양 끝 벽면 삼각형 마감 (벽면 재질과 동일하게 연결)
+    // 박공(gabled) 양 끝 벽면 삼각형 마감 (4각형 박공만; 다각형 박공은 외벽 루프에서 자동 마감)
     if (roofShape === 'gabled' && oriented.length === 4) {
       const e01 = Math.hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
         + Math.hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
       const e12 = Math.hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
         + Math.hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
       let shift = e12 < e01 ? 1 : 0;
-      if ((el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across') shift = 1 - shift;
+      if (roofAcross) shift = 1 - shift;
       const p0 = oriented[shift % 4];
       const p1 = oriented[(shift + 1) % 4];
       const p2 = oriented[(shift + 2) % 4];
@@ -679,6 +1142,16 @@ export function buildMergedBuildingGeometry(
       };
       emitGableCap(p0, p1);
       emitGableCap(p2, p3);
+    }
+
+    // 공중 적층/캔틸레버 building:part(minH > 0.2) 밑면 소피트 캡 마감 (법선 -Y)
+    if (minH > 0.2) {
+      for (let t = 0; t < roofTris.length; t += 3) {
+        const a = oriented[roofTris[t]];
+        const b = oriented[roofTris[t + 1]];
+        const c = oriented[roofTris[t + 2]];
+        pushTri(a.x, minH, a.z, b.x, minH, b.z, c.x, minH, c.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      }
     }
 
     pickBuilder.add(cx, cz, topH, baseH, oriented);
@@ -830,7 +1303,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v3_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v6_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -841,7 +1314,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v3_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v6_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -911,17 +1384,30 @@ async function fetchBuildingsFromMvt(
       if (f.type !== 3) continue;
       if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
       const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
+      const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
       const bClass = typeof f.props.building === 'string' ? f.props.building
+        : typeof f.props['building:part'] === 'string' ? f.props['building:part']
         : typeof f.props.class === 'string' ? f.props.class
         : typeof f.props.type === 'string' ? f.props.type : undefined;
-      const needsInfer = isUntaggedLowHeight(rawH, bClass);
+      const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
       const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
-      const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
       const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
         : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
+      const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
+        : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
+      const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction'])
+        : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction']
+        : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction)
+        : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
+      const rLevelsNum = typeof f.props['roof:levels'] === 'number' ? f.props['roof:levels']
+        : typeof f.props['roof:levels'] === 'string' ? parseFloat(f.props['roof:levels'])
+        : typeof f.props.roof_levels === 'number' ? f.props.roof_levels
+        : typeof f.props.roof_levels === 'string' ? parseFloat(f.props.roof_levels) : NaN;
       const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
         : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
-        : typeof f.props.roof_height === 'number' ? String(f.props.roof_height) : undefined;
+        : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
+        : typeof f.props.roof_height === 'string' ? f.props.roof_height
+        : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
       for (const ring of extractOuterRings(f.rings)) {
         if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
         const { cx, cy } = ringCenterTile(ring);
@@ -932,6 +1418,9 @@ async function fetchBuildingsFromMvt(
         if (bClass) tags.building = bClass;
         if (rShape) tags['roof:shape'] = rShape;
         if (rHeight) tags['roof:height'] = rHeight;
+        if (rOrient) tags['roof:orientation'] = rOrient;
+        if (rDir) tags['roof:direction'] = rDir;
+        if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
         elements.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)) });
       }
     }
@@ -940,13 +1429,77 @@ async function fetchBuildingsFromMvt(
   return { elements, partial: okTiles.length < tiles.length };
 }
 
+function pointInRingLatLon(lat: number, lon: number, ring: OsmBuildingPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const yi = ring[i].lat, xi = ring[i].lon;
+    const yj = ring[j].lat, xj = ring[j].lon;
+    if (((yi > lat) !== (yj > lat)) && (lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function ringMetricsLatLon(ring: OsmBuildingPoint[]) {
+  let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+  let sLat = 0, sLon = 0, area2 = 0;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = ring[(i + 1) % n];
+    if (a.lat < minLat) minLat = a.lat;
+    if (a.lat > maxLat) maxLat = a.lat;
+    if (a.lon < minLon) minLon = a.lon;
+    if (a.lon > maxLon) maxLon = a.lon;
+    sLat += a.lat; sLon += a.lon;
+    area2 += a.lon * b.lat - b.lon * a.lat;
+  }
+  return { minLat, maxLat, minLon, maxLon, cLat: sLat / n, cLon: sLon / n, area: Math.abs(area2) * 0.5 };
+}
+
+/**
+ * Overpass 폴백에서 building 외곽과 building:part 가 함께 내려올 때,
+ * part 들이 외곽 면적의 55% 이상을 덮는 부모 building 외곽만 숨겨 Z-fighting 을 방지합니다.
+ */
+function filterOverpassBuildingParts(
+  outlines: OsmBuildingElement[],
+  parts: OsmBuildingElement[],
+): OsmBuildingElement[] {
+  if (parts.length === 0) return outlines;
+  const partMeta = parts
+    .filter((p) => p.geometry && p.geometry.length >= 3)
+    .map((p) => ({ el: p, ...ringMetricsLatLon(p.geometry!) }));
+  const kept: OsmBuildingElement[] = [];
+  for (const ol of outlines) {
+    const g = ol.geometry;
+    if (!g || g.length < 3) continue;
+    const m = ringMetricsLatLon(g);
+    if (m.area <= 0) continue;
+    let covered = 0;
+    for (let i = 0; i < partMeta.length; i++) {
+      const pm = partMeta[i];
+      if (pm.cLat < m.minLat || pm.cLat > m.maxLat || pm.cLon < m.minLon || pm.cLon > m.maxLon) continue;
+      if (pointInRingLatLon(pm.cLat, pm.cLon, g)) {
+        covered += pm.area;
+        if (covered >= m.area * 0.55) break;
+      }
+    }
+    if (covered < m.area * 0.55) kept.push(ol);
+  }
+  for (let i = 0; i < parts.length; i++) kept.push(parts[i]);
+  return kept;
+}
+
 async function fetchBuildingsFromOverpass(
   lat: number,
   lon: number,
   radiusM: number,
   signal: AbortSignal,
 ): Promise<OsmBuildingElement[]> {
-  const query = `[out:json][timeout:10];(way["building"](around:${Math.round(radiusM)},${lat.toFixed(5)},${lon.toFixed(5)});relation["building"](around:${Math.round(radiusM)},${lat.toFixed(5)},${lon.toFixed(5)}););out tags geom;`;
+  const r = Math.round(radiusM);
+  const la = lat.toFixed(5);
+  const lo = lon.toFixed(5);
+  const query = `[out:json][timeout:12];(way["building"](around:${r},${la},${lo});relation["building"](around:${r},${la},${lo});way["building:part"](around:${r},${la},${lo});relation["building:part"](around:${r},${la},${lo}););out tags geom;`;
   for (const base of OVERPASS_URLS) {
     if (signal.aborted) break;
     try {
@@ -954,19 +1507,26 @@ async function fetchBuildingsFromOverpass(
       if (!res.ok) continue;
       const json = await res.json();
       const rawEls: any[] = Array.isArray(json?.elements) ? json.elements : [];
-      const out: OsmBuildingElement[] = [];
+      const outlines: OsmBuildingElement[] = [];
+      const parts: OsmBuildingElement[] = [];
+      const pushEl = (item: OsmBuildingElement) => {
+        const bp = (item.tags?.['building:part'] ?? '').trim().toLowerCase();
+        if (bp === 'no') return;
+        if (bp) parts.push(item);
+        else outlines.push(item);
+      };
       for (const el of rawEls) {
         if (Array.isArray(el?.geometry)) {
-          out.push(el);
+          pushEl(el);
         } else if (el?.type === 'relation' && Array.isArray(el.members)) {
           for (const m of el.members) {
-            if (m?.role === 'outer' && Array.isArray(m.geometry)) {
-              out.push({ id: el.id, tags: el.tags, geometry: m.geometry });
+            if ((m?.role === 'outer' || m?.role === 'part') && Array.isArray(m.geometry)) {
+              pushEl({ id: el.id, tags: el.tags, geometry: m.geometry });
             }
           }
         }
       }
-      return out;
+      return filterOverpassBuildingParts(outlines, parts);
     } catch {
       // 다음 미러 시도
     }
@@ -975,8 +1535,8 @@ async function fetchBuildingsFromOverpass(
 }
 
 function explicitStyleHint(tags?: Record<string, string | undefined>): number {
-  const kind = (tags?.building ?? '').trim().toLowerCase();
-  if (!kind || kind === 'yes') return -1;
+  const kind = buildingKindTag(tags);
+  if (!kind || kind === 'yes' || kind === 'part') return -1;
   if (
     kind === 'apartments' || kind === 'residential' || kind === 'dormitory' ||
     kind === 'house' || kind === 'detached' || kind === 'semidetached_house' ||
@@ -1003,14 +1563,17 @@ function explicitStyleHint(tags?: Record<string, string | undefined>): number {
 function explicitRoofHint(tags?: Record<string, string | undefined>): number {
   const rs = (tags?.['roof:shape'] ?? '').trim().toLowerCase();
   if (rs === 'flat') return 0;
-  if (rs === 'gabled' || rs === 'half-hipped') return 1;
-  if (rs === 'hipped' || rs === 'mansard') return 2;
+  if (rs === 'gabled') return 1;
+  if (rs === 'hipped') return 2;
   if (rs === 'pyramidal' || rs === 'cone' || rs === 'onion') return 3;
   if (rs === 'dome' || rs === 'round') return 4;
   if (rs === 'skillion') return 5;
-  const kind = (tags?.building ?? '').trim().toLowerCase();
+  if (rs === 'mansard') return 6;
+  if (rs === 'half-hipped' || rs === 'gambrel') return 7;
+  if (rs === 'sawtooth') return 8;
+  const kind = buildingKindTag(tags);
   if (kind === 'church' || kind === 'cathedral') return 3;
-  if (kind === 'temple' || kind === 'shrine') return 2;
+  if (kind === 'temple' || kind === 'shrine') return 7;
   return -1;
 }
 
@@ -1043,7 +1606,9 @@ async function buildMergedBuildingGeometryNative(
     elemMeta[mOff + 3] = explicitStyleHint(el.tags);
     elemMeta[mOff + 4] = explicitRoofHint(el.tags);
     elemMeta[mOff + 5] = parseLengthM(el.tags?.['roof:height']) ?? -1;
-    elemMeta[mOff + 6] = (el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across' ? 1 : 0;
+    const isAcross = (el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across';
+    const rDirDeg = parseRoofDirectionDeg(el.tags?.['roof:direction']);
+    elemMeta[mOff + 6] = rDirDeg != null ? (isAcross ? 2000 : 1000) + rDirDeg : (isAcross ? 1 : 0);
     for (let j = 0; j < g.length; j++) {
       elemCoords[coordIdx++] = g[j].lat;
       elemCoords[coordIdx++] = g[j].lon;
@@ -1108,6 +1673,13 @@ async function fetchBuildingMesh(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
+    const plateauPromise = fetchPlateau3dOverlay(
+      lat,
+      lon,
+      Math.min(radiusM, PLATEAU_LOD2_RADIUS_M),
+      ctl.signal,
+    ).catch(() => null);
+
     let elements: OsmBuildingElement[];
     let partialMvt = false;
     const mvtCtl = new AbortController();
@@ -1126,9 +1698,16 @@ async function fetchBuildingMesh(
       clearTimeout(mvtTimer);
       ctl.signal.removeEventListener('abort', onOuterAbort);
     }
-    const data =
+
+    const plateauOverlay = await plateauPromise;
+    if (plateauOverlay && plateauOverlay.footprints.length > 0) {
+      elements = suppressOverlappingOsmElements(elements, plateauOverlay.footprints, lat, lon);
+    }
+
+    const osmData =
       (await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM)) ??
       buildMergedBuildingGeometry(elements, lat, lon, radiusM);
+    const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);

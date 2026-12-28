@@ -169,7 +169,7 @@ class ReactNativeXhrSource implements Source {
   }
 }
 
-export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers';
+export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers' | 'bldg3d-lod2' | 'bldg3d-lod3';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -273,7 +273,11 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
         layers: data.layers
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
-            (l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' || l.kind === 'landcover' || l.kind === 'dem-rivers') &&
+            (
+              l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
+              l.kind === 'landcover' || l.kind === 'dem-rivers' ||
+              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3'
+            ) &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
@@ -455,6 +459,35 @@ export async function fetchCustomLandcoverTile(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('landcover', z, x, y, signal);
+}
+
+/** 현재 좌표에 등록된 3D 정밀 건물(PLATEAU P3D1) 레이어가 하나라도 있는지 빠르게 확인합니다. */
+export async function hasCustomBldg3dAt(lat: number, lon: number): Promise<{ lod2: boolean; lod3: boolean }> {
+  const manifest = await loadManifest();
+  if (!manifest) return { lod2: false, lod3: false };
+  let lod2 = false;
+  let lod3 = false;
+  const pad = 0.015; // ~1.5 km 여유
+  for (const entry of manifest.layers) {
+    if (entry.kind !== 'bldg3d-lod2' && entry.kind !== 'bldg3d-lod3') continue;
+    const [minLon, minLat, maxLon, maxLat] = entry.bbox;
+    if (lon + pad < minLon || lon - pad > maxLon || lat + pad < minLat || lat - pad > maxLat) continue;
+    if (entry.kind === 'bldg3d-lod2') lod2 = true;
+    else lod3 = true;
+    if (lod2 && lod3) break;
+  }
+  return { lod2, lod3 };
+}
+
+/** 등록된 3D 정밀 건물(PLATEAU P3D1) PMTiles에서 `{z}/{x}/{y}` 타일 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomBldg3dTile(
+  lod: 2 | 3,
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive(lod === 3 ? 'bldg3d-lod3' : 'bldg3d-lod2', z, x, y, signal);
 }
 
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */

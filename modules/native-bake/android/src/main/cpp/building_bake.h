@@ -1,4 +1,4 @@
-// building_bake.h — 주변 건물 3D 병합 기하 생성(Ear-clipping + 6종 지붕 + 외벽 + PickIndex) 및
+// building_bake.h — 주변 건물 3D 병합 기하 생성(Ear-clipping + 9종 지붕 + 처마 + 외벽 + PickIndex) 및
 // 512x512 건물 높이장 텍스처 스캔라인 래스터화 C++ 멀티스레드 구현.
 // src/utils/buildingTiles.ts 와 수학적·기하학적으로 동일.
 #pragma once
@@ -132,23 +132,186 @@ inline int classifyStyleAuto(double topH, double areaM2, double cx, double cz) {
   return h < 0.48 ? 2 : 0;
 }
 
-// roofShape: 0=flat, 1=gabled, 2=hipped, 3=pyramidal, 4=dome, 5=skillion
-inline int classifyRoofAuto(int styleId, double topH, double areaM2, double cx, double cz) {
+inline int roofRegionCode(double lat, double lon) {
+  if (lat >= 33.0 && lat <= 39.2 && lon >= 124.4 && lon <= 129.5) return 1; // Korea
+  if (lat >= 24.0 && lat <= 46.0 && lon > 129.5 && lon <= 146.5) return 2;  // Japan
+  if (lat >= 35.0 && lat <= 71.0 && lon >= -11.0 && lon <= 40.0) return 3; // Europe
+  return 0; // North America / Global
+}
+
+// roofShape: 0=flat, 1=gabled, 2=hipped, 3=pyramidal, 4=dome, 5=skillion, 6=mansard, 7=half-hipped, 8=sawtooth
+inline int classifyRoofAuto(int styleId, double topH, double areaM2, double cx, double cz, int region) {
   double h = jsMod1Abs(std::sin(cx * 0.271 + cz * 0.193 + 1.7) * 43758.5453);
-  if (styleId == 0 && topH <= 9.5 && areaM2 < 240.0) {
-    if (h < 0.62) return 1;
+  if (region == 1) { // Korea
+    if (styleId == 0 && topH <= 9.5 && areaM2 < 240.0) {
+      if (h < 0.38) return 1;
+      if (h < 0.52) return 2;
+      if (h < 0.58) return 7;
+      return 0;
+    }
+    if (styleId == 2 && topH <= 12.5 && areaM2 < 450.0) {
+      if (h < 0.16) return 1;
+      if (h < 0.24) return 2;
+      return 0;
+    }
+    if (styleId == 3 && topH <= 11.5 && areaM2 >= 220.0) {
+      if (h < 0.42) return 1;
+      if (h < 0.60) return 8;
+      return 0;
+    }
+    return 0;
+  }
+  if (region == 2) { // Japan
+    if (styleId == 0 && topH <= 10.5 && areaM2 < 280.0) {
+      if (h < 0.54) return 1;
+      if (h < 0.82) return 2;
+      if (h < 0.92) return 7;
+      return 0;
+    }
+    if (styleId == 2 && topH <= 12.5 && areaM2 < 450.0) {
+      if (h < 0.28) return 1;
+      if (h < 0.46) return 2;
+      return 0;
+    }
+    if (styleId == 3 && topH <= 11.5 && areaM2 >= 220.0) {
+      if (h < 0.48) return 1;
+      if (h < 0.64) return 8;
+      return 0;
+    }
+    return 0;
+  }
+  if (region == 3) { // Europe
+    if (styleId == 0 && topH <= 12.5 && areaM2 < 320.0) {
+      if (h < 0.52) return 1;
+      if (h < 0.76) return 2;
+      if (h < 0.90) return 6;
+      return 0;
+    }
+    if ((styleId == 0 || styleId == 2) && topH > 12.5 && topH <= 24.0 && areaM2 < 750.0) {
+      if (h < 0.36) return 6;
+      if (h < 0.60) return 2;
+      return 0;
+    }
+    if (styleId == 2 && topH <= 12.5 && areaM2 < 450.0) {
+      if (h < 0.36) return 1;
+      if (h < 0.58) return 2;
+      if (h < 0.72) return 6;
+      return 0;
+    }
+    if (styleId == 3 && topH <= 11.5 && areaM2 >= 220.0) {
+      if (h < 0.40) return 1;
+      if (h < 0.62) return 8;
+      return 0;
+    }
+    return 0;
+  }
+  // North America / Global
+  if (styleId == 0 && topH <= 9.5 && areaM2 < 260.0) {
+    if (h < 0.58) return 1;
     if (h < 0.84) return 2;
     return 0;
   }
   if (styleId == 2 && topH <= 12.5 && areaM2 < 450.0) {
-    if (h < 0.26) return 1;
-    if (h < 0.42) return 2;
+    if (h < 0.22) return 1;
+    if (h < 0.36) return 2;
     return 0;
   }
   if (styleId == 3 && topH <= 11.5 && areaM2 >= 220.0) {
-    return h < 0.50 ? 1 : 0;
+    if (h < 0.42) return 1;
+    if (h < 0.56) return 8;
+    return 0;
   }
   return 0;
+}
+
+struct ObbFrame {
+  double ax, az;       // 주축(장축) 단위벡터
+  double rx, rz;       // 직교(단축) 단위벡터
+  double ox, oz;       // OBB 중심
+  double lenU, lenV;   // 장축/단축 길이
+  double uMin, uMax, vMin, vMax;
+};
+
+inline ObbFrame computeObbFrame(const std::vector<Pt2>& pts, double cx, double cz, bool across) {
+  double ax = 1.0, az = 0.0, bestL = 0.0;
+  size_t n = pts.size();
+  for (size_t i = 0; i < n; i++) {
+    const Pt2& a = pts[i];
+    const Pt2& b = pts[(i + 1) % n];
+    double l = std::hypot(b.x - a.x, b.z - a.z);
+    if (l > bestL) { bestL = l; ax = (b.x - a.x) / l; az = (b.z - a.z) / l; }
+  }
+  double rx = -az, rz = ax;
+  auto projRange = [&](double ux, double uz, double& lo, double& hi) {
+    lo = std::numeric_limits<double>::infinity();
+    hi = -std::numeric_limits<double>::infinity();
+    for (const auto& p : pts) {
+      double d = (p.x - cx) * ux + (p.z - cz) * uz;
+      if (d < lo) lo = d;
+      if (d > hi) hi = d;
+    }
+  };
+  double uMin, uMax, vMin, vMax;
+  projRange(ax, az, uMin, uMax);
+  projRange(rx, rz, vMin, vMax);
+  double lenU = uMax - uMin, lenV = vMax - vMin;
+  bool swapAxes = (lenV > lenU) != across;
+  if (swapAxes) {
+    std::swap(ax, rx); std::swap(az, rz);
+    std::swap(uMin, vMin); std::swap(uMax, vMax);
+    std::swap(lenU, lenV);
+  }
+  double uMid = 0.5 * (uMin + uMax);
+  double vMid = 0.5 * (vMin + vMax);
+  double ox = cx + ax * uMid + rx * vMid;
+  double oz = cz + az * uMid + rz * vMid;
+  return { ax, az, rx, rz, ox, oz, std::max(0.5, lenU), std::max(0.5, lenV), uMin, uMax, vMin, vMax };
+}
+
+// 단순 다각형을 반평면 (sideSign * ((p - O)·R) >= 0)으로 Sutherland-Hodgman 클리핑
+inline void clipPolyByLine(
+    const std::vector<Pt2>& poly,
+    double ox, double oz, double rx, double rz, double sideSign,
+    std::vector<Pt2>& out) {
+  out.clear();
+  size_t n = poly.size();
+  if (n < 3) return;
+  auto eval = [&](const Pt2& p) {
+    return sideSign * ((p.x - ox) * rx + (p.z - oz) * rz);
+  };
+  for (size_t i = 0; i < n; i++) {
+    const Pt2& a = poly[i];
+    const Pt2& b = poly[(i + 1) % n];
+    double da = eval(a);
+    double db = eval(b);
+    bool inA = da >= -1e-6;
+    bool inB = db >= -1e-6;
+    if (inA) out.push_back(a);
+    if ((inA && !inB) || (!inA && inB)) {
+      double denom = da - db;
+      if (std::fabs(denom) > 1e-9) {
+        double t = std::max(0.0, std::min(1.0, da / denom));
+        Pt2 ip{ a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t };
+        if (out.empty() || std::hypot(ip.x - out.back().x, ip.z - out.back().z) > 1e-4) {
+          out.push_back(ip);
+        }
+      }
+    }
+  }
+  if (out.size() >= 2 && std::hypot(out.back().x - out.front().x, out.back().z - out.front().z) < 1e-4) {
+    out.pop_back();
+  }
+}
+
+// 별형 폴리곤 외곽을 바깥으로 처마(eaves)만큼 확장
+inline void makeEaveRing(const std::vector<Pt2>& pts, double cx, double cz, double outM, std::vector<Pt2>& out) {
+  out.resize(pts.size());
+  for (size_t i = 0; i < pts.size(); i++) {
+    double dx = pts[i].x - cx, dz = pts[i].z - cz;
+    double d = std::hypot(dx, dz);
+    double sc = d > 1e-3 ? (d + outM) / d : 1.0;
+    out[i] = { cx + dx * sc, cz + dz * sc };
+  }
 }
 
 struct ChunkBuffers {
@@ -216,7 +379,8 @@ struct ChunkBuffers {
 }  // namespace bld_detail
 
 // elemMeta: elemCount * 7 doubles:
-//   [ptCount, topH, minH, styleHint(-1 or 0..3), roofHint(-1 or 0..5), explicitRoofH(-1 or >0), roofAcross(0/1)]
+//   [ptCount, topH, minH, styleHint(-1 or 0..3), roofHint(-1 or 0..8), explicitRoofH(-1 or >0), roofOrientDir]
+//   roofOrientDir: 0=along, 1=across, 1000+deg=along+roof:direction, 2000+deg=across+roof:direction
 // elemCoords: sum(ptCount) * 2 doubles: [lat, lon, ...]
 // 반환: 직렬화 바이너리 버퍼 (헤더 16B + float32/uint32 배열들)
 inline std::vector<uint8_t> buildMergedBuildingsPacked(
@@ -244,6 +408,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
   double mPerDegLat = 110574.0;
   double mPerDegLon = 111320.0 * std::cos((centerLat * M_PI) / 180.0);
   double maxR2 = maxRadiusM * maxRadiusM;
+  int region = bld_detail::roofRegionCode(centerLat, centerLon);
 
   int nChunks = std::min(bakeCores(), std::max(1, elemCount / 64));
   std::vector<bld_detail::ChunkBuffers> chunks(nChunks);
@@ -252,8 +417,8 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
     int e0 = (int)((int64_t)cid * elemCount / nChunks);
     int e1 = (int)((int64_t)(cid + 1) * elemCount / nChunks);
     auto& out = chunks[cid];
-    std::vector<bld_detail::Pt2> rawPts, oriented, ring, ring55;
-    std::vector<int> roofTris;
+    std::vector<bld_detail::Pt2> rawPts, oriented, ring, ring55, eaveRing, halfA, halfB;
+    std::vector<int> roofTris, trisA, trisB;
 
     for (int ei = e0; ei < e1; ei++) {
       if ((ei & 15) == 0 && cancel.isCancelled()) return;
@@ -265,7 +430,10 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       int styleHint = (int)meta[3];
       int roofHint = (int)meta[4];
       double explicitRoofH = meta[5];
-      bool roofAcross = meta[6] > 0.5;
+      double m6 = meta[6];
+      bool hasRoofDir = m6 >= 1000.0;
+      bool roofAcross = hasRoofDir ? (m6 >= 2000.0) : (m6 > 0.5);
+      double roofDirDeg = hasRoofDir ? (m6 - (roofAcross ? 2000.0 : 1000.0)) : -1.0;
 
       const double* coords = elemCoords + coordStart[ei];
       rawPts.clear();
@@ -329,42 +497,98 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       bld_detail::triangulatePolygonXZ(oriented, roofTris);
       if (roofTris.size() < 3) continue;
 
-      int roofShape = (distSq > 420.0 * 420.0 && roofHint < 0)
+      int roofShape = ((distSq > 420.0 * 420.0 || minH > 0.2) && roofHint < 0)
           ? 0
-          : (roofHint >= 0 ? roofHint : bld_detail::classifyRoofAuto(styleId, topH, areaM2, cx, cz));
+          : (roofHint >= 0 ? roofHint : bld_detail::classifyRoofAuto(styleId, topH, areaM2, cx, cz, region));
 
       double span = std::min(maxX - minX, maxZ - minZ);
-      double ridgeH = explicitRoofH > 0.0 ? explicitRoofH : (
+      double maxRoofH = std::max(0.4, topH - minH - 0.1);
+      double ridgeH = explicitRoofH > 0.0 ? std::min(explicitRoofH, maxRoofH) : (
           roofShape == 4 ? std::min(5.2, std::max(1.8, span * 0.30))
           : roofShape == 5 ? std::min(2.6, std::max(1.0, span * 0.16))
+          : roofShape == 6 ? std::min(3.4, std::max(1.8, span * 0.18))
+          : roofShape == 8 ? std::min(2.2, std::max(1.1, span * 0.12))
           : styleId == 3 ? std::min(2.2, std::max(1.1, span * 0.11))
           : std::min(3.6, std::max(1.3, span * 0.24)));
       if (topH - minH < 2.2) roofShape = 0;
-      double eaveH = roofShape == 0 ? topH : std::max(minH + 0.6, topH - ridgeH * 0.40);
-      double peakH = eaveH + ridgeH;
+      double eaveH = roofShape == 0 ? topH
+          : (explicitRoofH > 0.0 ? std::max(minH, topH - ridgeH) : std::max(minH + 0.6, topH - ridgeH * 0.40));
+      double peakH = roofShape == 0 ? topH : (explicitRoofH > 0.0 ? topH : eaveH + ridgeH);
 
       bool starOk = (roofShape != 0 && roofShape != 5) ? bld_detail::isStarShapedCCW(oriented, cx, cz) : false;
-      if (roofShape == 1 && oriented.size() != 4) {
+      bld_detail::ObbFrame obb{ 1, 0, 0, 1, cx, cz, 1, 1, 0, 1, 0, 1 };
+      if (roofShape != 0) {
+        obb = bld_detail::computeObbFrame(oriented, cx, cz, roofAcross);
+      }
+
+      if (roofShape == 8 && (oriented.size() != 4 || obb.lenU < 14.0)) {
+        roofShape = 1;
+      }
+      if (roofShape == 7 && oriented.size() != 4) {
         roofShape = starOk ? 2 : 0;
-      } else if ((roofShape == 2 || roofShape == 3 || roofShape == 4) && !starOk) {
+      }
+      if (roofShape == 6 && !starOk) {
         roofShape = 0;
       }
+      if ((roofShape == 2 || roofShape == 3 || roofShape == 4) && !starOk) {
+        roofShape = 0;
+      }
+
+      // 다각형 박공(L자 등 5..12각형)은 클리핑 성공 여부를 사전 검증
+      bool hasMultiGable = false;
+      if (roofShape == 1 && oriented.size() != 4) {
+        if (oriented.size() <= 12) {
+          bld_detail::clipPolyByLine(oriented, obb.ox, obb.oz, obb.rx, obb.rz, -1.0, halfA);
+          bld_detail::clipPolyByLine(oriented, obb.ox, obb.oz, obb.rx, obb.rz, +1.0, halfB);
+          bld_detail::triangulatePolygonXZ(halfA, trisA);
+          bld_detail::triangulatePolygonXZ(halfB, trisB);
+          if (halfA.size() >= 3 && halfB.size() >= 3 && trisA.size() >= 3 && trisB.size() >= 3) {
+            hasMultiGable = true;
+          } else {
+            roofShape = starOk ? 2 : 0;
+          }
+        } else {
+          roofShape = starOk ? 2 : 0;
+        }
+      }
+
+      double eaveOut = (distSq <= 420.0 * 420.0 && span >= 4.0) ? std::min(0.38, span * 0.08) : 0.0;
+      double eaveTipH = eaveOut > 0.0
+          ? std::max(minH + 0.3, eaveH - eaveOut * (ridgeH / std::max(1.5, obb.lenV * 0.5)))
+          : eaveH;
+
+      auto emitSoffitEdge = [&](const bld_detail::Pt2& a, const bld_detail::Pt2& b,
+                                const bld_detail::Pt2& ae, const bld_detail::Pt2& be, double tipY) {
+        out.pushTri(a.x, eaveH, a.z, ae.x, tipY, ae.z, b.x, eaveH, b.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        out.pushTri(b.x, eaveH, b.z, ae.x, tipY, ae.z, be.x, tipY, be.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      };
 
       bool hasSkillion = false;
       double skVx = 0.0, skVz = 0.0, skVMin = 0.0, skVSpan = 1.0;
       auto skillionAt = [&](double x, double z) -> double {
         return eaveH + ridgeH * (((x - cx) * skVx + (z - cz) * skVz - skVMin) / skVSpan);
       };
+      auto multiGableAt = [&](double x, double z) -> double {
+        double v = std::fabs((x - obb.ox) * obb.rx + (z - obb.oz) * obb.rz);
+        double f = 1.0 - std::min(1.0, v / std::max(0.5, obb.lenV * 0.5));
+        return eaveH + ridgeH * f;
+      };
 
       if (roofShape == 5) {
         hasSkillion = true;
-        double cxx = 0.0, czz = 0.0, cxz = 0.0;
-        for (const auto& p : oriented) {
-          double dx = p.x - cx, dz = p.z - cz;
-          cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+        if (roofDirDeg >= 0.0) {
+          double rad = roofDirDeg * M_PI / 180.0;
+          skVx = -std::sin(rad);
+          skVz = std::cos(rad);
+        } else {
+          double cxx = 0.0, czz = 0.0, cxz = 0.0;
+          for (const auto& p : oriented) {
+            double dx = p.x - cx, dz = p.z - cz;
+            cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+          }
+          double theta = 0.5 * std::atan2(2.0 * cxz, cxx - czz);
+          skVx = -std::sin(theta); skVz = std::cos(theta);
         }
-        double theta = 0.5 * std::atan2(2.0 * cxz, cxx - czz);
-        skVx = -std::sin(theta); skVz = std::cos(theta);
         double vMin = std::numeric_limits<double>::infinity();
         double vMax = -std::numeric_limits<double>::infinity();
         for (const auto& p : oriented) {
@@ -387,16 +611,45 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
                    + std::hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
         int shift = e12 < e01 ? 1 : 0;
         if (roofAcross) shift = 1 - shift;
-        const auto& p0 = oriented[shift % 4];
-        const auto& p1 = oriented[(shift + 1) % 4];
-        const auto& p2 = oriented[(shift + 2) % 4];
-        const auto& p3 = oriented[(shift + 3) % 4];
-        bld_detail::Pt2 m0{ (p0.x + p1.x) * 0.5, (p0.z + p1.z) * 0.5 };
-        bld_detail::Pt2 m1{ (p2.x + p3.x) * 0.5, (p2.z + p3.z) * 0.5 };
-        out.pushRoofTri(p1.x, eaveH, p1.z, p2.x, eaveH, p2.z, m1.x, peakH, m1.z, cx, cz, styleId);
-        out.pushRoofTri(p1.x, eaveH, p1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
-        out.pushRoofTri(p3.x, eaveH, p3.z, p0.x, eaveH, p0.z, m0.x, peakH, m0.z, cx, cz, styleId);
-        out.pushRoofTri(p3.x, eaveH, p3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+        const auto& wp0 = oriented[shift % 4];
+        const auto& wp1 = oriented[(shift + 1) % 4];
+        const auto& wp2 = oriented[(shift + 2) % 4];
+        const auto& wp3 = oriented[(shift + 3) % 4];
+        if (eaveOut > 0.0) {
+          bld_detail::makeEaveRing(oriented, cx, cz, eaveOut, eaveRing);
+          const auto& p0 = eaveRing[shift % 4];
+          const auto& p1 = eaveRing[(shift + 1) % 4];
+          const auto& p2 = eaveRing[(shift + 2) % 4];
+          const auto& p3 = eaveRing[(shift + 3) % 4];
+          bld_detail::Pt2 m0{ (p0.x + p1.x) * 0.5, (p0.z + p1.z) * 0.5 };
+          bld_detail::Pt2 m1{ (p2.x + p3.x) * 0.5, (p2.z + p3.z) * 0.5 };
+          out.pushRoofTri(p1.x, eaveTipH, p1.z, p2.x, eaveTipH, p2.z, m1.x, peakH, m1.z, cx, cz, styleId);
+          out.pushRoofTri(p1.x, eaveTipH, p1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
+          out.pushRoofTri(p3.x, eaveTipH, p3.z, p0.x, eaveTipH, p0.z, m0.x, peakH, m0.z, cx, cz, styleId);
+          out.pushRoofTri(p3.x, eaveTipH, p3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+          emitSoffitEdge(wp1, wp2, p1, p2, eaveTipH);
+          emitSoffitEdge(wp3, wp0, p3, p0, eaveTipH);
+        } else {
+          bld_detail::Pt2 m0{ (wp0.x + wp1.x) * 0.5, (wp0.z + wp1.z) * 0.5 };
+          bld_detail::Pt2 m1{ (wp2.x + wp3.x) * 0.5, (wp2.z + wp3.z) * 0.5 };
+          out.pushRoofTri(wp1.x, eaveH, wp1.z, wp2.x, eaveH, wp2.z, m1.x, peakH, m1.z, cx, cz, styleId);
+          out.pushRoofTri(wp1.x, eaveH, wp1.z, m1.x, peakH, m1.z, m0.x, peakH, m0.z, cx, cz, styleId);
+          out.pushRoofTri(wp3.x, eaveH, wp3.z, wp0.x, eaveH, wp0.z, m0.x, peakH, m0.z, cx, cz, styleId);
+          out.pushRoofTri(wp3.x, eaveH, wp3.z, m0.x, peakH, m0.z, m1.x, peakH, m1.z, cx, cz, styleId);
+        }
+      } else if (roofShape == 1 && hasMultiGable) {
+        for (size_t t = 0; t < trisA.size(); t += 3) {
+          const auto& a = halfA[trisA[t]];
+          const auto& b = halfA[trisA[t + 1]];
+          const auto& c = halfA[trisA[t + 2]];
+          out.pushRoofTri(a.x, multiGableAt(a.x, a.z), a.z, c.x, multiGableAt(c.x, c.z), c.z, b.x, multiGableAt(b.x, b.z), b.z, cx, cz, styleId);
+        }
+        for (size_t t = 0; t < trisB.size(); t += 3) {
+          const auto& a = halfB[trisB[t]];
+          const auto& b = halfB[trisB[t + 1]];
+          const auto& c = halfB[trisB[t + 2]];
+          out.pushRoofTri(a.x, multiGableAt(a.x, a.z), a.z, c.x, multiGableAt(c.x, c.z), c.z, b.x, multiGableAt(b.x, b.z), b.z, cx, cz, styleId);
+        }
       } else if (roofShape == 4) {
         double midH = eaveH + ridgeH * 0.78;
         ring55.resize(oriented.size());
@@ -411,11 +664,172 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
           out.pushRoofTri(a.x, eaveH, a.z, a2.x, midH, a2.z, b2.x, midH, b2.z, cx, cz, styleId);
           out.pushRoofTri(a2.x, midH, a2.z, cx, peakH, cz, b2.x, midH, b2.z, cx, cz, styleId);
         }
-      } else if (roofShape == 2 || roofShape == 3) {
+      } else if (roofShape == 6) {
+        // 만사드(mansard): 급경사 스커트 + 상단 평지붕 캡
+        double insetF = std::min(0.22, std::max(0.12, 1.4 / std::max(2.0, span * 0.5)));
+        ring55.resize(oriented.size());
         for (size_t i = 0; i < oriented.size(); i++) {
-          const auto& a = oriented[i];
-          const auto& b = oriented[(i + 1) % oriented.size()];
-          out.pushRoofTri(a.x, eaveH, a.z, cx, peakH, cz, b.x, eaveH, b.z, cx, cz, styleId);
+          ring55[i] = {
+            oriented[i].x + (cx - oriented[i].x) * insetF,
+            oriented[i].z + (cz - oriented[i].z) * insetF
+          };
+        }
+        for (size_t i = 0; i < oriented.size(); i++) {
+          size_t j = (i + 1) % oriented.size();
+          const auto& a = oriented[i]; const auto& b = oriented[j];
+          const auto& ai = ring55[i]; const auto& bi = ring55[j];
+          out.pushRoofTri(a.x, eaveH, a.z, bi.x, peakH, bi.z, b.x, eaveH, b.z, cx, cz, styleId);
+          out.pushRoofTri(a.x, eaveH, a.z, ai.x, peakH, ai.z, bi.x, peakH, bi.z, cx, cz, styleId);
+        }
+        for (size_t t = 0; t < roofTris.size(); t += 3) {
+          const auto& a = ring55[roofTris[t]];
+          const auto& b = ring55[roofTris[t + 1]];
+          const auto& c = ring55[roofTris[t + 2]];
+          out.pushTri(a.x, peakH, a.z, c.x, peakH, c.z, b.x, peakH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        }
+      } else if (roofShape == 7 && oriented.size() == 4) {
+        // 팔작지붕(half-hipped / irimoya): 하부 4면 모임 스커트 + 상부 박공 삼각면
+        double e01 = std::hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
+                   + std::hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
+        double e12 = std::hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
+                   + std::hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
+        int shift = e12 < e01 ? 1 : 0;
+        if (roofAcross) shift = 1 - shift;
+        const auto* baseRing = &oriented;
+        double baseY = eaveH;
+        if (eaveOut > 0.0) {
+          bld_detail::makeEaveRing(oriented, cx, cz, eaveOut, eaveRing);
+          baseRing = &eaveRing;
+          baseY = eaveTipH;
+          for (int k = 0; k < 4; k++) {
+            int kn = (k + 1) % 4;
+            emitSoffitEdge(oriented[k], oriented[kn], eaveRing[k], eaveRing[kn], eaveTipH);
+          }
+        }
+        const auto& p0 = (*baseRing)[shift % 4];
+        const auto& p1 = (*baseRing)[(shift + 1) % 4];
+        const auto& p2 = (*baseRing)[(shift + 2) % 4];
+        const auto& p3 = (*baseRing)[(shift + 3) % 4];
+        double midH = eaveH + ridgeH * 0.56;
+        double uF = 0.18, vF = 0.24;
+        bld_detail::Pt2 q0{ p0.x + (p3.x - p0.x) * uF + (p1.x - p0.x) * vF, p0.z + (p3.z - p0.z) * uF + (p1.z - p0.z) * vF };
+        bld_detail::Pt2 q1{ p1.x + (p2.x - p1.x) * uF + (p0.x - p1.x) * vF, p1.z + (p2.z - p1.z) * uF + (p0.z - p1.z) * vF };
+        bld_detail::Pt2 q2{ p2.x + (p1.x - p2.x) * uF + (p3.x - p2.x) * vF, p2.z + (p1.z - p2.z) * uF + (p3.z - p2.z) * vF };
+        bld_detail::Pt2 q3{ p3.x + (p0.x - p3.x) * uF + (p2.x - p3.x) * vF, p3.z + (p0.z - p3.z) * uF + (p2.z - p3.z) * vF };
+        bld_detail::Pt2 r0{ (q0.x + q1.x) * 0.5, (q0.z + q1.z) * 0.5 };
+        bld_detail::Pt2 r1{ (q2.x + q3.x) * 0.5, (q2.z + q3.z) * 0.5 };
+        out.pushRoofTri(p0.x, baseY, p0.z, q1.x, midH, q1.z, p1.x, baseY, p1.z, cx, cz, styleId);
+        out.pushRoofTri(p0.x, baseY, p0.z, q0.x, midH, q0.z, q1.x, midH, q1.z, cx, cz, styleId);
+        out.pushRoofTri(p2.x, baseY, p2.z, q3.x, midH, q3.z, p3.x, baseY, p3.z, cx, cz, styleId);
+        out.pushRoofTri(p2.x, baseY, p2.z, q2.x, midH, q2.z, q3.x, midH, q3.z, cx, cz, styleId);
+        out.pushRoofTri(p1.x, baseY, p1.z, q2.x, midH, q2.z, p2.x, baseY, p2.z, cx, cz, styleId);
+        out.pushRoofTri(p1.x, baseY, p1.z, q1.x, midH, q1.z, q2.x, midH, q2.z, cx, cz, styleId);
+        out.pushRoofTri(p3.x, baseY, p3.z, q0.x, midH, q0.z, p0.x, baseY, p0.z, cx, cz, styleId);
+        out.pushRoofTri(p3.x, baseY, p3.z, q3.x, midH, q3.z, q0.x, midH, q0.z, cx, cz, styleId);
+        out.pushRoofTri(q1.x, midH, q1.z, r1.x, peakH, r1.z, q2.x, midH, q2.z, cx, cz, styleId);
+        out.pushRoofTri(q1.x, midH, q1.z, r0.x, peakH, r0.z, r1.x, peakH, r1.z, cx, cz, styleId);
+        out.pushRoofTri(q3.x, midH, q3.z, r0.x, peakH, r0.z, q0.x, midH, q0.z, cx, cz, styleId);
+        out.pushRoofTri(q3.x, midH, q3.z, r1.x, peakH, r1.z, r0.x, peakH, r0.z, cx, cz, styleId);
+        auto emitUpperGable = [&](const bld_detail::Pt2& ga, const bld_detail::Pt2& gb, const bld_detail::Pt2& apex) {
+          double gex = gb.x - ga.x, gez = gb.z - ga.z;
+          double gLen = std::hypot(gex, gez);
+          if (gLen < 0.15) return;
+          double gnx = gez / gLen, gnz = -gex / gLen;
+          out.pushTri(ga.x, midH, ga.z, apex.x, peakH, apex.z, gb.x, midH, gb.z, gnx, 0, gnz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        };
+        emitUpperGable(q0, q1, r0);
+        emitUpperGable(q2, q3, r1);
+      } else if (roofShape == 8 && oriented.size() == 4) {
+        // 톱니지붕(sawtooth): 공장·물류 창고용 비대칭 연속 경사
+        double e01 = std::hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
+                   + std::hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
+        double e12 = std::hypot(oriented[2].x - oriented[1].x, oriented[2].z - oriented[1].z)
+                   + std::hypot(oriented[0].x - oriented[3].x, oriented[0].z - oriented[3].z);
+        int shift = e12 < e01 ? 1 : 0;
+        if (roofAcross) shift = 1 - shift;
+        const auto& p0 = oriented[shift % 4];
+        const auto& p1 = oriented[(shift + 1) % 4];
+        const auto& p2 = oriented[(shift + 2) % 4];
+        const auto& p3 = oriented[(shift + 3) % 4];
+        int nTeeth = std::max(2, std::min(4, (int)std::round(obb.lenU / 9.0)));
+        double nxA = p0.z - p3.z, nzA = -(p0.x - p3.x);
+        double lA = std::hypot(nxA, nzA); if (lA > 1e-4) { nxA /= lA; nzA /= lA; }
+        double nxB = p2.z - p1.z, nzB = -(p2.x - p1.x);
+        double lB = std::hypot(nxB, nzB); if (lB > 1e-4) { nxB /= lB; nzB /= lB; }
+        for (int k = 0; k < nTeeth; k++) {
+          double t0 = (double)k / (double)nTeeth;
+          double t1 = (double)(k + 1) / (double)nTeeth;
+          double tP = t0 + (t1 - t0) * 0.25;
+          bld_detail::Pt2 a0{ p0.x + (p3.x - p0.x) * t0, p0.z + (p3.z - p0.z) * t0 };
+          bld_detail::Pt2 b0{ p1.x + (p2.x - p1.x) * t0, p1.z + (p2.z - p1.z) * t0 };
+          bld_detail::Pt2 aP{ p0.x + (p3.x - p0.x) * tP, p0.z + (p3.z - p0.z) * tP };
+          bld_detail::Pt2 bP{ p1.x + (p2.x - p1.x) * tP, p1.z + (p2.z - p1.z) * tP };
+          bld_detail::Pt2 a1{ p0.x + (p3.x - p0.x) * t1, p0.z + (p3.z - p0.z) * t1 };
+          bld_detail::Pt2 b1{ p1.x + (p2.x - p1.x) * t1, p1.z + (p2.z - p1.z) * t1 };
+          out.pushRoofTri(a0.x, eaveH, a0.z, b0.x, eaveH, b0.z, bP.x, peakH, bP.z, cx, cz, styleId);
+          out.pushRoofTri(a0.x, eaveH, a0.z, bP.x, peakH, bP.z, aP.x, peakH, aP.z, cx, cz, styleId);
+          out.pushRoofTri(aP.x, peakH, aP.z, bP.x, peakH, bP.z, b1.x, eaveH, b1.z, cx, cz, styleId);
+          out.pushRoofTri(aP.x, peakH, aP.z, b1.x, eaveH, b1.z, a1.x, eaveH, a1.z, cx, cz, styleId);
+          out.pushTri(a1.x, eaveH, a1.z, aP.x, peakH, aP.z, a0.x, eaveH, a0.z, nxA, 0, nzA, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          out.pushTri(b0.x, eaveH, b0.z, bP.x, peakH, bP.z, b1.x, eaveH, b1.z, nxB, 0, nzB, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        }
+      } else if (roofShape == 2 || roofShape == 3) {
+        const auto* roofPts = &oriented;
+        double baseY = eaveH;
+        if (eaveOut > 0.0) {
+          bld_detail::makeEaveRing(oriented, cx, cz, eaveOut, eaveRing);
+          roofPts = &eaveRing;
+          baseY = eaveTipH;
+          for (size_t i = 0; i < oriented.size(); i++) {
+            size_t j = (i + 1) % oriented.size();
+            emitSoffitEdge(oriented[i], oriented[j], eaveRing[i], eaveRing[j], eaveTipH);
+          }
+        }
+        bool useRidge = false;
+        bld_detail::Pt2 r0{ cx, cz }, r1{ cx, cz };
+        if (roofShape == 2 && obb.lenU > obb.lenV * 1.12) {
+          double inset = std::min(obb.lenU * 0.48, obb.lenV * 0.45);
+          double ridgeHalf = std::max(0.0, obb.lenU * 0.5 - inset);
+          if (ridgeHalf >= 0.35) {
+            r0 = { obb.ox - obb.ax * ridgeHalf, obb.oz - obb.az * ridgeHalf };
+            r1 = { obb.ox + obb.ax * ridgeHalf, obb.oz + obb.az * ridgeHalf };
+            if (bld_detail::isStarShapedCCW(oriented, r0.x, r0.z) && bld_detail::isStarShapedCCW(oriented, r1.x, r1.z)) {
+              useRidge = true;
+            } else {
+              ridgeHalf *= 0.5;
+              if (ridgeHalf >= 0.35) {
+                r0 = { obb.ox - obb.ax * ridgeHalf, obb.oz - obb.az * ridgeHalf };
+                r1 = { obb.ox + obb.ax * ridgeHalf, obb.oz + obb.az * ridgeHalf };
+                useRidge = bld_detail::isStarShapedCCW(oriented, r0.x, r0.z) && bld_detail::isStarShapedCCW(oriented, r1.x, r1.z);
+              }
+            }
+          }
+        }
+        if (useRidge) {
+          size_t n = roofPts->size();
+          for (size_t i = 0; i < n; i++) {
+            const auto& a = (*roofPts)[i];
+            const auto& b = (*roofPts)[(i + 1) % n];
+            double ua = (a.x - obb.ox) * obb.ax + (a.z - obb.oz) * obb.az;
+            double ub = (b.x - obb.ox) * obb.ax + (b.z - obb.oz) * obb.az;
+            int sa = ua >= 0.0 ? 1 : 0;
+            int sb = ub >= 0.0 ? 1 : 0;
+            if (sa == sb) {
+              const auto& r = sa == 1 ? r1 : r0;
+              out.pushRoofTri(a.x, baseY, a.z, r.x, peakH, r.z, b.x, baseY, b.z, cx, cz, styleId);
+            } else {
+              const auto& ra = sa == 1 ? r1 : r0;
+              const auto& rb = sb == 1 ? r1 : r0;
+              out.pushRoofTri(a.x, baseY, a.z, ra.x, peakH, ra.z, b.x, baseY, b.z, cx, cz, styleId);
+              out.pushRoofTri(b.x, baseY, b.z, ra.x, peakH, ra.z, rb.x, peakH, rb.z, cx, cz, styleId);
+            }
+          }
+        } else {
+          for (size_t i = 0; i < roofPts->size(); i++) {
+            const auto& a = (*roofPts)[i];
+            const auto& b = (*roofPts)[(i + 1) % roofPts->size()];
+            out.pushRoofTri(a.x, baseY, a.z, cx, peakH, cz, b.x, baseY, b.z, cx, cz, styleId);
+          }
         }
       } else {
         for (size_t t = 0; t < roofTris.size(); t += 3) {
@@ -529,14 +943,35 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
         double nx = ez / eLen, nz = -ex / eLen;
         double u0 = uAcc, u1 = uAcc + eLen;
         uAcc = u1;
-        double hA = hasSkillion ? skillionAt(a.x, a.z) : eaveH;
-        double hB = hasSkillion ? skillionAt(b.x, b.z) : eaveH;
-        double vTopA = hA - winBaseH, vTopB = hB - winBaseH;
-        out.pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
-        out.pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+        if (hasMultiGable) {
+          double va = (a.x - obb.ox) * obb.rx + (a.z - obb.oz) * obb.rz;
+          double vb = (b.x - obb.ox) * obb.rx + (b.z - obb.oz) * obb.rz;
+          double hA = multiGableAt(a.x, a.z);
+          double hB = multiGableAt(b.x, b.z);
+          if ((va < -1e-4 && vb > 1e-4) || (va > 1e-4 && vb < -1e-4)) {
+            double t = va / (va - vb);
+            double mx = a.x + ex * t, mz = a.z + ez * t;
+            double um = u0 + eLen * t;
+            double vTopA = hA - winBaseH, vTopM = peakH - winBaseH, vTopB = hB - winBaseH;
+            out.pushTri(a.x, baseH, a.z, a.x, hA, a.z, mx, peakH, mz, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, um, vTopM, winCols, winRows, styleId);
+            out.pushTri(a.x, baseH, a.z, mx, peakH, mz, mx, baseH, mz, nx, 0, nz, cx, cz, u0, vBot, um, vTopM, um, vBot, winCols, winRows, styleId);
+            out.pushTri(mx, baseH, mz, mx, peakH, mz, b.x, hB, b.z, nx, 0, nz, cx, cz, um, vBot, um, vTopM, u1, vTopB, winCols, winRows, styleId);
+            out.pushTri(mx, baseH, mz, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, um, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+          } else {
+            double vTopA = hA - winBaseH, vTopB = hB - winBaseH;
+            out.pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
+            out.pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+          }
+        } else {
+          double hA = hasSkillion ? skillionAt(a.x, a.z) : eaveH;
+          double hB = hasSkillion ? skillionAt(b.x, b.z) : eaveH;
+          double vTopA = hA - winBaseH, vTopB = hB - winBaseH;
+          out.pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
+          out.pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+        }
       }
 
-      // 박공 양 끝 벽면 삼각형 마감
+      // 박공 양 끝 벽면 삼각형 마감 (4각형 박공만; 다각형 박공은 외벽 루프에서 자동 마감)
       if (roofShape == 1 && oriented.size() == 4) {
         double e01 = std::hypot(oriented[1].x - oriented[0].x, oriented[1].z - oriented[0].z)
                    + std::hypot(oriented[3].x - oriented[2].x, oriented[3].z - oriented[2].z);
@@ -558,6 +993,16 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
         };
         emitCap(p0, p1);
         emitCap(p2, p3);
+      }
+
+      // 공중 적층/캔틸레버 building:part(minH > 0.2) 밑면 소피트 캡 마감 (법선 -Y)
+      if (minH > 0.2) {
+        for (size_t t = 0; t < roofTris.size(); t += 3) {
+          const auto& a = oriented[roofTris[t]];
+          const auto& b = oriented[roofTris[t + 1]];
+          const auto& c = oriented[roofTris[t + 2]];
+          out.pushTri(a.x, minH, a.z, b.x, minH, b.z, c.x, minH, c.z, 0, -1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+        }
       }
 
       // PickIndex 기록

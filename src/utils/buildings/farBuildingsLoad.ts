@@ -75,6 +75,8 @@ export interface FarBuildingCandidate extends FarCandidate {
   minHeightM: number;
   roofShape?: string;
   roofHeight?: string;
+  roofDirection?: string;
+  roofOrientation?: string;
   /** 발자국 실효 반폭(m) */
   halfWidthM?: number;
   /** 발자국 장축 반경(m) */
@@ -124,12 +126,16 @@ export function candidatesFromLayer(
     if (f.type !== 3) continue;
     if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
     const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
-    const bClass = typeof f.props.building === 'string' ? f.props.building : typeof f.props.class === 'string' ? f.props.class : undefined;
-    const needsInfer = isUntaggedLowHeight(rawH, bClass);
-    const baseH = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
     const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
+    const bClass = typeof f.props.building === 'string' ? f.props.building
+      : typeof f.props['building:part'] === 'string' ? f.props['building:part']
+      : typeof f.props.class === 'string' ? f.props.class : undefined;
+    const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
+    const baseH = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
     const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape'] : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
     const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height']) : typeof f.props['roof:height'] === 'string' ? f.props['roof:height'] : typeof f.props.roof_height === 'number' ? String(f.props.roof_height) : undefined;
+    const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction']) : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction'] : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction) : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
+    const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation'] : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
     const rShapeNorm = (rShape ?? '').toLowerCase().trim();
     const hasSpecialRoof = rShapeNorm.length > 0 && rShapeNorm !== 'flat';
     for (const ring of extractOuterRings(f.rings)) {
@@ -174,7 +180,7 @@ export function candidatesFromLayer(
       const keepRing = !noRing || (keepPromotedRings && (isComplexShape || isVolumeLandmark({ heightM: h, areaM2, bClass })));
       out.push({
         lat: c.lat, lon: c.lon, heightM: h, minHeightM: minH,
-        roofShape: rShape, roofHeight: rHeight,
+        roofShape: rShape, roofHeight: rHeight, roofDirection: rDir, roofOrientation: rOrient,
         halfWidthM, majorHalfM, axisE, axisS,
         areaM2, bClass, isComplexShape,
         ring: keepRing ? ring.map(p => tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext)) : [],
@@ -569,6 +575,8 @@ export function picksToElements(tiles: Iterable<FarTileData>, cap = FAR_MAX_BUIL
     if (p.item.minHeightM > 0.2) tags.min_height = p.item.minHeightM.toFixed(2);
     if (p.item.roofShape) tags['roof:shape'] = p.item.roofShape;
     if (p.item.roofHeight) tags['roof:height'] = p.item.roofHeight;
+    if (p.item.roofDirection) tags['roof:direction'] = p.item.roofDirection;
+    if (p.item.roofOrientation) tags['roof:orientation'] = p.item.roofOrientation;
     if (p.item.bClass) tags.building = p.item.bClass;
     return { tags, geometry: p.item.ring };
   });

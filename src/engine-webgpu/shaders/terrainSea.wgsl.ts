@@ -30,6 +30,8 @@ struct TerrainExtraUniforms {
   landcoverMeta: vec4<f32>,
   // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: cloudHalfValid (0/1)
   bldHeightMeta: vec4<f32>,
+  // x: aridity, y: tropical, z: boreal, w: treelineM
+  biomeMeta: vec4<f32>,
 };
 
 @group(1) @binding(0) var<uniform> terrainExtra: TerrainExtraUniforms;
@@ -429,12 +431,17 @@ fn computeLandcoverAlbedo(
 
   // ── 1) 절차적 폴백 마스크 (타일 미로드·범위 밖용) ──
   let procShore = (1.0 - smoothstep(0.5, 6.0, elevM)) * smoothstep(0.05, 0.35, seaMask) * (1.0 - smoothstep(0.18, 0.42, tanSlope));
+  let distGround = length(groundXZ);
+  let farDemW = smoothstep(2000.0, 3600.0, distGround);
   let procMtnRelief = clamp(max(
-    smoothstep(0.14, 0.30, tanSlope),
-    max(smoothstep(150.0, 290.0, elevM) * smoothstep(0.04, 0.14, tanSlope),
-        smoothstep(240.0, 400.0, elevM))
+    smoothstep(mix(0.14, 0.06, farDemW), mix(0.30, 0.15, farDemW), tanSlope),
+    max(smoothstep(mix(150.0, 68.0, farDemW), mix(290.0, 165.0, farDemW), elevM)
+          * smoothstep(mix(0.04, 0.025, farDemW), mix(0.14, 0.085, farDemW), tanSlope),
+        smoothstep(mix(240.0, 135.0, farDemW), mix(400.0, 245.0, farDemW), elevM))
   ), 0.0, 1.0);
-  let procForest = procMtnRelief * smoothstep(1.8, 7.0, elevM) * (1.0 - procShore);
+  let biomeArid = clamp(terrainExtra.biomeMeta.x, 0.0, 1.0);
+  let treelineM = clamp(terrainExtra.biomeMeta.w, 650.0, 3200.0);
+  let procForest = procMtnRelief * smoothstep(1.8, 7.0, elevM) * (1.0 - procShore) * (1.0 - biomeArid * 0.85);
   let procGrass = clamp(1.0 - procShore - procForest, 0.0, 1.0);
 
   // ── 2) 실측 토지피복 + 절차적 폴백 매끄러운 블렌딩 ──
@@ -452,17 +459,17 @@ fn computeLandcoverAlbedo(
   let rawSand = mix(procShore, lcSand, known);
   let rawBarren = lcBarren * known;
 
-  // 암반 분류: 급경사(tanSlope > 0.62), 고산 수목한계선(1150..1750m), 맨땅 경사지(lcBarren * slope)
+  // 암반 분류: 급경사(tanSlope > 0.62), 위도 연동 고산 수목한계선(treelineM), 맨땅 경사지(lcBarren * slope)
   let steepRock = smoothstep(0.62, 1.24, tanSlope);
-  let alpineRock = smoothstep(1100.0, 1700.0, elevM);
+  let alpineRock = smoothstep(treelineM - 200.0, treelineM + 400.0, elevM);
   let barrenRock = rawBarren * smoothstep(0.22, 0.55, tanSlope);
   var rockW = clamp(max(max(steepRock, alpineRock * 0.85), barrenRock), 0.0, 1.0);
   // 실제 숲이 덮인 사면은 매우 가파른 절벽(tanSlope > 1.2)이 아니면 암반 침범 억제
   rockW *= 1.0 - 0.82 * clamp(rawForest, 0.0, 1.0) * (1.0 - smoothstep(1.15, 1.95, tanSlope));
 
-  // 고산 설선(만년설/고봉 능선, >2100m, 급경사 암벽 제외)
+  // 위도 연동 고산 설선(만년설/고봉 능선, 급경사 암벽 제외)
   let snowNoise = valueNoise2(groundXZ * 0.004 + vec2<f32>(3.7, 9.2)) * 220.0;
-  let snowW = smoothstep(2050.0, 2650.0, elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
+  let snowW = smoothstep(treelineM + 250.0, treelineM + 850.0, elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
 
   // 각 재질 가중치 정규화
   let vegBudget = (1.0 - rockW) * (1.0 - snowW);
@@ -477,6 +484,7 @@ fn computeLandcoverAlbedo(
   let macroVar = valueNoise2(groundXZ * 0.0055 + vec2<f32>(7.3, 19.1));
   let standN = valueNoise2(groundXZ * 0.016 + vec2<f32>(19.3, 7.1));
   var canopyStipple = 0.5;
+  var farClumpAo = 1.0;
   if (forestW > 0.01) {
     let visCanopy = smoothstep(1.0, 3.0, 9.0 / pixM);
     if (visCanopy > 0.001) {
@@ -484,9 +492,22 @@ fn computeLandcoverAlbedo(
       let c2 = valueNoise2(groundXZ * 0.36 + vec2<f32>(17.6, 3.1));
       canopyStipple = mix(0.5, c1 * 0.62 + c2 * 0.38, visCanopy);
     }
+    let visFar0 = smoothstep(0.85, 2.5, 18.0 / pixM);
+    let visFar1 = smoothstep(0.85, 2.6, 46.0 / pixM);
+    let visFar2 = smoothstep(0.85, 2.6, 120.0 / pixM);
+    let farW = smoothstep(650.0, 2000.0, distGround) * (1.0 - smoothstep(20000.0, 35000.0, distGround));
+    let farGain = farW * max(visFar0, max(visFar1, visFar2 * 0.90));
+    if (farGain > 0.001) {
+      let f0 = valueNoise2(groundXZ * (1.0 / 18.0) + vec2<f32>(4.1, 13.7));
+      let f1 = valueNoise2(groundXZ * (1.0 / 46.0) + vec2<f32>(2.3, 8.9));
+      let f2 = valueNoise2(groundXZ * (1.0 / 120.0) + vec2<f32>(11.3, 7.7));
+      let clump = (f0 * 0.42 * visFar0 + f1 * 0.36 * visFar1 + f2 * 0.22 * visFar2) / max(0.42 * visFar0 + 0.36 * visFar1 + 0.22 * visFar2, 1e-4);
+      farClumpAo = mix(1.0, mix(0.68, 1.18, smoothstep(0.16, 0.84, clump)), farGain);
+      canopyStipple = mix(canopyStipple, clump, farGain * 0.65);
+    }
   }
   var forestCol = mix(vec3<f32>(0.048, 0.082, 0.044), vec3<f32>(0.072, 0.112, 0.056), standN);
-  forestCol *= (0.86 + 0.28 * canopyStipple) * (0.93 + 0.14 * macroVar);
+  forestCol *= (0.86 + 0.28 * canopyStipple) * (0.93 + 0.14 * macroVar) * farClumpAo;
 
   // B) 초원·공원·습지(Grass/Meadow/Wetland): 부드러운 풀밭 군락 + 미시 잔디 결
   let meadowN = valueNoise2(groundXZ * 0.015 + vec2<f32>(3.1, 11.4));

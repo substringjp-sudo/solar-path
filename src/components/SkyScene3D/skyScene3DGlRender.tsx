@@ -42,8 +42,12 @@ export function glStage4(k: GK4) {
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
+      if (terrainFieldRef.current) {
+        (terrainFieldRef.current.canopyShellMesh.material as THREE.ShaderMaterial).colorWrite = !volTex;
+      }
       if (buildingFieldRef.current) {
         (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
+        buildingFieldRef.current.forestClumpMaterial.colorWrite = !volTex;
         const bU = buildingFieldRef.current.material.uniforms;
         if (bU.uTerrainDistTex) {
           const distTex = volTex ? composerNow.terrainDistanceTexture() : null;

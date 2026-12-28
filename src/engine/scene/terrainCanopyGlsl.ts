@@ -96,16 +96,27 @@ void tc_evalCanopy(
   scaleM = mix(scaleM, 12.2, tropW * 0.75);
   float canopyH = mix(8.5, 11.5, tropW * 0.8) * mix(1.0, 1.12, coniferW) * mix(1.0, 0.65, winterBare) * mix(1.0, 0.45, aridW);
 
-  // 1) 실제 나무는 경사면에서도 수직(Y-up)으로 자라며 지면 좌표(wGround)에 뿌리를 둡니다.
-  //    수관 돔과 무관한 별도 노이즈 시차(POM)나 고도축(elevM) 측투영을 섞으면 산 사면에 등고선 띠와 뒤틀림이 생기므로
-  //    순수 수평 좌표(wGround)에서 원형 수관 돔을 직접 평가합니다.
+  // 1) 동일 높이장(tc_crownLayer) 기반 2-스텝 수관 시차 매핑(POM):
+  //    별도 노이즈로 시차를 밀면 등고선 띠가 생기므로, 실제 수관 돔(tc_crownLayer)과 같은 높이장에서
+  //    스침각 감쇠(ndv)와 중거리 창(40~4800 m)을 걸어 안전하게 수관 두께·틈새 시차를 만듭니다.
   float ndv = max(0.0, dot(surfN, viewToEye));
-  vec2 pCan = wGround;
-
   float peakPow = mix(0.82, 1.46, coniferW);
   float radSq = mix(0.46, 0.34, coniferW) * mix(1.0, 1.14, tropW * 0.7) * mix(1.0, 0.62, aridW);
   float subVis = smoothstep(1.0, 3.0, (scaleM * 0.48) / pixG);
   float tuftVis = smoothstep(1.0, 3.0, 2.8 / pixG);
+
+  vec2 pCan = wGround;
+  float pomW = detailW * smoothstep(0.14, 0.48, ndv) * smoothstep(35.0, 200.0, distM) * (1.0 - smoothstep(2600.0, 4800.0, distM));
+  if (pomW > 0.01) {
+    vec2 rayXZ = -viewToEye.xz / max(abs(viewToEye.y), 0.38);
+    float rayLen = length(rayXZ);
+    if (rayLen > 2.0) rayXZ *= (2.0 / rayLen);
+    vec2 gTmp = vec2(0.0);
+    float h0 = tc_crownLayer(wGround / scaleM + vec2(3.1, 8.7), radSq, peakPow, gTmp).x;
+    vec2 pMid = wGround + rayXZ * ((1.0 - h0) * canopyH * 0.42 * pomW);
+    float h1 = tc_crownLayer(pMid / scaleM + vec2(3.1, 8.7), radSq, peakPow, gTmp).x;
+    pCan = wGround + rayXZ * ((1.0 - 0.5 * (h0 + h1)) * canopyH * 0.42 * pomW);
+  }
 
   // 미세한 유기적 윤곽만 남기고 원형 수관이 찌그러지지 않게 도메인 워프를 최소화(0.08×)합니다.
   vec2 warpY = (vec2(

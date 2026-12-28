@@ -10,6 +10,8 @@ import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
+import { computeBiomeProfile } from '../engine/terrain/biomeProfile';
+import { smoothstep01 } from '../utils/math';
 import type { HazeInput } from '../engine/volumetric/hazeTypes';
 import { HAZE_FLOATS, webGpuHazeOf, writeHaze } from './WebGpuHaze.web';
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
@@ -46,6 +48,18 @@ function computeLstRad(dateMs: number, lonDeg: number): number {
   const gmstDeg = (280.46061837 + 360.98564736629 * d) % 360;
   const lstDeg = ((gmstDeg + lonDeg) % 360 + 360) % 360;
   return lstDeg * DEG2RAD;
+}
+
+/** 위경도 기반 건축 지붕 권역 가중치 (x=한국, y=일본, z=유럽, w=북미/기타, 합=1) */
+function computeRoofRegion(lat: number, lon: number): readonly [number, number, number, number] {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [0, 0, 0, 1];
+  const band = (v: number, lo: number, hi: number, pad: number) =>
+    smoothstep01((v - (lo - pad)) / pad) * (1 - smoothstep01((v - hi) / pad));
+  const kr = band(lat, 33.0, 39.2, 0.8) * band(lon, 124.4, 129.45, 0.45);
+  const jp = band(lat, 24.0, 46.0, 1.0) * band(lon, 129.55, 146.5, 0.55) * (1 - kr);
+  const eu = band(lat, 35.0, 71.0, 2.0) * band(lon, -11.0, 40.0, 2.5);
+  const sum = kr + jp + eu;
+  return sum >= 1 ? [kr / sum, jp / sum, eu / sum, 0] : [kr, jp, eu, 1 - sum];
 }
 
 export interface WebGpuSkyEngineOptions {
@@ -420,6 +434,12 @@ export class WebGpuSkyEngine {
       eyeHeightM: input.eyeHeightM,
       viewportHeight: pixelH,
       dpr: input.dpr,
+      biomeMeta: (() => {
+        const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
+        const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
+        return [b.aridity, b.tropical, b.boreal, treelineM] as const;
+      })(),
+      roofRegion: computeRoofRegion(input.latitudeDeg, input.longitudeDeg),
     });
 
     // 3) 반해상도 볼류메트릭 구름 패스 (HDR 씬 패스 이전)

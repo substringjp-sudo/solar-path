@@ -294,6 +294,20 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
     roof_orient = str(tags.get("roof:orientation") or tags.get("roof_orientation") or "").strip().lower()
     if roof_orient in ("across", "along"):
         props["roof:orientation"] = roof_orient
+    raw_rdir = tags.get("roof:direction") or tags.get("roof_direction")
+    if raw_rdir is not None:
+        rdir_s = str(raw_rdir).strip().upper()
+        cardinal_deg = {
+            "N": 0.0, "NNE": 22.5, "NE": 45.0, "ENE": 67.5,
+            "E": 90.0, "ESE": 112.5, "SE": 135.0, "SSE": 157.5,
+            "S": 180.0, "SSW": 202.5, "SW": 225.0, "WSW": 247.5,
+            "W": 270.0, "WNW": 292.5, "NW": 315.0, "NNW": 337.5,
+        }
+        rdir_val = cardinal_deg.get(rdir_s)
+        if rdir_val is None:
+            rdir_val = parse_float(rdir_s.replace("°", ""))
+        if rdir_val is not None and math.isfinite(rdir_val):
+            props["roof:direction"] = round(rdir_val % 360.0, 1)
     bname = (
         tags.get("name")
         or extract_overture_primary_name(tags.get("names"))
@@ -426,15 +440,24 @@ def build_overpass_query(
     north: float,
     east: float,
     include_buildings: bool = True,
+    include_building_parts: bool = False,
 ) -> str:
     b = f"{south:.5f},{west:.5f},{north:.5f},{east:.5f}"
-    bldg_part = (
-        f'way["building"]({b});'
-        f'relation["building"]({b});'
-        f'way["building:part"]({b});'
-        f'relation["building:part"]({b});'
-        f'way["man_made"~"^(tower|chimney|lighthouse)$"]({b});'
-    ) if include_buildings else ""
+    if include_buildings:
+        bldg_part = (
+            f'way["building"]({b});'
+            f'relation["building"]({b});'
+            f'way["building:part"]({b});'
+            f'relation["building:part"]({b});'
+            f'way["man_made"~"^(tower|chimney|lighthouse)$"]({b});'
+        )
+    elif include_building_parts:
+        bldg_part = (
+            f'way["building:part"]({b});'
+            f'relation["building:part"]({b});'
+        )
+    else:
+        bldg_part = ""
     return (
         f"[out:json][timeout:90];("
         f"{bldg_part}"
@@ -459,14 +482,22 @@ def fetch_overpass_chunk(
     east: float,
     cache_dir: Path,
     include_buildings: bool = True,
+    include_building_parts: bool = False,
 ) -> Dict[str, Any]:
-    prefix = "ov" if include_buildings else "ov_nobldg"
+    prefix = "ov" if include_buildings else ("ov_parts" if include_building_parts else "ov_nobldg")
     key = f"{prefix}_{south:.4f}_{west:.4f}_{north:.4f}_{east:.4f}.json"
     cache_path = cache_dir / key
     if cache_path.exists() and cache_path.stat().st_size > 16:
         return json.loads(cache_path.read_text(encoding="utf-8"))
 
-    query = build_overpass_query(south, west, north, east, include_buildings=include_buildings)
+    query = build_overpass_query(
+        south,
+        west,
+        north,
+        east,
+        include_buildings=include_buildings,
+        include_building_parts=include_building_parts,
+    )
     payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
 
     last_err: Optional[Exception] = None
@@ -764,10 +795,30 @@ def point_in_ring(px: float, py: float, ring: Sequence[Sequence[float]]) -> bool
     return inside
 
 
-def apply_hide_3d_to_buildings(raw_building_path: Path, final_building_path: Path) -> Tuple[int, int]:
-    """building:part가 내부에 있는 외곽 building 폴리곤에 OpenMapTiles 규약대로 hide_3d=true를 부여합니다."""
+HIDE_3D_MIN_COVERAGE = 0.55
+
+
+def ring_area_deg2(ring: Sequence[Sequence[float]]) -> float:
+    """폴리곤 외곽 링의 평면 면적(도^2, 비율 비교용이므로 cos(lat) 상쇄됨)을 구합니다."""
+    n = len(ring)
+    if n < 3:
+        return 0.0
+    acc = 0.0
+    j = n - 1
+    for i in range(n):
+        acc += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]
+        j = i
+    return abs(acc) * 0.5
+
+
+def apply_hide_3d_to_buildings(
+    raw_building_path: Path,
+    final_building_path: Path,
+    min_coverage: float = HIDE_3D_MIN_COVERAGE,
+) -> Tuple[int, int]:
+    """building:part가 외곽 면적의 min_coverage(기본 55%) 이상을 덮는 경우에만 hide_3d=true를 부여합니다."""
     GRID_SCALE = 500.0
-    part_grid: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
+    part_grid: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = {}
     part_count = 0
     hide_count = 0
 
@@ -792,8 +843,9 @@ def apply_hide_3d_to_buildings(raw_building_path: Path, final_building_path: Pat
                 sy += pt[1]
             cx = sx / len(ring)
             cy = sy / len(ring)
+            area = ring_area_deg2(ring)
             key = (int(math.floor(cx * GRID_SCALE)), int(math.floor(cy * GRID_SCALE)))
-            part_grid.setdefault(key, []).append((cx, cy))
+            part_grid.setdefault(key, []).append((cx, cy, area))
             part_count += 1
 
     with open(raw_building_path, "r", encoding="utf-8") as src, open(final_building_path, "w", encoding="utf-8") as dst:
@@ -811,31 +863,35 @@ def apply_hide_3d_to_buildings(raw_building_path: Path, final_building_path: Pat
                 continue
             ring = outer_ring_of_geom(feat.get("geometry") or {})
             if ring:
-                min_x = min(pt[0] for pt in ring)
-                max_x = max(pt[0] for pt in ring)
-                min_y = min(pt[1] for pt in ring)
-                max_y = max(pt[1] for pt in ring)
-                gx0 = int(math.floor(min_x * GRID_SCALE))
-                gx1 = int(math.floor(max_x * GRID_SCALE))
-                gy0 = int(math.floor(min_y * GRID_SCALE))
-                gy1 = int(math.floor(max_y * GRID_SCALE))
-                found_part = False
-                for gx in range(gx0, gx1 + 1):
-                    for gy in range(gy0, gy1 + 1):
-                        pts = part_grid.get((gx, gy))
-                        if not pts:
-                            continue
-                        for px, py in pts:
-                            if min_x <= px <= max_x and min_y <= py <= max_y and point_in_ring(px, py, ring):
-                                found_part = True
+                parent_area = ring_area_deg2(ring)
+                if parent_area > 0.0:
+                    min_x = min(pt[0] for pt in ring)
+                    max_x = max(pt[0] for pt in ring)
+                    min_y = min(pt[1] for pt in ring)
+                    max_y = max(pt[1] for pt in ring)
+                    gx0 = int(math.floor(min_x * GRID_SCALE))
+                    gx1 = int(math.floor(max_x * GRID_SCALE))
+                    gy0 = int(math.floor(min_y * GRID_SCALE))
+                    gy1 = int(math.floor(max_y * GRID_SCALE))
+                    covered_area = 0.0
+                    target_area = parent_area * min_coverage
+                    for gx in range(gx0, gx1 + 1):
+                        for gy in range(gy0, gy1 + 1):
+                            pts = part_grid.get((gx, gy))
+                            if not pts:
+                                continue
+                            for px, py, parea in pts:
+                                if min_x <= px <= max_x and min_y <= py <= max_y and point_in_ring(px, py, ring):
+                                    covered_area += parea
+                                    if covered_area >= target_area:
+                                        break
+                            if covered_area >= target_area:
                                 break
-                        if found_part:
+                        if covered_area >= target_area:
                             break
-                    if found_part:
-                        break
-                if found_part:
-                    props["hide_3d"] = True
-                    hide_count += 1
+                    if covered_area >= target_area:
+                        props["hide_3d"] = True
+                        hide_count += 1
             dst.write(json.dumps(feat, ensure_ascii=False) + "\n")
 
     return part_count, hide_count
@@ -905,6 +961,7 @@ def stream_geojsonseq_to_layers(
     counts: Dict[str, int],
     bbox_acc: List[float],
     skip_layers: Optional[set] = None,
+    only_building_parts: bool = False,
 ) -> None:
     def scan(coords: Any) -> None:
         if not coords:
@@ -936,7 +993,10 @@ def stream_geojsonseq_to_layers(
             if not classified:
                 continue
             lname, norm_props = classified
-            if skip_layers and lname in skip_layers:
+            if lname == "building" and only_building_parts:
+                if not norm_props.get("_is_part"):
+                    continue
+            elif skip_layers and lname in skip_layers:
                 continue
             scan(geom.get("coordinates"))
             layer_files[lname].write(
@@ -953,6 +1013,7 @@ def extract_from_pbf(
     bbox_acc: List[float],
     clip_bbox: Optional[Tuple[float, float, float, float]] = None,
     include_buildings: bool = True,
+    include_building_parts: bool = False,
 ) -> None:
     osmium = shutil.which("osmium")
     if not osmium:
@@ -971,13 +1032,18 @@ def extract_from_pbf(
 
     filtered_pbf = tmp_dir / "filtered.osm.pbf"
     seq_path = tmp_dir / "osm.geojsonseq"
-    print(f"[pbf] osmium 태그 필터링 중 (buildings={'on' if include_buildings else 'off'}): {src_pbf}")
+    bldg_mode = "on" if include_buildings else ("parts-only" if include_building_parts else "off")
+    print(f"[pbf] osmium 태그 필터링 중 (buildings={bldg_mode}): {src_pbf}")
     filter_exprs = []
     if include_buildings:
         filter_exprs.extend([
             "w/building", "r/building",
             "w/building:part", "r/building:part",
             "w/man_made=tower", "r/man_made=tower", "w/man_made=chimney", "w/man_made=lighthouse",
+        ])
+    elif include_building_parts:
+        filter_exprs.extend([
+            "w/building:part", "r/building:part",
         ])
     filter_exprs.extend([
         "w/highway",
@@ -995,8 +1061,16 @@ def extract_from_pbf(
         check=True,
     )
     print("[pbf] ForeScape 레이어 정규화 중...")
-    skip_layers = None if include_buildings else {"building"}
-    stream_geojsonseq_to_layers(seq_path, layer_files, counts, bbox_acc, skip_layers=skip_layers)
+    only_parts = (not include_buildings) and include_building_parts
+    skip_layers = None if (include_buildings or include_building_parts) else {"building"}
+    stream_geojsonseq_to_layers(
+        seq_path,
+        layer_files,
+        counts,
+        bbox_acc,
+        skip_layers=skip_layers,
+        only_building_parts=only_parts,
+    )
 
 
 VECTOR_FILE_EXTS = {".shp", ".gpkg", ".fgb", ".geojson", ".json", ".gml", ".parquet", ".geojsonl", ".ndjson"}
@@ -1344,7 +1418,11 @@ def extract_from_shp_dir(
                 if ext in (".geojsonl", ".ndjson") and clip_bbox is not None and not geom_intersects_bbox(geom, clip_bbox):
                     continue
                 props = dict(feat.get("properties") or {})
-                is_overture_part = str(props.get("type") or "").strip().lower() == "building_part"
+                is_overture_part = (
+                    str(props.get("type") or "").strip().lower() == "building_part"
+                    or "building_part" in stem_lower
+                    or bool(props.get("building_id"))
+                )
                 if building_only:
                     if geom["type"] not in ("Polygon", "MultiPolygon"):
                         continue
@@ -1443,6 +1521,7 @@ def main() -> int:
         help="하이브리드 모드: OSM 도로·수계·공원은 유지하고 building 레이어만 공공/Overture 건물 벡터 폴더·파일(.shp/.gpkg/.fgb/.geojson/.gml/.parquet/.gdb)로 교체·보강",
     )
     parser.add_argument("--building-merge-mode", choices=("replace", "supplement"), default="replace", help="--building-data-dir 병합 방식: replace(완전 교체, 기본) 또는 supplement(기존 OSM 건물에 없는 건물만 추가)")
+    parser.add_argument("--no-osm-parts", action="store_true", help="하이브리드 replace 모드에서도 OSM building:part 자동 보존을 끕니다 (Overture 프리셋은 기본 비활성)")
     parser.add_argument("--source-preset", choices=("auto", "kr", "jp", "hk", "tw", "overture"), default="auto", help="건물 데이터 소스 권역 프리셋 (SHP 기본 인코딩·속성 매핑: kr=CP949, jp=CP932, tw=CP950, hk/overture=UTF-8)")
     parser.add_argument("--shp-encoding", type=str, default="auto", help="SHP DBF 문자 인코딩 (기본 auto: .cpg 없을 때 --source-preset에 맞춰 자동 적용)")
     parser.add_argument("--preserve-small-buildings", action="store_true", help="z14/z15 소형 저층 건물 탈락 방지 프리셋 (--no-tiny-polygon-reduction, --no-feature-limit, 타일 용량 상한 3MB)")
@@ -1478,6 +1557,8 @@ def main() -> int:
     source_preset = infer_source_preset(args.region, args.source_preset)
     hybrid_replace = bool(args.building_data_dir) and args.building_merge_mode == "replace"
     hybrid_supplement = bool(args.building_data_dir) and args.building_merge_mode == "supplement"
+    # AL_D010 등 자체 building:part가 없는 공공 데이터로 교체할 때 OSM building:part를 함께 보존 (Overture는 자체 building_part 포함)
+    keep_osm_parts = hybrid_replace and (source_preset != "overture") and (not args.no_osm_parts)
     clip_bbox: Optional[Tuple[float, float, float, float]] = None
     if args.bbox:
         clip_bbox = parse_bbox(args.bbox)
@@ -1495,7 +1576,9 @@ def main() -> int:
                 grouped = overpass_elements_to_features(payload["elements"], seen)
                 for lname, feats in grouped.items():
                     if hybrid_replace and lname == "building":
-                        continue
+                        if not keep_osm_parts:
+                            continue
+                        feats = [ft for ft in feats if (ft.get("properties") or {}).get("_is_part")]
                     for feat in feats:
                         layer_files[lname].write(json.dumps(feat, ensure_ascii=False) + "\n")
                         counts[lname] += 1
@@ -1518,11 +1601,21 @@ def main() -> int:
                     for ix in range(nx):
                         w = min_lon + ix * step
                         e = min(max_lon, w + step)
-                        data = fetch_overpass_chunk(s, w, n, e, cache_dir, include_buildings=not hybrid_replace)
+                        data = fetch_overpass_chunk(
+                            s,
+                            w,
+                            n,
+                            e,
+                            cache_dir,
+                            include_buildings=not hybrid_replace,
+                            include_building_parts=keep_osm_parts,
+                        )
                         grouped = overpass_elements_to_features(data.get("elements") or [], seen)
                         for lname, feats in grouped.items():
                             if hybrid_replace and lname == "building":
-                                continue
+                                if not keep_osm_parts:
+                                    continue
+                                feats = [ft for ft in feats if (ft.get("properties") or {}).get("_is_part")]
                             for feat in feats:
                                 layer_files[lname].write(json.dumps(feat, ensure_ascii=False) + "\n")
                                 counts[lname] += 1
@@ -1549,6 +1642,7 @@ def main() -> int:
                     bbox_acc,
                     clip_bbox=clip_bbox,
                     include_buildings=not hybrid_replace,
+                    include_building_parts=keep_osm_parts,
                 )
             else:
                 extract_from_shp_dir(

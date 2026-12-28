@@ -55,11 +55,14 @@ export const FIELD_FRAG_3 = /* glsl */ `
     snowMask = splatHeightBlend(snowMask, mix(hForest, hRock, rockMask), hSnow, 0.48);
   }
 
-  // 산지 판정: 평지(40~100m 도시·평야)에 숲이 번지지 않도록 실제 산 사면(slope > 0.15) 또는 고지대 산악 능선에만 제한합니다.
+  // 산지 판정: 근거리 평지(40~100m 도시·평야)에는 숲이 번지지 않게 유지하면서,
+  // 2.0~3.6 km 밖 demFar 평활화 구간에서는 완만해진 산비탈(slope 0.06~0.15, 고도 68~245 m)도 산림으로 판정합니다.
+  float farDemW = smoothstep(2000.0, 3600.0, vDistM);
   float mountainRelief = clamp(max(
-    smoothstep(0.15, 0.30, slope),
-    max(smoothstep(160.0, 300.0, elevF) * smoothstep(0.05, 0.14, slope),
-        smoothstep(260.0, 420.0, elevF))
+    smoothstep(mix(0.15, 0.06, farDemW), mix(0.30, 0.15, farDemW), slope),
+    max(smoothstep(mix(160.0, 68.0, farDemW), mix(300.0, 165.0, farDemW), elevF)
+          * smoothstep(mix(0.05, 0.025, farDemW), mix(0.14, 0.085, farDemW), slope),
+        smoothstep(mix(260.0, 135.0, farDemW), mix(420.0, 245.0, farDemW), elevF))
   ), 0.0, 1.0);
   float shoreClear = smoothstep(1.8, 7.0, elevF);
   float nonNat = clamp(max(max(urbanMask, paveAny), max(wet, waterMix)), 0.0, 1.0);
@@ -165,6 +168,46 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
       ndlMoonDot = dot(n, moon);
       ndlMoonRaw = max(0.0, ndlMoonDot);
       ndlMoon = ndlMoonRaw * moonVis;
+    }
+    // 중·원거리(1.0 km ~ 34 km) 3옥타브 산림 거시 수관 텍스처(16 m / 42 m / 115 m): 4배 줌 원경에서도 민둥산 느낌을 없애고 수목 군락 결·음영·혼효림 색조 변주를 유지합니다.
+    float farForestW = forestMask * (1.0 - snowMask * 0.75)
+                     * smoothstep(650.0, 1900.0, vDistM)
+                     * (1.0 - smoothstep(20000.0, 35000.0, vDistM));
+    if (farForestW > 0.001) {
+      float vis0 = smoothstep(0.85, 2.4, 16.0 / pixG);
+      float visA = smoothstep(0.85, 2.5, 42.0 / pixG);
+      float visB = smoothstep(0.85, 2.6, 115.0 / pixG);
+      float wSum = 0.42 * vis0 + 0.36 * visA + 0.22 * visB;
+      float farGain = farForestW * max(vis0, max(visA, visB * 0.90));
+      if (farGain > 0.001 && wSum > 1e-4) {
+        vec2 p0 = (TN_ROT * wGround) / 16.0 + vec2(4.1, 13.7);
+        vec2 pA = wGround / 42.0 + vec2(2.3, 8.9);
+        vec2 pB = wGround / 115.0 + vec2(11.3, 7.7);
+        float c0 = vis0 > 0.01 ? tn_gnoise(p0) : 0.5;
+        float cA = tn_gnoise(pA);
+        float cB = tn_noise(pB);
+        float h0 = c0 * 0.42 * vis0 + cA * 0.36 * visA + cB * 0.22 * visB;
+        float hX = (vis0 > 0.01 ? tn_gnoise(p0 + TN_ROT[0] * 0.28) : 0.5) * 0.42 * vis0
+                 + tn_gnoise(pA + vec2(0.26, 0.0)) * 0.36 * visA
+                 + tn_noise(pB + vec2(0.22, 0.0)) * 0.22 * visB;
+        float hZ = (vis0 > 0.01 ? tn_gnoise(p0 + TN_ROT[1] * 0.28) : 0.5) * 0.42 * vis0
+                 + tn_gnoise(pA + vec2(0.0, 0.26)) * 0.36 * visA
+                 + tn_noise(pB + vec2(0.0, 0.22)) * 0.22 * visB;
+        vec2 gFar = vec2(h0 - hX, h0 - hZ) / wSum;
+        vec3 farNormDelta = vec3(gFar.x, 0.0, gFar.y) * (2.35 * farGain);
+        n = normalize(n + farNormDelta);
+        ndlSunDot = dot(n, sun);
+        ndlSunRaw = max(0.0, ndlSunDot);
+        ndl = ndlSunRaw * sunVis * canopySunOcc;
+        ndlMoonDot = dot(n, moon);
+        ndlMoonRaw = max(0.0, ndlMoonDot);
+        ndlMoon = ndlMoonRaw * moonVis;
+
+        float clumpVal = clamp(h0 / wSum, 0.0, 1.0);
+        canopyCreviceAo *= mix(1.0, mix(0.66, 1.18, smoothstep(0.16, 0.84, clumpVal)), farGain);
+        canopyCrownTop = mix(canopyCrownTop, smoothstep(0.20, 0.82, clumpVal), farGain * 0.88);
+        canopyCrownTint = mix(canopyCrownTint, clamp(0.45 * cB + 0.35 * cA + 0.20 * c0, 0.0, 1.0), farGain * 0.82);
+      }
     }
   }
 

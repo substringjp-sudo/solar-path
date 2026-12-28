@@ -20,7 +20,7 @@ import {
 } from './webgpuTypes';
 
 const MESH_RADIUS_M = 420;
-const CLUMP_RADIUS_M = 2460;
+const CLUMP_RADIUS_M = 3480;
 /** 이 눈높이 위에서는 WebGL2 엔진처럼 입체 / 빛점을 그리지 않습니다. */
 const MESH_MAX_EYE_M = 220;
 const CLUMP_MAX_EYE_M = 1800;

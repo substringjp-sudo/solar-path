@@ -403,13 +403,15 @@ export const FIELD_FRAG_2 = /* glsl */ `
   }
 ${NATURE_CLASS_GLSL}  // 해안 급경사 절벽(terrainAttr.b)은 모래사장이 아닌 한 암반 노출을 보강합니다.
   rockMask = clamp(max(rockMask, terrainAttr.b * 0.85 * (1.0 - lcWeights.a)), 0.0, 1.0);
-  // 경사로 도시 지반을 끄는 제한은 불빛 지도로 짐작할 때만 빡빡하게 씁니다. 토지이용 지도가 도시라고 하면
-  // 도심 고도 자료의 건물 요철(tan 1~2)에 지지 않게 절벽 수준까지 둡니다.
-  float urbanSlopeGuard = 1.0 - smoothstep(mix(0.16, 1.5, urbanMapW), mix(0.38, 3.0, urbanMapW), slope);
+  // 경사·고도로 원거리 불빛 지도(uFarUrban)의 도시 지반을 제한합니다. MVT 토지이용 지도가 도시라고 하면
+  // 도심 고도 자료의 건물 요철(tan 1~2)에 지지 않게 절벽 수준까지 두고, 3.2 km 밖 demFar 구간에서는
+  // 완만하게 평활화된 산비탈(slope 0.08~0.20, 고도 45~135 m+)이 회색 도시 지반으로 칠해지지 않게 차단합니다.
+  float urbanSlopeGuard = 1.0 - smoothstep(mix(0.075, 1.5, urbanMapW), mix(0.19, 3.0, urbanMapW), slope);
+  float urbanElevGuard = mix(1.0 - smoothstep(45.0, 135.0, elevF), 1.0, urbanMapW);
   // 명시적 숲·공원(lcWeights.r/g) 영역은 건물 확장 콘크리트가 덮어쓰지 않도록 보호합니다.
   float parkForestKeep = clamp(lcWeights.r * 0.95 + lcWeights.g * 0.72, 0.0, 1.0);
   float bldSurroundMask = clamp(smoothstep(0.18, 0.55, bldSurroundRaw) * urbanSlopeGuard * (1.0 - wet) * (1.0 - parkForestKeep), 0.0, 1.0);
-  float urbanMask = clamp(max(urbanRaw * urbanSlopeGuard * (1.0 - wet) * (1.0 - lcWeights.r * 0.85 - lcWeights.g * 0.55), bldSurroundMask), 0.0, 1.0);
+  float urbanMask = clamp(max(urbanRaw * urbanSlopeGuard * urbanElevGuard * (1.0 - wet) * (1.0 - lcWeights.r * 0.85 - lcWeights.g * 0.55), bldSurroundMask), 0.0, 1.0);
 ${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.11)));
   vec3 albUrban = mix(albUrbanBase, albUrbanBase * vec3(1.24, 1.22, 1.18), bldSurroundMask);
   alb = mix(alb, albUrban, urbanMask);
