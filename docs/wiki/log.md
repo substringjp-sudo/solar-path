@@ -1,3 +1,4 @@
+- 2026-12-28 · release(app) — 1.0.0 (58) 을 Firebase 로 배포(`e3ed7794`: 먼 타일 재사용 · 기기 저장, `36321374` 의 창문 · 숲 · 항만 · 도로 폭). `npm run verify` 실패 7 단계는 이전과 같은 단계. 폰 실행 확인 · 웹 배포 · 푸시는 아직
 - 2026-12-28 · fix(city) — 자리를 조금 옮길 때 먼 건물 · 불빛 타일을 다시 받던 것을 고침(기기에 저장 + 읽어 둔 타일 재사용). 배포 전 — [지형](terrain-ground.md)
 - 2026-12-28 · release(app) — 1.0.0 (57) 을 Firebase 로 배포. `df55673a` + 커밋 전이던 숲 셰이더 2개(`canopyShell.wgsl.ts` · `terrainCanopyShellGlsl.ts`). 폰 실행 확인은 아직
 - 2026-12-28 · release(data) — PLATEAU 3D 건물(시부야 LOD2 5,629채 · 누마즈 LOD2 8,010채 + LOD3 453채)을 R2 에 올리고 목록에 넣음(`jp-shibuya-bldg3d-lod2` · `jp-numazu-bldg3d-lod2/3`). 화면 확인은 아직. 새 이름이라 캐시 퍼지 불필요(Cloudflare 는 DYNAMIC, 브라우저는 목록 5분 · 파일 1년 → 다시 구우면 이름의 `_v1` 을 올릴 것)
