@@ -35,7 +35,7 @@ struct CanopyShellVsOut {
   @location(1) worldPos: vec3<f32>,
   @location(2) elevM: f32,
   @location(3) normalMacro: vec3<f32>,
-  @location(4) shellMeta: vec3<f32>, // x: layerT, y: liftM, z: tanSlope
+  @location(4) shellMeta: vec4<f32>, // x: layerT, y: liftM, z: tanSlope, w: layerIdx
 };
 
 @vertex
@@ -55,7 +55,20 @@ fn vsMain(
   let ny = max(nMacro.y, 1e-3);
   let tanSlope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
 
-  let layerT = (f32(instIdx) + 1.0) / 5.0;
+  let layerIdx = f32(instIdx);
+  let baseLayerT = (layerIdx + 1.0) / 5.0;
+
+  // 군락(52 m) + 개체 클러스터(19 m) 수고 난수화 + 층별 잎 간격 난수화(인접 층 역전 방지 ±0.072)
+  let hStand = csValueNoise2(groundXZ * (1.0 / 52.0) + vec2<f32>(11.7, 23.4));
+  let hTree  = csValueNoise2(groundXZ * (1.0 / 19.0) + vec2<f32>(37.2, 8.9));
+  let heightVar = mix(0.58, 1.44, clamp(hStand * 0.56 + hTree * 0.44, 0.0, 1.0));
+
+  let layerSeed = vec2<f32>(layerIdx * 17.31 + 3.7, layerIdx * 29.17 + 9.1);
+  let spLo = csValueNoise2(groundXZ * (1.0 / 38.0) + layerSeed);
+  let spHi = csValueNoise2(groundXZ * (1.0 / 15.0) + layerSeed * 1.63);
+  let layerJitter = ((spLo * 0.55 + spHi * 0.45) - 0.5) * 0.144;
+  let layerT = clamp(baseLayerT + layerJitter, 0.08, 1.07);
+
   let biomeArid = clamp(terrainExtra.biomeMeta.x, 0.0, 1.0);
   let biomeTrop = clamp(terrainExtra.biomeMeta.y, 0.0, 1.0);
   let biomeBor  = clamp(terrainExtra.biomeMeta.z, 0.0, 1.0);
@@ -65,7 +78,7 @@ fn vsMain(
   let shoreKeep = smoothstep(2.0, 8.0, elevM);
   let distGate = smoothstep(45.0, 125.0, distM) * (1.0 - smoothstep(6600.0, 8550.0, distM));
   let biomeHeightMul = clamp((1.0 + biomeTrop * 0.48) * (1.0 - biomeBor * 0.28) * (1.0 - biomeArid * 0.64), 0.34, 1.50);
-  let shellLiftM = 18.5 * biomeHeightMul * alpineScale * layerT * cliffKeep * shoreKeep * distGate;
+  let shellLiftM = 18.5 * biomeHeightMul * alpineScale * heightVar * layerT * cliffKeep * shoreKeep * distGate;
 
   let worldY = elevM + shellLiftM - earthCurvatureDrop(groundXZ);
   let worldPos = vec3<f32>(groundXZ.x, worldY, groundXZ.y);
@@ -76,7 +89,7 @@ fn vsMain(
   out.worldPos = worldPos;
   out.elevM = elevM;
   out.normalMacro = nMacro;
-  out.shellMeta = vec3<f32>(layerT, shellLiftM, tanSlope);
+  out.shellMeta = vec4<f32>(layerT, shellLiftM, tanSlope, layerIdx);
   return out;
 }
 
@@ -204,6 +217,7 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   let layerT = in.shellMeta.x;
   let liftM = in.shellMeta.y;
   let tanSlope = in.shellMeta.z;
+  let layerIdx = in.shellMeta.w;
   let distM = length(in.groundXZ);
 
   if (liftM < 0.35 || distM < 46.0 || distM > 8600.0 || in.elevM < 2.0) {
@@ -271,20 +285,28 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   let crownId = mix(c1.id, c2.id, pick2 * 0.5);
 
   let fineLeafVis = 1.0 - smoothstep(450.0, 1800.0, distM);
-  let pLeaf1 = rotP / (2.8 * distScale) + vec2<f32>(7.4, 21.3);
-  let pLeaf2 = wWarp / (1.15 * distScale) + vec2<f32>(31.2, 13.7);
+  let layerLeafOff = vec2<f32>(layerIdx * 13.7, layerIdx * 29.3);
+  let pLeaf1 = rotP / (2.8 * distScale) + vec2<f32>(7.4, 21.3) + layerLeafOff;
+  let pLeaf2 = wWarp / (1.15 * distScale) + vec2<f32>(31.2, 13.7) + layerLeafOff * 1.41;
   let leafC = csValueNoise2(pLeaf1);
   let leafF = select(0.5, csValueNoise2(pLeaf2), fineLeafVis > 0.01);
   let tuftN = mix(leafC, leafC * 0.62 + leafF * 0.38, fineLeafVis);
   let groveN = csValueNoise2(in.groundXZ / (scaleM * 3.4) + vec2<f32>(27.3, 9.4));
 
-  let branchTier = mix(1.0, 0.90 + 0.18 * sin(layerT * 15.7 + crownId * 6.2831), coniferW);
-  let treeHScale = mix(0.72, 1.26, fract(crownId * 4.37 + groveN * 0.45));
-  let silhouetteRagged = mix(0.56, 1.28, tuftN) * branchTier;
+  let hRand = fract(crownId * 4.37 + groveN * 0.45);
+  let treeHScale = mix(0.56, 1.42, hRand * (0.55 + 0.45 * hRand));
+  let tierFreq = mix(9.5, 22.5, fract(crownId * 9.73 + 0.31));
+  let tierPhase = fract(crownId * 6.19 + groveN * 1.73) * 6.2831;
+  let treeLayerJit = (fract(sin(crownId * 91.7 + layerIdx * 37.3) * 43758.5453) - 0.5) * 0.16;
+  let effLayerT = clamp(layerT + treeLayerJit, 0.06, 1.04);
+  let shadeLayerT = clamp(effLayerT, 0.0, 1.0);
+  let tierWave = sin(effLayerT * tierFreq + tierPhase);
+  let branchTier = mix(0.94 + 0.12 * tierWave, 0.86 + 0.22 * tierWave, coniferW);
+  let silhouetteRagged = mix(0.54, 1.30, tuftN) * branchTier;
 
   let distFade = smoothstep(46.0, 125.0, distM) * (1.0 - smoothstep(6200.0, 8500.0, distM));
   let density = crownH * treeHScale * silhouetteRagged * forestMask * distFade;
-  let layerThresh = mix(0.16, 0.66, pow(layerT, 1.08)) + (0.5 - tuftN) * 0.12;
+  let layerThresh = mix(0.15, 0.66, pow(shadeLayerT, 1.08)) + (0.5 - tuftN) * 0.14;
   if (density < layerThresh) {
     discard;
   }
@@ -299,7 +321,7 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
     let fEz = csValueNoise2(pLeaf2 + vec2<f32>(0.0, 0.28)) - leafF;
     leafGrad += vec2<f32>(fEx, fEz) * (1.65 * fineLeafVis);
   }
-  let crownGrad = mix(c1.grad, g2w, pick2) * (0.34 * mix(0.75, 1.18, layerT)) + leafGrad * 0.42;
+  let crownGrad = mix(c1.grad, g2w, pick2) * (0.34 * mix(0.75, 1.18, shadeLayerT)) + leafGrad * 0.42;
   let N = normalize(nMacro + vec3<f32>(-crownGrad.x, 0.0, -crownGrad.y));
 
   let toSurf = in.worldPos - world.eye.xyz;
@@ -317,8 +339,8 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
   }
 
   let crownTint = clamp(crownId * 0.58 + groveN * 0.42, 0.0, 1.0);
-  let layerAo = mix(0.64, 1.12, layerT) * mix(0.92, 1.08, groveN);
-  let crownTop = clamp(layerT * 0.65 + crownH * 0.35, 0.0, 1.0);
+  let layerAo = mix(0.64, 1.12, shadeLayerT) * mix(0.92, 1.08, groveN);
+  let crownTop = clamp(shadeLayerT * 0.65 + crownH * 0.35, 0.0, 1.0);
   var albedo = mix(vec3<f32>(0.044, 0.078, 0.042), vec3<f32>(0.070, 0.110, 0.054), crownTint);
   albedo = mix(albedo, vec3<f32>(0.032, 0.088, 0.036), biomeTrop * 0.75);
   albedo = mix(albedo, vec3<f32>(0.034, 0.064, 0.046), biomeBor * 0.72);
@@ -326,14 +348,14 @@ fn fsMain(in: CanopyShellVsOut) -> @location(0) vec4<f32> {
 
   let snowNoise = csValueNoise2(in.groundXZ * 0.004 + vec2<f32>(3.7, 9.2)) * 220.0;
   let snowW = smoothstep(treelineM + 250.0, treelineM + 850.0, in.elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
-  let crownSnow = clamp(snowW * mix(0.28, 0.92, layerT) * (0.70 + 0.40 * tuftN), 0.0, 0.88);
-  albedo = mix(albedo, vec3<f32>(0.54, 0.58, 0.64) * mix(0.88, 1.08, layerT), crownSnow);
+  let crownSnow = clamp(snowW * mix(0.28, 0.92, shadeLayerT) * (0.70 + 0.40 * tuftN), 0.0, 0.88);
+  albedo = mix(albedo, vec3<f32>(0.54, 0.58, 0.64) * mix(0.88, 1.08, shadeLayerT), crownSnow);
 
   let vDotSun = dot(-rd, sunDir);
   let phaseSun = mix(0.58, 1.08, smoothstep(-0.85, 0.85, vDotSun));
-  let layerSunVis = mix(0.58, 1.04, layerT);
+  let layerSunVis = mix(0.58, 1.04, shadeLayerT);
   let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate * phaseSun * layerSunVis;
-  let skyVis = (0.55 + 0.45 * N.y) * mix(0.70, 1.08, layerT) * mix(0.78, 1.10, crownSnow);
+  let skyVis = (0.55 + 0.45 * N.y) * mix(0.70, 1.08, shadeLayerT) * mix(0.78, 1.10, crownSnow);
   let surfaceRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);

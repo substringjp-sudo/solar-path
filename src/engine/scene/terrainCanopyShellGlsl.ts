@@ -30,6 +30,7 @@ uniform float uEyeHeightM;
 uniform float uBlendInner;
 uniform float uSnowLineM;
 uniform vec4  uBiomeParams;
+uniform vec2  uNoiseEyeOffset;
 
 varying float vDistM;
 varying float vElevM;
@@ -40,6 +41,24 @@ varying float vSlantM;
 varying float vLayerT;
 varying float vLiftM;
 varying float vSlope;
+varying float vLayerIdx;
+
+float cs_vHash21(vec2 p) {
+  vec2 q = fract(p * vec2(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+float cs_vNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = cs_vHash21(i);
+  float b = cs_vHash21(i + vec2(1.0, 0.0));
+  float c = cs_vHash21(i + vec2(0.0, 1.0));
+  float d = cs_vHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
 float cs_fineWeight(vec2 g) {
   float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
@@ -85,10 +104,23 @@ void main() {
   float slope = sqrt(max(0.0, 1.0 - ny * ny)) / ny;
 
 #ifdef USE_INSTANCING
-  float layerT = clamp(instanceMatrix[3].y, 0.1, 1.0);
+  float baseLayerT = clamp(instanceMatrix[3].y, 0.1, 1.0);
 #else
-  float layerT = 0.5;
+  float baseLayerT = 0.5;
 #endif
+  float layerIdx = floor(baseLayerT * 5.0 + 0.5) - 1.0;
+
+  // 월드 좌표 기반 수고 난수화(군락 52 m + 개체 클러스터 19 m) + 층별 잎 간격 난수화(인접 층 역전 방지 ±0.072)
+  vec2 wGround = g + uNoiseEyeOffset;
+  float hStand = cs_vNoise2(wGround / 52.0 + vec2(11.7, 23.4));
+  float hTree  = cs_vNoise2(wGround / 19.0 + vec2(37.2, 8.9));
+  float heightVar = mix(0.58, 1.44, clamp(hStand * 0.56 + hTree * 0.44, 0.0, 1.0));
+
+  vec2 layerSeed = vec2(layerIdx * 17.31 + 3.7, layerIdx * 29.17 + 9.1);
+  float spLo = cs_vNoise2(wGround / 38.0 + layerSeed);
+  float spHi = cs_vNoise2(wGround / 15.0 + layerSeed * 1.63);
+  float layerJitter = ((spLo * 0.55 + spHi * 0.45) - 0.5) * 0.144;
+  float layerT = clamp(baseLayerT + layerJitter, 0.08, 1.07);
 
   // 고산 수목한계선 왜소화(Krummholz) · 급경사 절벽 차단 · 해안 저지대 차단 · 거리 게이트(48 m ~ 8.6 km)
   float treelineM = clamp(uSnowLineM - 350.0, 950.0, 2600.0);
@@ -100,9 +132,9 @@ void main() {
   float biomeArid = clamp(uBiomeParams.x, 0.0, 1.0);
   float biomeTrop = clamp(uBiomeParams.z, 0.0, 1.0);
   float biomeBor  = clamp(uBiomeParams.w, 0.0, 1.0);
-  // 기후별 실제 산림 수고: 열대 ~27.4 m, 온대 18.5 m, 아한대(타이가) ~13.3 m, 건조 관목 ~6.7 m + 고산 왜소화
+  // 기후별 실제 산림 수고: 열대 ~27.4 m, 온대 18.5 m, 아한대(타이가) ~13.3 m, 건조 관목 ~6.7 m + 고산 왜소화 + 개체/군락 수고 난수화
   float biomeHeightMul = clamp((1.0 + biomeTrop * 0.48) * (1.0 - biomeBor * 0.28) * (1.0 - biomeArid * 0.64), 0.34, 1.50);
-  float maxCanopyH = 18.5 * biomeHeightMul * alpineScale;
+  float maxCanopyH = 18.5 * biomeHeightMul * alpineScale * heightVar;
   float shellLiftM = maxCanopyH * layerT * cliffKeep * shoreKeep * distGate;
   float hShell = h + shellLiftM;
 
@@ -121,6 +153,7 @@ void main() {
   vLayerT = layerT;
   vLiftM = shellLiftM;
   vSlope = slope;
+  vLayerIdx = layerIdx;
 
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
 }
@@ -192,6 +225,7 @@ varying float vSlantM;
 varying float vLayerT;
 varying float vLiftM;
 varying float vSlope;
+varying float vLayerIdx;
 
 float cs_seasonBell(float phase, float center, float width) {
   float d = abs(fract(phase - center + 0.5) - 0.5);
@@ -324,24 +358,32 @@ void main() {
   float pick2 = smoothstep(-0.08, 0.08, h2 - h1);
   float crownId = mix(c1.y, c2.y, pick2 * 0.5);
 
-  // 2옥타브 잎사귀 클러스터(2.8 m 큰 가지뭉치 + 1.15 m 잔잎 요철)로 매끈한 원형 테두리를 불규칙한 나뭇잎 윤곽으로 침식
+  // 2옥타브 잎사귀 클러스터(2.8 m 큰 가지뭉치 + 1.15 m 잔잎 요철) + 층별 위상 오프셋으로 겹친 층의 수평 정렬 윤곽을 제거
   float fineLeafVis = 1.0 - smoothstep(450.0, 1800.0, vDistM);
-  vec2 pLeaf1 = wRot / (2.8 * distScale) + vec2(7.4, 21.3);
-  vec2 pLeaf2 = wWarp / (1.15 * distScale) + vec2(31.2, 13.7);
+  vec2 layerLeafOff = vec2(vLayerIdx * 13.7, vLayerIdx * 29.3);
+  vec2 pLeaf1 = wRot / (2.8 * distScale) + vec2(7.4, 21.3) + layerLeafOff;
+  vec2 pLeaf2 = wWarp / (1.15 * distScale) + vec2(31.2, 13.7) + layerLeafOff * 1.41;
   float leafC = tn_gnoise(pLeaf1);
   float leafF = fineLeafVis > 0.01 ? tn_gnoise(pLeaf2) : 0.5;
   float tuftN = mix(leafC, leafC * 0.62 + leafF * 0.38, fineLeafVis);
   float groveN = tn_gnoise(wGround / (scaleM * 3.4) + vec2(27.3, 9.4));
 
-  // 침엽수 가지 층(whorl) 톱니 변주 + 개체별 수고 변주(0.72~1.26×)로 능선 팬케이크 단면 제거 및 돌출 수관(emergent) 생성
-  float branchTier = mix(1.0, 0.90 + 0.18 * sin(vLayerT * 15.7 + crownId * 6.2831), coniferW);
-  float treeHScale = mix(0.72, 1.26, fract(crownId * 4.37 + groveN * 0.45));
-  float silhouetteRagged = mix(0.56, 1.28, tuftN) * branchTier;
+  // 개체별 수고 난수화(0.56~1.42×) + 개체별 잎 층 간격·위상 난수화로 겹친 나무 간 수평 띠 제거 및 돌출 수관(emergent) 생성
+  float hRand = fract(crownId * 4.37 + groveN * 0.45);
+  float treeHScale = mix(0.56, 1.42, hRand * (0.55 + 0.45 * hRand));
+  float tierFreq = mix(9.5, 22.5, fract(crownId * 9.73 + 0.31));
+  float tierPhase = fract(crownId * 6.19 + groveN * 1.73) * 6.2831;
+  float treeLayerJit = (fract(sin(crownId * 91.7 + vLayerIdx * 37.3) * 43758.5453) - 0.5) * 0.16;
+  float effLayerT = clamp(vLayerT + treeLayerJit, 0.06, 1.04);
+  float shadeLayerT = clamp(effLayerT, 0.0, 1.0);
+  float tierWave = sin(effLayerT * tierFreq + tierPhase);
+  float branchTier = mix(0.94 + 0.12 * tierWave, 0.86 + 0.22 * tierWave, coniferW);
+  float silhouetteRagged = mix(0.54, 1.30, tuftN) * branchTier;
 
   float distFade = smoothstep(46.0, 125.0, vDistM) * (1.0 - smoothstep(6200.0, 8500.0, vDistM));
   float density = crownH * treeHScale * silhouetteRagged * forestMask * mix(1.0, 0.76, winterBare) * distFade;
-  // 5겹(0.20..1.00): 하층은 촘촘한 기저 잎덩어리, 중층은 불규칙한 가지, 최상층은 키 큰 돌출 나무 꼭대기만 남김
-  float layerThresh = mix(0.16, 0.66, pow(vLayerT, 1.08)) + (0.5 - tuftN) * 0.12;
+  // 5겹(난수화된 effLayerT): 하층은 촘촘한 기저 잎덩어리, 중층은 불규칙한 가지, 최상층은 키 큰 돌출 나무 꼭대기만 남김
+  float layerThresh = mix(0.15, 0.66, pow(shadeLayerT, 1.08)) + (0.5 - tuftN) * 0.14;
   if (density < layerThresh) discard;
 
 #ifndef TERRAIN_LIT_OUT
@@ -360,7 +402,7 @@ void main() {
     float fEz = tn_gnoise(pLeaf2 + vec2(0.0, 0.28)) - leafF;
     leafGrad += vec2(fEx, fEz) * (1.65 * fineLeafVis);
   }
-  vec2 crownGrad = mix(g1, g2w, pick2) * (0.34 * mix(0.75, 1.18, vLayerT)) + leafGrad * 0.42;
+  vec2 crownGrad = mix(g1, g2w, pick2) * (0.34 * mix(0.75, 1.18, shadeLayerT)) + leafGrad * 0.42;
   vec3 n = normalize(nMacro + vec3(-crownGrad.x, 0.0, -crownGrad.y));
 
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
@@ -384,12 +426,12 @@ void main() {
     snowMask = clamp(max(uSnowCover, elevSnow) * (1.0 - smoothstep(0.45, 0.85, slope) * 0.8), 0.0, 0.9);
   }
   // 상층 수관 끝에만 눈이 더 잘 얹히고 하층 그늘은 짙은 침엽수 색을 유지합니다.
-  float crownSnow = clamp(snowMask * mix(0.28, 0.92, vLayerT) * (0.70 + 0.40 * tuftN), 0.0, 0.88);
+  float crownSnow = clamp(snowMask * mix(0.28, 0.92, shadeLayerT) * (0.70 + 0.40 * tuftN), 0.0, 0.88);
 
   float crownTint = clamp(crownId * 0.58 + groveN * 0.42, 0.0, 1.0);
   float decidShare = clamp(decidBase * mix(0.75, 1.25, crownTint), 0.0, 1.0);
-  float layerAo = mix(0.64, 1.12, vLayerT) * mix(0.92, 1.08, groveN);
-  float crownTop = clamp(vLayerT * 0.65 + crownH * 0.35, 0.0, 1.0);
+  float layerAo = mix(0.64, 1.12, shadeLayerT) * mix(0.92, 1.08, groveN);
+  float crownTop = clamp(shadeLayerT * 0.65 + crownH * 0.35, 0.0, 1.0);
 
   vec3 forestCol = vec3(0.022, 0.036, 0.020);
   forestCol = mix(forestCol, vec3(0.014, 0.038, 0.016), biomeTrop * 0.85);
@@ -405,7 +447,7 @@ void main() {
   float elevTint = clamp(vElevM / 650.0, 0.0, 1.0);
   vec3 outAlb = forestCol * (0.90 + 0.20 * crownTint) * layerAo * mix(1.04, 0.94, valleyMoist)
               * mix(vec3(1.0), vec3(0.90, 0.96, 1.04), elevTint);
-  outAlb = mix(outAlb, vec3(0.44, 0.48, 0.55) * mix(0.88, 1.08, vLayerT), crownSnow);
+  outAlb = mix(outAlb, vec3(0.44, 0.48, 0.55) * mix(0.88, 1.08, shadeLayerT), crownSnow);
 
   vec3 viewToEye = -normalize(vViewDir);
   float vDotSun = dot(viewToEye, sun);
@@ -414,7 +456,7 @@ void main() {
   float lowSunW = smoothstep(0.38, 0.03, max(0.0, sin(uSunAltRad)));
   float ndlSunEff = mix(ndlSun, max(ndlSun, pow(ndlSun, 0.54) * smoothstep(0.0, 0.14, ndlSun)), lowSunW * 0.80);
   // 층간 직달 자기 차폐: 상층은 직달을 온전히 받고 하층은 수관 내부 그늘이 생깁니다.
-  float layerSunVis = mix(0.58, 1.04, vLayerT);
+  float layerSunVis = mix(0.58, 1.04, shadeLayerT);
 
   float ndlMoon = max(0.0, dot(n, moon));
   float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
@@ -426,10 +468,10 @@ void main() {
   float directSun = clamp(ndlSunEff * (1.0 - shade) * phaseSun * layerSunVis, 0.0, 1.0);
   float directMoon = clamp(ndlMoon * (1.0 - moonShade) * layerSunVis, 0.0, 1.0);
   float litOut = clamp(mix(directSun, directMoon, moonShare), 0.0, 1.0);
-  float amb = clamp((0.55 + 0.45 * n.y) * uLookAmbGain * mix(0.68, 1.08, vLayerT) * mix(0.74, 1.10, crownSnow), 0.0, 1.6);
+  float amb = clamp((0.55 + 0.45 * n.y) * uLookAmbGain * mix(0.68, 1.08, shadeLayerT) * mix(0.74, 1.10, crownSnow), 0.0, 1.6);
   float fillGeo = clamp((dot(n, sun) + 0.6) / 1.6, 0.0, 1.0);
   float fillFlat = clamp((sin(uSunAltRad) + 0.6) / 1.6, 0.05, 1.0);
-  float fill = uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0) * 0.72 * mix(0.75, 1.0, vLayerT);
+  float fill = uLookFill * clamp(fillGeo / fillFlat, 0.0, 2.0) * 0.72 * mix(0.75, 1.0, shadeLayerT);
 
   gl_FragColor = vec4(sqrt(clamp(outAlb, 0.0, 1.0)), litOut);
   pc_fragColor1 = lit2Encode(amb, 0.0, fill);
@@ -441,7 +483,7 @@ void main() {
   float sunUp = max(0.0, sin(uSunAltRad));
   float moonUp = max(0.0, sin(uMoonAltRad));
   vec3 directFlat = (uSunRadiance * sunUp + uMoonRadiance * moonUp) / 3.14159265;
-  vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat) * mix(0.72, 1.10, crownSnow) * mix(0.70, 1.06, vLayerT);
+  vec3 skyIrr = max(vec3(0.0), uSurfaceIrr - directFlat) * mix(0.72, 1.10, crownSnow) * mix(0.70, 1.06, shadeLayerT);
   vec3 directLit = (uSunRadiance * ndlSunEff * (1.0 - shade) * cloudT * phaseSun * layerSunVis
                   + uMoonRadiance * ndlMoon * (1.0 - moonShade) * cloudT * layerSunVis) / 3.14159265;
   vec3 col = outAlb * (skyIrr + directLit);
