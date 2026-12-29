@@ -1005,13 +1005,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildBuildingGeometry(curOff?.x ?? 0, curOff?.y ?? 0);
       hasData = !!data && data.vertexCount > 0;
+      const prevHalfM = activeBldHeightHalfM;
       if (activeBldHeightTex) {
         activeBldHeightTex.dispose();
         activeBldHeightTex = null;
-      }
-      if (activeDeckHeightTex) {
-        activeDeckHeightTex.dispose();
-        activeDeckHeightTex = null;
       }
       if (hasData && data?.pick) {
         const hm = buildBuildingHeightTexture(data.pick);
@@ -1020,9 +1017,16 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
           activeBldHeightHalfM = hm.halfM;
         }
       }
-      if (data?.bridges && data.bridges.length > 0) {
-        const dm = buildDeckHeightTexture(data.bridges, activeBldHeightHalfM);
-        if (dm) activeDeckHeightTex = dm;
+      const decksChanged = data?.bridges !== decksBefore || activeBldHeightHalfM !== prevHalfM;
+      if (decksChanged) {
+        if (activeDeckHeightTex) {
+          activeDeckHeightTex.dispose();
+          activeDeckHeightTex = null;
+        }
+        if (data?.bridges && data.bridges.length > 0) {
+          const dm = buildDeckHeightTexture(data.bridges, activeBldHeightHalfM);
+          if (dm) activeDeckHeightTex = dm;
+        }
       }
       uniforms.uBldHeightTex.value = activeBldHeightTex ?? emptyBldHeightTex;
       uniforms.uBldHeightHalfM.value = activeBldHeightHalfM;

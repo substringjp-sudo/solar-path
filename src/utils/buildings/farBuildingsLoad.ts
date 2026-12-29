@@ -1091,7 +1091,13 @@ export async function writeFarLightDiskCache(
  */
 export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMeshData | null): BuildingMeshData | null {
   const bridges = a?.bridges ?? b?.bridges;
-  if (!a || a.vertexCount === 0) return b && bridges ? { ...b, bridges } : b;
+  const tunnelPortals = a?.tunnelPortals ?? b?.tunnelPortals;
+  if (!a || a.vertexCount === 0) {
+    if (!b) return b;
+    return (bridges || tunnelPortals)
+      ? { ...b, ...(bridges ? { bridges } : {}), ...(tunnelPortals ? { tunnelPortals } : {}) }
+      : b;
+  }
   if (!b || b.vertexCount === 0) return a;
   const cat = (x: Float32Array, y: Float32Array) => { const o = new Float32Array(x.length + y.length); o.set(x, 0); o.set(y, x.length); return o; };
   const sa = a.styles ?? new Float32Array(a.vertexCount);
@@ -1106,5 +1112,6 @@ export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMe
     buildingCount: a.buildingCount + b.buildingCount,
     vertexCount: a.vertexCount + b.vertexCount,
     ...(bridges ? { bridges } : {}),
+    ...(tunnelPortals ? { tunnelPortals } : {}),
   };
 }
