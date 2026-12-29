@@ -39,6 +39,7 @@ flags 비트:
 from __future__ import annotations
 
 import argparse
+import gc
 import gzip
 import importlib.util
 import io
@@ -796,6 +797,7 @@ def _solve_global_3d_network(
                 sub = pts[cut_idxs[ci] : cut_idxs[ci + 1] + 1]
                 if len(sub) >= 2:
                     split_raw_edges.append((width_m, cls_id, flags, lanes, layer, sub, bstruct, is_emb, clear))
+    end_buckets.clear()
 
     # 1) 공간+layer+철도여부 기반 초기 노드 생성 (철도와 도로 노드는 병합하지 않음)
     key_to_nid: Dict[Tuple[int, int, int, bool], int] = {}
@@ -840,6 +842,7 @@ def _solve_global_3d_network(
             clear_m=clear,
         ))
         core_elev.append(is_core)
+    split_raw_edges.clear()
 
     # 2) 고가 층간 전이(layer=1↔2) 및 고가 시·종점(교대)에서 방향이 이어지는 지상 접속 램프/연결도로/터널 포탈을 같은 노드로 병합
     # (3x3 인접 버킷 2.5m 이내 검사로 셀 경계 누락 방지; 직교 통과 하부도로는 방향 내적 <= 0.35 이므로 분리 유지)
@@ -944,6 +947,14 @@ def _solve_global_3d_network(
         e.v_node = root_to_new[find(e.v_node)]
         juncs[e.u_node].degree += 1
         juncs[e.v_node].degree += 1
+    key_to_nid.clear()
+    pos_to_nids.clear()
+    nid_to_edges.clear()
+    elev_dirs_cache.clear()
+    all_dirs_cache.clear()
+    root_to_new.clear()
+    del parent, is_elev_nid, is_gnd_or_tunnel_nid, new_juncs
+    gc.collect()
 
     # 3) 최대 4-hop(400m 이하) 접속 합류/분기/루프 램프 승격 (FLAG_BAKED_DECK)
     baked_deck = list(core_elev)
@@ -1070,6 +1081,10 @@ def _solve_global_3d_network(
                 else:
                     ap.u_node = mid
             _bake_edge(ap_ei)
+    # 2차 풀이 전에 1차 풀이 결과와 인접 테이블을 먼저 비워 피크 메모리 중복 방지
+    del node_z, edge_z, edge_gz, short
+    inc_of.clear()
+    gc.collect()
     node_z, edge_z, edge_gz, short = _solve()
     for i, j in enumerate(juncs):
         if node_z[i] is not None:
@@ -1085,6 +1100,8 @@ def _solve_global_3d_network(
         else:
             e.lifts = [0.0] * len(e.pts)
             e.banks_deg = [0.0] * len(e.pts)
+    del node_z, edge_z, edge_gz, short, base_ground
+    gc.collect()
 
     # 6c) 평지 지하차도(flat-ground underpass) vs 산악 터널 분류 및 진입부 침하(depressed) 승격
     UNDERPASS_DEPTH_M = 4.8       # 높이 제한 자료가 없을 때 · 철도. 노면에서 천장까지 4.5 + 천장 두께 0.3
@@ -1418,6 +1435,12 @@ def _solve_global_3d_network(
         edges[ei] = parts[0]
         new_edges += parts[1:]
     edges.extend(new_edges)
+    gnd_end_buckets.clear()
+    node_arms.clear()
+    gseg.clear()
+    sink.clear()
+    started.clear()
+    gc.collect()
 
     return juncs, edges
 
@@ -1813,6 +1836,8 @@ def _tiles_all_zooms(
         ot, _, ont, one, _ = _split_global_to_tiles(oj, oe, oz, has_z)
         tiles.update(ot)
         print(f"[rdn1] 먼 거리용 z{oz}({lowest} 이상): {ont}타일, 도로선={one:,}, 점={sum(len(e.pts) for e in oe):,}, {sum(len(b) for b in ot.values()) / 1024:.0f} KB")
+        del oj, oe, ot
+        gc.collect()
     return tiles, bbox, n_tiles, n_edges, n_juncs
 
 
@@ -1900,6 +1925,10 @@ def _extract_from_mvt(
         return {}, (0.0, 0.0, 0.0, 0.0), 0, 0, 0
     ref_lat = lat_sum / max(1, lat_cnt)
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
+    raw_edges.clear()
+    if dem_sampler is not None:
+        dem_sampler._cache.clear()
+    gc.collect()
     has_z = dem_sampler is not None and any(j.elev_m is not None for j in juncs)
     return _tiles_all_zooms(juncs, edges, zoom, has_z)
 
@@ -2168,6 +2197,8 @@ def _extract_from_pbf(
     road_lanes.set_drive_side(*spins)
     raw_edges = road_lanes.prepare(raw_edges, ref_lat)
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
+    raw_edges.clear()
+    gc.collect()
     road_lanes.align(edges, ref_lat)
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
@@ -2177,6 +2208,11 @@ def _extract_from_pbf(
     rail_baked_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS and (e.flags & FLAG_BAKED_DECK) != 0)
     print(f"[rdn1] 글로벌 풀이 완료: 교차점={len(juncs):,}, 3D 상판={baked_cnt:,} (램프={ramp_baked_cnt:,}, 지하차도 진입부={depressed_cnt:,}, 특수교량={bstruct_cnt:,}) | 철도={rail_cnt:,} (3D 철도상판={rail_baked_cnt:,})")
     baked_plines, baked_ppts = _bake_road_props(edges, raw_prop_lines, raw_prop_points, dem_sampler, ref_lat)
+    raw_prop_lines.clear()
+    raw_prop_points.clear()
+    if dem_sampler is not None:
+        dem_sampler._cache.clear()
+    gc.collect()
     print(f"[rdn1] 도로 부속 구조물 베이크 완료: 선형={len(baked_plines):,}, 점형={len(baked_ppts):,}")
     has_z = dem_sampler is not None and any(j.elev_m is not None for j in juncs)
     return _tiles_all_zooms(juncs, edges, zoom, has_z, baked_plines, baked_ppts)

@@ -10,6 +10,7 @@ OSM 의 layer 는 "누가 위인가"의 순서일 뿐 높이가 아닙니다. �
 """
 from __future__ import annotations
 
+import gc
 import heapq
 import math
 from collections import defaultdict
@@ -135,6 +136,10 @@ def solve_deck_profiles(
             raised += 1
         G[i] = z0
     print(f"[deck] 교대 {sum(pin):,} 가운데 이어지는 도로에서 다시 잰 곳(1 m 넘게 바뀜) {raised:,}")
+    # 지반 고도 샘플링이 끝난 초대형 캐시·인접 테이블을 즉시 비워 피크 메모리 억제
+    sampled.clear()
+    roads_at.clear()
+    gc.collect()
     known = [g for g in G if g is not None]
     if not known:
         return [None] * n_nodes, [None] * len(edges), [None] * len(edges), {}
@@ -264,6 +269,14 @@ def solve_deck_profiles(
             if mate is not None:
                 twin.append((i, mate[1], mate[2], mate[3]))
 
+    # 희소행렬 조립·LU 분해 진입 전 공간 그리드와 탐색 보조 구조 해제
+    grid.clear()
+    node_edges.clear()
+    adj.clear()
+    ends.clear()
+    seen.clear()
+    gc.collect()
+
     # ── 에너지 최소: 장력 + 휨 + 한쪽 벌점(뉴턴) ──
     free_id = [-1] * N
     nf = 0
@@ -296,6 +309,7 @@ def solve_deck_profiles(
             rows += [r, r, r]; cols += [i, a, b]; vals += [c, -c * (1 - t), -c * t]
             r += 1
         A = sp.csr_matrix((vals, (rows, cols)), shape=(r, N))
+        del rows, cols, vals
         free = np.array([i for i in range(N) if free_id[i] >= 0])
         is_free = np.zeros(N, bool)
         is_free[free] = True
@@ -338,7 +352,14 @@ def solve_deck_profiles(
                 Ca = Cf[c_on]
                 K = (K + Ca.T @ Ca).tocsc()
                 rhs = rhs + Ca.T @ (kc * want - C @ fixed)[c_on]
-            z[free] = splu(K).solve(rhs)
+                del Ca
+            lu = splu(K)
+            z[free] = lu.solve(rhs)
+            del lu, K
+        del A, Af, K0, fixed, rhs0, capa, gnd, soft, ksoft, khard, up, la, lb, lt
+        if no:
+            del C, Cf, want, kc, rr
+        gc.collect()
 
     node_z: List[Optional[float]] = [float(z[i]) if G[i] is not None else None for i in range(n_nodes)]
     out_z: List[Optional[List[float]]] = [None] * len(edges)
