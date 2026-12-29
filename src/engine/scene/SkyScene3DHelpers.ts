@@ -3,7 +3,7 @@ import SunCalc from 'suncalc';
 import { type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
 import { makeDemSampler } from '../../utils/terrain/demSampler';
 import { type DemPatch } from '../../utils/terrain/demTiles';
-import { buildMergedBuildingGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import { buildMergedBuildingGeometry, buildMergedBuildingGeometryNative, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
 import type { FarPromoted } from '../../utils/buildings/farPromotedCache';
@@ -161,6 +161,46 @@ export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<stri
   const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
   const els = farTiles.size > 0 ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN) : [];
   const far = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
+  return concatBuildingMeshData(concatBuildingMeshData(near, far), promoted?.mesh ?? null);
+}
+
+/** C++ 네이티브(buildMergedBuildingGeometryNative) 비동기 버전 — JS 메인 스레드 1.5~2초 정지 없이 원거리 승격 건물을 굽습니다. */
+export async function promotedFarMeshAsync(
+  farTiles: Map<string, FarTileData>,
+  extra: Map<string, FarTileData>,
+  lat: number,
+  lng: number,
+): Promise<FarPromoted | null> {
+  const keys: string[] = [], tiles: FarTileData[] = [];
+  for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
+  if (tiles.length === 0) return null;
+  const els = picksToElements(tiles, 900);
+  if (els.length === 0) return null;
+  const mesh = (await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
+    ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M);
+  return mesh && mesh.vertexCount > 0 ? { mesh, keys } : null;
+}
+
+/** C++ 네이티브 비동기 버전의 mergeBuildings — 랜드마크·원거리 승격 건물을 백그라운드 C++ 스레드에서 병합합니다. */
+export async function mergeBuildingsAsync(
+  near: BuildingMeshData | null,
+  farTiles: Map<string, FarTileData>,
+  lat: number,
+  lng: number,
+  extraFarLightTiles?: Map<string, FarTileData>,
+  cached?: FarPromoted | null,
+): Promise<BuildingMeshData | null> {
+  const promoted = extraFarLightTiles && extraFarLightTiles.size > 0
+    ? await promotedFarMeshAsync(farTiles, extraFarLightTiles, lat, lng)
+    : (cached ?? null);
+  const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
+  const els = farTiles.size > 0
+    ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN)
+    : [];
+  const far = els.length > 0
+    ? ((await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
+      ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M))
+    : null;
   return concatBuildingMeshData(concatBuildingMeshData(near, far), promoted?.mesh ?? null);
 }
 

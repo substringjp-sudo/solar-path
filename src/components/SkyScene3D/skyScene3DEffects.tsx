@@ -9,7 +9,7 @@ import { loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
-import { flattenDemForBuildingsAsync, mergeBuildings } from '../../engine';
+import { flattenDemForBuildingsAsync, mergeBuildings, mergeBuildingsAsync } from '../../engine';
 import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGroundPlane, disposeCompassGroup } from '../../engine';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { perfBegin, perfEnd as appPerfEnd, perfMark } from '../../utils/perf/appPerf';
@@ -626,9 +626,9 @@ export function useSky3D4(c: C4) {
           clearFarLightsIfStale(c, key, bldDistM < 4000);
           const pFinalApply = perfBegin('건물:최종GPU반영', { blds: withBridges?.buildingCount ?? 0, verts: withBridges?.vertexCount ?? 0, partial: isPartial });
           nearBuildingDataRef.current = withBridges;
-          const merged = mergeBuildings(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
-          mergedBuildingRef.current = merged;
-          buildingFieldRef.current.setBuildings(merged);
+          // 100% 직후에는 이미 C++로 구워진 근거리 건물만 즉시 화면에 띄우고, 원거리 승격·랜드마크는 C++ 비동기 병합으로 넘겨 정지 제거
+          mergedBuildingRef.current = withBridges;
+          buildingFieldRef.current.setBuildings(withBridges);
           buildingFieldRef.current.setVisible(true);
           const hm = buildingFieldRef.current.heightMap();
           terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
@@ -638,6 +638,19 @@ export function useSky3D4(c: C4) {
           buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
           setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           volSettleRef.current = Math.max(volSettleRef.current, 18);
+          if (farTilesRef.current.size > 0 || farLightTilesRef.current.size > 0 || farLightCachedDataRef.current?.promoted) {
+            void mergeBuildingsAsync(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted).then((merged) => {
+              if (controller.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== withBridges) return;
+              if (!merged || merged === withBridges) return;
+              mergedBuildingRef.current = merged;
+              buildingFieldRef.current.setBuildings(merged);
+              const hm2 = buildingFieldRef.current.heightMap();
+              terrainFieldRef.current?.setBuildingHeightMap?.(hm2.texture, hm2.halfM, hm2.deckTexture);
+              demSerialRef.current += 1;
+              sceneDirtyRef.current = true;
+              requestRender(6);
+            }).catch(() => {});
+          }
           if (__DEV__) {
             console.log('[Buildings] 주변 건물 로드:', withBridges ? `${withBridges.buildingCount}채 / ${withBridges.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);
           }

@@ -7,7 +7,7 @@ import { TONE_CHROMA_ON } from '../../engine/volumetric/skyLight';
 import {
   computeSeasonalSnowState,
   computeSurfaceRainWetness,
-  mergeBuildings, promotedFarMesh,
+  mergeBuildings, promotedFarMeshAsync,
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
@@ -570,7 +570,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-      const promoted = promotedFarMesh(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
+      const promoted = await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (promoted) applyPromoted(promoted);
       const nightPatch = await nightPatchPromise;   // 병렬로 미리 시작한 밤 불빛 패치 수거
       if (!nightPatch && !fullLightMap() && !ctx.getCachedCityField(cLat, cLng)) {

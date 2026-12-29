@@ -1825,7 +1825,7 @@ function explicitRoofHint(tags?: Record<string, string | undefined>): number {
   return -1;
 }
 
-async function buildMergedBuildingGeometryNative(
+export async function buildMergedBuildingGeometryNative(
   elements: OsmBuildingElement[],
   centerLat: number,
   centerLon: number,

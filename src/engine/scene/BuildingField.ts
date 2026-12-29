@@ -568,6 +568,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let rawUrbanLon: number | undefined;
   let rawTreePropsBySpecies: (StreetPropInstances | null)[] | null = null;
   let rawForestClumpsBySpecies: (StreetPropInstances | null)[] | null = null;
+  let treeDeferTimer: ReturnType<typeof setTimeout> | null = null;
   let rawSignalProps: StreetPropInstances | null = null;
   let lastLampFilterEastM = Number.NaN;
   let lastLampFilterSouthM = Number.NaN;
@@ -997,11 +998,22 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);
         if (rawUrbanMask) {
+          const snapMask = rawUrbanMask;
+          const snapBridges = data?.bridges;
+          const snapLat = rawUrbanLat;
+          const snapLon = rawUrbanLon;
           const deckOffset = { dx: deckLampDx, dz: deckLampDz };
-          rawTreePropsBySpecies = extractStreetTreesBySpecies(rawUrbanMask, data?.bridges, { maxRadiusM: 240, lat: rawUrbanLat, lon: rawUrbanLon, deckOffset });
-          rawForestClumpsBySpecies = extractForestClumps(rawUrbanMask, data?.bridges, { lat: rawUrbanLat, lon: rawUrbanLon, deckOffset });
-          const uOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
-          rebuildNearStreetProps(uOff?.x ?? 0, uOff?.y ?? 0, true);
+          if (treeDeferTimer) clearTimeout(treeDeferTimer);
+          // 100% 직후 건물·교량이 먼저 화면에 뜨도록 나무/숲 재추출을 1틱 뒤로 양보
+          treeDeferTimer = setTimeout(() => {
+            treeDeferTimer = null;
+            if (rawUrbanMask !== snapMask || rawBuildingData?.bridges !== snapBridges) return;
+            rawTreePropsBySpecies = extractStreetTreesBySpecies(snapMask, snapBridges, { maxRadiusM: 240, lat: snapLat, lon: snapLon, deckOffset });
+            rawForestClumpsBySpecies = extractForestClumps(snapMask, snapBridges, { lat: snapLat, lon: snapLon, deckOffset });
+            const uOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
+            rebuildNearStreetProps(uOff?.x ?? 0, uOff?.y ?? 0, true);
+            syncVisibility();
+          }, 0);
         }
       }
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
@@ -1100,6 +1112,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       deckTexture: enabled ? activeDeckHeightTex : null,
     }),
     dispose: () => {
+      if (treeDeferTimer) {
+        clearTimeout(treeDeferTimer);
+        treeDeferTimer = null;
+      }
       rawBuildingData = null;
       currentGeo.dispose();
       activeBldHeightTex?.dispose();

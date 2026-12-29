@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { type PickedTarget } from '../../utils/terrain/demPick';
 import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
 import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
-import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler, mergeBuildings, type VolumetricSceneState } from '../../engine';
+import { VOLUMETRIC_SKY_ENABLED, sceneHeightSampler, mergeBuildings, mergeBuildingsAsync, type VolumetricSceneState } from '../../engine';
 import { type TerrainBandsHandle } from '../../engine';
 import { type SunHandle } from '../../engine';
 import { markCameraEvent, notifyReactComponentRenderStart, notifyReactComponentRenderEnd } from '../../utils/perf/cameraPerfTrace';
@@ -140,10 +140,13 @@ export function useSky3D0(c: C0) {
       existing: farTilesRef.current,
       concurrency: 4,
       signal: ctl.signal,
-    }).then((res) => {
+    }).then(async (res) => {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       if (res.fetched === 0) return;
-      const merged = perfSpan('랜드마크:건물 합치기', () => mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted));
+      const pMerge = perfBegin('랜드마크:건물 합치기(C++)');
+      const merged = await mergeBuildingsAsync(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
+      perfEnd(pMerge);
+      if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       void applyFarBuildingLights(lat, lng);
