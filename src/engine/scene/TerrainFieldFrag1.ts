@@ -11,6 +11,12 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
 import { AMB_TILE_GLSL } from './terrainAmbient';
 import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
+import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
+
+const LOD = PIPELINE_THRESHOLDS.lod;
+const DETAIL_IN = LOD.detailFadeM[0].toFixed(1);
+const DETAIL_END = LOD.detailFadeM[1].toFixed(1);
+const FAR_BLD_IN0 = LOD.farCityBuildingFadeInM[0].toFixed(1);
 export const FIELD_FRAG_1 = /* glsl */ `
 precision highp float;
 #if defined(WEB_LIGHT_VERT) && !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_LIT_OUT) && !defined(TERRAIN_LAMP_OUT)
@@ -195,6 +201,7 @@ varying vec3  vViewDir;
 varying float vSlantM;
 varying float vSeaDeep;
 varying float vIsRoad;
+varying vec4  vRoadAttr;
 ${TERRAIN_DIST_GLSL}
 #ifdef TERRAIN_LIT_OUT
 // 지형 빛 판은 출력이 셋입니다(MRT×3) — 0: sqrt(알베도) · 해 몫, 1: 하늘빛 몫 · 젖음 · 구름 투과 (LIT2_ENCODE_GLSL), 2: 지형 거리(terrainDistEncode).
@@ -339,7 +346,7 @@ void main() {
     if (uLampGlow < 0.001) discard;
 
     vec3 nearCol = vec3(0.0);
-    if (vDistM <= 1580.0) {
+    if (vDistM <= ${DETAIL_END}) {
       vec2 gSample = vGround;
       float poolGrainMod = 1.0;
       if (uGroundGrain > 0.5) {
@@ -357,15 +364,15 @@ void main() {
       if (pool >= 0.004) {
         LightHazeAtten hzNear = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
         if (hzNear.alive > 0.001) {
-          float fade = 1.0 - smoothstep(1350.0, 1580.0, vDistM);
+          float fade = 1.0 - smoothstep(${DETAIL_IN}, ${DETAIL_END}, vDistM);
           float nearDistGain = lh_distFalloff(vDistM);
           nearCol = uLampColor * ((pool * pool) * hzNear.Tdirect + pool * 0.28 * hzNear.Tscatter) * uLampGlow * nearDistGain * fade * poolGrainMod;
         }
       }
     }
 
-    // 중·원거리(1.3~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
-    if (vDistM < 1300.0 || uCityPatchValid < 0.5) {
+    // 중·원거리(3.8~55km): uCityPatchTex 빛지도 기반 고밀도 도시 빛알갱이
+    if (vDistM < ${FAR_BLD_IN0} || uCityPatchValid < 0.5) {
       if (dot(nearCol, vec3(1.0)) <= 0.0001) discard;
       gl_FragColor = vec4(nearCol, 1.0);
       return;
@@ -513,8 +520,8 @@ void main() {
       return;
     }
 
-    float midGain = mix(0.68, 1.0, smoothstep(1400.0, 5500.0, vDistM));
-    float farFade = smoothstep(1400.0, 3800.0, vDistM) * midGain * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
+    float midGain = mix(0.68, 1.0, smoothstep(${FAR_BLD_IN0}, 5500.0, vDistM));
+    float farFade = smoothstep(${FAR_BLD_IN0}, ${(LOD.farCityBuildingFadeInM[1] + 2100).toFixed(1)}, vDistM) * midGain * (1.0 - smoothstep(49000.0, 55000.0, vDistM));
     float distGain = lh_distFalloff(vDistM);
     float cityLightsOn = step(0.0001, uLampGlow);
     float ct = clamp((6.0 - uSunAltDeg) / 10.0, 0.0, 1.0);

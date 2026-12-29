@@ -12,7 +12,11 @@ const S = OPTICS_RATIOS.surface;
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
 const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
 const FAR_BLD = PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM;
+const FAR_BLD_IN = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM;
+const FAR_BLD_OUT = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeOutM;
 const FAR_ROAD = PIPELINE_THRESHOLDS.lod.farCityRoadDiscardM;
+const FAR_ROAD_IN = PIPELINE_THRESHOLDS.lod.farCityRoadFadeInM;
+const FAR_ROAD_OUT = PIPELINE_THRESHOLDS.lod.farCityRoadFadeOutM;
 
 /**
  * 1) 원거리 건물 세로 실루엣(900m ~ 30km) + 야간 층별 창문 발광
@@ -146,7 +150,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
       let coolC = vec3<f32>(0.84, 0.91, 1.0);
       var tempCol = mix(warmC, softC, smoothstep(0.0, 0.58, tTone));
       tempCol = mix(tempCol, coolC, smoothstep(0.62, 1.0, tTone));
-      let farFade = smoothstep(${FAR_BLD[0].toFixed(1)}, 1100.0, distM) * (1.0 - smoothstep(22000.0, ${FAR_BLD[1].toFixed(1)}, distM));
+      let farFade = smoothstep(${FAR_BLD_IN[0].toFixed(1)}, ${FAR_BLD_IN[1].toFixed(1)}, distM) * (1.0 - smoothstep(${FAR_BLD_OUT[0].toFixed(1)}, ${FAR_BLD_OUT[1].toFixed(1)}, distM));
       let distFalloff = 1.0 / pow(1.0 + dKm / 5.5, 0.60);
       surfaceRad += tempCol * effGlow * band * farFade * distFalloff * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.019;
     }
@@ -209,7 +213,7 @@ fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
   }
   let absS = abs(in.sideSign);
   let edgeA = 1.0 - smoothstep(0.84, 1.0, absS);
-  let distFade = smoothstep(${FAR_ROAD[0].toFixed(1)}, 1280.0, in.distM) * (1.0 - smoothstep(19500.0, 26000.0, in.distM));
+  let distFade = smoothstep(${FAR_ROAD_IN[0].toFixed(1)}, ${FAR_ROAD_IN[1].toFixed(1)}, in.distM) * (1.0 - smoothstep(${FAR_ROAD_OUT[0].toFixed(1)}, ${FAR_ROAD_OUT[1].toFixed(1)}, in.distM));
   let alpha = edgeA * distFade * 0.90;
   if (alpha <= 0.01) {
     discard;

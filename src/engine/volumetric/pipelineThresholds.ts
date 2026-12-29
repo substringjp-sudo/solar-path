@@ -84,12 +84,19 @@ export const PIPELINE_THRESHOLDS = {
     },
   },
 
-  /** WebGPU 지형·건물·원거리 도시 LOD 및 거리 컷오프 (m) */
+  /** WebGPU·WebGL 지형·건물·도로·원거리 도시 통합 LOD 및 거리 컷오프 (m) */
   lod: {
-    buildingShadowFadeM: [1200, 1500] as readonly [number, number],
+    detailEndM: 4000,
+    detailFadeM: [3600, 4000] as readonly [number, number],
+    buildingShadowFadeM: [3600, 4000] as readonly [number, number],
     buildingShadowSunY: [-0.02, 0.85] as readonly [number, number],
-    farCityBuildingDiscardM: [880, 30500] as readonly [number, number],
-    farCityRoadDiscardM: [800, 26500] as readonly [number, number],
+    farCityBuildingDiscardM: [3800, 30500] as readonly [number, number],
+    farCityBuildingFadeInM: [3800, 4100] as readonly [number, number],
+    farCityBuildingFadeOutM: [26000, 30500] as readonly [number, number],
+    farCityRoadDiscardM: [3800, 30500] as readonly [number, number],
+    farCityRoadFadeInM: [3800, 4200] as readonly [number, number],
+    farCityRoadFadeOutM: [26000, 30500] as readonly [number, number],
+    farStartM: 30500,
   },
 } as const;
 

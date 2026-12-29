@@ -5,6 +5,15 @@ import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityG
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
+import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
+
+const LOD = PIPELINE_THRESHOLDS.lod;
+const F_BLD_MIN = LOD.farCityBuildingDiscardM[0].toFixed(1);
+const F_BLD_MAX = LOD.farCityBuildingDiscardM[1].toFixed(1);
+const F_BLD_IN0 = LOD.farCityBuildingFadeInM[0].toFixed(1);
+const F_BLD_IN1 = LOD.farCityBuildingFadeInM[1].toFixed(1);
+const F_BLD_OUT0 = LOD.farCityBuildingFadeOutM[0].toFixed(1);
+const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
 
 /**
  * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
@@ -19,7 +28,7 @@ varying float vLocalY;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (d < 900.0 || d > 30500.0) {
+  if (d < ${F_BLD_MIN} || d > ${F_BLD_MAX}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -31,10 +40,10 @@ void main() {
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
   float halfWidthM = sil_halfWidthM(aSide);
   vAxis = sil_axis(aSide);
-  float pxDiam = clamp(3400.0 / max(d, 900.0), 2.0, 5.4);
+  float pxDiam = clamp(3400.0 / max(d, ${F_BLD_MIN}), 2.0, 5.4);
   float minPxScale = smoothstep(0.0, 4.0, halfWidthM);
   float zoomInv = 1.0 / max(1.0, projectionMatrix[1][1] / 1.73205);
-  float halfRad = max(halfWidthM / max(d, 900.0), pxDiam * 0.00058 * minPxScale * zoomInv);
+  float halfRad = max(halfWidthM / max(d, ${F_BLD_MIN}), pxDiam * 0.00058 * minPxScale * zoomInv);
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
   p += right * (sideSign * length(p) * halfRad);
   vDistM = d;
@@ -80,7 +89,7 @@ ${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
-  if (vDistM < 900.0 || abs(vSide) > 0.92) discard;
+  if (vDistM < ${F_BLD_MIN} || abs(vSide) > 0.92) discard;
   float sideSample = vSide;
   if (uGroundGrain > 0.5) {
     float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -93,7 +102,7 @@ void main() {
     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(25000.0, 30500.0, vDistM));
+  float fade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
   float coreEdge = 1.0 - smoothstep(0.32, 0.74, abs(sideSample));
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
@@ -182,7 +191,7 @@ ${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
-  if (vDistM < 900.0 || vDistM > 30500.0 || abs(vSide) > 0.92) discard;
+  if (vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_MAX} || abs(vSide) > 0.92) discard;
   float sideSample = vSide;
   if (uGroundGrain > 0.5) {
     float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -244,7 +253,7 @@ void main() {
       float fy = fract(vLocalY / 4.2);
       float floorMask = mix(smoothstep(0.14, 0.28, fy) * (1.0 - smoothstep(0.76, 0.90, fy)), 0.72, smoothstep(2200.0, 6500.0, vDistM));
       float wBright = 0.58 + 0.42 * fract(wHash * 37.3 + bTone * 13.1);
-      float farFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(22000.0, 30500.0, vDistM));
+      float farFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
       bldWinEmit = clamp(floorMask * wBright * uWinGlow * farFade, 0.0, 1.0);
     }
   }
@@ -285,7 +294,7 @@ float farSilHash13(vec3 p) {
 }
 
 void main() {
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < 900.0 || vDistM > 30500.0 || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_MAX} || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
   if (bf_isBehindTerrain(vSlantM, true)) discard;
   float eyeFade = 1.0 - smoothstep(1400.0, 1800.0, uEyeHeightM);
   if (eyeFade <= 0.001) discard;
@@ -349,7 +358,7 @@ void main() {
   float farTone = mix(tone0, tone1, bandFr);
 
   vec3 winCol = lh_lightTint(farTone) * bandFill * (hz.Tdirect + hz.Tscatter * 0.34) * lh_toneLuminance(farTone);
-  float farFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(22000.0, 30500.0, vDistM));
+  float farFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
   float midMatch = mix(1.35, 1.05, smoothstep(1200.0, 6500.0, vDistM));
   float lum = uWinGlow * midMatch * 1.25 * eyeFade * farFade * lh_distFalloff(vDistM);
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
@@ -379,7 +388,7 @@ varying float vShadowVis;
 void main() {
   vec2 g0 = vec2(position.x, position.z) - uBldEyeOffset;
   float d0 = max(length(g0), 0.1);
-  if (d0 < 900.0 || d0 > 26000.0) {
+  if (d0 < ${F_BLD_MIN} || d0 > ${F_BLD_OUT0}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;
     return;
@@ -448,10 +457,10 @@ layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
 
 void main() {
-  if (vDistM < 900.0 || vDistM > 26000.0 || vShadowVis <= 0.005) discard;
+  if (vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_OUT0} || vShadowVis <= 0.005) discard;
   float edgeSoft = 1.0 - smoothstep(0.55, 1.0, abs(vSide));
   if (edgeSoft <= 0.005) discard;
-  float distFade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
+  float distFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
   float penumbraFade = exp(-vShLen / 190.0);
   float shadow = clamp(0.82 * vShadowVis * edgeSoft * distFade * penumbraFade, 0.0, 0.85);
   if (shadow <= 0.005) discard;
@@ -496,7 +505,7 @@ void main() {
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
   float nearIn = mix(smoothstep(48000.0, 56000.0, d),
-                     smoothstep(900.0, 1500.0, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
+                     smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
   float patchActive = step(0.5, uCityPatchValid) * aMid * smoothstep(1400.0, 3200.0, d);
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002 || patchActive > 0.995) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

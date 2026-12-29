@@ -8,6 +8,21 @@ import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosp
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 import { TERRAIN_DIST_GLSL } from './SceneComposerShaders';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
+import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
+
+const LOD = PIPELINE_THRESHOLDS.lod;
+const F_BLD_MIN = LOD.farCityBuildingDiscardM[0].toFixed(1);
+const F_BLD_MAX = LOD.farCityBuildingDiscardM[1].toFixed(1);
+const F_BLD_IN0 = LOD.farCityBuildingFadeInM[0].toFixed(1);
+const F_BLD_IN1 = LOD.farCityBuildingFadeInM[1].toFixed(1);
+const F_BLD_OUT0 = LOD.farCityBuildingFadeOutM[0].toFixed(1);
+const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
+const F_RD_MIN = LOD.farCityRoadDiscardM[0].toFixed(1);
+const F_RD_MAX = LOD.farCityRoadDiscardM[1].toFixed(1);
+const F_RD_IN0 = LOD.farCityRoadFadeInM[0].toFixed(1);
+const F_RD_IN1 = LOD.farCityRoadFadeInM[1].toFixed(1);
+const F_RD_OUT0 = LOD.farCityRoadFadeOutM[0].toFixed(1);
+const F_RD_OUT1 = LOD.farCityRoadFadeOutM[1].toFixed(1);
 
 /** 16비트 log2 지형 거리 판(rtLit.textures[2]) 기반 픽셀 단위 가림: GL_POINTS 스프라이트 반경 번짐·r 오프셋과 무관하게 앞 능선 뒤 불빛을 즉시 폐기. */
 export const TERRAIN_DIST_OCCLUDE_GLSL = /* glsl */ `
@@ -205,7 +220,7 @@ varying float vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - mix(uUrbanEyeOffset, uBldEyeOffset, aLampFrame);
   float d = max(length(g), 0.1);
-  if (uLampGlow <= 0.005 || d < 240.0 || d > 30500.0) {
+  if (uLampGlow <= 0.005 || d < 240.0 || d > ${F_BLD_MAX}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vSlantM = 0.0;
@@ -245,7 +260,7 @@ ${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM, vSlantM, vElevSin, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uLampGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
-  if (uLampGlow <= 0.005 || vDistM < 240.0 || vDistM > 30500.0) discard;
+  if (uLampGlow <= 0.005 || vDistM < 240.0 || vDistM > ${F_BLD_MAX}) discard;
   if (bf_isBehindTerrain(vSlantM, false)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
@@ -271,7 +286,7 @@ void main() {
   vec3 col = (vec3(1.00, 0.93, 0.78) * core + vec3(1.00, 0.56, 0.16) * halo * 0.72) * hz.Tdirect
            + vec3(1.00, 0.68, 0.32) * scHalo * hz.Tscatter;
   if (dot(col, vec3(1.0)) <= 0.001) discard;
-  float fade = (1.0 - smoothstep(26000.0, 30500.0, vDistM)) * smoothstep(240.0, 330.0, vDistM);
+  float fade = (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM)) * smoothstep(240.0, 330.0, vDistM);
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(2.7) * 0.16, 0.84, 1.16) : 1.0;
   gl_FragColor = vec4(col * uLampGlow * fade * skyGuard * vDistGain * vPxAreaScale * gLum, 1.0);
 }
@@ -287,7 +302,7 @@ varying float vRoadSide;
 void main() {
   vec2 gCenter = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(gCenter), 0.1);
-  if (d < 820.0 || d > 26500.0) {
+  if (d < ${F_RD_MIN} || d > ${F_RD_MAX}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0;
     vSlantM = 0.0;
@@ -330,7 +345,7 @@ uniform float uSunAltDeg;
 void main() {
   float surfLum = dot(uSurfaceIrr * uExposure, vec3(0.2126, 0.7152, 0.0722));
   float dayVis = smoothstep(0.015, 0.14, surfLum);
-  if (dayVis <= 0.005 || vDistM < 820.0 || vDistM > 26500.0) discard;
+  if (dayVis <= 0.005 || vDistM < ${F_RD_MIN} || vDistM > ${F_RD_MAX}) discard;
   if (bf_isBehindTerrain(vSlantM, false)) discard;
   float absS = abs(vRoadSide);
   float edgeA = 1.0 - smoothstep(0.88, 1.0, absS);
@@ -345,7 +360,7 @@ void main() {
   vec3 roadHaze = atm_display(uHazeRadiance * 1.05, uSaturation, uSunAltDeg);
   float hazeMix = clamp(1.0 - T.g * 0.90, 0.0, 1.0);
   vec3 col = mix(roadSurf, roadHaze, hazeMix);
-  float distFade = smoothstep(820.0, 1280.0, vDistM) * (1.0 - smoothstep(19500.0, 26000.0, vDistM));
+  float distFade = smoothstep(${F_RD_IN0}, ${F_RD_IN1}, vDistM) * (1.0 - smoothstep(${F_RD_OUT0}, ${F_RD_OUT1}, vDistM));
   gl_FragColor = vec4(col, edgeA * distFade * dayVis * 0.92);
 }
 `;
@@ -383,7 +398,7 @@ varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < 900.0 || d > 30500.0) {
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < ${F_BLD_MIN} || d > ${F_BLD_MAX}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vSlantM = 0.0;
@@ -400,7 +415,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
   float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
   float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
-  float szRaw = uLampPx * (4000.0 / max(d, 900.0)) * zoomScale;
+  float szRaw = uLampPx * (4000.0 / max(d, ${F_BLD_MIN})) * zoomScale;
   float minPx = 1.25 * uLampPx;
   float maxPx = 5.8 * uLampPx * zoomMaxBoost;
   float basePx = clamp(szRaw, minPx, maxPx);
@@ -424,7 +439,7 @@ ${TERRAIN_DIST_OCCLUDE_GLSL}
 varying float vDistM, vSlantM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale;
 void main() {
-  if (uWinGlow <= 0.001 || vDistM < 900.0) discard;
+  if (uWinGlow <= 0.001 || vDistM < ${F_BLD_MIN}) discard;
   if (bf_isBehindTerrain(vSlantM, true)) discard;
   vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
   if (uGroundGrain > 0.5) {
@@ -445,7 +460,7 @@ void main() {
   float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.34;
   vec3 Tsum = (core + halo) * hz.Tdirect + scHalo * hz.Tscatter;
   if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
-  float fade = smoothstep(900.0, 1020.0, vDistM) * (1.0 - smoothstep(26000.0, 30500.0, vDistM));
+  float fade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
   float midBoost = mix(1.45, 1.15, smoothstep(1200.0, 6500.0, vDistM));
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
   gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * uWinGlow * midBoost * fade * vDistGain * vPxAreaScale * gLum, 1.0);
