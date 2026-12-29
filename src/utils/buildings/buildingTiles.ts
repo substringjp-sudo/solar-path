@@ -1663,9 +1663,18 @@ async function fetchBuildingsFromMvt(
   if (centerExtractPromise) await centerExtractPromise;
   const elements: OsmBuildingElement[] = centerFired ? [...centerElements] : [];
   const todoTiles = centerFired ? okTiles.filter((r) => !r.isCenter) : okTiles;
-  await extractTiles(todoTiles, elements, majorRoads);
+  let abortedPartial = false;
+  try {
+    await extractTiles(todoTiles, elements, majorRoads);
+  } catch (err) {
+    if (elements.length > 0 && signal.aborted) {
+      abortedPartial = true;
+    } else {
+      throw err;
+    }
+  }
   applyLowRiseHeightInference(elements, lat, lon);
-  return { elements, majorRoads, partial: okTiles.length < tiles.length };
+  return { elements, majorRoads, partial: abortedPartial || okTiles.length < tiles.length };
 }
 
 function pointInRingLatLon(lat: number, lon: number, ring: OsmBuildingPoint[]): boolean {
@@ -1973,7 +1982,7 @@ async function fetchBuildingMesh(
   }
 
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 36_000 : 28_000);
+  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 44_000 : 42_000);
   const onAbort = () => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -1989,7 +1998,7 @@ async function fetchBuildingMesh(
     let majorRoads: MajorRoadSeg[] = [];
     let partialMvt = false;
     const mvtCtl = new AbortController();
-    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 28_000 : 20_000);
+    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 36_000 : 35_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
     let fullFinished = false;
@@ -1997,13 +2006,14 @@ async function fetchBuildingMesh(
       ? ({ elements: cEls, majorRoads: cRoads }: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => {
           void (async () => {
             if (ctl.signal.aborted || fullFinished) return;
-            const pNearBuild = perfBegin('건물:1차근거리빌드', { els: cEls.length, roads: cRoads.length });
-            const builtNat = await buildMergedBuildingGeometryNative(cEls, lat, lon, 1600);
-            const built = builtNat ?? buildMergedBuildingGeometry(cEls, lat, lon, 1600, cRoads);
+            const capped = capMobileBuildingElements(cEls, lat, lon);
+            const pNearBuild = perfBegin('건물:1차근거리빌드', { els: capped.length, rawEls: cEls.length, roads: cRoads.length });
+            const builtNat = await buildMergedBuildingGeometryNative(capped, lat, lon, 1600);
+            const built = builtNat ?? buildMergedBuildingGeometry(capped, lat, lon, 1600, cRoads);
             perfEnd(pNearBuild, { native: Boolean(builtNat), blds: built?.buildingCount ?? 0, verts: built?.vertexCount ?? 0 });
             if (ctl.signal.aborted || fullFinished || !built) return;
             const pNearTag = perfBegin('건물:1차벽면태깅', { verts: built.vertexCount });
-            tagNearWallExposure(built, cEls, cRoads, lat, lon);
+            tagNearWallExposure(built, capped, cRoads, lat, lon);
             perfEnd(pNearTag);
             opts.onNearReady?.(built);
           })();
@@ -2012,6 +2022,7 @@ async function fetchBuildingMesh(
     try {
       const pMvt = perfBegin('건물:MVT수신+추출', { key, radiusM: Math.round(radiusM) });
       const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh, onCenterReady);
+      if (ctl.signal.aborted) throw new Error('aborted');
       elements = mvtRes.elements;
       majorRoads = mvtRes.majorRoads;
       partialMvt = mvtRes.partial;
