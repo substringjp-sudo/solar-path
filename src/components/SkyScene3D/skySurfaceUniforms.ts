@@ -464,12 +464,13 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         }
       }
 
-      await new Promise(r => setTimeout(r, 150));
+      // DEM 도착 대기 동안 밤 불빛 지도 패치를 미리 병렬 시작해 직렬 지연을 제거합니다.
+      const nightPatchPromise = ensureNightPatch(cLat, cLng).catch(() => null);
       // 먼 땅 높이(60 km)가 오기 전에 타일을 고르면 가까운 자료 밖의 타일이 모두 '땅에 가림'으로 빠져 도시가 몇 km 에서 끊깁니다 — 올 때까지 기다립니다.
       // 저화질(도트) 모드는 먼 땅 높이를 받지 않으므로 기다리지 않습니다(저장도 안 함 — 보통 모드가 잘린 도시를 읽지 않게).
       const farDemWaitMs = (skySettingsRef.current.pixelArtRows ?? 0) > 0 ? 0 : FAR_DEM_WAIT_MS;
       const farDemReady = () => Boolean(demMaskPatchRef.current && blockCovers(demMaskPatchRef.current, cLat, cLng, 0, 0));
-      for (let w = 0; w < farDemWaitMs && !farDemReady() && !ctl.signal.aborted; w += 200) await new Promise(r => setTimeout(r, 200));
+      for (let w = 0; w < farDemWaitMs && !farDemReady() && !ctl.signal.aborted; w += 80) await new Promise(r => setTimeout(r, 80));
       if (ctl.signal.aborted || !buildingFieldRef.current || !rendererRef.current || !demPatchRef.current) return;
       const planComplete = farDemReady();
       const patch = demPatchRef.current;
@@ -490,8 +491,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         maxTiles: Platform.OS === 'web' ? 128 : 96,
         promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
-        concurrency: Platform.OS === 'web' ? 4 : 3,
-        fetchConcurrency: Platform.OS === 'web' ? 8 : 6,
+        concurrency: Platform.OS === 'web' ? 6 : 4,
+        fetchConcurrency: Platform.OS === 'web' ? 12 : 10,
         shouldPause: () => useCelestialStore.getState().isGestureBlocked,
         signal: ctl.signal,
       };
@@ -565,7 +566,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
       const promoted = promotedFarMesh(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
       if (promoted) applyPromoted(promoted);
-      const nightPatch = await ensureNightPatch(cLat, cLng);   // 받은 뒤엔 바로 돌아옴
+      const nightPatch = await nightPatchPromise;   // 병렬로 미리 시작한 밤 불빛 패치 수거
       if (!nightPatch && !fullLightMap() && !ctx.getCachedCityField(cLat, cLng)) {
         await ensureNightLightsForLocation(cLat, cLng).catch(() => null);
       }

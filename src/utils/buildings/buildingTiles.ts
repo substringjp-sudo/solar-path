@@ -551,6 +551,8 @@ interface MajorRoadSeg { ax: number; az: number; bx: number; bz: number }
 const MAJOR_ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary']);
 const WALL_MODE_ROAD = 0.2;
 const WALL_MODE_OCCLUDED = 0.4;
+/** 유리/콘크리트 면별 구분이 실제로 식별되는 근거리(m) — 4km 전체 대비 ~3%만 연산해 메인스레드 지연을 없앰 */
+const WALL_TAG_RADIUS_M = 650;
 
 function buildWallExposureEvaluator(
   elements: OsmBuildingElement[],
@@ -561,16 +563,18 @@ function buildWallExposureEvaluator(
   centerLon: number,
 ) {
   const B_CELL = 32;
+  const INDEX_R = WALL_TAG_RADIUS_M + 60;
   const bGrid = new Map<number, number[]>();
   const boxes: { minX: number; maxX: number; minZ: number; maxZ: number; topH: number }[] = [];
   const hashKey = (ix: number, iz: number) => ix * 73856093 ^ iz * 19349663;
 
   for (let i = 0; i < elements.length; i++) {
     const el = elements[i];
-    if (!el.geometry || el.geometry.length < 3) {
-      boxes.push({ minX: 1, maxX: 0, minZ: 1, maxZ: 0, topH: 0 });
-      continue;
-    }
+    if (!el.geometry || el.geometry.length < 3) continue;
+    const p0 = el.geometry[0];
+    const approxX = (p0.lon - centerLon) * mPerDegLon;
+    const approxZ = -(p0.lat - centerLat) * mPerDegLat;
+    if (Math.abs(approxX) > INDEX_R + 80 || Math.abs(approxZ) > INDEX_R + 80) continue;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const pt of el.geometry) {
       const x = (pt.lon - centerLon) * mPerDegLon;
@@ -578,15 +582,16 @@ function buildWallExposureEvaluator(
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
     }
-    const topH = estimateBuildingHeightM(el.tags);
-    boxes.push({ minX, maxX, minZ, maxZ, topH });
+    if (maxX < -INDEX_R || minX > INDEX_R || maxZ < -INDEX_R || minZ > INDEX_R) continue;
+    const bi = boxes.length;
+    boxes.push({ minX, maxX, minZ, maxZ, topH: estimateBuildingHeightM(el.tags) });
     const x0 = Math.floor(minX / B_CELL), x1 = Math.floor(maxX / B_CELL);
     const z0 = Math.floor(minZ / B_CELL), z1 = Math.floor(maxZ / B_CELL);
     for (let ix = x0; ix <= x1; ix++) {
       for (let iz = z0; iz <= z1; iz++) {
         const k = hashKey(ix, iz);
         const arr = bGrid.get(k);
-        if (arr) arr.push(i); else bGrid.set(k, [i]);
+        if (arr) arr.push(bi); else bGrid.set(k, [bi]);
       }
     }
   }
@@ -595,6 +600,7 @@ function buildWallExposureEvaluator(
   const rGrid = new Map<number, MajorRoadSeg[]>();
   if (majorRoads && majorRoads.length > 0) {
     for (const s of majorRoads) {
+      if (Math.min(Math.abs(s.ax), Math.abs(s.bx)) > INDEX_R + 50 || Math.min(Math.abs(s.az), Math.abs(s.bz)) > INDEX_R + 50) continue;
       const x0 = Math.floor(Math.min(s.ax, s.bx) / R_CELL);
       const x1 = Math.floor(Math.max(s.ax, s.bx) / R_CELL);
       const z0 = Math.floor(Math.min(s.az, s.bz) / R_CELL);
@@ -611,8 +617,10 @@ function buildWallExposureEvaluator(
 
   const rayAngles = [-0.698, -0.349, 0, 0.349, 0.698];
   const rayDists = [10, 20, 30];
+  const maxTagR2 = WALL_TAG_RADIUS_M * WALL_TAG_RADIUS_M;
 
-  return (mx: number, mz: number, nx: number, nz: number, eaveH: number, selfIdx: number): number => {
+  return (mx: number, mz: number, nx: number, nz: number, eaveH: number, gx: number, gz: number): number => {
+    if (mx * mx + mz * mz > maxTagR2) return 0;
     if (rGrid.size > 0) {
       const rx0 = Math.floor((mx - 35) / R_CELL), rx1 = Math.floor((mx + 35) / R_CELL);
       const rz0 = Math.floor((mz - 35) / R_CELL), rz1 = Math.floor((mz + 35) / R_CELL);
@@ -646,8 +654,8 @@ function buildWallExposureEvaluator(
         const cand = bGrid.get(hashKey(Math.floor(px / B_CELL), Math.floor(pz / B_CELL)));
         if (!cand) continue;
         for (const bi of cand) {
-          if (bi === selfIdx) continue;
           const b = boxes[bi];
+          if (gx >= b.minX && gx <= b.maxX && gz >= b.minZ && gz <= b.maxZ) continue;
           if (b.topH >= minBlockH && px >= b.minX && px <= b.maxX && pz >= b.minZ && pz <= b.maxZ) {
             hit = true;
             break;
@@ -659,6 +667,46 @@ function buildWallExposureEvaluator(
     }
     return blocked / rayAngles.length >= 0.30 ? WALL_MODE_OCCLUDED : 0;
   };
+}
+
+/** C++ 네이티브·JS 공통: 생성된 메시의 근거리(≤650m) 외벽에만 styles 소수부(+0.2/+0.4)를 초고속 후처리 태깅합니다. */
+function tagNearWallExposure(
+  data: BuildingMeshData | null,
+  elements: OsmBuildingElement[],
+  majorRoads: MajorRoadSeg[],
+  centerLat: number,
+  centerLon: number,
+): BuildingMeshData | null {
+  if (!data || !data.styles || data.vertexCount < 3) return data;
+  const mPerDegLat = 110574.0;
+  const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
+  const evalFace = buildWallExposureEvaluator(elements, majorRoads, mPerDegLat, mPerDegLon, centerLat, centerLon);
+  const pos = data.positions;
+  const norm = data.normals;
+  const gnd = data.groundPos;
+  const styles = data.styles;
+  const maxR2 = WALL_TAG_RADIUS_M * WALL_TAG_RADIUS_M;
+
+  for (let v = 0; v + 2 < data.vertexCount; v += 3) {
+    const ny = norm[v * 3 + 1];
+    if (ny > 0.5 || ny < -0.5) continue;
+    const gx = gnd[v * 2], gz = gnd[v * 2 + 1];
+    if (gx * gx + gz * gz > maxR2) continue;
+    const baseStyle = Math.floor(styles[v] + 0.001);
+    if (baseStyle >= 4) continue;
+    const i0 = v * 3, i1 = (v + 1) * 3, i2 = (v + 2) * 3;
+    const mx = (pos[i0] + pos[i1] + pos[i2]) / 3;
+    const mz = (pos[i0 + 2] + pos[i1 + 2] + pos[i2 + 2]) / 3;
+    const topY = Math.max(pos[i0 + 1], pos[i1 + 1], pos[i2 + 1]);
+    const mode = evalFace(mx, mz, norm[i0], norm[i0 + 2], Math.max(6, topY), gx, gz);
+    if (mode > 0) {
+      const tagged = baseStyle + mode;
+      styles[v] = tagged;
+      styles[v + 1] = tagged;
+      styles[v + 2] = tagged;
+    }
+  }
+  return data;
 }
 
 /**
@@ -1206,7 +1254,7 @@ export function buildMergedBuildingGeometry(
       const eLen = Math.hypot(ex, ez);
       if (eLen < 0.2) continue;
       const nx = ez / eLen, nz = -ex / eLen;
-      const faceStyle = styleId + evalWallExposure((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, nx, nz, eaveH, elIdx);
+      const faceStyle = styleId + evalWallExposure((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, nx, nz, eaveH, cx, cz);
       const u0 = uAcc;
       const u1 = uAcc + eLen;
       uAcc = u1;
@@ -1442,7 +1490,8 @@ function cacheKey(lat: number, lon: number, radiusM: number): string {
   return `${lat.toFixed(3)}|${lon.toFixed(3)}|${Math.round(radiusM)}`;
 }
 
-const BUILDING_MVT_LAYERS = new Set(['building', 'transportation']);
+const BUILDING_ONLY_MVT_LAYERS = new Set(['building']);
+const BUILDING_ROAD_MVT_LAYERS = new Set(['building', 'transportation']);
 
 function ringCenterTile(ring: { x: number; y: number }[]): { cx: number; cy: number } {
   let sx = 0;
@@ -1467,105 +1516,147 @@ async function fetchBuildingsFromMvt(
   signal: AbortSignal,
   onProgress?: (p: BuildingFetchProgress) => void,
   forceRefresh = false,
+  onCenterReady?: (res: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => void,
 ): Promise<{ elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[]; partial: boolean }> {
-  const tiles = tileListForRadius(lat, lon, radiusM, 14);
+  const mPerDegLatR = 110574.0;
+  const mPerDegLonR = 111320.0 * Math.cos((lat * Math.PI) / 180);
+  const tileDistM = (tc: { x: number; y: number; z: number }) => {
+    const mid = tilePointToLonLat(tc.x, tc.y, tc.z, 0.5, 0.5, 1);
+    return Math.hypot((mid.lon - lon) * mPerDegLonR, (mid.lat - lat) * mPerDegLatR);
+  };
+  const tiles = tileListForRadius(lat, lon, radiusM, 14)
+    .map((tc) => ({ tc, distM: tileDistM(tc) }))
+    .sort((a, b) => a.distM - b.distM);
+
+  const centerCutoffM = 1800;
+  let centerTotal = 0;
+  for (const t of tiles) if (t.distM <= centerCutoffM) centerTotal++;
+  let centerDone = 0;
+  let centerFired = false;
+  let centerExtractPromise: Promise<void> | null = null;
+  const centerOk: { tc: { x: number; y: number; z: number }; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
+
+  const extractTiles = async (
+    list: typeof centerOk,
+    outElements: OsmBuildingElement[],
+    outRoads: MajorRoadSeg[],
+  ) => {
+    let lastYield = Date.now();
+    for (const { tc, bld, tr } of list) {
+      if (signal.aborted) throw new Error('aborted');
+      if (tr) {
+        for (const f of tr.features) {
+          if (f.type !== 2) continue;
+          const cls = typeof f.props.class === 'string' ? f.props.class : '';
+          if (!MAJOR_ROAD_CLASSES.has(cls)) continue;
+          for (const r of f.rings) {
+            for (let i = 0; i < r.length - 1; i++) {
+              const p0 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i].x, r[i].y, tr.extent);
+              const p1 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i + 1].x, r[i + 1].y, tr.extent);
+              outRoads.push({
+                ax: (p0.lon - lon) * mPerDegLonR,
+                az: -(p0.lat - lat) * mPerDegLatR,
+                bx: (p1.lon - lon) * mPerDegLonR,
+                bz: -(p1.lat - lat) * mPerDegLatR,
+              });
+            }
+          }
+        }
+      }
+      if (!bld) continue;
+      let featIdx = 0;
+      for (const f of bld.features) {
+        if ((++featIdx & 127) === 0 && Date.now() - lastYield >= 10) {
+          await new Promise<void>(r => setTimeout(r, 0));
+          lastYield = Date.now();
+          if (signal.aborted) throw new Error('aborted');
+        }
+        if (f.type !== 3) continue;
+        if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
+        const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
+        const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
+        const bClass = typeof f.props.building === 'string' ? f.props.building
+          : typeof f.props['building:part'] === 'string' ? f.props['building:part']
+          : typeof f.props.class === 'string' ? f.props.class
+          : typeof f.props.type === 'string' ? f.props.type : undefined;
+        const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
+        const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
+        const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
+          : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
+        const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
+          : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
+        const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction'])
+          : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction']
+          : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction)
+          : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
+        const rLevelsNum = typeof f.props['roof:levels'] === 'number' ? f.props['roof:levels']
+          : typeof f.props['roof:levels'] === 'string' ? parseFloat(f.props['roof:levels'])
+          : typeof f.props.roof_levels === 'number' ? f.props.roof_levels
+          : typeof f.props.roof_levels === 'string' ? parseFloat(f.props.roof_levels) : NaN;
+        const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
+          : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
+          : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
+          : typeof f.props.roof_height === 'string' ? f.props.roof_height
+          : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
+        for (const ring of extractOuterRings(f.rings)) {
+          if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
+          const { cx, cy } = ringCenterTile(ring);
+          if (cx < 0 || cx >= bld.extent || cy < 0 || cy >= bld.extent) continue;
+          const tags: Record<string, string | undefined> = { height: h.toFixed(2) };
+          if (needsInfer) tags._infer_low = '1';
+          if (minH > 0.2) tags.min_height = minH.toFixed(2);
+          if (bClass) tags.building = bClass;
+          if (rShape) tags['roof:shape'] = rShape;
+          if (rHeight) tags['roof:height'] = rHeight;
+          if (rOrient) tags['roof:orientation'] = rOrient;
+          if (rDir) tags['roof:direction'] = rDir;
+          if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
+          outElements.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)) });
+        }
+      }
+    }
+  };
+
   let done = 0;
   onProgress?.({ done, total: tiles.length });
+  const centerElements: OsmBuildingElement[] = [];
+  const majorRoads: MajorRoadSeg[] = [];
   const results = await Promise.all(
-    tiles.map(async (tc) => {
+    tiles.map(async ({ tc, distM }) => {
+      const isCenter = distM <= centerCutoffM;
       try {
         const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
-        const layers = decodeMvtTile(raw, BUILDING_MVT_LAYERS);
-        return { tc, bld: layers.building ?? null, tr: layers.transportation ?? null };
+        // 큰 길가 판정이 필요한 근거리 타일만 transportation을 디코딩해 외곽 25~30장 디코딩 시간을 대폭 절감
+        const layers = decodeMvtTile(raw, isCenter ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
+        const item = { tc, bld: layers.building ?? null, tr: layers.transportation ?? null };
+        if (isCenter) centerOk.push(item);
+        return { ...item, isCenter };
       } catch {
         return null;
       } finally {
         done += 1;
         onProgress?.({ done, total: tiles.length });
+        if (isCenter) {
+          centerDone += 1;
+          if (!centerFired && centerDone >= centerTotal && onCenterReady && centerOk.length > 0 && !signal.aborted && tiles.length > centerTotal) {
+            centerFired = true;
+            centerExtractPromise = extractTiles([...centerOk], centerElements, majorRoads).then(() => {
+              if (signal.aborted || centerElements.length === 0) return;
+              applyLowRiseHeightInference(centerElements, lat, lon);
+              onCenterReady({ elements: centerElements, majorRoads });
+            }).catch(() => {});
+          }
+        }
       }
     }),
   );
   const okTiles = results.filter((r): r is NonNullable<typeof r> => r !== null);
   if (okTiles.length === 0) throw new Error('MVT building tiles unavailable');
 
-  const elements: OsmBuildingElement[] = [];
-  const majorRoads: MajorRoadSeg[] = [];
-  const mPerDegLatR = 110574.0;
-  const mPerDegLonR = 111320.0 * Math.cos((lat * Math.PI) / 180);
-  let lastYield = Date.now();
-  for (const { tc, bld, tr } of okTiles) {
-    if (signal.aborted) throw new Error('aborted');
-    if (tr) {
-      for (const f of tr.features) {
-        if (f.type !== 2) continue;
-        const cls = typeof f.props.class === 'string' ? f.props.class : '';
-        if (!MAJOR_ROAD_CLASSES.has(cls)) continue;
-        for (const r of f.rings) {
-          for (let i = 0; i < r.length - 1; i++) {
-            const p0 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i].x, r[i].y, tr.extent);
-            const p1 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i + 1].x, r[i + 1].y, tr.extent);
-            majorRoads.push({
-              ax: (p0.lon - lon) * mPerDegLonR,
-              az: -(p0.lat - lat) * mPerDegLatR,
-              bx: (p1.lon - lon) * mPerDegLonR,
-              bz: -(p1.lat - lat) * mPerDegLatR,
-            });
-          }
-        }
-      }
-    }
-    if (!bld) continue;
-    let featIdx = 0;
-    for (const f of bld.features) {
-      if ((++featIdx & 127) === 0 && Date.now() - lastYield >= 10) {
-        await new Promise<void>(r => setTimeout(r, 0));
-        lastYield = Date.now();
-        if (signal.aborted) throw new Error('aborted');
-      }
-      if (f.type !== 3) continue;
-      if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
-      const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
-      const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
-      const bClass = typeof f.props.building === 'string' ? f.props.building
-        : typeof f.props['building:part'] === 'string' ? f.props['building:part']
-        : typeof f.props.class === 'string' ? f.props.class
-        : typeof f.props.type === 'string' ? f.props.type : undefined;
-      const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
-      const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
-      const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
-        : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
-      const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
-        : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
-      const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction'])
-        : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction']
-        : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction)
-        : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
-      const rLevelsNum = typeof f.props['roof:levels'] === 'number' ? f.props['roof:levels']
-        : typeof f.props['roof:levels'] === 'string' ? parseFloat(f.props['roof:levels'])
-        : typeof f.props.roof_levels === 'number' ? f.props.roof_levels
-        : typeof f.props.roof_levels === 'string' ? parseFloat(f.props.roof_levels) : NaN;
-      const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
-        : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
-        : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
-        : typeof f.props.roof_height === 'string' ? f.props.roof_height
-        : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
-      for (const ring of extractOuterRings(f.rings)) {
-        if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
-        const { cx, cy } = ringCenterTile(ring);
-        if (cx < 0 || cx >= bld.extent || cy < 0 || cy >= bld.extent) continue;
-        const tags: Record<string, string | undefined> = { height: h.toFixed(2) };
-        if (needsInfer) tags._infer_low = '1';
-        if (minH > 0.2) tags.min_height = minH.toFixed(2);
-        if (bClass) tags.building = bClass;
-        if (rShape) tags['roof:shape'] = rShape;
-        if (rHeight) tags['roof:height'] = rHeight;
-        if (rOrient) tags['roof:orientation'] = rOrient;
-        if (rDir) tags['roof:direction'] = rDir;
-        if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
-        elements.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)) });
-      }
-    }
-  }
+  if (centerExtractPromise) await centerExtractPromise;
+  const elements: OsmBuildingElement[] = centerFired ? [...centerElements] : [];
+  const todoTiles = centerFired ? okTiles.filter((r) => !r.isCenter) : okTiles;
+  await extractTiles(todoTiles, elements, majorRoads);
   applyLowRiseHeightInference(elements, lat, lon);
   return { elements, majorRoads, partial: okTiles.length < tiles.length };
 }
@@ -1780,6 +1871,8 @@ export async function fetchNearbyBuildings(
     signal?: AbortSignal;
     forceRefresh?: boolean;
     onProgress?: (p: BuildingFetchProgress) => void;
+    /** 4km 전체 수신 전 근거리(중앙 ~1.5km) 건물이 먼저 준비되면 즉시 화면에 표시하기 위한 1차 콜백 */
+    onNearReady?: (mesh: BuildingMeshData) => void;
     /** 지정 시 다리/고가(loadBridgeSet) 완료를 기다리지 않고 건물 메시를 먼저 반환한 뒤, 준비되면 콜백으로 전달합니다. */
     onBridgesReady?: (b: { bridges: BridgeDeck[]; tunnelPortals?: TunnelPortal[] }) => void;
   } = {},
@@ -1801,7 +1894,13 @@ export async function fetchNearbyBuildings(
 async function fetchBuildingMesh(
   lat: number,
   lon: number,
-  opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},
+  opts: {
+    radiusM?: number;
+    signal?: AbortSignal;
+    forceRefresh?: boolean;
+    onProgress?: (p: BuildingFetchProgress) => void;
+    onNearReady?: (mesh: BuildingMeshData) => void;
+  } = {},
 ): Promise<BuildingMeshData | null> {
   const radiusM = opts.radiusM ?? BUILDING_RADIUS_M;
   const key = cacheKey(lat, lon, radiusM);
@@ -1826,7 +1925,7 @@ async function fetchBuildingMesh(
   }
 
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 24_000 : 18_000);
+  const timer = setTimeout(() => ctl.abort(), IS_WEB ? 36_000 : 28_000);
   const onAbort = () => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -1842,11 +1941,25 @@ async function fetchBuildingMesh(
     let majorRoads: MajorRoadSeg[] = [];
     let partialMvt = false;
     const mvtCtl = new AbortController();
-    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 14_000 : 8_000);
+    const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 28_000 : 20_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
+    let fullFinished = false;
+    const onCenterReady = opts.onNearReady && radiusM > 1800
+      ? ({ elements: cEls, majorRoads: cRoads }: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => {
+          void (async () => {
+            if (ctl.signal.aborted || fullFinished) return;
+            const built =
+              (await buildMergedBuildingGeometryNative(cEls, lat, lon, 1600)) ??
+              buildMergedBuildingGeometry(cEls, lat, lon, 1600, cRoads);
+            if (ctl.signal.aborted || fullFinished || !built) return;
+            tagNearWallExposure(built, cEls, cRoads, lat, lon);
+            opts.onNearReady?.(built);
+          })();
+        }
+      : undefined;
     try {
-      const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh);
+      const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh, onCenterReady);
       elements = mvtRes.elements;
       majorRoads = mvtRes.majorRoads;
       partialMvt = mvtRes.partial;
@@ -1865,7 +1978,10 @@ async function fetchBuildingMesh(
     }
 
     const osmData =
+      (await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM)) ??
       buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
+    tagNearWallExposure(osmData, elements, majorRoads, lat, lon);
+    fullFinished = true;
     const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
     if (!partialMvt) {
       buildingCache.set(key, data);

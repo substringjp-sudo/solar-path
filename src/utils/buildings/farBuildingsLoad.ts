@@ -417,6 +417,8 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     if (farLayer && !signal?.aborted) {
       const farZ = farLayer.maxZoom;
       const farOuterM = args.outerM ?? FAR_OUTER_M;
+      const mPerDegLatF = 110574.0;
+      const mPerDegLonF = 111320.0 * Math.cos((lat * Math.PI) / 180);
       const rawFarTiles = tileListForRadius(lat, lon, farOuterM, farZ).filter((tc) => {
         if (!args.keepTile) return true;
         const kt = args.keepTile;
@@ -425,6 +427,12 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
         const mLat = (nw.lat + se.lat) * 0.5;
         const mLon = (nw.lon + se.lon) * 0.5;
         return kt(mLat, mLon) || kt(nw.lat, nw.lon) || kt(nw.lat, se.lon) || kt(se.lat, nw.lon) || kt(se.lat, se.lon);
+      }).sort((a, b) => {
+        const ma = tilePointToLonLat(a.x, a.y, a.z, 0.5, 0.5, 1);
+        const mb = tilePointToLonLat(b.x, b.y, b.z, 0.5, 0.5, 1);
+        const da = Math.hypot((ma.lon - lon) * mPerDegLonF, (ma.lat - lat) * mPerDegLatF);
+        const db = Math.hypot((mb.lon - lon) * mPerDegLonF, (mb.lat - lat) * mPerDegLatF);
+        return da - db;
       });
       const farPlan: FarTilePlan = { tiles: rawFarTiles, considered: rawFarTiles.length, hidden: 0 };
       const seq = ++farLoadSeq;
@@ -1196,7 +1204,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v13_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v14_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(

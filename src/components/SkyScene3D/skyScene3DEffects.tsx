@@ -535,6 +535,24 @@ export function useSky3D4(c: C4) {
             setVolumetricStatus({ buildingBaking: { done: p.done, total: p.total } });
           }
         },
+        onNearReady: (nearMesh) => {
+          if (controller.signal.aborted || !buildingFieldRef.current || nearReady) return;
+          bldCenterRef.current = { lat: bldLat, lng: bldLng };
+          if (demPatchRef.current) {
+            publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
+          }
+          nearBuildingDataRef.current = nearMesh;
+          const merged = mergeBuildings(nearMesh, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
+          mergedBuildingRef.current = merged;
+          buildingFieldRef.current.setBuildings(merged);
+          buildingFieldRef.current.setVisible(true);
+          const hm = buildingFieldRef.current.heightMap();
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+          applyEye();
+          demSerialRef.current += 1;
+          sceneDirtyRef.current = true;
+          requestRender(6);
+        },
         onBridgesReady: ({ bridges, tunnelPortals }) => {
           if (controller.signal.aborted || !buildingFieldRef.current) return;
           if (!nearReady) {
