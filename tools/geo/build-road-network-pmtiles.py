@@ -69,6 +69,9 @@ far1 = importlib.util.module_from_spec(_far1_spec)
 sys.modules["far1"] = far1
 _far1_spec.loader.exec_module(far1)
 
+sys.path.insert(0, str(HERE))
+import road_lanes  # noqa: E402
+
 RDN1_MAGIC = b"RDN1"
 RDN1_VERSION = 3
 RDN1_DEFAULT_ZOOM = 13
@@ -1872,8 +1875,9 @@ def _extract_from_pbf(
                         flags |= FLAG_ONEWAY
                     lanes = int(round(_parse_float(tags.get("lanes")) or 0))
                     lanes = max(0, min(16, lanes))
-                    raw_w = _parse_float(tags.get("width")) or (lanes * 3.25 + 1.0 if lanes >= 2 else ROAD_WIDTH_M.get(cls, 7.0))
-                    if is_ramp:
+                    one_way = flags & (FLAG_ONEWAY | FLAG_REV_ONEWAY)
+                    raw_w = _parse_float(tags.get("width")) or (road_lanes.width_of(lanes) if lanes >= 2 or (lanes == 1 and one_way) else ROAD_WIDTH_M.get(cls, 7.0))
+                    if is_ramp and lanes < 2:
                         raw_w = min(raw_w, 8.5 if cls == "motorway" else 8.0 if cls == "trunk" else 7.5)
                     bstruct = _parse_bridge_struct(tags.get("bridge:structure")) if ((flags & FLAG_BRIDGE) or layer >= 1) else 0
                     lat_sum += pts[0][0]
@@ -1907,7 +1911,9 @@ def _extract_from_pbf(
 
     ref_lat = lat_sum / max(1, lat_cnt)
     print(f"[rdn1] 글로벌 3D 그래프 풀이 시작: {len(raw_edges):,}개 도로 선분...")
+    raw_edges = road_lanes.prepare(raw_edges, ref_lat)
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
+    road_lanes.align(edges, ref_lat)
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
     depressed_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0)

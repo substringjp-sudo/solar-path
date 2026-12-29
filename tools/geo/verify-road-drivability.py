@@ -594,6 +594,11 @@ def main():
         u2, v2 = edge_nodes[ei2]
         return u1 == u2 or u1 == v2 or v1 == u2 or v1 == v2
 
+    def merging(ax, ay, bx, by, cx, cy, dx, dy) -> bool:
+        """20도 안쪽으로 스치는 짝 — 합류 · 분기에서 같은 노면을 나눠 쓰는 차로라 입체교차가 아님"""
+        l = math.hypot(bx - ax, by - ay) * math.hypot(dx - cx, dy - cy)
+        return l < 1e-6 or abs((bx - ax) * (dx - cx) + (by - ay) * (dy - cy)) / l > 0.94
+
     deck_deck_clearances: List[float] = []
     seen_dd = set()
     for cell, sids in deck_grid.items():
@@ -611,7 +616,7 @@ def main():
                 if pair in seen_dd:
                     continue
                 hit = seg_intersect_2d(ax, ay, bx, by, cx, cy, dx, dy)
-                if hit is None:
+                if hit is None or merging(ax, ay, bx, by, cx, cy, dx, dy):
                     continue
                 seen_dd.add(pair)
                 t, u = hit
@@ -648,7 +653,7 @@ def main():
                 if pair in seen_dg:
                     continue
                 hit = seg_intersect_2d(ax, ay, bx, by, cx, cy, dx, dy)
-                if hit is None:
+                if hit is None or merging(ax, ay, bx, by, cx, cy, dx, dy):
                     continue
                 seen_dg.add(pair)
                 t, u = hit
