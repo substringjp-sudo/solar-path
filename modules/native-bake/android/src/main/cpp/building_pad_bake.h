@@ -24,6 +24,7 @@ static bool flattenBuildingDensityPass(
     int coverSize,
     double coverHalfM,
     const uint8_t* coverData,
+    const std::vector<WaterGridRef>& waterGrids,
     std::vector<float>& scratchA,
     std::vector<float>& scratchB,
     std::vector<float>& scratchC,
@@ -89,16 +90,37 @@ static bool flattenBuildingDensityPass(
   int m = 4 * r;
   int bx0 = std::max(0, x0 - m), bx1 = std::min(n - 1, x1 + m);
   int by0 = std::max(0, y0 - m), by1 = std::min(n - 1, y1 + m);
-  if (!rankFilterParallel(rawHeights.data(), scratchB.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1, cancel)) return false;
+  // 물 칸은 땅이 아니므로 창의 최솟값에서 뺍니다. 넣으면 강 가운데 섬이나 둑이 건물 몇 채만으로 강바닥까지 깎입니다.
+  // 고도 자료의 원래 한 칸(약 30 m)만큼 물가도 뺍니다 — 지도로는 땅인데 자료에는 강 높이로 적힌 칸이 있습니다.
+  constexpr float NO_LAND = 1e9f;
+  constexpr double SHORE_BLUR_M = 30.0;
+  std::vector<float> land(rawHeights);
+  if (!waterGrids.empty()) {
+    for (int j = by0; j <= by1; j++) {
+      double gz = ((j + 0.5) / DEM_TILE_SIZE_PX_D - observerV) * tileSpanM;
+      size_t row = (size_t)j * n;
+      for (int i = bx0; i <= bx1; i++) {
+        double gx = ((i + 0.5) / DEM_TILE_SIZE_PX_D - observerU) * tileSpanM;
+        if (waterAtGround(waterGrids, gx, gz)) land[row + i] = NO_LAND;
+      }
+    }
+    int rs = std::max(1, (int)std::llround(SHORE_BLUR_M / texelM));
+    if (!rankFilterParallel(land.data(), scratchB.data(), scratchA.data(), n, rs, false, by0, by1, bx0, bx1, cancel)) return false;
+    for (size_t k = 0; k < N2; k++) if (scratchB[k] >= NO_LAND) land[k] = NO_LAND;
+  }
+  if (!rankFilterParallel(land.data(), scratchB.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1, cancel)) return false;
+  for (size_t k = 0; k < N2; k++) if (scratchB[k] >= NO_LAND) scratchB[k] = -NO_LAND;   // 둘레에 땅이 없던 칸: 최댓값에서 빠지게
   if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1, cancel)) return false;
   if (!rankFilterParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, r, false, by0, by1, bx0, bx1, cancel)) return false;
+  for (size_t k = 0; k < N2; k++) if (scratchB[k] <= -NO_LAND) scratchB[k] = NO_LAND;
   if (!rankFilterParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, r, true, by0, by1, bx0, bx1, cancel)) return false;
+  for (size_t k = 0; k < N2; k++) if (scratchC[k] >= NO_LAND) scratchC[k] = rawHeights[k];
   if (!boxBlurParallel(scratchC.data(), scratchB.data(), scratchA.data(), n, 1, cancel)) return false;
 
   double sumDrop = 0.0;
   for (size_t k = 0; k < N2; k++) {
     float wk = w[k];
-    if (wk <= 0.001f) continue;
+    if (wk <= 0.001f || land[k] >= NO_LAND) continue;
     float v = rawHeights[k] + wk * (scratchB[k] - rawHeights[k]);
     // 해수면(<= 0.05 m) 항구 내항·운하 화소가 주변 건물 형태학 닫기(closing)로 메워져 육지로 솟는 현상을 차단합니다.
     if (rawHeights[k] <= 0.05f && coverArr[k] < 0.5f && v > rawHeights[k]) {

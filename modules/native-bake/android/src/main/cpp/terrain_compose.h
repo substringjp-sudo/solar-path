@@ -67,7 +67,7 @@ static DemFlattenStats composeTerrainHeightsRgba(
   // Pass 1: 건물 밀도 형태학 필터
   if (!flattenBuildingDensityPass(
       h, heights, n, tileSpanM, texelM, observerU, observerV,
-      coverSize, coverHalfM, coverData,
+      coverSize, coverHalfM, coverData, waterGrids,
       scratchA, scratchB, scratchC, stats, cancel)) return aborted();
 
   // Pass 2: 수계 레벨링 + 적응형 제방 경사

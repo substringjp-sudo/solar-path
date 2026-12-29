@@ -206,6 +206,12 @@ varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
 varying float vSeaDeep;
+// 빛 웅덩이는 위에서 본 지도라 벽(도로 옆 둑 · 옹벽)에서는 같은 자리 값이 세로로 늘어집니다. 벽이면 0, 바닥이면 1.
+float lampFlat() {
+  vec3 a = vec3(dFdx(vGround), dFdx(vElevM)), b = vec3(dFdy(vGround), dFdy(vElevM));
+  vec3 c = cross(a, b);
+  return smoothstep(0.35, 0.75, abs(c.z) / max(length(c), 1e-9));
+}
 ${TERRAIN_DIST_GLSL}
 #ifdef TERRAIN_LIT_OUT
 // 지형 빛 판은 출력이 셋입니다(MRT×3) — 0: sqrt(알베도) · 해 몫, 1: 하늘빛 몫 · 젖음 · 구름 투과 (LIT2_ENCODE_GLSL), 2: 지형 거리(terrainDistEncode).
@@ -347,6 +353,7 @@ void main() {
     vec2 gdyFar = dFdy(vGround);
     vec2 dgx = clamp(gdxFar, vec2(-8.0), vec2(8.0));
     vec2 dgy = clamp(gdyFar, vec2(-8.0), vec2(8.0));
+    float flatPool = lampFlat();
     if (uLampGlow < 0.001) discard;
 
     vec3 nearCol = vec3(0.0);
@@ -364,7 +371,7 @@ void main() {
         gSample += dgx * dPx.x + dgy * dPx.y;
         poolGrainMod = clamp(1.0 + (h2.x - 0.5) * 0.18, 0.82, 1.18);
       }
-      float pool = paveLamp(gSample);
+      float pool = paveLamp(gSample) * flatPool;
       if (pool >= 0.004) {
         LightHazeAtten hzNear = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
         if (hzNear.alive > 0.001) {

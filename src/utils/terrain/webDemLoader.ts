@@ -12,7 +12,7 @@
  */
 import { isBrowserRuntime } from '../browserRuntime';
 import * as THREE from 'three';
-import { fetchCustomDemTileBytes, parseZxyFromTileUrl } from '../geo/geoTileRouter';
+import { fetchCustomDemTile, parseZxyFromTileUrl } from '../geo/geoTileRouter';
 import { RIVER_CACHE_TAG } from './riverTrial';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 
@@ -54,7 +54,7 @@ async function fetchDemTileBitmap(
   tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
   const zxy = parseZxyFromTileUrl(url);
-  const cacheKey = zxy ? `dem_png_v3_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
+  const cacheKey = zxy ? `dem_png_v4_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
   if (cacheKey && !signal?.aborted) {
     const cachedBytes = await readAuxBinaryCache(cacheKey);
     if (cachedBytes && cachedBytes.byteLength > 0 && !signal?.aborted) {
@@ -64,22 +64,12 @@ async function fetchDemTileBitmap(
       if (bmp) return bmp;
     }
   }
+  let keep = true;   // 자체 서버가 실패해 대신 받은 타일은 저장하지 않음
   if (tryCustomDem && zxy && !signal?.aborted) {
-    const customCtl = new AbortController();
-    const customTimer = setTimeout(() => customCtl.abort(), WEB_CUSTOM_DEM_TIMEOUT_MS);
-    const onParentAbort = () => customCtl.abort();
-    signal?.addEventListener('abort', onParentAbort, { once: true });
-    let customBytes: Uint8Array | null = null;
-    try {
-      customBytes = await fetchCustomDemTileBytes(zxy.z, zxy.x, zxy.y, customCtl.signal);
-    } catch {
-      customBytes = null;
-    } finally {
-      clearTimeout(customTimer);
-      signal?.removeEventListener('abort', onParentAbort);
-    }
+    const { bytes: customBytes, sure } = await fetchCustomDemTile(zxy.z, zxy.x, zxy.y, WEB_CUSTOM_DEM_TIMEOUT_MS, signal);
+    if (!sure) keep = false;
     if (customBytes && !signal?.aborted) {
-      if (cacheKey) writeAuxBinaryCache(cacheKey, customBytes);
+      if (cacheKey && keep) writeAuxBinaryCache(cacheKey, customBytes);
       const copy = new Uint8Array(customBytes.byteLength);
       copy.set(customBytes);
       const bmp = await decodeBlobToBitmap(new Blob([copy.buffer], { type: 'image/png' }));
@@ -103,7 +93,7 @@ async function fetchDemTileBitmap(
       const arrBuf = await res.arrayBuffer();
       if (signal?.aborted) return null;
       const bytes = new Uint8Array(arrBuf);
-      if (cacheKey && bytes.byteLength > 0) writeAuxBinaryCache(cacheKey, bytes);
+      if (cacheKey && keep && bytes.byteLength > 0) writeAuxBinaryCache(cacheKey, bytes);
       const bmp = await decodeBlobToBitmap(new Blob([bytes], { type: 'image/png' }));
       if (bmp) return bmp;
     } catch {

@@ -167,4 +167,15 @@ struct WaterGridRef {
   const uint8_t* data;
 };
 
+// 관찰자 기준 (동, 남) m 자리가 물인가 — 촘촘한 격자가 앞. 흐름은 hydrology_bake.h 의 물 읽기와 같습니다.
+static inline bool waterAtGround(const std::vector<WaterGridRef>& grids, double gx, double gz) {
+  for (const auto& g : grids) {
+    const double sc = (double)g.size / (2.0 * g.halfM);
+    const int cx = (int)std::floor((gx + g.halfM) * sc), cy = (int)std::floor((gz + g.halfM) * sc);
+    if (cx < 0 || cy < 0 || cx >= g.size || cy >= g.size) continue;
+    return g.data[(size_t)cy * g.size + cx] >= 128;
+  }
+  return false;
+}
+
 } // namespace bake

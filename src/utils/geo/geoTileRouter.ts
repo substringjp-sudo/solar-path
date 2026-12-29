@@ -394,10 +394,14 @@ async function fetchFromArchive(
   x: number,
   y: number,
   signal?: AbortSignal,
+  miss?: { failed: boolean },
 ): Promise<Uint8Array | null> {
   if (signal?.aborted) return null;
   const manifest = await loadManifest();
-  if (!manifest || signal?.aborted) return null;
+  if (!manifest || signal?.aborted) {
+    if (miss && getConfiguredManifestUrl()) miss.failed = true;
+    return null;
+  }
   const safeSignal = ensureSignalThrowIfAborted(signal);
 
   const candidates: GeoTileLayerEntry[] = [];
@@ -423,6 +427,7 @@ async function fetchFromArchive(
         if (!fallback) fallback = bytes;
       }
     } catch {
+      if (miss) miss.failed = true;
       if (signal?.aborted) return null;
     }
   }
@@ -439,18 +444,40 @@ export async function fetchCustomMvtTile(
   return fetchFromArchive('mvt', z, x, y, signal);
 }
 
-/** 등록된 자체 DEM(Terrarium PNG) PMTiles에서 `{z}/{x}/{y}` PNG 바이트를 읽습니다. 없거나 실패 시 `null`. */
-export async function fetchCustomDemTileBytes(
+/**
+ * 등록된 자체 DEM(Terrarium PNG) PMTiles에서 `{z}/{x}/{y}` PNG 바이트를 읽습니다.
+ * 받다가 실패하면 한 번 더 받습니다. `sure` = 서버의 답이 확실함(받았거나, 정말 없음). 확실하지 않은 타일(실패 뒤 다른 층 · AWS 로 대신한 것)은
+ * 저장하면 안 됩니다 — 이웃 타일과 강 수위 · 땅 높이가 몇 m 씩 다른 채로 굳습니다.
+ */
+export async function fetchCustomDemTile(
   z: number,
   x: number,
   y: number,
-  signal?: AbortSignal,
-): Promise<Uint8Array | null> {
-  if (riversOn()) {
-    const carved = await fetchFromArchive('dem-rivers', z, x, y, signal);
-    if (carved) return carved;
+  timeoutMs: number,
+  parent?: AbortSignal,
+): Promise<{ bytes: Uint8Array | null; sure: boolean }> {
+  let bytes: Uint8Array | null = null;
+  for (let attempt = 0; attempt < 2 && !parent?.aborted; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const onAbort = () => ctl.abort();
+    parent?.addEventListener('abort', onAbort, { once: true });
+    const miss = { failed: false };
+    let got: Uint8Array | null = null;
+    try {
+      if (riversOn()) got = await fetchFromArchive('dem-rivers', z, x, y, ctl.signal, miss);
+      if (!got) got = await fetchFromArchive('dem', z, x, y, ctl.signal, miss);
+    } catch {
+      miss.failed = true;
+    } finally {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', onAbort);
+    }
+    if (ctl.signal.aborted && !got) miss.failed = true;
+    if (!miss.failed) return { bytes: got, sure: true };
+    bytes = got ?? bytes;
   }
-  return fetchFromArchive('dem', z, x, y, signal);
+  return { bytes, sure: false };
 }
 
 /** 등록된 자체 위성(JPEG/PNG/WebP) PMTiles에서 `{z}/{x}/{y}` 이미지 바이트를 읽습니다. 없거나 실패 시 `null`. */

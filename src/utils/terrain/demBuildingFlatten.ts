@@ -80,6 +80,8 @@ export const WATER_WIDE_HALF_M = 12;
 
 /** 형태학 창 반폭(m). 창 한 변 ≈ 2·이 값 + 칸 하나. 도심 건물(대개 한 변 100 m 아래)보다 크게. */
 export const FLATTEN_WINDOW_HALF_M = 70;
+/** 고도 자료의 원래 한 칸(m): 물에서 이 안쪽 칸은 강 높이가 섞여 있어 땅 기준으로 쓰지 않습니다. */
+export const SHORE_BLUR_M = 30;
 /** 건물 밀도를 재는 둘레 반폭(m). */
 export const FLATTEN_DENSITY_HALF_M = 100;
 /** 건물 밀도(덮개 비율) → 깎는 정도. 이 사이에서 0 → 1. */
@@ -262,6 +264,7 @@ export function flattenHeights(
   n: number,
   texelM: number,
   coverAt: (i: number, j: number) => number,
+  waterAt?: (i: number, j: number) => number,
 ): { heights: Float32Array; stats: FlattenStats } {
   const cover = new Float32Array(n * n);
   let any = false;
@@ -286,17 +289,28 @@ export function flattenHeights(
   const m = 4 * r;
   const bx0 = Math.max(0, x0 - m), bx1 = Math.min(n - 1, x1 + m), by0 = Math.max(0, y0 - m), by1 = Math.min(n - 1, y1 + m);
   // 열기(솟음 지움) → 닫기(꺼짐 메움).
-  let f = rankFilter(h, n, r, true, by0, by1, bx0, bx1);
+  // 물 칸은 땅이 아니므로 창의 최솟값에서 뺍니다(C++ building_pad_bake.h 와 같은 식).
+  const NO_LAND = 1e9;
+  const land = new Float32Array(h);
+  if (waterAt) {
+    for (let j = by0; j <= by1; j++) for (let i = bx0; i <= bx1; i++) if (waterAt(i, j) >= 0.5) land[j * n + i] = NO_LAND;
+    const near = rankFilter(land, n, Math.max(1, Math.round(SHORE_BLUR_M / texelM)), false, by0, by1, bx0, bx1);
+    for (let k = 0; k < n * n; k++) if (near[k] >= NO_LAND) land[k] = NO_LAND;
+  }
+  let f = rankFilter(land, n, r, true, by0, by1, bx0, bx1);
+  for (let k = 0; k < n * n; k++) if (f[k] >= NO_LAND) f[k] = -NO_LAND;
   f = rankFilter(f, n, r, false, by0, by1, bx0, bx1);
   f = rankFilter(f, n, r, false, by0, by1, bx0, bx1);
+  for (let k = 0; k < n * n; k++) if (f[k] <= -NO_LAND) f[k] = NO_LAND;
   f = rankFilter(f, n, r, true, by0, by1, bx0, bx1);
+  for (let k = 0; k < n * n; k++) if (f[k] >= NO_LAND) f[k] = h[k];
   // 창 모양 계단을 풀려고 칸 하나 반폭 평균.
   f = boxBlur(f, n, 1);
   const out = new Float32Array(h);
   let sumDrop = 0;
   for (let k = 0; k < n * n; k++) {
     const wk = w[k];
-    if (wk <= 0.001) continue;
+    if (wk <= 0.001 || land[k] >= NO_LAND) continue;
     let v = h[k] + wk * (f[k] - h[k]);
     // 해수면(<= 0.05 m) 항구 내항·운하 화소가 주변 건물 형태학 닫기(closing)로 메워져 육지로 솟는 현상을 차단합니다.
     if (h[k] <= 0.05 && cover[k] < 0.5 && v > h[k]) v = h[k];
@@ -621,26 +635,26 @@ export function flattenDemPatchUnderBuildings(
     if (cx < 0 || cy < 0 || cx >= cs || cy >= cs) return 0;
     return cover.data[cy * cs + cx] >= 128 ? 1 : 0;
   };
-  // Pass 1: 건물 밀도 형태학 필터
-  const bRes = flattenHeights(h, n, texelM, coverAt);
+  // 외해 바다는 물 고르기에서 뺍니다(해안가 침수 · 바닥 경사 파괴 방지)
+  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
+  const waterAt = (i: number, j: number): number => {
+    const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
+    const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
+    for (const g of inlandWater ?? []) {
+      const sc = g.size / (2 * g.halfM);
+      const cx = Math.floor((gx + g.halfM) * sc), cy = Math.floor((gz + g.halfM) * sc);
+      if (cx < 0 || cy < 0 || cx >= g.size || cy >= g.size) continue;
+      return g.data[cy * g.size + cx] >= 128 ? 1 : 0;
+    }
+    return 0;
+  };
+  // Pass 1: 건물 밀도 형태학 필터(물 칸은 땅으로 세지 않음)
+  const bRes = flattenHeights(h, n, texelM, coverAt, waterAt);
   let heights = bRes.heights;
   const stats = bRes.stats;
   let waterMask: Uint8Array | undefined;
   // Pass 2: 수계 레벨링 + 적응형 제방 경사 (외해 바다는 제외해 해안가 침수·해저 경사 파괴 방지)
-  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
   if (inlandWater?.length) {
-    const grids = inlandWater;
-    const waterAt = (i: number, j: number): number => {
-      const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
-      const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
-      for (const g of grids) {
-        const sc = g.size / (2 * g.halfM);
-        const cx = Math.floor((gx + g.halfM) * sc), cy = Math.floor((gz + g.halfM) * sc);
-        if (cx < 0 || cy < 0 || cx >= g.size || cy >= g.size) continue;
-        return g.data[cy * g.size + cx] >= 128 ? 1 : 0;
-      }
-      return 0;
-    };
     const wRes = flattenWaterHeights(heights, n, texelM, waterAt);
     heights = wRes.heights;
     waterMask = wRes.waterMask;
@@ -869,7 +883,7 @@ const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats;
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v10_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v11_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}_${cover.roads ? 1 : 0}`
   );

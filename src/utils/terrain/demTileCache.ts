@@ -1,6 +1,6 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { fetchCustomDemTileBytes } from '../geo/geoTileRouter';
+import { fetchCustomDemTile } from '../geo/geoTileRouter';
 import { RIVER_CACHE_TAG } from './riverTrial';
 /** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
 export const demTileUrl = (z: number, x: number, y: number): string =>
@@ -74,7 +74,7 @@ export const BASE_DEM_ASSET = require('../../../assets/dem/base_terrarium_z0.png
 
 const TILE_DOWNLOAD_TIMEOUT_MS = 12_000;
 /** 자체 서버 PMTiles(RN XHR 연동) 전환 이후 기존 AWS 폴백 캐시를 우회하기 위한 캐시 버전 접두사 */
-const DEM_CACHE_PREFIX = 'geo5_';
+const DEM_CACHE_PREFIX = 'geo6_';
 const inFlightDownloads = new Map<string, Promise<string>>();
 
 function demTileLocalUri(z: number, x: number, y: number): string | null {
@@ -157,27 +157,20 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
     const tmpUri = `${localUri}.tmp.${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const customCtl = new AbortController();
-      const customTimer = setTimeout(() => customCtl.abort(), TILE_DOWNLOAD_TIMEOUT_MS);
-      let customBytes: Uint8Array | null = null;
-      try {
-        customBytes = await fetchCustomDemTileBytes(z, x, y, customCtl.signal);
-      } catch {
-        customBytes = null;
-      } finally {
-        clearTimeout(customTimer);
-      }
+      const { bytes: customBytes, sure } = await fetchCustomDemTile(z, x, y, TILE_DOWNLOAD_TIMEOUT_MS);
+      // 자체 서버가 실패해 대신 받은 타일은 다른 이름에 둡니다 → 다음에 다시 자체 서버부터 찾음
+      const saveUri = sure ? localUri : localUri.replace(/\.png$/, '_alt.png');
       if (customBytes && customBytes.byteLength >= 100) {
         await FileSystem.writeAsStringAsync(tmpUri, uint8ToBase64(customBytes), {
           encoding: FileSystem.EncodingType.Base64,
         });
-        await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
-        await FileSystem.moveAsync({ from: tmpUri, to: localUri });
+        await FileSystem.deleteAsync(saveUri, { idempotent: true }).catch(() => {});
+        await FileSystem.moveAsync({ from: tmpUri, to: saveUri });
         if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
           savesSincePrune = 0;
           void pruneDemDiskCacheIfNeeded();
         }
-        return localUri;
+        return saveUri;
       }
 
       const downloadPromise = FileSystem.downloadAsync(remoteUrl, tmpUri);
@@ -190,13 +183,13 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
       if (result.status === 200) {
         const tmpInfo = await FileSystem.getInfoAsync(tmpUri);
         if (tmpInfo.exists && tmpInfo.size && tmpInfo.size >= 100) {
-          await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
-          await FileSystem.moveAsync({ from: tmpUri, to: localUri });
+          await FileSystem.deleteAsync(saveUri, { idempotent: true }).catch(() => {});
+          await FileSystem.moveAsync({ from: tmpUri, to: saveUri });
           if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
             savesSincePrune = 0;
             void pruneDemDiskCacheIfNeeded();
           }
-          return localUri;
+          return saveUri;
         }
       }
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
