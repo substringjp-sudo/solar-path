@@ -601,8 +601,6 @@ export function useSky3D4(c: C4) {
             : meshData;
           pendingBridges = null;
           perfEnd(tBld, withBridges ? `${withBridges.buildingCount} blds, ${withBridges.vertexCount} verts` : '0 blds');
-          buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
-          setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
           const isPartial = Boolean(withBridges?.partial);
           if (isPartial && buildingRetryCountRef.current < 3) {
@@ -637,6 +635,8 @@ export function useSky3D4(c: C4) {
           applyEye();
           demSerialRef.current += 1;
           appPerfEnd(pFinalApply);
+          buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
+          setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           volSettleRef.current = Math.max(volSettleRef.current, 18);
           if (__DEV__) {
             console.log('[Buildings] 주변 건물 로드:', withBridges ? `${withBridges.buildingCount}채 / ${withBridges.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);

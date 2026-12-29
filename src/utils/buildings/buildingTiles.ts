@@ -2061,7 +2061,10 @@ async function fetchBuildingMesh(
     perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
     if (!partialMvt) {
       buildingCache.set(key, data);
-      if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);
+      if (data && data.vertexCount > 0) {
+        // 99% 직후 packBuildingMeshData 동기 직렬화가 화면 반영을 막지 않도록 유휴 시점으로 지연
+        setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 1500);
+      }
     } else {
       if (data && data.vertexCount > 0) data.partial = true;
       buildingCache.delete(key);
