@@ -1535,7 +1535,7 @@ async function fetchBuildingsFromMvt(
   let centerDone = 0;
   let centerFired = false;
   let centerExtractPromise: Promise<void> | null = null;
-  const centerOk: { tc: { x: number; y: number; z: number }; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
+  const centerOk: { tc: { x: number; y: number; z: number }; distM: number; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
 
   const extractTiles = async (
     list: typeof centerOk,
@@ -1543,7 +1543,7 @@ async function fetchBuildingsFromMvt(
     outRoads: MajorRoadSeg[],
   ) => {
     let lastYield = Date.now();
-    for (const { tc, bld, tr } of list) {
+    for (const { tc, distM: tileDist, bld, tr } of list) {
       if (signal.aborted) throw new Error('aborted');
       if (tr) {
         for (const f of tr.features) {
@@ -1582,6 +1582,12 @@ async function fetchBuildingsFromMvt(
           : typeof f.props.type === 'string' ? f.props.type : undefined;
         const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
         const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
+        // 모바일 외곽 타일에서는 capMobileBuildingElements에서 어차피 탈락할 저층 소형 건물을 객체 생성 전에 조기 스킵
+        if (!IS_WEB) {
+          if (tileDist > 3200 && h < 25) continue;
+          if (tileDist > 2400 && h < 18) continue;
+          if (tileDist > 1400 && h < 12) continue;
+        }
         const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
           : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
         const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
@@ -1629,7 +1635,7 @@ async function fetchBuildingsFromMvt(
         const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
         // 큰 길가 판정이 필요한 근거리 타일만 transportation을 디코딩해 외곽 25~30장 디코딩 시간을 대폭 절감
         const layers = decodeMvtTile(raw, isCenter ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
-        const item = { tc, bld: layers.building ?? null, tr: layers.transportation ?? null };
+        const item = { tc, distM, bld: layers.building ?? null, tr: layers.transportation ?? null };
         if (isCenter) centerOk.push(item);
         return { ...item, isCenter };
       } catch {

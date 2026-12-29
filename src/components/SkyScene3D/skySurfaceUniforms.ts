@@ -532,7 +532,6 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
             const pWave = perfBegin(`원거리불빛:점진반영(${p.tilesDone}/${p.tilesTotal})`);
             void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true }).then(() => {
               if (ctl.signal.aborted || !buildingFieldRef.current) return;
-              applyCityLights(cLat, cLng);
               applyEye();
               requestRender(3);
             }).finally(() => {
@@ -581,6 +580,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       const built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      if (farLightAbortRef.current === ctl) farLightLoadingRef.current = false;
       applyCityLights(cLat, cLng);
       applyEye();
       requestRender(4);

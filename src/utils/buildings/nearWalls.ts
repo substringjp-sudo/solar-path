@@ -41,14 +41,16 @@ function wallRun(d: WallSrc, i: number): number {
   if (d.groundPos[2 * i] !== d.groundPos[2 * j] || d.groundPos[2 * i + 1] !== d.groundPos[2 * j + 1]) return 3;
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let k = i; k < i + 6; k++) { u0 = Math.min(u0, w[4 * k]); u1 = Math.max(u1, w[4 * k]); v0 = Math.min(v0, w[4 * k + 1]); v1 = Math.max(v1, w[4 * k + 1]); }
-  const corners = new Set<number>();
+  let mask = 0;
   for (let k = i; k < i + 6; k++) {
     const cu = w[4 * k] - u0 < 0.02 ? 0 : u1 - w[4 * k] < 0.02 ? 1 : -9, cv = w[4 * k + 1] - v0 < 0.02 ? 0 : v1 - w[4 * k + 1] < 0.02 ? 2 : -9;
     if (cu < 0 || cv < 0) return 3;
-    corners.add(cu + cv);
+    mask |= 1 << (cu + cv);
   }
-  return corners.size === 4 ? 6 : 3;
+  return mask === 0xF ? 6 : 3;
 }
+
+const FAR_SKIP_R2 = 650 * 650;
 
 export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts = {}): BuildingMeshData {
   const eyeE = Number.isFinite(opts.eyeEastM) ? opts.eyeEastM! : 0;
@@ -57,26 +59,75 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
 
   const { normals: N, groundPos: G, styles: S } = src;
   const nV = src.vertexCount;
-  const P = nearDetail ? new Float32Array(src.positions) : src.positions;
-  const W = nearDetail ? new Float32Array(src.wallCoords) : src.wallCoords;
-  if (nearDetail) {
+  if (nV <= 0) return src;
+  const needSkirt = nearDetail && EXTRA_SKIRT_M > 0;
+  const P = needSkirt ? new Float32Array(src.positions) : src.positions;
+  const W = needSkirt ? new Float32Array(src.wallCoords) : src.wallCoords;
+  if (needSkirt) {
     for (let k = 0; k < nV; k++) {
       if (Math.abs(N[3 * k + 1]) > 0.5 || P[3 * k + 1] > -SKIRT_DEPTH_M + 0.05) continue;
       P[3 * k + 1] -= EXTRA_SKIRT_M;
       W[4 * k + 1] -= EXTRA_SKIRT_M;
     }
   }
-  const sunk = { ...src, positions: P, wallCoords: W };
-  const pos: number[] = [], nor: number[] = [], gnd: number[] = [], wall: number[] = [], sty: number[] = [];
+  const sunk = needSkirt ? { ...src, positions: P, wallCoords: W } : src;
+
+  let cap = Math.max(64, Math.ceil(nV * 1.12));
+  let vLen = 0;
+  let pos = new Float32Array(cap * 3);
+  let nor = new Float32Array(cap * 3);
+  let gnd = new Float32Array(cap * 2);
+  let wall = new Float32Array(cap * 4);
+  let sty = new Float32Array(cap);
+
+  const grow = (need: number) => {
+    let nextCap = cap;
+    while (nextCap < need) nextCap = Math.ceil(nextCap * 1.5);
+    const nPos = new Float32Array(nextCap * 3); nPos.set(pos.subarray(0, vLen * 3)); pos = nPos;
+    const nNor = new Float32Array(nextCap * 3); nNor.set(nor.subarray(0, vLen * 3)); nor = nNor;
+    const nGnd = new Float32Array(nextCap * 2); nGnd.set(gnd.subarray(0, vLen * 2)); gnd = nGnd;
+    const nWall = new Float32Array(nextCap * 4); nWall.set(wall.subarray(0, vLen * 4)); wall = nWall;
+    const nSty = new Float32Array(nextCap); nSty.set(sty.subarray(0, vLen)); sty = nSty;
+    cap = nextCap;
+  };
+
+  const pushVert = (
+    px: number, py: number, pz: number,
+    nx: number, ny: number, nz: number,
+    gx: number, gz: number,
+    w0: number, w1: number, w2: number, w3: number,
+    st: number,
+  ) => {
+    if (vLen >= cap) grow(vLen + 1);
+    const i3 = vLen * 3, i2 = vLen * 2, i4 = vLen * 4;
+    pos[i3] = px; pos[i3 + 1] = py; pos[i3 + 2] = pz;
+    nor[i3] = nx; nor[i3 + 1] = ny; nor[i3 + 2] = nz;
+    gnd[i2] = gx; gnd[i2 + 1] = gz;
+    wall[i4] = w0; wall[i4 + 1] = w1; wall[i4 + 2] = w2; wall[i4 + 3] = w3;
+    sty[vLen] = st;
+    vLen++;
+  };
+
+  const copyBulk = (start: number, count: number) => {
+    if (vLen + count > cap) grow(vLen + count);
+    pos.set(P.subarray(start * 3, (start + count) * 3), vLen * 3);
+    nor.set(N.subarray(start * 3, (start + count) * 3), vLen * 3);
+    gnd.set(G.subarray(start * 2, (start + count) * 2), vLen * 2);
+    wall.set(W.subarray(start * 4, (start + count) * 4), vLen * 4);
+    if (S) sty.set(S.subarray(start, start + count), vLen);
+    vLen += count;
+  };
 
   const effDist = (x: number, z: number) => Math.max(8, Math.hypot(x - eyeE, z - eyeS) - EYE_MARGIN_M);
 
   const copy = (k: number, du: number, cols: number) => {
-    pos.push(P[3 * k], P[3 * k + 1], P[3 * k + 2]);
-    nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
-    gnd.push(G[2 * k], G[2 * k + 1]);
-    wall.push(W[4 * k] - du, W[4 * k + 1], cols, W[4 * k + 3]);
-    sty.push(S ? S[k] : 0);
+    pushVert(
+      P[3 * k], P[3 * k + 1], P[3 * k + 2],
+      N[3 * k], N[3 * k + 1], N[3 * k + 2],
+      G[2 * k], G[2 * k + 1],
+      W[4 * k] - du, W[4 * k + 1], cols, W[4 * k + 3],
+      S ? S[k] : 0,
+    );
   };
 
   const emitRoofTri = (
@@ -115,11 +166,9 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
         }
       }
     }
-    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-    gnd.push(gx, gz, gx, gz, gx, gz);
-    wall.push(w0, w1, w2, w3, w0, w1, w2, w3, w0, w1, w2, w3);
-    sty.push(styleId, styleId, styleId);
+    pushVert(ax, ay, az, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId);
+    pushVert(bx, by, bz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId);
+    pushVert(cx, cy, cz, nx, ny, nz, gx, gz, w0, w1, w2, w3, styleId);
   };
 
   const emitWallTri = (
@@ -165,14 +214,27 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
         }
       }
     }
-    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-    gnd.push(gx, gz, gx, gz, gx, gz);
-    wall.push(ua, va, cols, rows, ub, vb, cols, rows, uc, vc, cols, rows);
-    sty.push(styleId, styleId, styleId);
+    pushVert(ax, ay, az, nx, ny, nz, gx, gz, ua, va, cols, rows, styleId);
+    pushVert(bx, by, bz, nx, ny, nz, gx, gz, ub, vb, cols, rows, styleId);
+    pushVert(cx, cy, cz, nx, ny, nz, gx, gz, uc, vc, cols, rows, styleId);
   };
 
   for (let i = 0; i + 2 < nV;) {
+    // 650m 바깥 건물은 구면 현 분할/근거리 창문 정렬이 불필요하므로 연속 구간을 TypedArray.set으로 일괄 복사
+    const gdx = G[2 * i] - eyeE;
+    const gdz = G[2 * i + 1] - eyeS;
+    if (gdx * gdx + gdz * gdz > FAR_SKIP_R2) {
+      let end = i + 3;
+      while (end + 2 < nV) {
+        const dx = G[2 * end] - eyeE;
+        const dz = G[2 * end + 1] - eyeS;
+        if (dx * dx + dz * dz <= FAR_SKIP_R2) break;
+        end += 3;
+      }
+      copyBulk(i, end - i);
+      i = end;
+      continue;
+    }
     if (Math.abs(N[3 * i + 1]) > 0.5) {
       const styleId = S ? S[i] : 0;
       emitRoofTri(
@@ -302,11 +364,13 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
           for (let k = qIdx; k < qIdx + 6; k++) {
             const t = W[4 * k] - u0 < 0.5 * len ? hCuts[c - 1] : hCuts[c];
             const s = P[3 * k + 1] < yMidThresh ? s0 : s1;
-            pos.push(ax + ex * t, yMin + hSpan * s, az + ez * t);
-            nor.push(N[3 * k], N[3 * k + 1], N[3 * k + 2]);
-            gnd.push(G[2 * k], G[2 * k + 1]);
-            wall.push(u0 + len * t - du, vMin + vSpan * s, colOf(k), W[4 * k + 3]);
-            sty.push(S ? S[k] : 0);
+            pushVert(
+              ax + ex * t, yMin + hSpan * s, az + ez * t,
+              N[3 * k], N[3 * k + 1], N[3 * k + 2],
+              G[2 * k], G[2 * k + 1],
+              u0 + len * t - du, vMin + vSpan * s, colOf(k), W[4 * k + 3],
+              S ? S[k] : 0,
+            );
           }
         }
       }
@@ -315,7 +379,11 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
   }
   return {
     ...src,
-    positions: new Float32Array(pos), normals: new Float32Array(nor), groundPos: new Float32Array(gnd),
-    wallCoords: new Float32Array(wall), styles: new Float32Array(sty), vertexCount: pos.length / 3,
+    positions: pos.subarray(0, vLen * 3),
+    normals: nor.subarray(0, vLen * 3),
+    groundPos: gnd.subarray(0, vLen * 2),
+    wallCoords: wall.subarray(0, vLen * 4),
+    styles: sty.subarray(0, vLen),
+    vertexCount: vLen,
   };
 }

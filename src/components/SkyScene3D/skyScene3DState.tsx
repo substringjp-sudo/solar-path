@@ -203,10 +203,10 @@ export function useSky3D0(c: C0) {
   const applyCityLights = (lat: number, lng: number) => {
     const field = buildingFieldRef.current;
     const map = fullLightMap();
-    if (!field || !map) return;
-    // 건물 불빛 타일이 이미 읽힌 곳은 틈 메우기 점을 비웁니다 — 점진 반영 시각이나 읽힌 타일 수가 바뀌면 다시 만듭니다.
+    if (!field || !map || farLightLoadingRef.current) return;
+    // 24~330km 먼 도시 불빛은 ~1km(0.01도) 이동에 변화 없으므로 미세 이동·점진 타일 로딩 중 중복 빌드를 방지합니다.
     const cachedSil = farLightCachedDataRef.current?.silCount ?? 0;
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}|${map.w}|${farLightLoadingRef.current ? `loading:${farLightApplyAtRef.current}` : `${farLightTilesRef.current.size}:${cachedSil}`}|${farTilesRef.current.size}`;
+    const key = `${lat.toFixed(2)},${lng.toFixed(2)}|${map.w}|${farLightTilesRef.current.size > 0 || cachedSil > 0 ? 1 : 0}`;
     if (cityLightKeyRef.current === key) return;
     cityLightKeyRef.current = key;
     const seq = ++cityLightBuildSeqRef.current;
