@@ -8,6 +8,8 @@
  * 차로 수 · 정지선 · 횡단보도 자리는 지도에 없어 도로 종류와 교차 관계에서 정합니다(실제 위치와 다를 수 있음).
  */
 import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, tileListForRadius, tilePointToLonLat, PAVE_SIZE, ROAD_WIDTH_M } from './mvtTiles';
+import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
+import { decodeRdn1Tile } from '../terrain/rdn1TileCodec';
 import { clipToTile } from './bridgeDecks';
 import { isLeftDrive, isYellowCentre, laneCountFor } from './roadLampAlign';
 export { isLeftDrive, isYellowCentre, laneCountFor };
@@ -339,6 +341,14 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
       hits.push({ road: s.road, s: s.s0 + t, deg });
     }
     if (arms.length < 3) continue;
+    let hasAcuteArmPair = false;
+    if (arms.length >= 4) {
+      for (let a = 0; a < arms.length && !hasAcuteArmPair; a++) {
+        for (let b = a + 1; b < arms.length; b++) {
+          if (angleGap(arms[a].deg, arms[b].deg) < 38) { hasAcuteArmPair = true; break; }
+        }
+      }
+    }
     for (const h of hits) {
       const roadObj = roads[h.road];
       const own = roadObj.widthM;
@@ -350,7 +360,8 @@ export function findJunctions(roads: RoadLine[], segs: Seg[]): Junction[][] {
       if (other === 0) continue;
       const list = out[h.road];
       if (list.some((q) => Math.abs(q.s - h.s) < 6)) continue;
-      list.push({ s: h.s, clearM: other * 0.5 + 1.2, cross: Math.max(own, other) >= 10 && own < 20 });
+      const allowCross = roadObj.cls !== 'trunk' && !hasAcuteArmPair && Math.max(own, other) >= 10 && own < 20;
+      list.push({ s: h.s, clearM: other * 0.5 + 1.2, cross: allowCross });
     }
   }
   return out;
@@ -368,6 +379,10 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
   const junctions = findJunctions(roads, segs);
   const N = NEAR_GROUND_CELLS, H = NEAR_GROUND_HALF_M, cell = (2 * H) / N;
   const best = new Float32Array(N * N).fill(Infinity);
+  const winRoad = new Int32Array(N * N).fill(-1);
+  const winDx = new Float32Array(N * N);
+  const winDz = new Float32Array(N * N);
+  const overlap = new Uint8Array(N * N);
   const totals = roads.map(() => 0);
   const widthSum = new Float32Array(roads.length);
   const lenSum = new Float32Array(roads.length);
@@ -405,13 +420,25 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
         const px = s.ax + s.dx * tc, pz = s.az + s.dz * tc;
         const dist = Math.hypot(x - px, z - pz);
         if (dist - half > swExt) continue;
+        const k = j * N + i;
+        const tx0 = s.t0x + (s.t1x - s.t0x) * u, tz0 = s.t0z + (s.t1z - s.t0z) * u;
+        const tl = Math.hypot(tx0, tz0) || 1;
+        const curDx = tx0 / tl, curDz = tz0 / tl;
+        const inRoad = dist <= half + 0.4;
+        if (inRoad && winRoad[k] >= 0 && winRoad[k] !== s.road) {
+          if (Math.abs(winDx[k] * curDx + winDz[k] * curDz) < 0.94) overlap[k] = 1;
+        }
         // 본선(넓은 비램프 도로) 안쪽은 램프·대피로·이면도로가 침범하지 못하게 우선순위를 부여합니다.
         const score = dist <= half
           ? rampPenalty - r.widthM * 2 + dist / Math.max(1, half)
           : 100 + rampPenalty + (dist - half);
-        const k = j * N + i;
         if (score >= best[k]) continue;
         best[k] = score;
+        if (inRoad) {
+          winRoad[k] = s.road;
+          winDx[k] = curDx;
+          winDz[k] = curDz;
+        }
         const along = s.s0 + tc;
         let d = 300 + (totals[s.road] - along), sign = 1, cross = false;
         let bestJ = Infinity;
@@ -419,9 +446,7 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
           const e = Math.abs(q.s - along) - q.clearM;
           if (e < bestJ) { bestJ = e; d = e; sign = q.s >= along ? 1 : -1; cross = q.cross; }
         }
-        const tx0 = s.t0x + (s.t1x - s.t0x) * u, tz0 = s.t0z + (s.t1z - s.t0z) * u;
-        const tl = Math.hypot(tx0, tz0) || 1;
-        const dx = (tx0 / tl) * sign, dz = (tz0 / tl) * sign;
+        const dx = curDx * sign, dz = curDz * sign;
         const off = (x - px) * -dz + (z - pz) * dx;       // 교차로를 향해 갈 때 오른쪽이 +
         const effW = half * 2;
         const lanes = effW < 5.0 ? 0 : stableLanes;
@@ -432,6 +457,16 @@ export function rasterRoadMarks(out: Uint8Array, texW: number, roads: RoadLine[]
         out[o + 6] = Math.min(255, Math.round(half * 10));
         out[o + 7] = FLAG_VALID | regionFlags | (r.oneway ? FLAG_ONEWAY : 0) | (cross ? FLAG_CROSS : 0) | (lanes << 2);
       }
+    }
+  }
+  // 비평행 도로 겹침(복잡 교차로·예각 합류부) 셀은 차선/횡단보도를 지워 깔끔한 아스팔트로 정리합니다.
+  for (let j = 0; j < N; j++) {
+    const rowOff = j * N;
+    for (let i = 0; i < N; i++) {
+      if (!overlap[rowOff + i]) continue;
+      const o = (j * texW + i * 2) * 4;
+      put16(out, o + 4, (-10 + 32) / 512);
+      out[o + 7] &= ~FLAG_CROSS;
     }
   }
 }
@@ -728,10 +763,48 @@ async function loadNearTransportFromZoom(
   return { roads, footways, plazas };
 }
 
+/** RDN1 글로벌 3D 도로망에서 지상 도로(bakedDeck·tunnel 제외)를 직접 추출해 MVT와의 불일치를 제거합니다. */
+async function loadNearRdnRoads(lat: number, lon: number, signal?: AbortSignal): Promise<RoadLine[]> {
+  const reach = NEAR_GROUND_HALF_M + 60;
+  const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const rawRoads: RoadLine[] = [];
+  const tiles = tileListForRadius(lat, lon, reach, 13);
+  const fetched = await Promise.all(tiles.map((tc) => fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null)));
+  if (signal?.aborted) return [];
+  for (const raw of fetched) {
+    if (!raw) continue;
+    const rdn = decodeRdn1Tile(raw);
+    if (!rdn) continue;
+    for (const e of rdn.edges) {
+      if (e.tunnel || e.bakedDeck || e.pts.length < 2) continue;
+      const pts = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
+      if (!pts.some((p, i) => i > 0 && Math.min(Math.abs(p.x), Math.abs(pts[i - 1].x)) < reach && Math.min(Math.abs(p.z), Math.abs(pts[i - 1].z)) < reach)) continue;
+      rawRoads.push({
+        pts,
+        widthM: e.widthM,
+        oneway: e.oneway !== 0 || e.ramp,
+        bridge: e.bridge,
+        ramp: e.ramp,
+        cls: e.cls,
+      });
+    }
+  }
+  if (rawRoads.length === 0) return [];
+  return stitchRoadLines(rawRoads).map((r) => ({
+    ...r,
+    pts: smoothPolyline(simplifyPolyline(r.pts, 0.5), 2),
+  }));
+}
+
 async function loadNearTransport(lat: number, lon: number, signal?: AbortSignal): Promise<NearTransportData> {
-  const z14 = await loadNearTransportFromZoom(lat, lon, 14, signal);
-  if (z14.roads.length > 0 || z14.plazas.length > 0 || z14.footways.length > 0 || signal?.aborted) return z14;
-  return loadNearTransportFromZoom(lat, lon, 13, signal);
+  const [rdnRoads, mvtZ14] = await Promise.all([
+    loadNearRdnRoads(lat, lon, signal),
+    loadNearTransportFromZoom(lat, lon, 14, signal),
+  ]);
+  const base = (mvtZ14.roads.length > 0 || mvtZ14.plazas.length > 0 || mvtZ14.footways.length > 0 || signal?.aborted)
+    ? mvtZ14
+    : await loadNearTransportFromZoom(lat, lon, 13, signal);
+  return rdnRoads.length > 0 ? { ...base, roads: rdnRoads } : base;
 }
 
 /** 땅에 닿아 서 있는 건물 바닥 윤곽(줌 14, 3D 건물과 같은 자료). 부품만 그리는 겉 윤곽(hide_3d)과 떠 있는 부분은 뺍니다. */

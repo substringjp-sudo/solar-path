@@ -375,7 +375,7 @@ export function useSky3D4(c: C4) {
     if (urbanLoadedKeyRef.current === key) return;
     if (urbanCenterRef.current) {
       const uOff = localOffsetM({ latitude: urbanCenterRef.current.lat, longitude: urbanCenterRef.current.lng }, maskLat, maskLng);
-      if (Math.hypot(uOff.eastM, uOff.northM) < 400) return;
+      if (Math.hypot(uOff.eastM, uOff.northM) < 1500) return;
     }
 
     const scheduleUrbanRetry = () => {
@@ -496,7 +496,7 @@ export function useSky3D4(c: C4) {
           localOffsetM({ latitude: bldCenterRef.current.lat, longitude: bldCenterRef.current.lng }, bldLat, bldLng).northM,
         )
       : Infinity;
-    if ((buildingLoadedKeyRef.current === key || bldDistM < 350) && buildingFieldRef.current.hasGeometry()) {
+    if ((buildingLoadedKeyRef.current === key || bldDistM < 1500) && buildingFieldRef.current.hasGeometry()) {
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
       setVolumetricStatus({ buildingsReady: true });
       if (demPatchRef.current) {
@@ -504,15 +504,15 @@ export function useSky3D4(c: C4) {
       }
       buildingFieldRef.current.setVisible(true);
       const hm = buildingFieldRef.current.heightMap();
-      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
       applyEye();
       requestRender(4);
       return;
     }
 
-    if (buildingLoadedKeyRef.current !== null && bldDistM >= 1000) {
+    if (buildingLoadedKeyRef.current !== null && bldDistM >= 2500) {
       bldPartialRetryRef.current = false;
-      clearBuildingsForLocationJump(c, bldLat, bldLng);
+      clearBuildingsForLocationJump(c, bldLat, bldLng, bldDistM < 4000);
     }
     const forceRefresh = bldForceRefreshRef.current;
     bldForceRefreshRef.current = false;
@@ -547,7 +547,7 @@ export function useSky3D4(c: C4) {
           buildingFieldRef.current.setBuildings(merged);
           buildingFieldRef.current.setVisible(true);
           const hm = buildingFieldRef.current.heightMap();
-          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
           applyEye();
           demSerialRef.current += 1;
           sceneDirtyRef.current = true;
@@ -566,6 +566,8 @@ export function useSky3D4(c: C4) {
           const merged = mergeBuildings(updated, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
           mergedBuildingRef.current = merged;
           buildingFieldRef.current.setBuildings(merged);
+          const hm = buildingFieldRef.current.heightMap();
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
           demSerialRef.current += 1;
           sceneDirtyRef.current = true;
           requestRender(4);
@@ -603,14 +605,14 @@ export function useSky3D4(c: C4) {
           }
           // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
-          clearFarLightsIfStale(c, key);
+          clearFarLightsIfStale(c, key, bldDistM < 4000);
           nearBuildingDataRef.current = withBridges;
           const merged = mergeBuildings(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
           mergedBuildingRef.current = merged;
           buildingFieldRef.current.setBuildings(merged);
           buildingFieldRef.current.setVisible(true);
           const hm = buildingFieldRef.current.heightMap();
-          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
           applyEye();
           demSerialRef.current += 1;
           volSettleRef.current = Math.max(volSettleRef.current, 18);

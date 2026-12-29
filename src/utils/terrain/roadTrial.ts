@@ -1,8 +1,8 @@
 /**
- * roadTrial.ts — 입체 도로 시험판 스위치(기본 끔).
+ * roadTrial.ts — 입체 도로 스위치(2026-12-29 부터 기본 켬).
  *
- * 켜면 가까운 도로를 땅에 칠하는 대신, 도로 다듬기가 푼 높이를 그대로 가진 면(옆은 땅속까지 내린 벽)으로 놓고 그 밑의 땅을 살짝 낮춥니다.
- * 웹 주소 `?roads3d=1`/`?roads3d=0`, 개발자 옵션(`localStorage`), 앱 시험판 빌드 `EXPO_PUBLIC_ROADS3D=1`.
+ * 가까운 도로를 땅에 칠하는 대신, 도로 다듬기가 푼 높이를 그대로 가진 면(옆은 땅속까지 내린 벽)으로 놓고 그 밑의 땅을 살짝 낮춥니다.
+ * 끄기: 웹 주소 `?roads3d=0`, 개발자 옵션(`localStorage`), 앱 빌드 `EXPO_PUBLIC_ROADS3D=0`. 끄면 예전처럼 땅에 칠합니다.
  */
 const STORAGE_KEY = 'fs_dev_roads3d';
 
@@ -17,7 +17,7 @@ function readInitial(): boolean {
       if (saved === '0') return false;
     } catch { /* ignore */ }
   }
-  return typeof process !== 'undefined' && process.env.EXPO_PUBLIC_ROADS3D === '1';
+  return !(typeof process !== 'undefined' && process.env.EXPO_PUBLIC_ROADS3D === '0');
 }
 
 let on = readInitial();

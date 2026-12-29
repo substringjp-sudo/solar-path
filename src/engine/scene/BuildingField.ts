@@ -17,7 +17,7 @@ import {
   createEmptyBuildingHeightTexture,
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
-import { appendDeckMesh, buildDeckMesh, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { appendDeckMesh, buildDeckHeightTexture, buildDeckMesh, createEmptyDeckHeightTexture, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
@@ -202,14 +202,16 @@ export interface BuildingFieldHandle {
   setSurfaceWeather: (tex: THREE.Texture | null, valid: boolean) => void;
   hasGeometry: () => boolean;
   geomSerial: () => number;
-  /** 건물 높이장 텍스처(지형 및 이웃 건물 그림자 캐스팅용). */
-  heightMap: () => { texture: THREE.Texture | null; halfM: number };
+  /** 건물 및 고가도로·교각 높이장 텍스처(지형 및 이웃 건물 그림자 캐스팅용). */
+  heightMap: () => { texture: THREE.Texture | null; halfM: number; deckTexture: THREE.Texture | null };
   dispose: () => void;
 }
 
 export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?: number } = {}): BuildingFieldHandle {
   const emptyBldHeightTex = createEmptyBuildingHeightTexture();
+  const emptyDeckHeightTex = createEmptyDeckHeightTexture();
   let activeBldHeightTex: THREE.DataTexture | null = null;
+  let activeDeckHeightTex: THREE.DataTexture | null = null;
   let activeBldHeightHalfM = BUILDING_HEIGHT_HALF_M;
 
   const uniforms: Record<string, THREE.IUniform> = {
@@ -225,6 +227,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uBldHeightTex: { value: emptyBldHeightTex },
     uBldHeightValid: { value: 0 },
     uBldHeightHalfM: { value: BUILDING_HEIGHT_HALF_M },
+    uDeckHeightTex: { value: emptyDeckHeightTex },
+    uDeckHeightValid: { value: 0 },
     uDepthOnly: { value: 0 },
     uSunAzRad: { value: 0 },
     uSunAltRad: { value: 0.5 },
@@ -598,12 +602,22 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let rawFarRoads: FarRoadMeshData | null = null;
   let deckLampDx = 0, deckLampDz = 0;     // 가로등 좌표(포장 지도 기준) → 건물 좌표
   const decksNow = () => rawBuildingData?.bridges ?? [];
+  const LAMP_DECK_PAD_M = 5.5;
+  /** 수면(waterHi) 위 좌표 판정: 상판에 걸리지 않은 가로등이 강물 속으로 떨어지는 현상을 방지합니다. */
+  const isLampInWater = (x: number, z: number): boolean => {
+    const wh = rawUrbanMask?.waterHi;
+    if (!wh) return false;
+    const c = Math.floor(((x + wh.halfM) / (2 * wh.halfM)) * wh.size);
+    const r = Math.floor(((z + wh.halfM) / (2 * wh.halfM)) * wh.size);
+    if (c < 0 || c >= wh.size || r < 0 || r >= wh.size) return false;
+    return wh.data[r * wh.size + c] > 60;
+  };
   /** 가로등이 상판 위면 상판 높이에 세웁니다(aDeckAB · aDeckT). 좌표는 가로등 쪽 기준으로 되돌려 넣습니다. */
   const deckLampAttrs = (n: number, at: (i: number) => [number, number, boolean]) => {
     const ab = new Float32Array(n * 4), t = new Float32Array(n), decks = decksNow();
     if (decks.length > 0) for (let i = 0; i < n; i++) {
       const [x, z, urban] = at(i), dx = urban ? deckLampDx : 0, dz = urban ? deckLampDz : 0;
-      const hit = deckAt(decks, x + dx, z + dz, 4);
+      const hit = deckAt(decks, x + dx, z + dz, LAMP_DECK_PAD_M);
       if (!hit) continue;
       const enc = deckLampEncoding(hit, dx, dz);
       ab.set(enc.ab, i * 4);
@@ -621,7 +635,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     if (rawLampXZ && decks.length > 0) {
       for (let i = 0; i + 1 < rawLampXZ.length; i += 2) {
         const x = rawLampXZ[i] + deckLampDx, z = rawLampXZ[i + 1] + deckLampDz, d = Math.hypot(x - eye.x, z - eye.y);
-        if (d > 1500 || !deckAt(decks, x, z, 4)) continue;
+        if (d > 1500 || !deckAt(decks, x, z, LAMP_DECK_PAD_M)) continue;
         found.push({ x: x + (rawLampDirs?.[i] ?? 0) * LAMP_ARM_REACH_M, z: z + (rawLampDirs?.[i + 1] ?? 0) * LAMP_ARM_REACH_M, d });
       }
       found.sort((a, b) => a.d - b.d);
@@ -669,11 +683,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     const n = xz ? Math.floor(xz.length / 2) : 0;
     if (n > 0) {
       const r2 = NEAR_LAMP_RADIUS_M * NEAR_LAMP_RADIUS_M;
+      const decks = decksNow();
       const keepIdx: number[] = [];
       for (let i = 0; i < n; i++) {
-        const dx = xz![i * 2] - eastM;
-        const dz = xz![i * 2 + 1] - southM;
-        if (dx * dx + dz * dz <= r2) keepIdx.push(i);
+        const lx = xz![i * 2], lz = xz![i * 2 + 1];
+        const dx = lx - eastM;
+        const dz = lz - southM;
+        if (dx * dx + dz * dz > r2) continue;
+        if (isLampInWater(lx, lz) && !deckAt(decks, lx + deckLampDx, lz + deckLampDz, LAMP_DECK_PAD_M)) continue;
+        keepIdx.push(i);
       }
       const m = keepIdx.length;
       nearLampCount = m;
@@ -797,12 +815,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const frames: number[] = [];
       const CELL = 22;
       const seen = nNear > 0 && nFar > 0 ? new Set<number>() : null;
+      const decks = decksNow();
       if (rawLampXZ) {
         for (let i = 0; i < nNear; i++) {
+          const bx = rawLampXZ[i * 2], bz = rawLampXZ[i * 2 + 1];
+          if (isLampInWater(bx, bz) && !deckAt(decks, bx + deckLampDx, bz + deckLampDz, LAMP_DECK_PAD_M)) continue;
           const dx = rawLampDirs && rawLampDirs.length >= (i + 1) * 2 ? rawLampDirs[i * 2] : 0;
           const dz = rawLampDirs && rawLampDirs.length >= (i + 1) * 2 ? rawLampDirs[i * 2 + 1] : 0;
-          const x = rawLampXZ[i * 2] + dx * LAMP_ARM_REACH_M;
-          const z = rawLampXZ[i * 2 + 1] + dz * LAMP_ARM_REACH_M;
+          const x = bx + dx * LAMP_ARM_REACH_M;
+          const z = bz + dz * LAMP_ARM_REACH_M;
           coords.push(x, LAMP_POLE_HEIGHT_M, z);
           frames.push(0);
           if (seen) seen.add(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL));
@@ -812,6 +833,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         for (let i = 0; i < nFar; i++) {
           const x = rawFarLampXZ[i * 2];
           const z = rawFarLampXZ[i * 2 + 1];
+          if (isLampInWater(x - deckLampDx, z - deckLampDz) && !deckAt(decks, x, z, LAMP_DECK_PAD_M)) continue;
           if (seen) {
             const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
             if (seen.has(gx * 100003 + gz) || seen.has((gx - 1) * 100003 + gz) || seen.has((gx + 1) * 100003 + gz) || seen.has(gx * 100003 + (gz - 1)) || seen.has(gx * 100003 + (gz + 1))) continue;
@@ -867,6 +889,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     distMesh.visible = show;
     litMesh.visible = show;
     uniforms.uBldHeightValid.value = show && activeBldHeightTex ? 1 : 0;
+    uniforms.uDeckHeightValid.value = enabled && activeDeckHeightTex ? 1 : 0;
     windowMesh.visible = show && eyeH <= 650 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     lampPoints.visible = hasLamps && eyeH <= 1800 && Number(uniforms.uLampGlow.value) > 0.005;
     farLightPoints.visible = hasFarLights && eyeH <= 1800 && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
@@ -1013,6 +1036,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       rawSignalProps = mask?.signals ?? null;
       const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearStreetProps(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      if (hasLamps) {
+        rebuildLampPointsGeometry();
+        rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      }
       syncVisibility();
     },
     setBuildings: (data) => {
@@ -1038,6 +1065,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         activeBldHeightTex.dispose();
         activeBldHeightTex = null;
       }
+      if (activeDeckHeightTex) {
+        activeDeckHeightTex.dispose();
+        activeDeckHeightTex = null;
+      }
       if (hasData && data?.pick) {
         const hm = buildBuildingHeightTexture(data.pick);
         if (hm) {
@@ -1045,8 +1076,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
           activeBldHeightHalfM = hm.halfM;
         }
       }
+      if (data?.bridges && data.bridges.length > 0) {
+        const dm = buildDeckHeightTexture(data.bridges, activeBldHeightHalfM);
+        if (dm) activeDeckHeightTex = dm;
+      }
       uniforms.uBldHeightTex.value = activeBldHeightTex ?? emptyBldHeightTex;
       uniforms.uBldHeightHalfM.value = activeBldHeightHalfM;
+      uniforms.uDeckHeightTex.value = activeDeckHeightTex ?? emptyDeckHeightTex;
       syncVisibility();
     },
     setObserver: (lat, lon) => {
@@ -1111,6 +1147,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     heightMap: () => ({
       texture: enabled && hasData ? activeBldHeightTex : null,
       halfM: activeBldHeightHalfM,
+      deckTexture: enabled ? activeDeckHeightTex : null,
     }),
     dispose: () => {
       rawBuildingData = null;
@@ -1118,6 +1155,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       activeBldHeightTex?.dispose();
       activeBldHeightTex = null;
       emptyBldHeightTex.dispose();
+      activeDeckHeightTex?.dispose();
+      activeDeckHeightTex = null;
+      emptyDeckHeightTex.dispose();
       material.dispose();
       distMaterial.dispose();
       litMaterial.dispose();

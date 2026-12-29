@@ -8,6 +8,8 @@
  * - 근거리 도로·인도(paveTex.rg SDF)와 도시 지반(urbanTex.rb)을 지형 알베도에 합성하고 야간 가로등 빛웅덩이(paveTex.a) 표현
  * - Bruneton 물리 조명 · 경계층 연무 · 공중 원근 적용
  */
+import { DECK_HEIGHT_MAX_M } from '../../utils/buildings/bridgeDecks';
+import { SOLID_ROAD_PAINT_CUT_M } from '../../utils/terrain/solidRoads';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
@@ -39,6 +41,7 @@ struct TerrainExtraUniforms {
 @group(1) @binding(2) var natureTex: texture_2d<f32>;
 @group(1) @binding(3) var bldHeightTex: texture_2d<f32>;
 @group(1) @binding(4) var cloudHalfTex: texture_2d<f32>;
+@group(1) @binding(5) var deckHeightTex: texture_2d<f32>;
 
 // 반사 방향 R 을 현재 카메라 화면 UV 로 투영해 반해상도 구름 버퍼를 샘플링 (premulLight.rgb, trans.a)
 fn sampleReflectedCloud(R: vec3<f32>) -> vec4<f32> {
@@ -67,6 +70,38 @@ fn sampleReflectedCloud(R: vec3<f32>) -> vec4<f32> {
 }
 
 const BLD_SH_STEPS = array<f32, 8>(10.0, 20.0, 36.0, 58.0, 88.0, 128.0, 180.0, 250.0);
+const DECK_SH_NEAR_STEPS = array<f32, 3>(1.5, 3.5, 6.5);
+
+fn evalDeckGroundOcc(
+  p: vec2<f32>,
+  surfaceElevM: f32,
+  t: f32,
+  tanSun: f32,
+  halfM: f32,
+  deckSize: f32,
+  deckMaxIdx: i32,
+) -> f32 {
+  let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) {
+    return 0.0;
+  }
+  let tc = clamp(vec2<i32>(uv * deckSize), vec2<i32>(0), vec2<i32>(deckMaxIdx));
+  let dk = textureLoad(deckHeightTex, tc, 0).rgb * ${DECK_HEIGHT_MAX_M.toFixed(1)};
+  if (dk.r <= 0.4 && dk.b <= 0.4) {
+    return 0.0;
+  }
+  let rayLocalH = (surfaceElevM - sampleDemElevM(p)) + t * tanSun;
+  let soft = 0.65 + t * 0.025;
+  var occ: f32 = 0.0;
+  if (dk.r > 0.4) {
+    let inSlab = smoothstep(dk.g - soft, dk.g + 0.35, rayLocalH) * (1.0 - smoothstep(dk.r - 0.35, dk.r + soft, rayLocalH));
+    occ = max(occ, inSlab);
+  }
+  if (dk.b > 0.4 && t >= 2.5) {
+    occ = max(occ, 1.0 - smoothstep(dk.b - 0.35, dk.b + soft, rayLocalH));
+  }
+  return occ;
+}
 
 fn sampleBuildingSunShadow(
   groundXZ: vec2<f32>,
@@ -75,7 +110,10 @@ fn sampleBuildingSunShadow(
   distM: f32,
   bldMeta: vec4<f32>,
 ) -> f32 {
-  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
+  let hasBld = bldMeta.y > 0.5;
+  let deckDim = textureDimensions(deckHeightTex, 0).x;
+  let hasDeck = deckDim > 1u;
+  if ((!hasBld && !hasDeck) || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
     return 1.0;
   }
   let horizLen = length(sunDir.xz);
@@ -87,23 +125,40 @@ fn sampleBuildingSunShadow(
   let halfM = bldMeta.x;
   let texSize = bldMeta.z;
   let maxIdx = i32(texSize) - 1;
+  let deckSize = f32(deckDim);
+  let deckMaxIdx = i32(deckDim) - 1;
   var occ: f32 = 0.0;
 
+  if (hasDeck) {
+    for (var k: i32 = 0; k < 3; k = k + 1) {
+      let tn = DECK_SH_NEAR_STEPS[k];
+      occ = max(occ, evalDeckGroundOcc(groundXZ + dirXZ * tn, surfaceElevM, tn, tanSun, halfM, deckSize, deckMaxIdx));
+      if (occ >= 0.999) {
+        break;
+      }
+    }
+  }
+
   for (var i: i32 = 0; i < 8; i = i + 1) {
+    if (occ >= 0.999) {
+      break;
+    }
     let t = BLD_SH_STEPS[i];
     let p = groundXZ + dirXZ * t;
     let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
     if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-      let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
-      let bldH = textureLoad(bldHeightTex, tc, 0).r;
-      if (bldH > 0.5) {
-        let bldTopElev = sampleDemElevM(p) + bldH;
-        let shadowH = surfaceElevM + 2.0 + t * tanSun;
-        let soft = 1.2 + t * 0.04;
-        occ = max(occ, smoothstep(shadowH - soft, shadowH + soft, bldTopElev));
-        if (occ >= 0.999) {
-          break;
+      if (hasBld) {
+        let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
+        let bldH = textureLoad(bldHeightTex, tc, 0).r;
+        if (bldH > 0.5) {
+          let bldTopElev = sampleDemElevM(p) + bldH;
+          let shadowH = surfaceElevM + 2.0 + t * tanSun;
+          let soft = 1.2 + t * 0.04;
+          occ = max(occ, smoothstep(shadowH - soft, shadowH + soft, bldTopElev));
         }
+      }
+      if (hasDeck && occ < 0.999) {
+        occ = max(occ, evalDeckGroundOcc(p, surfaceElevM, t, tanSun, halfM, deckSize, deckMaxIdx));
       }
     }
   }
@@ -816,6 +871,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
   let urban = sampleUrbanMask(in.groundXZ);
   let pave = samplePaveMask(in.groundXZ);
+  if (pave.g > 0.90) { discard; }
   let lc = sampleSurfaceLandcover(in.groundXZ);
 
   let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));
@@ -904,10 +960,13 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
     let paveFlatW = 1.0 - smoothstep(paveSlopeLo, paveSlopeHi, tanSlope);
     let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
-    let concreteW = smoothstep(0.44, 0.56, pave.r) * paveFlatW;
-    let asphaltW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
+    // 입체 도로가 놓인 안쪽의 땅에는 아스팔트 · 연석 · 차선을 칠하지 않음(칠했던 자리는 시멘트 바닥)
+    let solidCut = select(0.0, 1.0 - smoothstep(${(SOLID_ROAD_PAINT_CUT_M - 60).toFixed(1)}, ${SOLID_ROAD_PAINT_CUT_M.toFixed(1)}, length(in.groundXZ)), world.urbanMeta.w > 1.5);
+    let paintW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
+    let concreteW = max(smoothstep(0.44, 0.56, pave.r) * paveFlatW, paintW * solidCut);
+    let asphaltW = paintW * (1.0 - solidCut);
     // 연석/도로 가장자리 밝은 테두리 (SDF 0.38 ~ 0.49 구간)
-    let curbW = smoothstep(0.37, 0.44, pave.g) * (1.0 - smoothstep(0.47, 0.52, pave.g)) * paveFlatW;
+    let curbW = smoothstep(0.37, 0.44, pave.g) * (1.0 - smoothstep(0.47, 0.52, pave.g)) * paveFlatW * (1.0 - solidCut);
 
     let concreteCol = vec3<f32>(0.21, 0.212, 0.208) * paveGrain;
     let curbCol = vec3<f32>(0.29, 0.295, 0.302) * paveGrain;

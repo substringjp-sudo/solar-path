@@ -45,7 +45,7 @@ struct LampVsOut {
   @location(0) worldPos: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) part: f32,
-  @location(3) meta: vec3<f32>,
+  @location(3) seedInfo: vec3<f32>,
   @location(4) cardUv: vec2<f32>,
 };
 
@@ -115,7 +115,7 @@ fn vsMain(in: LampVsIn) -> LampVsOut {
   out.normal = vec3<f32>(n.x, in.normal.y, n.y);
   out.part = in.part;
   let sigPhase = select(0.0, 1.0, abs(f.x) > abs(f.y));
-  out.meta = vec3<f32>(seed, sigPhase, in.local.y);
+  out.seedInfo = vec3<f32>(seed, sigPhase, in.local.y);
   let uCard = dot(in.local.xz, vec2<f32>(in.normal.z, -in.normal.x)) / 19.0;
   out.cardUv = select(vec2<f32>(0.0), vec2<f32>(uCard, in.local.y / 24.0), isClump);
   return out;
@@ -127,8 +127,8 @@ fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(
     let u = in.cardUv.x;
     let v = in.cardUv.y;
     if (v < 0.0 || v > 1.0 || abs(u) > 1.0) { discard; }
-    let ph = in.meta.x * 19.7;
-    let variant = fract(in.meta.x * 13.73 + 0.31);
+    let ph = in.seedInfo.x * 19.7;
+    let variant = fract(in.seedInfo.x * 13.73 + 0.31);
     let skirt = clumpPuff(vec2<f32>(u, v), vec2<f32>(0.0, 0.16), vec2<f32>(0.92, 0.24), ph + 6.1);
     var inside = skirt < 1.0;
     if (!inside) {
@@ -239,13 +239,13 @@ fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(
 
     var leafAlb: vec3<f32>;
     if (in.part < 7.12) {
-      leafAlb = mix(vec3<f32>(0.024, 0.046, 0.019), vec3<f32>(0.042, 0.068, 0.024), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.024, 0.046, 0.019), vec3<f32>(0.042, 0.068, 0.024), in.seedInfo.x);
     } else if (in.part < 7.38) {
-      leafAlb = mix(vec3<f32>(0.017, 0.034, 0.020), vec3<f32>(0.030, 0.050, 0.024), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.017, 0.034, 0.020), vec3<f32>(0.030, 0.050, 0.024), in.seedInfo.x);
     } else if (in.part < 7.62) {
-      leafAlb = mix(vec3<f32>(0.016, 0.044, 0.017), vec3<f32>(0.032, 0.066, 0.022), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.016, 0.044, 0.017), vec3<f32>(0.032, 0.066, 0.022), in.seedInfo.x);
     } else {
-      leafAlb = mix(vec3<f32>(0.026, 0.040, 0.024), vec3<f32>(0.046, 0.056, 0.032), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.026, 0.040, 0.024), vec3<f32>(0.046, 0.056, 0.032), in.seedInfo.x);
     }
     let crownTop = smoothstep(0.18, 0.88, v);
     let crownAO = mix(0.56, 1.12, crownTop) * mix(0.76, 1.24, dap);
@@ -271,12 +271,12 @@ fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(
   var rad: vec3<f32>;
   if (in.part > 5.5) {
     // 6: 신호등 녹색 렌즈 (동서 방향 진입로 점등)
-    let lit = in.meta.y;
+    let lit = in.seedInfo.y;
     rad = vec3<f32>(0.04, 0.12, 0.07) * irr / PI
         + vec3<f32>(0.10, 1.00, 0.48) * lit * (0.55 + 0.95 * glow) * ${EMIT};
   } else if (in.part > 4.5) {
     // 5: 신호등 적색 렌즈 (남북 방향 진입로 점등)
-    let lit = 1.0 - in.meta.y;
+    let lit = 1.0 - in.seedInfo.y;
     rad = vec3<f32>(0.14, 0.03, 0.03) * irr / PI
         + vec3<f32>(1.00, 0.14, 0.08) * lit * (0.55 + 0.95 * glow) * ${EMIT};
   } else if (in.part > 3.9) {
@@ -287,15 +287,15 @@ fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(
     // 3.00 활엽수 / 3.25 소나무·침엽수 / 3.50 야자수 / 3.75 지중해·건조수
     var leafAlb: vec3<f32>;
     if (in.part < 3.12) {
-      leafAlb = mix(vec3<f32>(0.048, 0.114, 0.036), vec3<f32>(0.090, 0.156, 0.048), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.048, 0.114, 0.036), vec3<f32>(0.090, 0.156, 0.048), in.seedInfo.x);
     } else if (in.part < 3.38) {
-      leafAlb = mix(vec3<f32>(0.026, 0.068, 0.032), vec3<f32>(0.048, 0.096, 0.044), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.026, 0.068, 0.032), vec3<f32>(0.048, 0.096, 0.044), in.seedInfo.x);
     } else if (in.part < 3.62) {
-      leafAlb = mix(vec3<f32>(0.064, 0.140, 0.036), vec3<f32>(0.112, 0.184, 0.048), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.064, 0.140, 0.036), vec3<f32>(0.112, 0.184, 0.048), in.seedInfo.x);
     } else {
-      leafAlb = mix(vec3<f32>(0.042, 0.078, 0.042), vec3<f32>(0.082, 0.110, 0.062), in.meta.x);
+      leafAlb = mix(vec3<f32>(0.042, 0.078, 0.042), vec3<f32>(0.082, 0.110, 0.062), in.seedInfo.x);
     }
-    let crownH = smoothstep(1.6, 6.8, in.meta.z);
+    let crownH = smoothstep(1.6, 6.8, in.seedInfo.z);
     let crownAO = mix(0.56, 1.04, crownH) * (0.70 + 0.30 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     let wrapNl = clamp((dot(n, sunDir) + 0.32) / 1.32, 0.0, 1.0);
     let treeIrr = light.sunIrr * wrapNl + light.skyIrr * (0.55 + 0.45 * n.y);
@@ -305,8 +305,8 @@ fn fsMain(in: LampVsOut, @builtin(front_facing) frontFacing: bool) -> @location(
         + vec3<f32>(0.010, 0.016, 0.010) * (glow * 0.65 * ${EMIT});
   } else if (in.part > 1.5) {
     // 2: 나무 줄기·가지 (갈색 수피)
-    let barkAlb = mix(vec3<f32>(0.088, 0.060, 0.038), vec3<f32>(0.132, 0.086, 0.056), in.meta.x);
-    let trunkGrad = mix(0.68, 1.02, smoothstep(0.0, 3.2, in.meta.z));
+    let barkAlb = mix(vec3<f32>(0.088, 0.060, 0.038), vec3<f32>(0.132, 0.086, 0.056), in.seedInfo.x);
+    let trunkGrad = mix(0.68, 1.02, smoothstep(0.0, 3.2, in.seedInfo.z));
     rad = barkAlb * trunkGrad * (0.78 + 0.22 * n.y) * irr / PI;
   } else if (in.part > 0.5) {
     // 1: 가로등 전구

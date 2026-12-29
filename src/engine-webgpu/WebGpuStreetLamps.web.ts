@@ -30,7 +30,7 @@ const DEDUPE_CELL_M = 22;
 /** 인스턴스 stride: lamp(4) + deckAB(4) + deckT(1) = 9 floats (36 bytes) */
 const INST_FLOATS = 9;
 const INST_BYTES = INST_FLOATS * 4;
-const LAMP_DECK_PAD_M = 2;
+const LAMP_DECK_PAD_M = 5.5;
 
 /** 정점 = 위치 3 + 법선 3 + 부위 1(0 기둥·팔·갓, 1 전구). +X 가 도로 쪽. BuildingField 의 원형과 같은 치수. */
 function buildLampMesh(): Float32Array {
@@ -188,6 +188,7 @@ export class WebGpuStreetLamps {
     this.urbanLat = lat;
     this.urbanLon = lon;
     this.rebuildProps();
+    if (this.near || this.farXz) this.rebuild();
   }
 
   /** 먼 도로의 가로등 자리(동, 남 m). */
@@ -203,12 +204,21 @@ export class WebGpuStreetLamps {
     this.rebuildProps();
   }
 
+  private isLampInWater(x: number, z: number): boolean {
+    const wh = this.urbanMask?.waterHi;
+    if (!wh) return false;
+    const c = Math.floor(((x + wh.halfM) / (2 * wh.halfM)) * wh.size);
+    const r = Math.floor(((z + wh.halfM) / (2 * wh.halfM)) * wh.size);
+    if (c < 0 || c >= wh.size || r < 0 || r >= wh.size) return false;
+    return wh.data[r * wh.size + c] > 60;
+  }
+
   private pushInstance(out: number[], x: number, z: number, fx: number, fz: number): void {
     const hit = this.decks ? deckAt(this.decks, x, z, LAMP_DECK_PAD_M) : null;
     if (hit) {
       const enc = deckLampEncoding(hit);
       out.push(x, z, fx, fz, enc.ab[0], enc.ab[1], enc.ab[2], enc.ab[3], enc.t);
-    } else {
+    } else if (!this.isLampInWater(x, z)) {
       out.push(x, z, fx, fz, 0, 0, 0, 0, 0);
     }
   }

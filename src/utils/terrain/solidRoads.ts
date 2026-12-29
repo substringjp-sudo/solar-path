@@ -10,6 +10,8 @@ import { ROAD_SIDEWALK_M } from '../buildings/roadLampAlign';
 const CUT_M = 0.2;
 /** 입체로 놓는 거리(m). 이 밖은 칠한 도로 그대로. 고도가 촘촘한 자료만으로 정해지는 안쪽이라야 땅과 높이가 맞습니다. */
 const REACH_M = 1100;
+/** 땅에 칠한 아스팔트 · 연석 · 차선을 끄는 바깥 끝(m, 도시 지도 가운데 기준) — 이 안은 노면 메시만, 밖은 칠만. */
+export const SOLID_ROAD_PAINT_CUT_M = REACH_M - 40;
 /** 옆벽을 내리는 깊이(m) — 비탈 동네의 옹벽까지 */
 const WALL_M = 12;
 /** 관측자 둘레 이 거리 안은 조각을 이 크기(m)까지 잘게 — 앱의 깊이가 거리의 로그라 큰 조각은 앞으로 많이 당겨야 해서 가로등 밑동을 가립니다. */

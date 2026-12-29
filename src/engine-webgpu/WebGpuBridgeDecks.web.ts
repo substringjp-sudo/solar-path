@@ -61,7 +61,7 @@ export class WebGpuBridgeDecks {
   private nearLamps: { xz: Float32Array; dirs: Float32Array | null } | null = null;
   private disposed = false;
 
-  constructor(device: MinimalGPUDevice, format: string, worldBindGroupLayout: unknown) {
+  constructor(device: MinimalGPUDevice, format: string, worldBindGroupLayout: unknown, shadowBindGroupLayout: unknown) {
     this.device = device;
     this.lampUniformBuffer = device.createBuffer({
       label: 'ForeScape.BridgeDeckLampsUBO',
@@ -83,7 +83,7 @@ export class WebGpuBridgeDecks {
     });
     const pipelineLayout = device.createPipelineLayout({
       label: 'ForeScape.BridgeDeckPipelineLayout',
-      bindGroupLayouts: [worldBindGroupLayout, lampBindGroupLayout],
+      bindGroupLayouts: [worldBindGroupLayout, lampBindGroupLayout, shadowBindGroupLayout],
     });
     const module = device.createShaderModule({
       label: 'ForeScape.BridgeDecksWGSL',
@@ -190,11 +190,12 @@ export class WebGpuBridgeDecks {
     this.device.queue.writeBuffer(this.lampUniformBuffer, 0, this.lampData);
   }
 
-  encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown): void {
+  encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown, shadowBindGroup: unknown): void {
     if (this.disposed || !this.vertexBuffer || this.vertexCount <= 0) return;
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, worldBindGroup);
     pass.setBindGroup(1, this.lampBindGroup);
+    pass.setBindGroup(2, shadowBindGroup);
     pass.setVertexBuffer(0, this.vertexBuffer);
     pass.draw(this.vertexCount, 1, 0, 0);
   }

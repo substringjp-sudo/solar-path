@@ -148,7 +148,7 @@ export function useSky3D0(c: C0) {
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       void applyFarBuildingLights(lat, lng);
       const hm = buildingFieldRef.current.heightMap();
-      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
       sceneDirtyRef.current = true;

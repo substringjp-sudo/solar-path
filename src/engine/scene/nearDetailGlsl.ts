@@ -492,6 +492,7 @@ export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
     float ndSwMask = (ndM.z > -90.0 && ndSwInfo.w > 0.05)
       ? smoothstep(-0.08, 0.08, ndSwDist) * (1.0 - smoothstep(3.3, 4.2, ndSwDist)) * (1.0 - w) * smoothstep(0.25, 0.75, ndBldD) * clamp(ndSwInfo.w, 0.0, 1.0)
       : 0.0;
+    ndSwMask *= 1.0 - solidCut;
     if (ndSwMask > 0.005) {
       vec2 pv = nd_paverGrid(vec2(ndSwDist, ndSwInfo.y), vec2(0.42, 0.28), ndSwFw, 0.5);
       vec3 swCol = mix(vec3(0.112, 0.110, 0.106), vec3(0.128, 0.124, 0.118), pv.y) * paveGrain;

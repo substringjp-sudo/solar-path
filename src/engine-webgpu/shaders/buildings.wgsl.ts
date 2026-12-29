@@ -7,6 +7,7 @@
  *   2) 벽 좌표계 시선 레이캐스트(`wgRoomInterior`)로 방 안쪽(천장·형광등·벽·바닥·블라인드/커튼) 입체 시차 표현
  *   3) 창문마다 미세하게 다른 유리 각도(±1.4°)로 Bruneton LUT 하늘 반사 + 프레넬 + 태양 정반사 글린트 합성
  */
+import { DECK_HEIGHT_MAX_M } from '../../utils/buildings/bridgeDecks';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
@@ -20,15 +21,48 @@ export const BUILDINGS_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
 
 struct BuildingExtraUniforms {
-  // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: reserved
+  // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: deckShadowActive (0/1)
   shadowMeta: vec4<f32>,
   // (한국, 일본, 유럽, 북미/기타) 건축 지붕 권역 가중치 합=1
   roofRegion: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> bldExtra: BuildingExtraUniforms;
 @group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
+@group(1) @binding(2) var deckHeightTex: texture_2d<f32>;
 
 const BLD_SH_STEPS = array<f32, 8>(10.0, 20.0, 36.0, 58.0, 88.0, 128.0, 180.0, 250.0);
+const DECK_SH_NEAR_STEPS = array<f32, 3>(1.5, 3.5, 6.5);
+
+fn evalDeckOccOnBld(
+  p: vec2<f32>,
+  surfaceElevM: f32,
+  t: f32,
+  tanSun: f32,
+  halfM: f32,
+  deckSize: f32,
+  deckMaxIdx: i32,
+) -> f32 {
+  let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) {
+    return 0.0;
+  }
+  let tc = clamp(vec2<i32>(uv * deckSize), vec2<i32>(0), vec2<i32>(deckMaxIdx));
+  let dk = textureLoad(deckHeightTex, tc, 0).rgb * ${DECK_HEIGHT_MAX_M.toFixed(1)};
+  if (dk.r <= 0.4 && dk.b <= 0.4) {
+    return 0.0;
+  }
+  let rayLocalH = (surfaceElevM - sampleDemElevM(p)) + t * tanSun;
+  let soft = 0.7 + t * 0.025;
+  var occ: f32 = 0.0;
+  if (dk.r > 0.4) {
+    let inSlab = smoothstep(dk.g - soft, dk.g + 0.35, rayLocalH) * (1.0 - smoothstep(dk.r - 0.35, dk.r + soft, rayLocalH));
+    occ = max(occ, inSlab);
+  }
+  if (dk.b > 0.4 && t >= 2.5) {
+    occ = max(occ, 1.0 - smoothstep(dk.b - 0.35, dk.b + soft, rayLocalH));
+  }
+  return occ;
+}
 
 fn sampleBuildingSunShadow(
   groundXZ: vec2<f32>,
@@ -37,7 +71,9 @@ fn sampleBuildingSunShadow(
   distM: f32,
   bldMeta: vec4<f32>,
 ) -> f32 {
-  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
+  let hasBld = bldMeta.y > 0.5;
+  let hasDeck = bldMeta.w > 0.5;
+  if ((!hasBld && !hasDeck) || bldMeta.x <= 1.0 || sunDir.y <= ${BLD_SH_SUN[0].toFixed(2)} || sunDir.y > ${BLD_SH_SUN[1].toFixed(2)} || distM > ${BLD_SH_FADE[1].toFixed(1)}) {
     return 1.0;
   }
   let horizLen = length(sunDir.xz);
@@ -49,23 +85,41 @@ fn sampleBuildingSunShadow(
   let halfM = bldMeta.x;
   let texSize = bldMeta.z;
   let maxIdx = i32(texSize) - 1;
+  let deckDim = textureDimensions(deckHeightTex, 0).x;
+  let deckSize = f32(deckDim);
+  let deckMaxIdx = i32(deckDim) - 1;
   var occ: f32 = 0.0;
 
+  if (hasDeck && deckDim > 1u) {
+    for (var k: i32 = 0; k < 3; k = k + 1) {
+      let tn = DECK_SH_NEAR_STEPS[k];
+      occ = max(occ, evalDeckOccOnBld(groundXZ + dirXZ * tn, surfaceElevM, tn, tanSun, halfM, deckSize, deckMaxIdx));
+      if (occ >= 0.999) {
+        break;
+      }
+    }
+  }
+
   for (var i: i32 = 0; i < 8; i = i + 1) {
+    if (occ >= 0.999) {
+      break;
+    }
     let t = BLD_SH_STEPS[i];
     let p = groundXZ + dirXZ * t;
     let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
     if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-      let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
-      let bldH = textureLoad(bldHeightTex, tc, 0).r;
-      if (bldH > 0.5) {
-        let bldTopElev = sampleDemElevM(p) + bldH;
-        let shadowH = surfaceElevM + 2.0 + t * tanSun;
-        let soft = 1.2 + t * 0.04;
-        occ = max(occ, smoothstep(shadowH - soft, shadowH + soft, bldTopElev));
-        if (occ >= 0.999) {
-          break;
+      if (hasBld) {
+        let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
+        let bldH = textureLoad(bldHeightTex, tc, 0).r;
+        if (bldH > 0.5) {
+          let bldTopElev = sampleDemElevM(p) + bldH;
+          let shadowH = surfaceElevM + 2.0 + t * tanSun;
+          let soft = 1.2 + t * 0.04;
+          occ = max(occ, smoothstep(shadowH - soft, shadowH + soft, bldTopElev));
         }
+      }
+      if (hasDeck && deckDim > 1u && occ < 0.999) {
+        occ = max(occ, evalDeckOccOnBld(p, surfaceElevM, t, tanSun, halfM, deckSize, deckMaxIdx));
       }
     }
   }

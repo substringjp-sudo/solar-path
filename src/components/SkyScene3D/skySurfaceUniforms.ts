@@ -412,6 +412,13 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   if (farLightLocKeyRef.current === lightLocKey) return;
   if (!blockCovers(demPatchRef.current, center.lat, center.lng, denseRadiusM(demPatchRef.current), 0)) return;
   if (!sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current)) return;
+  const prevFarKey = farLightLocKeyRef.current;
+  const prevParts = prevFarKey.split(',');
+  const prevLat = prevParts.length === 2 ? Number(prevParts[0]) : NaN;
+  const prevLng = prevParts.length === 2 ? Number(prevParts[1]) : NaN;
+  const farJumpDistM = Number.isFinite(prevLat) && Number.isFinite(prevLng)
+    ? Math.hypot((center.lat - prevLat) * 110574, (center.lng - prevLng) * 111320 * Math.cos((center.lat * Math.PI) / 180))
+    : Infinity;
   farLightAbortRef.current?.abort();
   const ctl = new AbortController();
   farLightAbortRef.current = ctl;
@@ -420,10 +427,12 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const cLat = center.lat;
   const cLng = center.lng;
   const lightMap = fullLightMap();
-  if (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) {
+  if ((farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) && farJumpDistM >= 4000) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
     void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true });
+  } else if (farLightCachedDataRef.current !== null) {
+    farLightCachedDataRef.current = null;
   }
   /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 반영합니다. */
   const applyPromoted = (promoted: FarPromoted) => {
@@ -432,7 +441,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     mergedBuildingRef.current = merged;
     buildingFieldRef.current.setBuildings(merged);
     const hm = buildingFieldRef.current.heightMap();
-    terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+    terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
     demSerialRef.current += 1;
     volSettleRef.current = Math.max(volSettleRef.current, 18);
     sceneDirtyRef.current = true;
@@ -611,20 +620,23 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
 export function clearFarLightsIfStale(
   c: Pick<SkySurfaceUniformsContext, 'farLightLocKeyRef' | 'farLightAbortRef' | 'farLightTilesRef' | 'farLightCachedDataRef' | 'farLightLoadingRef' | 'buildingFieldRef'>,
   key: string,
+  preserveTiles = false,
 ): void {
   if (
     c.farLightLocKeyRef.current !== key &&
     (c.farLightLocKeyRef.current || c.farLightLoadingRef.current || c.farLightTilesRef.current.size > 0 || c.farLightCachedDataRef.current)
   ) {
     c.farLightAbortRef.current?.abort();
-    c.farLightTilesRef.current = new Map();
+    if (!preserveTiles) {
+      c.farLightTilesRef.current = new Map();
+      c.buildingFieldRef.current?.setFarBuildingLights(null);
+      c.buildingFieldRef.current?.setFarLamps(null);
+      c.buildingFieldRef.current?.setFarRoads(null);
+    }
     c.farLightCachedDataRef.current = null;
     c.farLightLocKeyRef.current = '';
     c.farLightLoadingRef.current = false;
     setVolumetricStatus({ farLightsLoading: false, farLightsProgress: null });
-    c.buildingFieldRef.current?.setFarBuildingLights(null);
-    c.buildingFieldRef.current?.setFarLamps(null);
-    c.buildingFieldRef.current?.setFarRoads(null);
   }
 }
 
@@ -640,12 +652,13 @@ export function clearBuildingsForLocationJump(
   },
   lat: number,
   lng: number,
+  preserveFarTiles = false,
 ): void {
   c.tallPrefetchAbortRef.current?.abort();
   c.farAbortRef.current?.abort();
   c.farTilesRef.current = new Map();
   c.farLocKeyRef.current = '';
-  clearFarLightsIfStale(c, '__jump__');
+  clearFarLightsIfStale(c, '__jump__', preserveFarTiles);
   c.nearBuildingDataRef.current = null;
   c.mergedBuildingRef.current = null;
   c.buildingFieldRef.current?.setBuildings(null);

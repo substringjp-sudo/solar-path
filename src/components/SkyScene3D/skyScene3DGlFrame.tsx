@@ -275,7 +275,7 @@ export function glStage1(k: GK1) {
         const bldAerialVisible = altitudeM <= 900;
         buildingFieldRef.current.setVisible(Boolean(layersRef.current.buildings) && bldFresh && bldInRange && bldAerialVisible);
         const hm = buildingFieldRef.current.heightMap();
-        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
         terrainFieldRef.current?.setBuildingEyeOffset?.(bOff.eastM, -bOff.northM);
         updateBuildingFieldEye(buildingFieldRef.current, camera);
         {

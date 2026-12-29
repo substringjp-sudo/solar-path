@@ -12,6 +12,8 @@ export class WebGpuSolidRoads {
   private pipeline: unknown = null;
   private vb: MinimalGPUBuffer | null = null;
   private ib: MinimalGPUBuffer | null = null;
+  /** 그릴 노면이 있음 — 땅의 도로 칠을 끄는 데 씀 */
+  get active(): boolean { return this.count > 0; }
   private count = 0;
 
   constructor(private readonly device: MinimalGPUDevice, private readonly format: string, private readonly layout: unknown) {}

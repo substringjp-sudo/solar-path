@@ -630,6 +630,8 @@ ${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false
 uniform sampler2D uBldHeightTex;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
+uniform sampler2D uDeckHeightTex;
+uniform float uDeckHeightValid;
 uniform vec2  uBldEyeOffset;
 uniform float uShadow;
 uniform float uSunAzRad;
@@ -645,28 +647,60 @@ vec2 encodeBldHz(float hz) {
   );
 }
 
-float bakeBldHorizon(vec2 uv0, vec2 g0, float hGround0, bool hasDem0, vec2 lightHoriz) {
+float evalDeckGroundHz(vec2 uv, vec2 g, float t, float hGround0, bool hasDem0, float lightAltRad, float tanAlt) {
+  vec3 dk = texture2D(uDeckHeightTex, uv).rgb * 127.5;
+  if (dk.r < 0.25 && dk.b < 0.5) return -0.05;
+  float dh = 0.0;
+  if (hasDem0 && dem_inside(g) > 0.5) dh = dem_elevationAt(g) - hGround0;
+  float hz = -0.05;
+  if (dk.b > 0.5) {
+    hz = max(hz, atan(dk.b + dh, max(t, 0.5)));
+  }
+  if (dk.r > dk.g + 0.25 && lightAltRad > 0.002) {
+    float rayZ = t * tanAlt - dh;
+    if (rayZ >= dk.g - 0.35 && rayZ <= dk.r + 0.35) {
+      hz = max(hz, lightAltRad + 0.03);
+    }
+  }
+  return hz;
+}
+
+float bakeBldHorizon(vec2 uv0, vec2 g0, float hGround0, bool hasDem0, vec2 lightHoriz, float lightAltRad) {
   float invSpan = 1.0 / max(1.0, 2.0 * uBldHeightHalfM);
+  float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
   float best = -0.05;
+  if (uDeckHeightValid > 0.5) {
+    for (int k = 0; k < 3; k++) {
+      float tk = k == 0 ? 1.5 : (k == 1 ? 3.5 : 6.5);
+      vec2 uv = uv0 + lightHoriz * (tk * invSpan);
+      if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) continue;
+      best = max(best, evalDeckGroundHz(uv, g0 + lightHoriz * tk, tk, hGround0, hasDem0, lightAltRad, tanAlt));
+    }
+  }
   for (int i = 0; i < 16; i++) {
     float u = (float(i) + 0.35) / 16.0;
     float t = 3.0 + 28.0 * u + 330.0 * u * u;
     vec2 uv = uv0 + lightHoriz * (t * invSpan);
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) continue;
-    vec4 tx = texture2D(uBldHeightTex, uv);
-    float bh = (tx.r + tx.g) * 255.0 + tx.b;
-    if (bh > 1.0) {
-      vec2 g = g0 + lightHoriz * t;
-      float dh = 0.0;
-      if (hasDem0 && dem_inside(g) > 0.5) dh = dem_elevationAt(g) - hGround0;
-      best = max(best, atan(bh + dh, t));
+    vec2 g = g0 + lightHoriz * t;
+    if (uBldHeightValid > 0.5) {
+      vec4 tx = texture2D(uBldHeightTex, uv);
+      float bh = (tx.r + tx.g) * 255.0 + tx.b;
+      if (bh > 1.0) {
+        float dh = 0.0;
+        if (hasDem0 && dem_inside(g) > 0.5) dh = dem_elevationAt(g) - hGround0;
+        best = max(best, atan(bh + dh, t));
+      }
+    }
+    if (uDeckHeightValid > 0.5) {
+      best = max(best, evalDeckGroundHz(uv, g, t, hGround0, hasDem0, lightAltRad, tanAlt));
     }
   }
   return best;
 }
 
 void main() {
-  if (uShadow < 0.5 || uBldHeightValid < 0.5) {
+  if (uShadow < 0.5 || (uBldHeightValid < 0.5 && uDeckHeightValid < 0.5)) {
     gl_FragColor = vec4(0.0);
     return;
   }
@@ -679,12 +713,12 @@ void main() {
   float hzSun = -0.05;
   if (uSunAltRad > -0.02) {
     vec2 sunDir2D = vec2(sin(uSunAzRad), -cos(uSunAzRad));
-    hzSun = bakeBldHorizon(vUv, g0, hGround0, hasDem0, sunDir2D);
+    hzSun = bakeBldHorizon(vUv, g0, hGround0, hasDem0, sunDir2D, uSunAltRad);
   }
   float hzMoon = -0.05;
   if (uMoonAltRad > 0.002 && length(uMoonRadiance) > 1e-4) {
     vec2 moonDir2D = vec2(sin(uMoonAzRad), -cos(uMoonAzRad));
-    hzMoon = bakeBldHorizon(vUv, g0, hGround0, hasDem0, moonDir2D);
+    hzMoon = bakeBldHorizon(vUv, g0, hGround0, hasDem0, moonDir2D, uMoonAltRad);
   }
   gl_FragColor = vec4(encodeBldHz(hzSun), encodeBldHz(hzMoon));
 }

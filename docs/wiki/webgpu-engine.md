@@ -22,7 +22,8 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 - **지형 토지피복 매핑(12-25, `6ec2a878`)**: `@group(0)` 호환성을 유지한 채 지형 전용 `@group(1)`(`landcoverTex` · `natureTex`)을 추가해 MVT 4채널 + ESA WorldCover 3겹 위성 토지피복 아틀라스(`loadNatureAtlas` 비동기 부착) 기반 알베도(숲/초원/논밭/모래/황무지/암반/설원) 및 절차 미세 결을 그림. 법선 유한차분 스팬을 `8→3 m` 로 줄이고 근경 미세 요철 · 급경사 Triplanar 절벽 지층 법선을 더함.
 - **안개 · 일출/일몰 노출(12-25, `d8c35e2b`)**: 물방울 안개(`fogExtKm`)를 에어로졸 색 편향에서 분리해 파장 중립 소광, 태양 경로 안개 감쇠(Chapman airmass), 지형 · 건물 앞 전방 산란 피크 억제, `skyAtmosphere` 지평선 `tauSky` 포화 완화 및 등방성 안개 글로우 수렴. `postProcess` 일출 · 일몰 노출 스파이크(23.4×)를 완화하고 5-tap 휘도 연동 자동 트림 · 블룸 억제를 추가.
 - **가로등(12-24)**: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점. 모양 · 크기 식은 WebGL2 와 같음. 다리 상판 위 가로등은 상판 높이로 올림(`deckAB` · `deckT`, 36 B 인스턴스).
-- **다리 상판(12-24, `783956e6`)**: `riversOn()` 일 때만 활성. WebGL2 와 같은 `buildDeckMesh` 기하(72 B 인터리브 정점) · Reverse-Z pull · 차선/중앙선/인도/교대/교각 재질 · 가까운 24개 가로등 빛웅덩이(group 1 uniform).
+- **가로등 셰이더 예약어(12-29 고침)**: `streetLamps.wgsl.ts` 가 WGSL 예약어 `meta` 를 변수 이름으로 써서 엔진 전체가 WebGL2 로 물러나던 것을 `seedInfo` 로 바꿈.
+- **다리 상판(12-24, `783956e6` · 12-29 도로망 띠로 바뀜, [지형](terrain-ground.md))**: `riversOn()` 일 때만 활성. WebGL2 와 같은 `buildDeckMesh` 기하(72 B 인터리브 정점) · Reverse-Z pull · 차선/중앙선/인도/교대/교각 재질 · 가까운 24개 가로등 빛웅덩이(group 1 uniform).
 - **저층 구름(12-25, `f07cc505`)**: 24 km 날씨 타일 채널 0(R) + `layerPhysics`(`lowLane`, `CloudUniforms` 672 B) 기반 `sampleLowWeatherDensity`(`weatherLife` · `macro`/`cycleField` · 평평한 밑면 단면 + `fbm3` 3D 조각). 타일 도착 전엔 기존 절차 폴백 유지.
 - **수면 · 해안선(12-25, `bdf52499`)**: 5-tap/4-tap 스무딩 + sub-pixel AA 로 모래사장 톱니를 완화하고 조간대 젖은 모래 Fresnel sheen 추가. 해안 근접도/외해 마스크로 바다↔강 물빛을 자연스럽게 잇고 `cloudSunTrans` 기반 흐린 날 하늘 반사 완화 · 마이크로 글리터 감쇠.
 - **건물 · 원거리 도시 · 박명 하늘(12-25, `cb1508fd`)**: 유리 반사(`F0`/`reflMix`) 흐린 날·저고도 해 완화, 실내 깊이/색온도 변이, 지붕/벽면 AO 및 난색/한색 바운스. 원거리 실루엣 밝기 정합 + 불빛 태양 고도 연속 페이드. 맑은 박명 한정 여명 아치 · 비너스의 띠 · 지구 그림자(안개 적화 억제 유지).

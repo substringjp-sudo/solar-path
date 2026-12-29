@@ -119,6 +119,7 @@ uniform float uUrbanHalfM;
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 uniform float uLandcoverValid;
 uniform vec2  uUrbanEyeOffset;
+uniform float uSolidRoadCutM;   // 입체 도로가 놓인 반지름(m). 0 이면 도로를 예전처럼 땅에 칠함
 uniform vec2  uNoiseEyeOffset;
 ${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uPaveTex;

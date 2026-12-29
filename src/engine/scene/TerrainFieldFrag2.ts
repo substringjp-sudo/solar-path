@@ -92,6 +92,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   // 쌍선형 보간된 선형 SDF 에 화면 미분(fwidth / pixG) 폭만큼만 안티에일리어싱을 걸어
   // 3.125 m 텍셀 격자의 물결(Scalloping) 없이 대각선 도로 경계를 칼날처럼 곧은 직선으로 복원합니다.
   vec2 pvN = paveRaw(vGround);
+  if (pvN.g > 0.90) discard;
   // 강변·제방 경사면(물 인접 + 11~24% 이상 경사)과 일반 급경사(24~52%)에는 uPaveTex 아스팔트/인도 투영을 차단합니다.
   float bankWaterProx = smoothstep(0.02, 0.35, max(0.0, mvtWaterHere));
   float paveSlopeLo = mix(0.24, 0.11, bankWaterProx);
@@ -113,6 +114,11 @@ export const FIELD_FRAG_2 = /* glsl */ `
     * smoothstep(0.5 - roadEdgeSpan - pvAa, 0.5 - roadEdgeSpan + pvAa, pvN.g);
   // 입체 도로 리본(solidRoads.ts): 리본 자체 좌표(vRoadAttr)로 콘크리트 테두리(3.5m, 고속도로·자동차전용도로 제외) · 연석 · 아스팔트를 매끄럽게 그립니다.
   // 교차로에서 다른 차도가 가로지르는 곳은 uPaveTex 의 아스팔트(paveA)가 우선해 보도가 교차로를 막지 않습니다.
+  // 입체 도로가 놓인 안쪽의 땅에는 아스팔트 · 연석 · 차선을 칠하지 않습니다(칠했던 자리는 시멘트 바닥).
+  float solidCut = vIsRoad > 0.5 || uSolidRoadCutM < 1.0 ? 0.0 : 1.0 - smoothstep(uSolidRoadCutM - 60.0, uSolidRoadCutM, length(vGround + uUrbanEyeOffset));
+  paveC = max(paveC, paveA * solidCut);
+  paveA *= 1.0 - solidCut;
+  roadEdgeLine *= 1.0 - solidCut;
   if (vIsRoad > 0.5) {
     float rFlags = floor(vRoadAttr.w + 0.5);
     bool rIsTop = mod(rFlags, 2.0) > 0.5;

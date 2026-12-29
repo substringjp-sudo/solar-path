@@ -186,7 +186,7 @@ export function useSky3D1(c: C1) {
         field.setFarLamps(null);
         field.setFarRoads(null);
         const hm = field.heightMap();
-        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM);
+        terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
         applyEye();
         demSerialRef.current += 1;
         volSettleRef.current = Math.max(volSettleRef.current, 18);

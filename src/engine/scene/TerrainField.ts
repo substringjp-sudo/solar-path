@@ -46,7 +46,7 @@ import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms, natureOn, nearDetailDefines, nearDetailOn, terrainDefines } from './terrainLook';
 import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { roads3dOn } from '../../utils/terrain/roadTrial';
-import { buildSolidRoadMesh, SOLID_ROAD_FLOATS } from '../../utils/terrain/solidRoads';
+import { buildSolidRoadMesh, SOLID_ROAD_FLOATS, SOLID_ROAD_PAINT_CUT_M } from '../../utils/terrain/solidRoads';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
@@ -217,8 +217,8 @@ export interface TerrainFieldHandle {
   setUrbanMask: (mask: UrbanMaskResult | null) => void;
   /** 도시·도로 마스크 중심 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
   setUrbanEyeOffset?: (eastM: number, southM: number) => void;
-  /** 건물 높이맵 텍스처(지상 건물 그림자 레이마칭용)와 반폭(m)을 전달합니다. */
-  setBuildingHeightMap?: (tex: THREE.Texture | null, halfM?: number) => void;
+  /** 건물 및 고가도로·교각 높이맵 텍스처(지상 그림자 레이마칭용)와 반폭(m)을 전달합니다. */
+  setBuildingHeightMap?: (tex: THREE.Texture | null, halfM?: number, deckTex?: THREE.Texture | null) => void;
   /** 건물 타일 원점 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
   setBuildingEyeOffset?: (eastM: number, southM: number) => void;
   /** 절차적 지표 질감(풀·자갈·토양)의 기준점 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
@@ -386,9 +386,12 @@ export function createTerrainField(opts: {
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
       uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
+      uSolidRoadCutM: { value: 0 },
       uBldHeightTex: { value: emptyUrbanTex },
       uBldHeightValid: { value: 0 },
       uBldHeightHalfM: { value: 1200 },
+      uDeckHeightTex: { value: emptyUrbanTex },
+      uDeckHeightValid: { value: 0 },
       uBldShadeTex: { value: null as THREE.Texture | null },
       uBldShadeValid: { value: 0.0 },
       uBldEyeOffset: { value: new THREE.Vector2(0, 0) },
@@ -524,6 +527,7 @@ export function createTerrainField(opts: {
   // Layer 2 GPU FBO 패스 매니저 (ambient · ridge · terrainShade · bldShade · surfaceWeather 통합 관리)
   const baker = createTerrainBaker(material.uniforms);
   let lastBldHeightTex: THREE.Texture | null = null;
+  let lastDeckHeightTex: THREE.Texture | null = null;
   let lastBldHeightHalfM = 1200;
 
   const unbindLook = bindTerrainLook(material.uniforms);
@@ -547,6 +551,7 @@ export function createTerrainField(opts: {
     roadPts = pts;
     const old = mesh.geometry, next = withSolidRoads(gridGeo, pts);
     for (const m of [mesh, distMesh, litMesh, lampMesh]) m.geometry = next;
+    material.uniforms.uSolidRoadCutM.value = next !== gridGeo ? SOLID_ROAD_PAINT_CUT_M : 0;
     if (old !== gridGeo) old.dispose();
   };
   syncSolidRoads(opts.patch?.solidRoads);
@@ -792,18 +797,22 @@ export function createTerrainField(opts: {
       const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(Number.isFinite(eastM) ? eastM : 0, Number.isFinite(southM) ? southM : 0);
     },
-    setBuildingHeightMap: (tex, halfM = 1200) => {
+    setBuildingHeightMap: (tex, halfM = 1200, deckTex = null) => {
       const nextHalfM = Number.isFinite(halfM) && halfM > 0 ? halfM : 1200;
       const nextTex = tex ?? null;
-      if (nextTex !== lastBldHeightTex || nextHalfM !== lastBldHeightHalfM) {
+      const nextDeckTex = deckTex ?? null;
+      if (nextTex !== lastBldHeightTex || nextDeckTex !== lastDeckHeightTex || nextHalfM !== lastBldHeightHalfM) {
         lastBldHeightTex = nextTex;
+        lastDeckHeightTex = nextDeckTex;
         lastBldHeightHalfM = nextHalfM;
         baker.markBuildingHeightDirty();
       }
       material.uniforms.uBldHeightTex.value = nextTex ?? emptyUrbanTex;
       material.uniforms.uBldHeightHalfM.value = nextHalfM;
       material.uniforms.uBldHeightValid.value = nextTex ? 1 : 0;
-      if (!nextTex) {
+      material.uniforms.uDeckHeightTex.value = nextDeckTex ?? emptyUrbanTex;
+      material.uniforms.uDeckHeightValid.value = nextDeckTex ? 1 : 0;
+      if (!nextTex && !nextDeckTex) {
         baker.resetBuildingShade();
       }
     },

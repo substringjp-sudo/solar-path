@@ -244,11 +244,15 @@ export function createTerrainBaker(
     }
 
     let bldShadeKey = '';
-    if (u.uBldHeightValid.value <= 0.5 || !anyDirectShadow) {
+    const hasBldOrDeck = u.uBldHeightValid.value > 0.5 || (u.uDeckHeightValid?.value ?? 0) > 0.5;
+    if (!hasBldOrDeck || !anyDirectShadow) {
       u.uBldShadeValid.value = 0;
       bakedBldShadeKey = '';
     } else {
-      bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`;
+      const deckAltPart = (u.uDeckHeightValid?.value ?? 0) > 0.5
+        ? `|d${sunActive ? Math.round(u.uSunAltRad.value / 0.025) : 'n'}|${moonActive ? Math.round(u.uMoonAltRad.value / 0.025) : 'n'}`
+        : '';
+      bldShadeKey = `${bldHeightSerial}|${u.uDemValid?.value > 0.5 ? patchSerial : 0}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}${deckAltPart}`;
     }
     const needBldShade = bldShadeKey !== '' && bldShadeKey !== bakedBldShadeKey;
 

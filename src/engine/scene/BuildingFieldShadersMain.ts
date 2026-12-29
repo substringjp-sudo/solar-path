@@ -24,6 +24,8 @@ uniform vec2  uBldEyeOffset;
 uniform sampler2D uBldHeightTex;
 uniform float uBldHeightValid;
 uniform float uBldHeightHalfM;
+uniform sampler2D uDeckHeightTex;
+uniform float uDeckHeightValid;
 uniform float uSnowCover;
 uniform float uSnowLineM;
 uniform float uSnowBeltM;
@@ -45,6 +47,7 @@ varying float vStyle;
 varying float vWallMode;
 varying vec2  vGroundRel;
 varying float vLocalH;
+varying float vDeckElev;
 varying vec2  vWeatherUv;
 varying float vWeatherIn;
 
@@ -76,28 +79,84 @@ float bf_sampleBldHeight(vec2 g) {
   return (t.r + t.g) * 255.0 + t.b;
 }
 
+vec4 bf_sampleDeckHeight(vec2 g) {
+  if (uDeckHeightValid < 0.5) return vec4(0.0);
+  vec2 bUv = (g + uBldEyeOffset + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  if (bUv.x <= 0.002 || bUv.x >= 0.998 || bUv.y <= 0.002 || bUv.y >= 0.998) return vec4(0.0);
+  return texture2D(uDeckHeightTex, bUv) * 127.5;
+}
+
+float bf_evalDeckShadow(vec2 g, float t, float hLocal0, float tanAlt, float sec2) {
+  vec4 dk = bf_sampleDeckHeight(g);
+  float sh = 0.0;
+  bool byElev = vDeckElev > -9000.0 && dk.a < 127.25;
+  if (!byElev && dk.b > hLocal0 + 0.75 && t >= 3.0) {
+    float slopeDiff = (dk.b - hLocal0) / t - tanAlt;
+    float penTan = (0.006 + 0.000035 * t) * sec2;
+    sh = max(sh, smoothstep(-penTan, penTan, slopeDiff));
+  }
+  if (byElev) {
+    // 상판이 받는 상판 그림자: 해발로 견줌(127.5 m 마다 되풀이되는 값을 광선 높이에 가장 가까운 쪽으로 풂)
+    float rz = vDeckElev + t * tanAlt;
+    float top = mod(dk.a - rz + 63.75, 127.5) - 63.75 - 0.6;   // 광선에서 잰 윗면. 0.6 m = 지도 칸 안의 경사 · 기울임 여유
+    float bot = top + 0.6 - (dk.r - dk.g), pm = max(0.35, (0.006 + 0.000035 * t) * t * sec2);
+    if (top + t * tanAlt < 2.0) return 0.0;   // 같은 높이의 상판(제 상판 포함)은 가리지 않음 — 지도 칸(4.7 m)이 난간 밖까지 번져 있음
+    if (dk.r > dk.g + 0.25) sh = smoothstep(-pm, pm * 0.4, -bot) * smoothstep(-pm, pm * 0.4, top);
+    if (dk.b > 0.4 && t >= 3.0 && top > 2.5) sh = max(sh, smoothstep(-pm, pm * 0.4, top - (dk.r - dk.b)));   // 윗길의 교각(제 교각은 상판 밑이라 제외)
+    return sh;
+  }
+  if (dk.r > dk.g + 0.25 && dk.r > hLocal0 + 0.75) {
+    float rayZ = hLocal0 + t * tanAlt;
+    float penM = max(0.35, (0.006 + 0.000035 * t) * t * sec2);
+    if (rayZ >= dk.g - penM && rayZ <= dk.r + penM) {
+      float sBot = smoothstep(dk.g - penM, dk.g + penM * 0.4, rayZ);
+      float sTop = 1.0 - smoothstep(dk.r - penM * 0.4, dk.r + penM, rayZ);
+      sh = max(sh, sBot * sTop);
+    }
+  }
+  return sh;
+}
+
 float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float lightAltRad) {
   const int nSteps = ${BLD_SH_STEPS};
-  if (uBldHeightValid < 0.5 || lightAltRad <= 0.002 || vDistM > ${BLD_SH_MAX_DIST}) return 0.0;
+  if ((uBldHeightValid < 0.5 && uDeckHeightValid < 0.5) || lightAltRad <= 0.002 || vDistM > ${BLD_SH_MAX_DIST}) return 0.0;
   float distFade = 1.0 - smoothstep(${BLD_SH_FADE_START}, ${BLD_SH_MAX_DIST}, vDistM);
   float tanAlt = tan(clamp(lightAltRad, 0.002, 1.54));
   float sec2 = 1.0 + tanAlt * tanAlt;
   float maxSpan = clamp((240.0 - hLocal0) / max(tanAlt, 0.12), 36.0, 336.0);
   float bestShade = 0.0;
+  if (uDeckHeightValid > 0.5) {
+    for (int k = 0; k < 4; k++) {
+      float tk = k == 0 ? 1.2 : (k == 1 ? 3.2 : (k == 2 ? 6.0 : 9.2));
+      float dsh = bf_evalDeckShadow(g0 + lightHoriz * tk, tk, hLocal0, tanAlt, sec2);
+      if (dsh > bestShade) {
+        bestShade = dsh;
+        if (bestShade >= 0.995) return bestShade * distFade;
+      }
+    }
+  }
   float invN = 1.0 / float(nSteps);
   for (int i = 0; i < ${BLD_SH_STEPS}; i++) {
     if (i >= nSteps) break;
     float u = (float(i) + 0.4) * invN;
     float t = 10.0 + maxSpan * (0.08 * u + 0.92 * u * u);
     vec2 g = g0 + lightHoriz * t;
-    if (length((g + uBldEyeOffset) - vBuildPos) < 8.0) continue;
-    float bh = bf_sampleBldHeight(g);
-    if (bh > hLocal0 + 1.5) {
-      float slopeDiff = (bh - hLocal0) / t - tanAlt;
-      float penTan = (0.006 + 0.000035 * t) * sec2;
-      float sh = smoothstep(-penTan, penTan, slopeDiff);
-      if (sh > bestShade) {
-        bestShade = sh;
+    if (uBldHeightValid > 0.5 && (vStyle > 3.5 || length((g + uBldEyeOffset) - vBuildPos) >= 8.0)) {
+      float bh = bf_sampleBldHeight(g);
+      if (bh > hLocal0 + 1.5) {
+        float slopeDiff = (bh - hLocal0) / t - tanAlt;
+        float penTan = (0.006 + 0.000035 * t) * sec2;
+        float sh = smoothstep(-penTan, penTan, slopeDiff);
+        if (sh > bestShade) {
+          bestShade = sh;
+          if (bestShade >= 0.995) break;
+        }
+      }
+    }
+    if (uDeckHeightValid > 0.5) {
+      float dsh = bf_evalDeckShadow(g, t, hLocal0, tanAlt, sec2);
+      if (dsh > bestShade) {
+        bestShade = dsh;
         if (bestShade >= 0.995) break;
       }
     }

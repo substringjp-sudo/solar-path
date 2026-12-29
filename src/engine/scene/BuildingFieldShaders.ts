@@ -52,7 +52,7 @@ bool bf_isBehindTerrain(float slantM, bool isBldLight) {
   return dKm > terKm * tol + pad;
 }
 `;
-import { DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_THRESHOLD, DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
 /** 상판 정점의 깊이만 앞으로(셰이더의 `d` 를 씁니다). */
 export const DECK_PULL = ' - bf_deckPull(d)';
 /** 다리·고가 상판 및 터널 포탈 높이. */
@@ -86,6 +86,7 @@ varying float vStyle;
 varying float vWallMode;
 varying vec2  vGroundRel;
 varying float vLocalH;
+varying float vDeckElev;   // 해발을 아는 상판의 높이(m), 아니면 -9999
 varying vec2  vWeatherUv;
 varying float vWeatherIn;
 
@@ -176,12 +177,15 @@ void main() {
   vStyle = floor(aStyle + 0.001);
   vWallMode = max(0.0, aStyle - vStyle);
   vGroundRel = g;
-  vLocalH = position.y;
+  vLocalH = aDeckT >= 0.5 ? bf_deckLocalH(h, bf_groundElev(g), position.y) : position.y;
+  vDeckElev = aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)} && aDeckEnd.x > 0.0 ? h : -9999.0;
   vWeatherUv = dem_uv(gCenter);
   vWeatherIn = uDemValid > 0.5 ? dem_inside(gCenter) : 0.0;
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
+  // 긴 상판 조각 안에서도 차선 · 그림자 자리가 원근대로 이어지게 w 를 실제 거리로(화면 자리와 깊이는 그대로, 땅의 입체 도로와 같음)
+  if (aDeckT >= 0.5) gl_Position *= vSlantM / r;
 }
 `;
 

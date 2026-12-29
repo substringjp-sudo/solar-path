@@ -16,7 +16,7 @@ import {
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
-import { clearPaveUnderDecks, loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
+import { clearPaveUnderDecks, loadBridgeSet, overlayRdn1GroundPave, type BridgeMvtLoader } from './bridgeDecks';
 import { loadTrafficSignals, type StreetPropInstances } from './streetProps';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -707,7 +707,12 @@ export async function fetchUrbanMask(
   const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal, mask).catch(() => null)) ?? undefined;
   const withSignals = signals && !mask.signals ? { ...mask, signals } : mask;
   if (opts.signal?.aborted) return withSignals;
-  return clearPaveUnderDecks(withSignals, await loadBridgeSet(lat, lon, mvtBridgeLoader));   // 다리·고가 상판 아래 도로 칠은 지움
+  const [unified, bridgeSet] = await Promise.all([
+    overlayRdn1GroundPave(withSignals, lat, lon, mvtBridgeLoader, PAVE_SDF_HALF_PX),
+    loadBridgeSet(lat, lon, mvtBridgeLoader),
+  ]);
+  if (opts.signal?.aborted) return unified;
+  return clearPaveUnderDecks(unified, bridgeSet);   // 다리·고가 상판 아래 도로 칠은 지움
 }
 
 async function buildUrbanMask(

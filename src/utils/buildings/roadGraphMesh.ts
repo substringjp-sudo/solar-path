@@ -1,0 +1,678 @@
+/**
+ * roadGraphMesh.ts — 도로 그래프(RDN1)의 고가 · 다리 · 램프 · 지하차도 · 터널 입구 메시.
+ *
+ * - 고가 · 다리 · 램프는 노드를 넘어 이어지는 리본(단면 계산은 deckRibbons.ts). 난간과 옆벽은 다른 차도로 열린 마디에는 세우지 않습니다.
+ * - 평지 지하차도(layer < 0)는 땅 아래로 내려가는 U자형 박스(바닥 + 옹벽 + 어두운 입구).
+ */
+import { buildDeckRibbons } from './deckRibbons';
+import {
+  DECK_ABS_T_BASE,
+  DECK_LAND_M,
+  DECK_STYLE,
+  type BridgeDeck,
+  type DeckMesh,
+  type RoadPropLine,
+  type RoadPropPoint,
+  type TunnelPortal,
+  type XZ,
+} from './bridgeDecks';
+
+/** 이보다 높이가 다르면 틈을 메울 짝이 아님 */
+const TWIN_LEVEL_M = 1.2;
+const PIER_STEP_M = 40;
+const PIER_THICK_M = 2;
+const ABUT_M = 30;
+const FOOT_M = 30;
+const EMBANKMENT_SKIRT_M = 3.5;
+const PARAPET_H_M = 0.95;
+const PARAPET_W_M = 0.35;
+const PORTAL_OPEN_H_M = 5.4;
+const PORTAL_HEAD_EXTRA_H_M = 1.6;
+const PORTAL_WING_W_M = 1.4;
+const PORTAL_DEPTH_M = 3.2;
+const UNDERPASS_DEPTH_M = 4.8;
+const UNDERPASS_CURB_H_M = 0.85;
+const UNDERPASS_WALL_W_M = 0.55;
+
+const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+interface DeckAABB { minX: number; maxX: number; minZ: number; maxZ: number }
+
+function computeDeckAABB(d: BridgeDeck): DeckAABB {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < d.pts.length; i++) {
+    const pt = d.pts[i];
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.z < minZ) minZ = pt.z;
+    if (pt.z > maxZ) maxZ = pt.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+/** 점 p 에서 옆(m)으로 나란한 다른 상판의 중심선까지 거리(+ · − 쪽). 없으면 0. */
+function sideGap(decks: readonly BridgeDeck[], aabbs: DeckAABB[], self: BridgeDeck, p: XZ, m: XZ, y?: number): [number, number] {
+  let plus = 0, minus = 0;
+  if (self.isRamp) return [0, 0];   // 합류 램프는 짝이 아니라 본선에 끼어드는 길
+  for (let idx = 0; idx < decks.length; idx++) {
+    const o = decks[idx];
+    if (o === self || o.depressed || o.isRamp) continue;
+    const reach = (self.widthM + o.widthM) * 0.5 + 8;
+    const b = aabbs[idx];
+    if (p.x < b.minX - reach || p.x > b.maxX + reach || p.z < b.minZ - reach || p.z > b.maxZ + reach) continue;
+    for (let k = 1; k < o.pts.length; k++) {
+      const a = o.pts[k - 1], ex = o.pts[k].x - a.x, ez = o.pts[k].z - a.z, l = Math.hypot(ex, ez);
+      if (l < 1e-3) continue;
+      const det = m.z * ex - m.x * ez;
+      if (Math.abs(det) < 0.94 * l) continue;
+      const ax = a.x - p.x, az = a.z - p.z, u = (az * ex - ax * ez) / det, v = (m.x * az - m.z * ax) / det;
+      if (v < 0 || v > 1 || Math.abs(u) > reach || Math.abs(u) < 2) continue;
+      if (y !== undefined && o.absElevM && Math.abs(o.absElevM[k - 1] + (o.absElevM[k] - o.absElevM[k - 1]) * v - y) > TWIN_LEVEL_M) continue;
+      if (u > 0) plus = plus === 0 ? u : Math.min(plus, u); else minus = minus === 0 ? -u : Math.min(minus, -u);
+    }
+  }
+  return [plus, minus];
+}
+
+export function buildRoadGraphDeckMesh(
+  decks: readonly BridgeDeck[],
+  portals?: readonly TunnelPortal[],
+  attachedProps?: { propLines: RoadPropLine[]; propPoints: RoadPropPoint[] },
+): DeckMesh | null {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const gnd: number[] = [];
+  const wall: number[] = [];
+  const ab: number[] = [];
+  const tt: number[] = [];
+  const en: number[] = [];
+
+  const aabbs = decks.map(computeDeckAABB);
+  const plain = [-1, -1, 0, 0];
+  const darkOpening = [-1, -1, -2, 0];
+
+  // ── 1) 고가 · 다리 · 램프의 이어진 단면(deckRibbons.ts) ───────────────────────
+  const ribbons = buildDeckRibbons(decks, (d) => !d.depressed && (d.layer ?? 0) >= 0, (di, p, m, y) => sideGap(decks, aabbs, decks[di], p, m, y));
+
+  // ── 2) 도로 리본 · 지하차도 박스컷 · 교량 상부구조 · 교각 생성 ──────
+  for (let di = 0; di < decks.length; di++) {
+    const rawDeck = decks[di];
+    if (rawDeck.pts.length < 2) continue;
+
+    // 3a) 평지 지하차도 진입부 (depressed / layer < 0): U자형 박스컷 + 침하 끝단 암흑 터널 포탈
+    if (rawDeck.depressed || (rawDeck.layer ?? 0) < 0) {
+      const pts = rawDeck.pts;
+      const n = pts.length;
+      const absArr = rawDeck.absElevM;
+      if (!absArr || absArr.length !== n) continue;
+      const along = [0];
+      for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(pts[k - 1], pts[k]));
+      const len = along[n - 1];
+      if (len < 1.0) continue;
+
+      const startIsPortal = absArr[0] < absArr[n - 1];
+      const hw = rawDeck.widthM * 0.5;
+      const side = pts.map((_, k) => {
+        const p = pts[Math.max(0, k - 1)], q = pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
+        return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
+      });
+      const code = rawDeck.lanes + 8 + 16 + (rawDeck.oneway ? 32 : 0) + (rawDeck.yellow ? 64 : 0);
+
+      const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, absElevM: number) => {
+        pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(center.x, center.z); wall.push(...w4);
+        ab.push(center.x, center.z, center.x, center.z);
+        tt.push(DECK_ABS_T_BASE + absElevM);
+        en.push(0, 0, -1.0); // 침하 구간: 지면 클램프 비활성화
+      };
+
+      const depthAt = (kk: number): number => {
+        const u = startIsPortal ? 1 - along[kk] / len : along[kk] / len;
+        const uc = clamp(u, 0, 1);
+        return UNDERPASS_DEPTH_M * uc * uc * (3 - 2 * uc);
+      };
+      const wallTopAt = (kk: number): number => {
+        const u = startIsPortal ? 1 - along[kk] / len : along[kk] / len;
+        const dM = depthAt(kk);
+        return dM + UNDERPASS_CURB_H_M * smoothstep(0.05, 0.25, u);
+      };
+
+      for (let k = 1; k < n; k++) {
+        const quadU = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+          for (const i of [0, 1, 2, 0, 2, 3]) {
+            const [kk, wOff, y] = c[i];
+            const p = pts[kk], m = side[kk];
+            putU(p.x + m.x * wOff, y, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], hw, code] : plain, p, absArr[kk]);
+          }
+        };
+        const m = side[k];
+        // 바닥 아스팔트
+        quadU([[k - 1, -hw, 0], [k - 1, hw, 0], [k, hw, 0], [k, -hw, 0]], 0, 1, 0, true);
+        // 좌우 수직 옹벽 (안쪽면 · 상단 안전연석 윗면 · 바깥쪽 지중 스커트)
+        const wt0 = wallTopAt(k - 1), wt1 = wallTopAt(k);
+        const outW = hw + UNDERPASS_WALL_W_M;
+        if (wt0 > 0.05 || wt1 > 0.05) {
+          // +쪽(오른쪽) 옹벽
+          quadU([[k - 1, hw, 0], [k - 1, hw, wt0], [k, hw, wt1], [k, hw, 0]], -m.x, 0, -m.z);
+          quadU([[k - 1, hw, wt0], [k - 1, outW, wt0], [k, outW, wt1], [k, hw, wt1]], 0, 1, 0);
+          quadU([[k - 1, outW, wt0], [k - 1, outW, -1.5], [k, outW, -1.5], [k, outW, wt1]], m.x, 0, m.z);
+          // -쪽(왼쪽) 옹벽
+          quadU([[k - 1, -hw, wt0], [k - 1, -hw, 0], [k, -hw, 0], [k, -hw, wt1]], m.x, 0, m.z);
+          quadU([[k - 1, -outW, wt0], [k - 1, -hw, wt0], [k, -hw, wt1], [k, -outW, wt1]], 0, 1, 0);
+          quadU([[k - 1, -outW, -1.5], [k - 1, -outW, wt0], [k, -outW, wt1], [k, -outW, -1.5]], -m.x, 0, -m.z);
+        }
+      }
+
+      // 침하 끝단 암흑 터널 포탈 (지하차도 진입구 상인방 + 암흑 개구부)
+      const pIdx = startIsPortal ? 0 : n - 1;
+      const nIdx = startIsPortal ? 1 : n - 2;
+      const pEnd = pts[pIdx], pNext = pts[nIdx];
+      const pl = dist(pEnd, pNext) || 1;
+      const fx = (pNext.x - pEnd.x) / pl, fz = (pNext.z - pEnd.z) / pl; // 지상 쪽(진입구 바깥)
+      const rx = fz, rz = -fx;
+      const pAbs = absArr[pIdx];
+      const ow = hw + UNDERPASS_WALL_W_M + 0.35;
+      const hOpen = 4.4;
+      const hTop = UNDERPASS_DEPTH_M + UNDERPASS_CURB_H_M;
+      const quadSP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[]) => {
+        const toW = (v: [number, number, number]): [number, number, number] => [
+          pEnd.x + rx * v[0] + fx * v[2], v[1], pEnd.z + rz * v[0] + fz * v[2],
+        ];
+        const v0 = toW(c[0]), v1 = toW(c[1]), v2 = toW(c[2]);
+        const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+        const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+        const dotN = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
+        const ord = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        for (const i of ord) {
+          const wp = toW(c[i]);
+          putU(wp[0], wp[1], wp[2], nx, ny, nz, w4, pEnd, pAbs);
+        }
+      };
+      // 상인방(앞면 · 윗면 · 뒷면)
+      quadSP([[-ow, hOpen, 0.25], [ow, hOpen, 0.25], [ow, hTop, 0.25], [-ow, hTop, 0.25]], fx, 0, fz, plain);
+      quadSP([[-ow, hTop, 0.25], [ow, hTop, 0.25], [ow, hTop, -2.5], [-ow, hTop, -2.5]], 0, 1, 0, plain);
+      quadSP([[ow, hOpen, -2.5], [-ow, hOpen, -2.5], [-ow, hTop, -2.5], [ow, hTop, -2.5]], -fx, 0, -fz, plain);
+      // 암흑 터널 개구부
+      quadSP([[-hw, 0, 0.10], [hw, 0, 0.10], [hw, hOpen, 0.10], [-hw, hOpen, 0.10]], fx, 0, fz, darkOpening);
+      continue;
+    }
+
+    // 고가 · 다리 · 램프 리본
+    const rb = ribbons[di];
+    if (!rb) continue;
+    const { n, pts, t: tArr, lifts, absElevM, banksRad, along, side, half, open, buried, fix } = rb;
+    const isViaduct = rawDeck.kind === 'viaduct';
+    const len = along[n - 1];
+    const thick = isViaduct ? 1.4 : Math.min(2.4, Math.max(0.8, len / 120));
+    const h = rawDeck.widthM * 0.5;
+    const code = rawDeck.lanes
+      + ((half[0].joined || rawDeck.noSidewalk) ? 8 : 0)
+      + ((half[1].joined || rawDeck.noSidewalk) ? 16 : 0)
+      + (rawDeck.oneway ? 32 : 0)
+      + (rawDeck.yellow ? 64 : 0);
+    // 다른 차도로 열린 쪽: 보도 · 갓길 선이 없음
+    const codeAt = (k: number) => code
+      + (open[0][k] ? 128 + (code & 8 ? 0 : 8) : 0)
+      + (open[1][k] ? 256 + (code & 16 ? 0 : 16) : 0);
+    /** 본선에 맞춘 높이 고침을 옆 자리 wOff 로 */
+    const fixAt = (k: number, wOff: number) => {
+      const c = fix[k * 3 + 1], e = fix[k * 3 + (wOff < 0 ? 0 : 2)], w = half[wOff < 0 ? 0 : 1].w[k];
+      return c + (e - c) * clamp(Math.abs(wOff) / Math.max(0.1, w), 0, 1);
+    };
+
+    const landAt = (s: number) => {
+      const head = s < len / 2, e = head ? s : len - s;
+      return { p: head ? pts[0] : pts[n - 1], w: rawDeck.landM > 0 ? Math.max(0, 1 - e / rawDeck.landM) : 0 };
+    };
+
+    const put = (
+      x: number, y: number, z: number,
+      nx: number, ny: number, nz: number,
+      w4: number[], t: number, s: number,
+      center?: XZ, liftM?: number, absZ?: number,
+    ) => {
+      pos.push(x, y, z); nor.push(nx, ny, nz); wall.push(...w4);
+      if (isViaduct && center) {
+        gnd.push(center.x, center.z);
+        ab.push(center.x, center.z, center.x, center.z);
+        tt.push(absZ !== undefined ? DECK_ABS_T_BASE + absZ : 3 + (liftM ?? 0));
+        // 땅에 내려앉는 구간은 그 자리의 실제 땅을 따르게 띄움(m)을 함께 보냄(DECK_ELEV_GLSL)
+        en.push(Math.max(0.01, liftM ?? 0), 0, absZ !== undefined && (liftM ?? 0) < DECK_LAND_M ? 1 : 0);
+      } else {
+        const l = landAt(s);
+        gnd.push(rawDeck.a.x, rawDeck.a.z);
+        ab.push(rawDeck.a.x, rawDeck.a.z, rawDeck.b.x, rawDeck.b.z);
+        tt.push(1 + t);
+        en.push(l.p.x, l.p.z, l.w);
+      }
+    };
+
+    const parapetH = (kk: number) => {
+      if (!isViaduct) return 0;
+      return PARAPET_H_M * clamp((lifts?.[kk] ?? 0) / 1.5, 0, 1);
+    };
+
+    for (let k = 1; k < n; k++) {
+      if (buried[k]) continue;
+      const topCode = codeAt(k);
+      const quadW = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+        for (const i of [0, 1, 2, 0, 2, 3]) {
+          const [kk, wOff, y] = c[i], p = pts[kk], m = side[kk];
+          const yy = y + wOff * Math.sin(banksRad?.[kk] ?? 0) + fixAt(kk, wOff);
+          put(p.x + m.x * wOff, yy, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], rb.road[kk], topCode] : plain, tArr[kk], along[kk], p, lifts?.[kk], absElevM?.[kk]);
+        }
+      };
+      const wP0 = half[1].w[k - 1], wP1 = half[1].w[k], wM0 = -half[0].w[k - 1], wM1 = -half[0].w[k];
+      const segLift = isViaduct ? Math.min(lifts?.[k - 1] ?? 0, lifts?.[k] ?? 0) : 0;
+      const sl = Math.hypot(side[k].x, side[k].z) || 1, m = { x: side[k].x / sl, z: side[k].z / sl };
+      const low = !isViaduct && Math.min(along[k - 1], len - along[k]) < ABUT_M
+        ? -FOOT_M
+        : (isViaduct && segLift < 2.2 ? -EMBANKMENT_SKIRT_M : -thick);
+      // 윗면은 가운데에서 갈라 두 쪽으로 — 한쪽만 본선에 맞춰 굽는 자리가 비틀리지 않게
+      quadW([[k - 1, wM0, 0], [k - 1, 0, 0], [k, 0, 0], [k, wM1, 0]], 0, 1, 0, true);
+      quadW([[k - 1, 0, 0], [k - 1, wP0, 0], [k, wP1, 0], [k, 0, 0]], 0, 1, 0, true);
+      quadW([[k - 1, wP0, -thick], [k - 1, wM0, -thick], [k, wM1, -thick], [k, wP1, -thick]], 0, -1, 0);
+
+      const ph0 = parapetH(k - 1), ph1 = parapetH(k), rail = ph0 > 0.01 || ph1 > 0.01;
+      if (!half[1].joined && !open[1][k]) {
+        quadW([[k - 1, wP0, 0], [k - 1, wP0, low], [k, wP1, low], [k, wP1, 0]], m.x, 0, m.z);
+        if (rail) {
+          const i0 = wP0 - PARAPET_W_M, i1 = wP1 - PARAPET_W_M;
+          quadW([[k - 1, wP0, ph0], [k - 1, wP0, 0], [k, wP1, 0], [k, wP1, ph1]], m.x, 0, m.z);
+          quadW([[k - 1, i0, ph0], [k - 1, wP0, ph0], [k, wP1, ph1], [k, i1, ph1]], 0, 1, 0);
+          quadW([[k - 1, i0, 0], [k - 1, i0, ph0], [k, i1, ph1], [k, i1, 0]], -m.x, 0, -m.z);
+        }
+      }
+      if (!half[0].joined && !open[0][k]) {
+        quadW([[k - 1, wM0, low], [k - 1, wM0, 0], [k, wM1, 0], [k, wM1, low]], -m.x, 0, -m.z);
+        if (rail) {
+          const i0 = wM0 + PARAPET_W_M, i1 = wM1 + PARAPET_W_M;
+          quadW([[k - 1, wM0, 0], [k - 1, wM0, ph0], [k, wM1, ph1], [k, wM1, 0]], -m.x, 0, -m.z);
+          quadW([[k - 1, wM0, ph0], [k - 1, i0, ph0], [k, i1, ph1], [k, wM1, ph1]], 0, 1, 0);
+          quadW([[k - 1, i0, ph0], [k - 1, i0, 0], [k, i1, 0], [k, i1, ph1]], m.x, 0, m.z);
+        }
+      }
+    }
+
+    // RDN1 v3 교량 상부 구조물 (arch · truss · cable-stayed · suspension)
+    const bStruct = rawDeck.bridgeStruct;
+    if (bStruct && bStruct !== 'beam' && len >= 25) {
+      const steelMat = [-1, -1, -4, 0];
+      const sampleDeckAt = (sPos: number) => {
+        const sc = clamp(sPos, 0, len);
+        let kk = 1;
+        while (kk < n - 1 && along[kk] < sc) kk++;
+        const ff = (sc - along[kk - 1]) / Math.max(1e-3, along[kk] - along[kk - 1]);
+        const p0 = pts[kk - 1], p1 = pts[kk];
+        const cx = p0.x + (p1.x - p0.x) * ff, cz = p0.z + (p1.z - p0.z) * ff;
+        const ttVal = tArr[kk - 1] + (tArr[kk] - tArr[kk - 1]) * ff;
+        const liftVal = lifts ? lifts[kk - 1] + (lifts[kk] - lifts[kk - 1]) * ff : undefined;
+        const absVal = absElevM ? absElevM[kk - 1] + (absElevM[kk] - absElevM[kk - 1]) * ff : undefined;
+        const wPlus = half[1].w[kk - 1] + (half[1].w[kk] - half[1].w[kk - 1]) * ff;
+        const wMinus = half[0].w[kk - 1] + (half[0].w[kk] - half[0].w[kk - 1]) * ff;
+        return { x: cx, z: cz, m: side[kk], t: ttVal, s: sc, lift: liftVal, abs: absVal, wPlus, wMinus };
+      };
+      const addDeckBeam = (
+        ax: number, ay: number, az: number,
+        bx: number, by: number, bz: number,
+        rad: number,
+        w4: number[],
+        sa: ReturnType<typeof sampleDeckAt>,
+        sb: ReturnType<typeof sampleDeckAt>,
+      ) => {
+        const ex = bx - ax, ey = by - ay, ez = bz - az;
+        const el = Math.hypot(ex, ey, ez);
+        if (el < 0.2) return;
+        const ux = ex / el, uy = ey / el, uz = ez / el;
+        let vx = -uz, vy = 0, vz = ux;
+        let vl = Math.hypot(vx, vz);
+        if (vl < 0.05) { vx = 1; vy = 0; vz = 0; vl = 1; }
+        vx /= vl; vz /= vl;
+        const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+        const offs: [number, number][] = [[-rad, -rad], [rad, -rad], [rad, rad], [-rad, rad]];
+        const pA = offs.map(([o1, o2]) => [ax + vx * o1 + wx * o2, ay + vy * o1 + wy * o2, az + vz * o1 + wz * o2]);
+        const pB = offs.map(([o1, o2]) => [bx + vx * o1 + wx * o2, by + vy * o1 + wy * o2, bz + vz * o1 + wz * o2]);
+        const fNorm: [number, number, number][] = [
+          [-wx, -wy, -wz], [vx, vy, vz], [wx, wy, wz], [-vx, -vy, -vz],
+        ];
+        for (let fi = 0; fi < 4; fi++) {
+          const fj = (fi + 1) % 4;
+          const [nx, ny, nz] = fNorm[fi];
+          const verts: [number[], ReturnType<typeof sampleDeckAt>][] = [
+            [pA[fi], sa], [pA[fj], sa], [pB[fj], sb], [pB[fi], sb],
+          ];
+          const v0 = verts[0][0], v1 = verts[1][0], v2 = verts[2][0];
+          const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+          const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+          const dotN = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
+          const order = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+          for (const idx of order) {
+            const [vp, sm] = verts[idx];
+            put(vp[0], vp[1], vp[2], nx, ny, nz, w4, sm.t, sm.s, { x: sm.x, z: sm.z }, sm.lift, sm.abs);
+          }
+        }
+      };
+      const sidesToBuild: number[] = [];
+      if (!half[1].joined) sidesToBuild.push(1);
+      if (!half[0].joined) sidesToBuild.push(-1);
+      if (sidesToBuild.length === 0) sidesToBuild.push(1, -1);
+      const edgeOff = (sm: ReturnType<typeof sampleDeckAt>, sg: number) => (sg > 0 ? sm.wPlus : -sm.wMinus);
+
+      if (bStruct === 'arch') {
+        const archH = Math.min(26, Math.max(8, len * 0.16));
+        const segs = Math.max(8, Math.min(24, Math.round(len / 12)));
+        for (let i = 0; i < segs; i++) {
+          const u0 = i / segs, u1 = (i + 1) / segs;
+          const s0 = sampleDeckAt(u0 * len), s1 = sampleDeckAt(u1 * len);
+          const y0 = 4 * archH * u0 * (1 - u0), y1 = 4 * archH * u1 * (1 - u1);
+          for (const sg of sidesToBuild) {
+            const w0 = edgeOff(s0, sg), w1 = edgeOff(s1, sg);
+            const x0 = s0.x + s0.m.x * w0, z0 = s0.z + s0.m.z * w0;
+            const x1 = s1.x + s1.m.x * w1, z1 = s1.z + s1.m.z * w1;
+            addDeckBeam(x0, y0, z0, x1, y1, z1, 0.42, steelMat, s0, s1);
+            if (i > 0 && y0 > 1.2) addDeckBeam(x0, 0, z0, x0, y0, z0, 0.14, steelMat, s0, s0);
+          }
+          if (i > 0 && y0 > 6.5 && sidesToBuild.length === 2) {
+            const wp = edgeOff(s0, 1), wm = edgeOff(s0, -1);
+            addDeckBeam(s0.x + s0.m.x * wm, y0, s0.z + s0.m.z * wm, s0.x + s0.m.x * wp, y0, s0.z + s0.m.z * wp, 0.24, steelMat, s0, s0);
+          }
+        }
+      } else if (bStruct === 'truss') {
+        const trussH = 7.5;
+        const segs = Math.max(4, Math.min(36, Math.round(len / 12)));
+        for (let i = 0; i < segs; i++) {
+          const s0 = sampleDeckAt((i / segs) * len), s1 = sampleDeckAt(((i + 1) / segs) * len);
+          for (const sg of sidesToBuild) {
+            const w0 = edgeOff(s0, sg), w1 = edgeOff(s1, sg);
+            const x0 = s0.x + s0.m.x * w0, z0 = s0.z + s0.m.z * w0;
+            const x1 = s1.x + s1.m.x * w1, z1 = s1.z + s1.m.z * w1;
+            addDeckBeam(x0, trussH, z0, x1, trussH, z1, 0.32, steelMat, s0, s1);
+            addDeckBeam(x0, 0, z0, x0, trussH, z0, 0.24, steelMat, s0, s0);
+            if (i === segs - 1) addDeckBeam(x1, 0, z1, x1, trussH, z1, 0.24, steelMat, s1, s1);
+            if (i % 2 === 0) addDeckBeam(x0, 0, z0, x1, trussH, z1, 0.20, steelMat, s0, s1);
+            else addDeckBeam(x0, trussH, z0, x1, 0, z1, 0.20, steelMat, s0, s1);
+          }
+          if (sidesToBuild.length === 2) {
+            const wp = edgeOff(s0, 1), wm = edgeOff(s0, -1);
+            addDeckBeam(s0.x + s0.m.x * wm, trussH, s0.z + s0.m.z * wm, s0.x + s0.m.x * wp, trussH, s0.z + s0.m.z * wp, 0.24, steelMat, s0, s0);
+          }
+        }
+      } else if (bStruct === 'cable-stayed' || bStruct === 'suspension') {
+        const pylonH = Math.min(48, Math.max(18, len * 0.22));
+        const pylonUs = len >= 180 ? [0.3, 0.7] : [0.5];
+        for (const pu of pylonUs) {
+          const sp = sampleDeckAt(pu * len);
+          const wp = edgeOff(sp, 1), wm = edgeOff(sp, -1);
+          const pxP = sp.x + sp.m.x * wp, pzP = sp.z + sp.m.z * wp;
+          const pxM = sp.x + sp.m.x * wm, pzM = sp.z + sp.m.z * wm;
+          for (const sg of sidesToBuild) {
+            const wOff = edgeOff(sp, sg);
+            const px = sp.x + sp.m.x * wOff, pz = sp.z + sp.m.z * wOff;
+            addDeckBeam(px, -thick, pz, px, pylonH, pz, 0.95, plain, sp, sp);
+          }
+          if (sidesToBuild.length === 2) {
+            addDeckBeam(pxM, pylonH - 1.2, pzM, pxP, pylonH - 1.2, pzP, 0.75, plain, sp, sp);
+            addDeckBeam(pxM, pylonH * 0.55, pzM, pxP, pylonH * 0.55, pzP, 0.55, plain, sp, sp);
+          }
+          const reachSpan = len >= 180 ? len * 0.28 : len * 0.45;
+          const nCables = Math.max(3, Math.min(8, Math.round(reachSpan / 14)));
+          for (let ci = 1; ci <= nCables; ci++) {
+            const frac = ci / (nCables + 0.5);
+            const anchorY = pylonH * (0.62 + 0.34 * (1 - frac));
+            for (const dirSign of [-1, 1]) {
+              const scPos = pu * len + dirSign * frac * reachSpan;
+              if (scPos < 4 || scPos > len - 4) continue;
+              const sa = sampleDeckAt(scPos);
+              for (const sg of sidesToBuild) {
+                const wP = edgeOff(sp, sg), wA = edgeOff(sa, sg);
+                addDeckBeam(
+                  sp.x + sp.m.x * wP, anchorY, sp.z + sp.m.z * wP,
+                  sa.x + sa.m.x * wA, 0.5, sa.z + sa.m.z * wA,
+                  0.11, steelMat, sp, sa,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 교각 (교량 및 도심 고가)
+    if (isViaduct && !rawDeck.hasPiers) continue;
+    const free = len - 2 * ABUT_M;
+    const piers = free < 20 ? 0 : Math.max(1, Math.round(free / PIER_STEP_M) - 1);
+    const findPierSeg = (sPos: number): number => {
+      let idx = 1;
+      while (idx < n - 1 && along[idx] < sPos) idx++;
+      return idx;
+    };
+    for (let q = 1; q <= piers; q++) {
+      let s = ABUT_M + (free * q) / (piers + 1);
+      let k = findPierSeg(s);
+      if (rawDeck.pierBlocked) {
+        const origIdx = Math.min(rawDeck.pierBlocked.length - 1, Math.max(0, Math.round((s / Math.max(1, len)) * (rawDeck.pierBlocked.length - 1))));
+        if (rawDeck.pierBlocked[origIdx]) {
+          let resolved = false;
+          for (const shift of [10, -10]) {
+            const cand = s + shift;
+            if (cand < ABUT_M || cand > len - ABUT_M) continue;
+            const cIdx = Math.min(rawDeck.pierBlocked.length - 1, Math.max(0, Math.round((cand / Math.max(1, len)) * (rawDeck.pierBlocked.length - 1))));
+            if (!rawDeck.pierBlocked[cIdx]) { s = cand; k = findPierSeg(cand); resolved = true; break; }
+          }
+          if (!resolved) continue;
+        }
+      }
+      const f = (s - along[k - 1]) / Math.max(1e-3, along[k] - along[k - 1]);
+      const p0 = pts[k - 1], p1 = pts[k];
+      const pierLift = lifts ? lifts[k - 1] + (lifts[k] - lifts[k - 1]) * f : undefined;
+      if (isViaduct && (pierLift ?? 0) < 5.5) continue;
+      const pierAbs = absElevM ? absElevM[k - 1] + (absElevM[k] - absElevM[k - 1]) * f : undefined;
+      const cx = p0.x + (p1.x - p0.x) * f, cz = p0.z + (p1.z - p0.z) * f;
+      const tVal = tArr[k - 1] + (tArr[k] - tArr[k - 1]) * f;
+      const pierCenter: XZ = { x: cx, z: cz };
+      const m = side[k], ax = { x: m.z, z: -m.x }, hw = h * 0.7, ht = PIER_THICK_M * 0.5;
+      const corner = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([u, v]) => ({
+        x: cx + m.x * u + ax.x * v,
+        z: cz + m.z * u + ax.z * v,
+      }));
+      for (let i = 0; i < 4; i++) {
+        const a = corner[i], b = corner[(i + 1) % 4], l = dist(a, b);
+        let nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
+        if (nx * ((a.x + b.x) / 2 - cx) + nz * ((a.z + b.z) / 2 - cz) < 0) { nx = -nx; nz = -nz; }
+        const c = [[a, -thick], [a, -FOOT_M], [b, -FOOT_M], [b, -thick]] as [XZ, number][];
+        const wx = -(b.z - a.z), wz = b.x - a.x;
+        const order = wx * nx + wz * nz > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        for (const o of order) put(c[o][0].x, c[o][1], c[o][0].z, nx, 0, nz, plain, tVal, s, pierCenter, pierLift, pierAbs);
+      }
+    }
+  }
+
+  // ── 4) 산악 터널 출입구 포탈 (평지 지하차도는 위 3a에서 자체 침하 포탈 생성) ──
+  if (portals && portals.length > 0) {
+    const PORTAL_APPROACH_M = 18;
+    const APPROACH_END_H = 0.5;
+    const APPROACH_SKIRT = -1.5;
+    for (const p of portals) {
+      const fx = p.dx, fz = p.dz;
+      const rx = fz, rz = -fx;
+      const hw = p.widthM * 0.5 + 0.4;
+      const ow = hw + PORTAL_WING_W_M;
+      const hOpen = PORTAL_OPEN_H_M;
+      const hTop = hOpen + PORTAL_HEAD_EXTRA_H_M;
+      const frontF = 0.4;
+      const portalT = p.absElevM !== undefined ? DECK_ABS_T_BASE + p.absElevM : 3.0;
+      const putP = (u: number, y: number, f: number, nx: number, ny: number, nz: number, w4: number[]) => {
+        pos.push(p.x + rx * u + fx * f, y, p.z + rz * u + fz * f);
+        nor.push(nx, ny, nz);
+        gnd.push(p.x, p.z);
+        wall.push(...w4);
+        ab.push(p.x, p.z, p.x, p.z);
+        tt.push(portalT);
+        en.push(0, 0, 0);
+      };
+      const quadP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[]) => {
+        const toW = (v: [number, number, number]): [number, number, number] => [
+          p.x + rx * v[0] + fx * v[2], v[1], p.z + rz * v[0] + fz * v[2],
+        ];
+        const v0 = toW(c[0]), v1 = toW(c[1]), v2 = toW(c[2]);
+        const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+        const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+        const dotN = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
+        const order = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        for (const i of order) putP(c[i][0], c[i][1], c[i][2], nx, ny, nz, w4);
+      };
+      quadP([[-ow, hOpen, frontF], [ow, hOpen, frontF], [ow, hTop, frontF], [-ow, hTop, frontF]], fx, 0, fz, plain);
+      quadP([[-ow, hTop, frontF], [ow, hTop, frontF], [ow, hTop, -PORTAL_DEPTH_M], [-ow, hTop, -PORTAL_DEPTH_M]], 0, 1, 0, plain);
+      quadP([[ow, hOpen, -PORTAL_DEPTH_M], [-ow, hOpen, -PORTAL_DEPTH_M], [-ow, hTop, -PORTAL_DEPTH_M], [ow, hTop, -PORTAL_DEPTH_M]], -fx, 0, -fz, plain);
+      quadP([[-ow, APPROACH_SKIRT, frontF], [-hw, APPROACH_SKIRT, frontF], [-hw, hOpen, frontF], [-ow, hOpen, frontF]], fx, 0, fz, plain);
+      quadP([[hw, APPROACH_SKIRT, frontF], [ow, APPROACH_SKIRT, frontF], [ow, hOpen, frontF], [hw, hOpen, frontF]], fx, 0, fz, plain);
+      quadP([[-ow, APPROACH_SKIRT, -PORTAL_DEPTH_M], [-ow, APPROACH_SKIRT, frontF], [-ow, hTop, frontF], [-ow, hTop, -PORTAL_DEPTH_M]], -rx, 0, -rz, plain);
+      quadP([[ow, APPROACH_SKIRT, frontF], [ow, APPROACH_SKIRT, -PORTAL_DEPTH_M], [ow, hTop, -PORTAL_DEPTH_M], [ow, hTop, frontF]], rx, 0, rz, plain);
+      const wallW = 0.65;
+      const lOut = -hw - wallW, rOut = hw + wallW;
+      quadP([[lOut, APPROACH_SKIRT, frontF], [lOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [lOut, hOpen, frontF]], -rx, 0, -rz, plain);
+      quadP([[lOut, hOpen, frontF], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, hOpen, frontF]], 0, 1, 0, plain);
+      quadP([[-hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [-hw, APPROACH_SKIRT, frontF], [-hw, hOpen, frontF], [-hw, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
+      quadP([[rOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [rOut, APPROACH_SKIRT, frontF], [rOut, hOpen, frontF], [rOut, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
+      quadP([[hw, hOpen, frontF], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, hOpen, frontF]], 0, 1, 0, plain);
+      quadP([[hw, APPROACH_SKIRT, frontF], [hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [hw, hOpen, frontF]], -rx, 0, -rz, plain);
+      quadP([[-hw, 0, frontF - 0.15], [hw, 0, frontF - 0.15], [hw, hOpen, frontF - 0.15], [-hw, hOpen, frontF - 0.15]], fx, 0, fz, darkOpening);
+    }
+  }
+
+  // ── 5) RDN1 v3 도로 부속 구조물 (방음벽 · 방음터널 · 옹벽 · 가드레일 · 요금소 · 갠트리) ──
+  if (attachedProps) {
+    const glassMat = [-1, -1, -3, 0];
+    const steelMat = [-1, -1, -4, 0];
+    const putProp = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], cx: number, cz: number, zM: number | null) => {
+      pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(cx, cz); wall.push(...w4);
+      ab.push(cx, cz, cx, cz);
+      tt.push(zM !== null ? DECK_ABS_T_BASE + zM : 3.0);
+      en.push(0, 0, 0);
+    };
+    const addWallBand = (
+      p0: XZ, p1: XZ, z0: number | null, z1: number | null,
+      nx: number, nz: number, halfT: number, yBot: number, yTop: number, w4: number[],
+    ) => {
+      const qv = (c: [XZ, number | null, number, number][], fnx: number, fny: number, fnz: number) => {
+        for (const idx of [0, 1, 2, 0, 2, 3]) {
+          const [pt, zm, off, yy] = c[idx];
+          putProp(pt.x + nx * off, yy, pt.z + nz * off, fnx, fny, fnz, w4, pt.x, pt.z, zm);
+        }
+      };
+      qv([[p0, z0, halfT, yBot], [p1, z1, halfT, yBot], [p1, z1, halfT, yTop], [p0, z0, halfT, yTop]], nx, 0, nz);
+      qv([[p1, z1, -halfT, yBot], [p0, z0, -halfT, yBot], [p0, z0, -halfT, yTop], [p1, z1, -halfT, yTop]], -nx, 0, -nz);
+      qv([[p0, z0, -halfT, yTop], [p0, z0, halfT, yTop], [p1, z1, halfT, yTop], [p1, z1, -halfT, yTop]], 0, 1, 0);
+    };
+    for (const pl of attachedProps.propLines) {
+      const nPts = pl.pts.length;
+      if (nPts < 2) continue;
+      const h = pl.heightM;
+      for (let k = 1; k < nPts; k++) {
+        const p0 = pl.pts[k - 1], p1 = pl.pts[k];
+        const l = dist(p0, p1);
+        if (l < 0.3) continue;
+        const nx = -(p1.z - p0.z) / l, nz = (p1.x - p0.x) / l;
+        const z0 = pl.absElevM[k - 1] ?? null, z1 = pl.absElevM[k] ?? null;
+        if (pl.kind === 'noise_barrier') {
+          const baseH = Math.min(1.2, h * 0.35);
+          addWallBand(p0, p1, z0, z1, nx, nz, 0.16, -0.3, baseH, plain);
+          if (h > baseH + 0.1) {
+            addWallBand(p0, p1, z0, z1, nx, nz, 0.11, baseH, h, glassMat);
+            addWallBand(p0, p1, z0, z1, nx, nz, 0.14, h, h + 0.14, steelMat);
+          }
+        } else if (pl.kind === 'noise_tunnel') {
+          const halfSpan = 7.0;
+          const wallH = Math.max(4.8, h);
+          for (const sg of [-1, 1]) {
+            const q0: XZ = { x: p0.x + nx * sg * halfSpan, z: p0.z + nz * sg * halfSpan };
+            const q1: XZ = { x: p1.x + nx * sg * halfSpan, z: p1.z + nz * sg * halfSpan };
+            addWallBand(q0, q1, z0, z1, nx, nz, 0.2, -0.3, 1.4, plain);
+            addWallBand(q0, q1, z0, z1, nx, nz, 0.14, 1.4, wallH, glassMat);
+          }
+          const roofC: [XZ, number | null, number, number][] = [
+            [p0, z0, -halfSpan, wallH], [p0, z0, halfSpan, wallH], [p1, z1, halfSpan, wallH], [p1, z1, -halfSpan, wallH],
+          ];
+          for (const idx of [0, 1, 2, 0, 2, 3]) {
+            const [pt, zm, off, yy] = roofC[idx];
+            putProp(pt.x + nx * off, yy, pt.z + nz * off, 0, 1, 0, glassMat, pt.x, pt.z, zm);
+          }
+          for (const idx of [0, 2, 1, 0, 3, 2]) {
+            const [pt, zm, off, yy] = roofC[idx];
+            putProp(pt.x + nx * off, yy - 0.18, pt.z + nz * off, 0, -1, 0, steelMat, pt.x, pt.z, zm);
+          }
+        } else if (pl.kind === 'retaining_wall') {
+          addWallBand(p0, p1, z0, z1, nx, nz, 0.30, -1.5, h, plain);
+        } else if (pl.kind === 'guard_rail') {
+          addWallBand(p0, p1, z0, z1, nx, nz, 0.08, 0.42, Math.max(0.75, h), steelMat);
+        } else if (pl.kind === 'jersey_barrier') {
+          addWallBand(p0, p1, z0, z1, nx, nz, 0.24, -0.2, Math.max(0.85, h), plain);
+        }
+      }
+    }
+    for (const pp of attachedProps.propPoints) {
+      const fx = Math.cos(pp.yawRad), fz = Math.sin(pp.yawRad);
+      const rx = fz, rz = -fx;
+      const hw = Math.max(3.0, pp.widthM * 0.5);
+      const h = Math.max(4.5, pp.heightM);
+      const putBox = (u0: number, u1: number, y0: number, y1: number, f0: number, f1: number, w4: number[]) => {
+        const v = (u: number, y: number, f: number): [number, number, number] => [
+          pp.x + rx * u + fx * f, y, pp.z + rz * u + fz * f,
+        ];
+        const face = (c: [number, number, number][], fnx: number, fny: number, fnz: number) => {
+          const v0 = c[0], v1 = c[1], v2 = c[2];
+          const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+          const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+          const dotN = (e1y * e2z - e1z * e2y) * fnx + (e1z * e2x - e1x * e2z) * fny + (e1x * e2y - e1y * e2x) * fnz;
+          const order = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+          for (const idx of order) {
+            putProp(c[idx][0], c[idx][1], c[idx][2], fnx, fny, fnz, w4, pp.x, pp.z, pp.absElevM);
+          }
+        };
+        face([v(u0, y0, f1), v(u1, y0, f1), v(u1, y1, f1), v(u0, y1, f1)], fx, 0, fz);
+        face([v(u1, y0, f0), v(u0, y0, f0), v(u0, y1, f0), v(u1, y1, f0)], -fx, 0, -fz);
+        face([v(u1, y0, f1), v(u1, y0, f0), v(u1, y1, f0), v(u1, y1, f1)], rx, 0, rz);
+        face([v(u0, y0, f0), v(u0, y0, f1), v(u0, y1, f1), v(u0, y1, f0)], -rx, 0, -rz);
+        face([v(u0, y1, f1), v(u1, y1, f1), v(u1, y1, f0), v(u0, y1, f0)], 0, 1, 0);
+        face([v(u0, y0, f0), v(u1, y0, f0), v(u1, y0, f1), v(u0, y0, f1)], 0, -1, 0);
+      };
+      if (pp.kind === 'gantry') {
+        putBox(-hw - 0.55, -hw - 0.05, -0.5, h, -0.28, 0.28, steelMat);
+        putBox(hw + 0.05, hw + 0.55, -0.5, h, -0.28, 0.28, steelMat);
+        putBox(-hw - 0.55, hw + 0.55, h - 1.1, h, -0.35, 0.35, steelMat);
+        putBox(-hw * 0.75, hw * 0.75, h - 1.4, h + 0.35, 0.35, 0.45, glassMat);
+      } else if (pp.kind === 'toll_booth') {
+        const canopyW = hw + 1.4;
+        putBox(-canopyW, canopyW, h - 0.9, h, -4.0, 4.0, plain);
+        putBox(-canopyW - 0.08, canopyW + 0.08, h - 1.05, h + 0.08, -4.08, -3.92, steelMat);
+        putBox(-canopyW - 0.08, canopyW + 0.08, h - 1.05, h + 0.08, 3.92, 4.08, steelMat);
+        putBox(-canopyW + 0.3, -canopyW + 1.0, -0.5, h - 0.9, -0.45, 0.45, plain);
+        putBox(canopyW - 1.0, canopyW - 0.3, -0.5, h - 0.9, -0.45, 0.45, plain);
+        const nIslands = Math.max(1, Math.min(6, Math.round(pp.widthM / 6.5)));
+        for (let ii = 0; ii < nIslands; ii++) {
+          const u = nIslands === 1 ? 0 : -hw * 0.7 + (ii / (nIslands - 1)) * (hw * 1.4);
+          putBox(u - 0.65, u + 0.65, -0.3, 2.7, -2.2, 2.2, plain);
+        }
+      }
+    }
+  }
+
+  const count = tt.length;
+  if (count === 0) return null;
+  return {
+    positions: Float32Array.from(pos),
+    normals: Float32Array.from(nor),
+    groundPos: Float32Array.from(gnd),
+    wallCoords: Float32Array.from(wall),
+    styles: new Float32Array(count).fill(DECK_STYLE),
+    buildingCount: 0,
+    vertexCount: count,
+    deckAB: Float32Array.from(ab),
+    deckT: Float32Array.from(tt),
+    deckEnd: Float32Array.from(en),
+  };
+}

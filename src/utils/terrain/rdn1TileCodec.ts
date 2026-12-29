@@ -1,16 +1,21 @@
 /**
- * rdn1TileCodec.ts — 사전 계산된 3D 위상 도로망(RDN1 v1/v2) 바이너리 타일 디코더.
+ * rdn1TileCodec.ts — 사전 계산된 3D 위상 도로망(RDN1 v1/v2/v3) 바이너리 타일 디코더.
  *
- * Python 빌더(`tools/geo/build-road-network-pmtiles.py`)가 생성한 `RDN1` v1/v2 규격을 해석합니다:
+ * Python 빌더(`tools/geo/build-road-network-pmtiles.py`)가 생성한 `RDN1` v1/v2/v3 규격을 해석합니다:
  * - Header (32B, Little-Endian):
- *   magic="RDN1"(4B), version(u8: 1|2), zoom(u8), flags(u16: bit0=hasZ, bit1=globalBaked),
+ *   magic="RDN1"(4B), version(u8: 1|2|3), zoom(u8), flags(u16: bit0=hasZ, bit1=globalBaked, bit2=hasProps),
  *   tileLat(f64), tileLon(f64), edgeCount(u32), junctionCount(u32)
  * - Junctions (junctionCount * 12B):
  *   dLat(f32), dLon(f32), elevDm(i16, -32768=없음), degree(u16)
  * - Edges:
- *   Header (12B): uNode(u16), vNode(u16), widthDm(u16), clsId(u8), flags(u8), lanes(u8), layer(i8), ptCount(u16)
+ *   Header (12B): uNode(u16), vNode(u16), widthDm(u16), clsId(u8: low4=class, high4=bridgeStruct),
+ *                 flags(u8), lanes(u8), layer(i8), ptCount(u16)
  *   Vertices v1 (10B): dLat(f32), dLon(f32), zDm(i16)
- *   Vertices v2 (12B): dLat(f32), dLon(f32), zDm(i16), liftDm(u8, 0.1m), bankQ(i8, 0.25deg)
+ *   Vertices v2/v3 (12B): dLat(f32), dLon(f32), zDm(i16), liftDm(u8, 0.1m), bankQ(i8, 0.25deg)
+ * - Props (v3, hFlags & 4 일 때 후미에 포함):
+ *   PropHeader (8B): propLineCount(u32), propPointCount(u32)
+ *   PropLines: Header (5B) <BBBH (kind, heightDm, flags, ptCount) + Verts (10B) <ffh (dLat, dLon, zDm)
+ *   PropPoints (16B): <ffhBBBBH (dLat, dLon, zDm, kind, heightDm, width2Dm[0.2m], flags, yawCdeg[0.01deg])
  */
 import { gunzipSync } from 'fflate';
 
@@ -19,11 +24,19 @@ export const RDN1_JUNC_SIZE = 12;
 export const RDN1_EDGE_SIZE = 12;
 export const RDN1_VERT_V1_SIZE = 10;
 export const RDN1_VERT_V2_SIZE = 12;
+export const RDN1_PROP_HDR_SIZE = 8;
+export const RDN1_PROP_LINE_SIZE = 5;
+export const RDN1_PROP_LINE_VERT_SIZE = 10;
+export const RDN1_PROP_PT_SIZE = 16;
 export const RDN1_NO_NODE = 0xffff;
 const NO_ELEV_DM = -32768;
 
 export const RDN1_HFLAG_HAS_Z = 1;
 export const RDN1_HFLAG_GLOBAL_BAKED = 2;
+export const RDN1_HFLAG_HAS_PROPS = 4;
+
+export const RDN1_PROP_FLAG_HAS_Z = 1;
+export const RDN1_PROP_FLAG_ON_DECK = 2;
 
 export const RDN1_FLAG_BRIDGE = 1;
 export const RDN1_FLAG_TUNNEL = 2;
@@ -44,6 +57,32 @@ export const RDN1_CLASS_NAMES = [
   'service',
 ] as const;
 
+export const RDN1_BRIDGE_STRUCTS = [
+  'beam',
+  'arch',
+  'truss',
+  'cable-stayed',
+  'suspension',
+] as const;
+export type Rdn1BridgeStruct = (typeof RDN1_BRIDGE_STRUCTS)[number];
+
+export const RDN1_PROP_LINE_KINDS = [
+  'none',
+  'noise_barrier',
+  'noise_tunnel',
+  'retaining_wall',
+  'guard_rail',
+  'jersey_barrier',
+] as const;
+export type Rdn1PropLineKind = (typeof RDN1_PROP_LINE_KINDS)[number];
+
+export const RDN1_PROP_POINT_KINDS = [
+  'none',
+  'toll_booth',
+  'gantry',
+] as const;
+export type Rdn1PropPointKind = (typeof RDN1_PROP_POINT_KINDS)[number];
+
 export interface Rdn1Junction {
   lat: number;
   lon: number;
@@ -56,25 +95,46 @@ export interface Rdn1Edge {
   vNode: number;
   widthM: number;
   cls: (typeof RDN1_CLASS_NAMES)[number];
+  /** v3 전용: 교량 상부 구조 형식 (beam | arch | truss | cable-stayed | suspension). */
+  bridgeStruct: Rdn1BridgeStruct;
   bridge: boolean;
   tunnel: boolean;
   ramp: boolean;
   noSidewalk: boolean;
-  /** v2 글로벌 3D 솔버가 3D 상판(고가 본선 + 접속 합류 램프)으로 확정한 엣지 여부. */
+  /** v2/v3 글로벌 3D 솔버가 3D 상판(고가 본선 + 접속 합류 램프)으로 확정한 엣지 여부. */
   bakedDeck: boolean;
   oneway: -1 | 0 | 1;
   lanes: number;
   layer: number;
   /** [lat, lon, zM | null] */
   pts: [number, number, number | null][];
-  /** v2 전용: 정점별 지면 대비 띄움 높이(m). */
+  /** v2/v3 전용: 정점별 지면 대비 띄움 높이(m). */
   lifts?: number[];
-  /** v2 전용: 정점별 곡선부 편경사/뱅크각(deg). */
+  /** v2/v3 전용: 정점별 곡선부 편경사/뱅크각(deg). */
   banksDeg?: number[];
 }
 
+export interface Rdn1PropLine {
+  kind: Rdn1PropLineKind;
+  heightM: number;
+  onDeck: boolean;
+  /** [lat, lon, zM | null] */
+  pts: [number, number, number | null][];
+}
+
+export interface Rdn1PropPoint {
+  lat: number;
+  lon: number;
+  zM: number | null;
+  kind: Rdn1PropPointKind;
+  heightM: number;
+  widthM: number;
+  yawDeg: number;
+  onDeck: boolean;
+}
+
 export interface Rdn1TileData {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   zoom: number;
   hasZ: boolean;
   globalBaked: boolean;
@@ -82,6 +142,10 @@ export interface Rdn1TileData {
   tileLon: number;
   junctions: Rdn1Junction[];
   edges: Rdn1Edge[];
+  /** v3 전용: 방음벽·방음터널·옹벽·가드레일 등 선형 도로 구조물. */
+  propLines?: Rdn1PropLine[];
+  /** v3 전용: 요금소·톨 갠트리 등 점형 도로 구조물. */
+  propPoints?: Rdn1PropPoint[];
 }
 
 export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
@@ -102,7 +166,7 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
 
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const version = dv.getUint8(4);
-    if (version !== 1 && version !== 2) return null;
+    if (version !== 1 && version !== 2 && version !== 3) return null;
     const zoom = dv.getUint8(5);
     const hFlags = dv.getUint16(6, true);
     const tileLat = dv.getFloat64(8, true);
@@ -134,7 +198,10 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
       const uNode = dv.getUint16(off, true);
       const vNode = dv.getUint16(off + 2, true);
       const widthM = dv.getUint16(off + 4, true) * 0.1;
-      const clsId = dv.getUint8(off + 6);
+      const rawCls = dv.getUint8(off + 6);
+      const clsId = rawCls & 0x0f;
+      const bridgeStruct: Rdn1BridgeStruct =
+        version >= 3 ? (RDN1_BRIDGE_STRUCTS[(rawCls >> 4) & 0x0f] ?? 'beam') : 'beam';
       const ef = dv.getUint8(off + 7);
       const lanes = dv.getUint8(off + 8);
       const layer = dv.getInt8(off + 9);
@@ -160,6 +227,7 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
         vNode,
         widthM,
         cls: RDN1_CLASS_NAMES[clsId] ?? 'minor',
+        bridgeStruct,
         bridge: (ef & RDN1_FLAG_BRIDGE) !== 0,
         tunnel: (ef & RDN1_FLAG_TUNNEL) !== 0,
         ramp: (ef & RDN1_FLAG_RAMP) !== 0,
@@ -174,8 +242,65 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
       });
     }
 
+    let propLines: Rdn1PropLine[] | undefined;
+    let propPoints: Rdn1PropPoint[] | undefined;
+    if ((hFlags & RDN1_HFLAG_HAS_PROPS) !== 0 && off + RDN1_PROP_HDR_SIZE <= bytes.byteLength) {
+      const propLineCount = dv.getUint32(off, true);
+      const propPointCount = dv.getUint32(off + 4, true);
+      off += RDN1_PROP_HDR_SIZE;
+
+      propLines = [];
+      for (let i = 0; i < propLineCount; i++) {
+        if (off + RDN1_PROP_LINE_SIZE > bytes.byteLength) return null;
+        const kindId = dv.getUint8(off);
+        const heightM = dv.getUint8(off + 1) * 0.1;
+        const pf = dv.getUint8(off + 2);
+        const ptCount = dv.getUint16(off + 3, true);
+        off += RDN1_PROP_LINE_SIZE;
+        if (off + ptCount * RDN1_PROP_LINE_VERT_SIZE > bytes.byteLength) return null;
+        const pts: [number, number, number | null][] = new Array(ptCount);
+        for (let k = 0; k < ptCount; k++) {
+          const dLat = dv.getFloat32(off, true);
+          const dLon = dv.getFloat32(off + 4, true);
+          const zDm = dv.getInt16(off + 8, true);
+          off += RDN1_PROP_LINE_VERT_SIZE;
+          pts[k] = [tileLat + dLat, tileLon + dLon, zDm === NO_ELEV_DM ? null : zDm * 0.1];
+        }
+        propLines.push({
+          kind: RDN1_PROP_LINE_KINDS[kindId] ?? 'none',
+          heightM,
+          onDeck: (pf & RDN1_PROP_FLAG_ON_DECK) !== 0,
+          pts,
+        });
+      }
+
+      propPoints = [];
+      for (let i = 0; i < propPointCount; i++) {
+        if (off + RDN1_PROP_PT_SIZE > bytes.byteLength) return null;
+        const dLat = dv.getFloat32(off, true);
+        const dLon = dv.getFloat32(off + 4, true);
+        const zDm = dv.getInt16(off + 8, true);
+        const kindId = dv.getUint8(off + 10);
+        const heightM = dv.getUint8(off + 11) * 0.1;
+        const widthM = dv.getUint8(off + 12) * 0.2;
+        const pf = dv.getUint8(off + 13);
+        const yawDeg = dv.getUint16(off + 14, true) * 0.01;
+        off += RDN1_PROP_PT_SIZE;
+        propPoints.push({
+          lat: tileLat + dLat,
+          lon: tileLon + dLon,
+          zM: zDm === NO_ELEV_DM ? null : zDm * 0.1,
+          kind: RDN1_PROP_POINT_KINDS[kindId] ?? 'none',
+          heightM,
+          widthM,
+          yawDeg,
+          onDeck: (pf & RDN1_PROP_FLAG_ON_DECK) !== 0,
+        });
+      }
+    }
+
     return {
-      version: version as 1 | 2,
+      version: version as 1 | 2 | 3,
       zoom,
       hasZ: (hFlags & RDN1_HFLAG_HAS_Z) !== 0,
       globalBaked: (hFlags & RDN1_HFLAG_GLOBAL_BAKED) !== 0,
@@ -183,6 +308,8 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
       tileLon,
       junctions,
       edges,
+      propLines,
+      propPoints,
     };
   } catch {
     return null;

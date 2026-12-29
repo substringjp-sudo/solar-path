@@ -9,6 +9,7 @@
  */
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
 import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
@@ -331,6 +332,8 @@ export class WebGpuSceneWorld {
   private natureTex: MinimalGPUTexture;
   private bldHeightTex: MinimalGPUTexture;
   private bldHeightValid = false;
+  private deckHeightTex: MinimalGPUTexture;
+  private deckHeightValid = false;
   private readonly cloudHalfPlaceholderTex: MinimalGPUTexture;
   private readonly cloudHalfPlaceholderView: unknown;
   private cloudHalfView: unknown | null = null;
@@ -384,6 +387,7 @@ export class WebGpuSceneWorld {
     this.landcoverTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
     this.natureTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
     this.bldHeightTex = createPlaceholderR16Texture(device, 'ForeScape.BldHeightPlaceholder');
+    this.deckHeightTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.DeckHeightPlaceholder');
     this.cloudHalfPlaceholderTex = createPlaceholderRgba16FTexture(device, 'ForeScape.CloudHalfPlaceholder');
     this.cloudHalfPlaceholderView = this.cloudHalfPlaceholderTex.createView();
 
@@ -454,6 +458,7 @@ export class WebGpuSceneWorld {
         { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 3, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 4, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 5, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const terrainPipelineLayout = device.createPipelineLayout({
@@ -461,12 +466,13 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout, this.terrainBindGroupLayout],
     });
 
-    // 건물 그림자 전용 @group(1): 메타 유니폼 + 건물 높이맵
+    // 건물·고가도로·교각 그림자 전용 @group(1)/@group(2): 메타 유니폼 + 건물 높이맵 + 교량/교각 높이맵
     this.buildingShadowBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.BuildingShadowBGL',
       entries: [
         { binding: 0, visibility: GPU_SHADER_STAGE.FRAGMENT, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const buildingPipelineLayout = device.createPipelineLayout({
@@ -652,7 +658,7 @@ export class WebGpuSceneWorld {
     });
 
     // 5) 다리 상판 및 가로등(입체 + 밤 빛점)
-    this.bridgeDecks = new WebGpuBridgeDecks(device, format, this.bindGroupLayout);
+    this.bridgeDecks = new WebGpuBridgeDecks(device, format, this.bindGroupLayout, this.buildingShadowBindGroupLayout);
     this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
 
     this.rebuildBindGroup();
@@ -692,6 +698,7 @@ export class WebGpuSceneWorld {
         { binding: 2, resource: this.natureTex.createView() },
         { binding: 3, resource: this.bldHeightTex.createView() },
         { binding: 4, resource: this.cloudHalfView ?? this.cloudHalfPlaceholderView },
+        { binding: 5, resource: this.deckHeightTex.createView() },
       ],
     });
   }
@@ -718,6 +725,7 @@ export class WebGpuSceneWorld {
       entries: [
         { binding: 0, resource: { buffer: this.buildingShadowUniformBuffer } },
         { binding: 1, resource: this.bldHeightTex.createView() },
+        { binding: 2, resource: this.deckHeightTex.createView() },
       ],
     });
   }
@@ -906,12 +914,31 @@ export class WebGpuSceneWorld {
     this.streetLamps.setDecks(mesh?.bridges);
 
     const prevBldHeight = this.bldHeightTex;
+    const prevDeckHeight = this.deckHeightTex;
+    const deckRgba = mesh?.bridges && mesh.bridges.length > 0
+      ? buildDeckHeightRgba(mesh.bridges, BLD_HEIGHT_HALF_M, DECK_HEIGHT_TEX_SIZE)
+      : null;
+    if (deckRgba) {
+      this.deckHeightTex = uploadRgba8Texture(
+        this.device,
+        deckRgba,
+        DECK_HEIGHT_TEX_SIZE,
+        DECK_HEIGHT_TEX_SIZE,
+        'ForeScape.DeckHeightTex',
+      );
+      this.deckHeightValid = true;
+    } else {
+      this.deckHeightTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.DeckHeightPlaceholder');
+      this.deckHeightValid = false;
+    }
+
     if (!mesh || mesh.vertexCount <= 0) {
       this.bldHeightTex = createPlaceholderR16Texture(this.device, 'ForeScape.BldHeightPlaceholder');
       this.bldHeightValid = false;
       this.rebuildTerrainBindGroup();
       this.rebuildBuildingShadowBindGroup();
       try { prevBldHeight.destroy(); } catch { /* ignore */ }
+      try { prevDeckHeight.destroy(); } catch { /* ignore */ }
       return;
     }
 
@@ -920,6 +947,7 @@ export class WebGpuSceneWorld {
     this.rebuildTerrainBindGroup();
     this.rebuildBuildingShadowBindGroup();
     try { prevBldHeight.destroy(); } catch { /* ignore */ }
+    try { prevDeckHeight.destroy(); } catch { /* ignore */ }
 
     const styles = mesh.styles && mesh.styles.length === mesh.vertexCount
       ? mesh.styles
@@ -1075,7 +1103,7 @@ export class WebGpuSceneWorld {
     d[44] = this.urbanMeta.halfM;
     d[45] = this.urbanMeta.valid ? 1 : 0;
     d[46] = this.urbanMeta.paveHalfM;
-    d[47] = this.urbanMeta.paveValid ? 1 : 0;
+    d[47] = this.urbanMeta.paveValid ? (this.solidRoads.active ? 2 : 1) : 0;   // 2 = 입체 도로가 놓임(땅에 도로를 칠하지 않음)
 
     writeAirRegion(d, WORLD_AIR_OFFSET, params.airRegion);
 
@@ -1104,7 +1132,7 @@ export class WebGpuSceneWorld {
     bs[0] = BLD_HEIGHT_HALF_M;
     bs[1] = bldShadowActive;
     bs[2] = BLD_HEIGHT_SIZE;
-    bs[3] = 0;
+    bs[3] = this.deckHeightValid ? 1 : 0;
     bs[4] = params.roofRegion[0];
     bs[5] = params.roofRegion[1];
     bs[6] = params.roofRegion[2];
@@ -1148,9 +1176,9 @@ export class WebGpuSceneWorld {
       pass.drawIndexed(fr.indexCount, 1, 0, 0, 0);
     }
 
-    // 2.5) 물길 시험판 다리 상판 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
+    // 2.5) 다리 · 고가도로 상판 및 교각 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
     if (this.hasDem()) {
-      this.bridgeDecks.encode(pass, this.worldBindGroup);
+      this.bridgeDecks.encode(pass, this.worldBindGroup, this.buildingShadowBindGroup);
     }
 
     // 3) 근거리 3D 건물 + 3D 창문 내부 & 하늘 반사
@@ -1233,6 +1261,7 @@ export class WebGpuSceneWorld {
     try { this.landcoverTex.destroy(); } catch { /* ignore */ }
     try { this.natureTex.destroy(); } catch { /* ignore */ }
     try { this.bldHeightTex.destroy(); } catch { /* ignore */ }
+    try { this.deckHeightTex.destroy(); } catch { /* ignore */ }
     try { this.cloudHalfPlaceholderTex.destroy(); } catch { /* ignore */ }
     try { this.terrainExtraUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.buildingShadowUniformBuffer.destroy(); } catch { /* ignore */ }
