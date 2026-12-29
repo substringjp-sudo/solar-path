@@ -18,6 +18,7 @@ import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
 import { loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { applyRoadGraph, type RoadMask } from './roadMask';
+import type { PitList } from './roadPits';
 import { loadTrafficSignals, type StreetPropInstances } from './streetProps';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -554,7 +555,7 @@ export interface UrbanMaskResult {
    * 2026-11-18 포장 지도(관측자 둘레 ±paveHalfM, paveSize²) — 칸마다 [시멘트 바닥, 활주로(255 = 지하차도 구멍)] 0~255 두 바이트(행=+Z 남쪽, 열=+X 동쪽).
    * 시멘트 = 건물 둘레 PAVE_BUILDING_APRON_M + 도로 가장자리(인도), 아스팔트 = 도로 폭(종류별 ROAD_WIDTH_M). 없으면 undefined.
    */
-  pave?: { size: number; halfM: number; data: Uint8Array; lamp?: Uint8Array };
+  pave?: { size: number; halfM: number; data: Uint8Array; lamp?: Uint8Array; pits?: PitList };
   /** 2026-11-18 큰 도로 가로등 자리(동 x, 남 z, m) 쌍. 관측자 둘레 ±PAVE_HALF_M. */
   lamps?: Float32Array;
   /** 2026-11-23 각 가로등이 도로 안쪽을 향하는 단위 방향(dx, dz) 쌍. */

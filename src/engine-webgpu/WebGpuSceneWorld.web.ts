@@ -21,6 +21,7 @@ import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuBridgeDecks } from './WebGpuBridgeDecks.web';
 import { WebGpuRoads } from './WebGpuRoads.web';
 import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
+import { PIT_VEC4S } from '../utils/buildings/roadPits';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import {
@@ -41,7 +42,7 @@ const WORLD_HAZE_OFFSET = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
 const WORLD_UNIFORM_FLOATS = WORLD_HAZE_OFFSET + HAZE_FLOATS;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
 // TerrainExtraUniforms: 3 x vec4<f32> = 12 floats = 48 bytes (landcoverMeta + bldHeightMeta + biomeMeta)
-const TERRAIN_EXTRA_FLOATS = 12;
+const TERRAIN_EXTRA_FLOATS = 16 + PIT_VEC4S * 4;   // 뒤쪽 = 지하차도 구덩이(roadMask.ts)
 const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
 // BuildingExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (bldHeightMeta + roofRegion)
 const BLD_SHADOW_UNIFORM_FLOATS = 8;
@@ -813,6 +814,9 @@ export class WebGpuSceneWorld {
       }
       this.paveTex = uploadRgba8Texture(this.device, pRgba, pn, pn, 'ForeScape.PaveTex');
       paveHalfM = mask.pave.halfM;
+      this.terrainExtraData[12] = mask.pave.pits?.reachM ?? 1e6;
+      this.terrainExtraData.fill(0, 16);
+      if (mask.pave.pits) this.terrainExtraData.set(mask.pave.pits.vec4s, 16);
       paveValid = true;
     } else {
       this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');

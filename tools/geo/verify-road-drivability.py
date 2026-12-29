@@ -10,6 +10,7 @@ Audits an RDN1 (v1/v2/v3) PMTiles v3 archive for real-world drivability metrics:
   5. Explicit RDN1 junction Z-step continuity (deck-to-ground, deck-to-deck, ground-to-ground)
   6. Crossing vertical clearance (deck-vs-deck and deck-vs-ground non-sharing crossings)
   7. Tunnel portal continuity (connected portals and Z-step at portals)
+  8. Problem places with coordinates: sharp kinks, ground roads over open underpass pits, steep underpass ramps
 
 Pure Python stdlib (no external packages required).
 """
@@ -33,6 +34,11 @@ CLS_NAMES = [
     "tertiary",
     "minor",
     "service",
+    "rail",
+    "subway",
+    "light_rail",
+    "monorail",
+    "tram",
 ]
 
 EF_BRIDGE = 1
@@ -334,9 +340,71 @@ def seg_intersect_2d(
     return None
 
 
+KINK_DEG = 50.0
+PIT_DEEP_M = 1.0
+PIT_OVERLAP_M = 1.0
+PIT_GRADE = 0.16
+
+
+def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, float, str]]]:
+    """눈으로 봐야 할 곳: 이름 → [(정도, lat, lon, 도로 종류)] 심한 순. 새 지역을 구운 뒤 이 목록만 확인하면 됩니다."""
+    if not edges:
+        return {}
+    lat0, lon0 = edges[0].pts[0][0], edges[0].pts[0][1]
+    kx, ky = 111320.0 * math.cos(math.radians(lat0)), 111320.0
+    xy = lambda q: ((q[1] - lon0) * kx, (q[0] - lat0) * ky)
+    name = lambda e: CLS_NAMES[e.cls_id] if e.cls_id < len(CLS_NAMES) else str(e.cls_id)
+    out: Dict[str, List[Tuple[float, float, float, str]]] = {"kink": [], "pit_overlap": [], "pit_steep": []}
+    CELL = 40.0
+    grid: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = defaultdict(list)
+    pits = []
+    for e in edges:
+        p = [xy(q) for q in e.pts]
+        if e.is_baked_deck and e.layer < 0 and not e.is_tunnel:
+            pits.append((e, p))
+        elif not e.is_tunnel and not e.is_baked_deck and e.layer >= 0:
+            for a, b in zip(p, p[1:]):
+                m = max(1, math.ceil(math.dist(a, b) / 6.0))
+                for k in range(m + 1):
+                    x, y = a[0] + (b[0] - a[0]) * k / m, a[1] + (b[1] - a[1]) * k / m
+                    grid[(math.floor(x / CELL), math.floor(y / CELL))].append((x, y, e.width_m))
+        if e.is_ramp or e.ef & (EF_ONEWAY | EF_REV_ONEWAY):
+            worst = (0.0, 0)
+            for i in range(1, len(p) - 1):
+                l1, l2 = math.dist(p[i - 1], p[i]), math.dist(p[i], p[i + 1])
+                if l1 < 0.3 or l2 < 0.3:
+                    continue
+                c = ((p[i][0] - p[i - 1][0]) * (p[i + 1][0] - p[i][0]) + (p[i][1] - p[i - 1][1]) * (p[i + 1][1] - p[i][1])) / (l1 * l2)
+                worst = max(worst, (math.degrees(math.acos(max(-1.0, min(1.0, c)))), i))
+            if worst[0] > KINK_DEG:
+                out["kink"].append((worst[0], e.pts[worst[1]][0], e.pts[worst[1]][1], name(e)))
+    for e, p in pits:
+        over, steep = (0.0, 0), (0.0, 0)
+        for i, (x, y) in enumerate(p):
+            if i:
+                l = math.dist(p[i - 1], p[i])
+                if l > 1.0:
+                    steep = max(steep, (abs(e.pts[i][3] - e.pts[i - 1][3]) / l, i))
+            if e.pts[i][3] < PIT_DEEP_M:
+                continue
+            cx, cy = math.floor(x / CELL), math.floor(y / CELL)
+            for a in (-1, 0, 1):
+                for b in (-1, 0, 1):
+                    for gx, gy, gw in grid.get((cx + a, cy + b), ()):
+                        over = max(over, ((e.width_m + gw) * 0.5 - math.hypot(gx - x, gy - y), i))
+        for key, (v, i), lim in (("pit_overlap", over, PIT_OVERLAP_M), ("pit_steep", steep, PIT_GRADE)):
+            if v > lim:
+                out[key].append((v, e.pts[i][0], e.pts[i][1], name(e)))
+    for v in out.values():
+        v.sort(reverse=True)
+    out["_pits"] = [(float(len(pits)), 0.0, 0.0, "")]
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="Audit RDN1 PMTiles road drivability.")
     parser.add_argument("pmtiles", help="Path to RDN1 .pmtiles file")
+    parser.add_argument("--list", type=int, default=3, help="Problem places to print per kind")
     parser.add_argument("--json", dest="json_out", help="Optional path to write JSON summary")
     args = parser.parse_args()
 
@@ -807,6 +875,20 @@ def main():
         f"Both portals connected: {tunnel_chains_both:,} | "
         f"One portal connected: {tunnel_chains_one:,} | Isolated: {tunnel_chains_zero:,}"
     )
+
+    # 개요(z11 · z9) 타일은 같은 길의 간단한 사본이라 뺌
+    top = max(e.tile_id for e in unique_edges)
+    z = 0
+    while (4 ** (z + 1) - 1) // 3 <= top:
+        z += 1
+    places = problem_places([e for e in unique_edges if e.tile_id >= (4 ** z - 1) // 3])
+    n_pits = int(places.pop("_pits")[0][0]) if places else 0
+    label = {"kink": f"sharp kinks > {KINK_DEG:.0f} deg", "pit_overlap": f"ground road over open pit > {PIT_OVERLAP_M:.0f} m (of {n_pits:,})", "pit_steep": f"underpass ramp > {PIT_GRADE * 100:.0f} %"}
+    print(f"\n[9] Problem Places (z{z} only, worst first)")
+    for key, rows in places.items():
+        print(f"  {label[key]}: {len(rows):,}")
+        for v, la, lo, c in rows[: args.list]:
+            print(f"    {la:.5f},{lo:.5f}  {v * 100 if key == 'pit_steep' else v:.1f}  {c}")
 
 
 if __name__ == "__main__":

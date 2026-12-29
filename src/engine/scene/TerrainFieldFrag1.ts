@@ -12,6 +12,7 @@ import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragComm
 import { AMB_TILE_GLSL } from './terrainAmbient';
 import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
 import { ROAD_FRAG_GLSL } from './roadSurfaceGlsl';
+import { PIT_GLSL, PIT_VEC4S } from '../../utils/buildings/roadPits';
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
@@ -125,6 +126,9 @@ ${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uPaveTex;
 uniform float uPaveValid;
 uniform float uPaveHalfM;
+uniform vec4 uPits[${PIT_VEC4S}];
+uniform float uPitReach;
+${PIT_GLSL}
 // 포장 지도(R 시멘트, G 아스팔트, B 고해상도 물)를 읽습니다. 범위 밖과 가장자리는 0 으로 줄입니다.
 ${NEAR_GROUND_READ_GLSL}
 ${ROAD_FRAG_GLSL}

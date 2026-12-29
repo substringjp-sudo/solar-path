@@ -45,6 +45,7 @@ import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/wea
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms, natureOn, nearDetailDefines, nearDetailOn, terrainDefines } from './terrainLook';
 import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
+import { PIT_VEC4S } from '../../utils/buildings/roadPits';
 import { ROAD_FLOATS, type RoadMesh } from '../../utils/buildings/roadSurfaceMesh';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
@@ -385,6 +386,8 @@ export function createTerrainField(opts: {
       uPaveTex: { value: emptyUrbanTex },
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
+      uPits: { value: new Float32Array(PIT_VEC4S * 4) },
+      uPitReach: { value: 1e6 },
       uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
       uBldHeightTex: { value: emptyUrbanTex },
       uBldHeightValid: { value: 0 },
@@ -777,6 +780,8 @@ export function createTerrainField(opts: {
         activePaveVScale = pn / rows;
         material.uniforms.uPaveTex.value = activePaveTex;
         material.uniforms.uPaveHalfM.value = mask.pave.halfM;
+        material.uniforms.uPits.value = mask.pave.pits?.vec4s ?? new Float32Array(PIT_VEC4S * 4);
+        material.uniforms.uPitReach.value = mask.pave.pits?.reachM ?? 1e6;
         material.uniforms.uPaveValid.value = 1;
       } else {
         material.uniforms.uPaveValid.value = 0;

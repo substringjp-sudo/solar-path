@@ -9,6 +9,7 @@
  * - Bruneton 물리 조명 · 경계층 연무 · 공중 원근 적용
  */
 import { DECK_HEIGHT_MAX_M } from '../../utils/buildings/bridgeDecks';
+import { PIT_VEC4S, PIT_WGSL } from '../../utils/buildings/roadPits';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
@@ -33,9 +34,13 @@ struct TerrainExtraUniforms {
   bldHeightMeta: vec4<f32>,
   // x: aridity, y: tropical, z: boreal, w: treelineM
   biomeMeta: vec4<f32>,
+  // 지하차도 구덩이(roadMask.ts PitList)
+  pitReach: vec4<f32>,
+  pits: array<vec4<f32>, ${PIT_VEC4S}>,
 };
 
 @group(1) @binding(0) var<uniform> terrainExtra: TerrainExtraUniforms;
+${PIT_WGSL}
 @group(1) @binding(1) var landcoverTex: texture_2d<f32>;
 @group(1) @binding(2) var natureTex: texture_2d<f32>;
 @group(1) @binding(3) var bldHeightTex: texture_2d<f32>;
@@ -826,9 +831,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let cloudShadow = light.cloudT;
 
   let urban = sampleUrbanMask(in.groundXZ);
-  var pave = samplePaveMask(in.groundXZ);
-  if (pave.g > 0.90) { discard; }
-  pave.g *= 1.0 - smoothstep(0.80, 0.815, pave.g);   // 0.80 ~ 0.90 은 지하차도 구멍까지의 거리(roadMask.ts) — 포장이 아님
+  let pave = samplePaveMask(in.groundXZ);
+  if (rmInPit(in.groundXZ, pave.g)) { discard; }
   let lc = sampleSurfaceLandcover(in.groundXZ);
 
   let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));
