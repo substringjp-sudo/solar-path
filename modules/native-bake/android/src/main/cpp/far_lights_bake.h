@@ -67,7 +67,7 @@ static inline std::vector<uint8_t> buildFarLightsAndLampsPacked(
   const double outerM = scalars[6];
   const uint32_t maxLamps = scalars[7] > 0.0 ? (uint32_t)scalars[7] : 120000U;
 
-  const double mPerDegLat = 110574.0;
+  const double mPerDegLat = 111320.0;
   const double mPerDegLon = 111320.0 * std::cos(lat0 * FL_PI / 180.0);
 
   std::vector<float> positions;
@@ -213,7 +213,7 @@ static inline std::vector<uint8_t> buildCityLightPointsPacked(
   const double CELL_DEG = 0.1;
 
   const double cosLat = std::max(0.05, std::cos(lat0 * FL_PI / 180.0));
-  const double mPerDegLat = 110574.0;
+  const double mPerDegLat = 111320.0;
   const double mPerDegLon = 111320.0 * std::cos(lat0 * FL_PI / 180.0);
   const double dLat = maxDistKm / 111.2;
   const double dLon = maxDistKm / (111.2 * cosLat);

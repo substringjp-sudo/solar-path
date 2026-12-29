@@ -18,7 +18,7 @@ import { P_FOV_END, cameraPoseForProgress } from '../../utils/navigation/zoomCon
 import type { GK1 } from './skyScene3DGlSetup';
 
 export function glStage1(k: GK1) {
-  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
+  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundYRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
 
 
     // Render loop
@@ -159,7 +159,7 @@ export function glStage1(k: GK1) {
         if (Math.abs(fovRef.current - rv.fov) > 0.05) { fovRef.current = rv.fov; camera.fov = rv.fov; camera.updateProjectionMatrix(); }
       }
 
-      const groundY = groundRef.current ? groundRef.current.position.y : 0;
+      const groundY = groundYRef.current;
       // 지상 값(0~360)은 상공에 들어설 때 −180~180 으로 접어 두고(북으로 가까운 쪽), 상공에서는 끊기지 않게 이어 갑니다. 지상으로 돌아오면 다시 0~360.
       if (zoomProgressRef.current > P_FOV_END) {
         if (!aerialAzUnwrappedRef.current) { cameraAzRef.current = ((cameraAzRef.current + 540) % 360) - 180; aerialAzUnwrappedRef.current = true; }

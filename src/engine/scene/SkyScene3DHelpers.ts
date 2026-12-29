@@ -154,7 +154,7 @@ function filterElementsOutsideRadius(
   minRadiusM: number,
 ): OsmBuildingElement[] {
   if (minRadiusM <= 0 || elements.length === 0) return elements;
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const minR2 = minRadiusM * minRadiusM;
   return elements.filter((el) => {

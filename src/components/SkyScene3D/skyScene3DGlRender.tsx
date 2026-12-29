@@ -16,7 +16,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundRef, lastCityLightValRef, gst } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundYRef, lastCityLightValRef, gst } = k;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
@@ -42,12 +42,8 @@ export function glStage4(k: GK4) {
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
-      if (terrainFieldRef.current) {
-        (terrainFieldRef.current.canopyShellMesh.material as THREE.ShaderMaterial).colorWrite = !volTex;
-      }
       if (buildingFieldRef.current) {
         (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
-        buildingFieldRef.current.forestClumpMaterial.colorWrite = !volTex;
         const bU = buildingFieldRef.current.material.uniforms;
         if (bU.uTerrainDistTex) {
           const distTex = volTex ? composerNow.terrainDistanceTexture() : null;
@@ -65,7 +61,7 @@ export function glStage4(k: GK4) {
         const nowP = performance.now();
         const dtP = gst.lastPrecipPerfMs && gst.lastPrecipPerfMs > 0 ? Math.min(0.1, Math.max(0.001, (nowP - gst.lastPrecipPerfMs) / 1000)) : 1 / 60;
         gst.lastPrecipPerfMs = nowP;
-        const gY = groundRef.current ? groundRef.current.position.y : 0;
+        const gY = groundYRef.current;
         gst.precipitationField.update({
           obs: observerWeather(),
           altitudeM: Math.max(0, camera.position.y - gY),

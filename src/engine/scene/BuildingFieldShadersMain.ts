@@ -430,8 +430,9 @@ ${DECK_MATERIAL_GLSL}
   float crossStipple = crossFade > 0.001 ? bf_crossWeave(rawWall, vDistM, seedVal) : 0.0;
 
   float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * crossFade);
-  float splashAo = 0.74 + 0.26 * smoothstep(0.0, 3.6, wallY);
-  outGroundAo = (0.64 + 0.36 * smoothstep(0.0, 15.0, wallY)) * splashAo;
+  float contactAo = 0.56 + 0.44 * smoothstep(0.0, 2.2, rawWall.y);
+  float streetAo = 0.78 + 0.22 * smoothstep(0.0, 14.0, wallY);
+  outGroundAo = contactAo * streetAo;
   float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
   float parapetRim = (1.0 - smoothstep(0.0, 0.55, topDistAll)) * massFade;
@@ -464,6 +465,20 @@ ${DECK_MATERIAL_GLSL}
   outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade + panelTone;
   outMatAlb *= 1.0 - topDrip * 0.19 - slabSeam * 0.085;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
+  // 1층 하단 기단부(Plinth: 0~2.6 m) + 상단 수평 몰딩/줄눈 + 최하단 0~0.65 m 접지 다크닝
+  float plinthFade = 1.0 - smoothstep(450.0, 1250.0, vDistM);
+  float plinthH = vStyle > 2.5 ? 1.8 : 2.6;
+  if (rawWall.y < plinthH + 0.30 && plinthFade > 0.005) {
+    float inPlinth = 1.0 - smoothstep(plinthH - 0.14, plinthH + 0.04, rawWall.y);
+    float capLip = smoothstep(plinthH - 0.20, plinthH - 0.08, rawWall.y) * (1.0 - smoothstep(plinthH - 0.04, plinthH + 0.08, rawWall.y));
+    float capGroove = smoothstep(plinthH - 0.34, plinthH - 0.22, rawWall.y) * (1.0 - smoothstep(plinthH - 0.18, plinthH - 0.08, rawWall.y));
+    float stoneSeam = (1.0 - smoothstep(0.02, 0.08, abs(fract(rawWall.x / 1.8 + 0.5) - 0.5) * 1.8)) * (1.0 - smoothstep(120.0, 320.0, vDistM));
+    vec3 plinthCol = vec3(0.118, 0.120, 0.126) * (0.90 + 0.18 * bTone) * (1.0 - 0.16 * stoneSeam);
+    outMatAlb = mix(outMatAlb, plinthCol, inPlinth * 0.72 * plinthFade);
+    outMatAlb *= 1.0 + (0.10 * capLip - 0.20 * capGroove) * plinthFade;
+  }
+  float baseContact = 1.0 - smoothstep(0.0, 0.65, rawWall.y);
+  outMatAlb *= 1.0 - 0.34 * baseContact;
   if (bldSnow > 0.001) {
     float rimSnow = parapetRim * bldSnow * 0.55;
     outMatAlb = mix(outMatAlb, vec3(0.38, 0.41, 0.46), rimSnow);

@@ -405,7 +405,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
     return empty;
   }
 
-  double mPerDegLat = 110574.0;
+  double mPerDegLat = 111320.0;
   double mPerDegLon = 111320.0 * std::cos((centerLat * M_PI) / 180.0);
   double maxR2 = maxRadiusM * maxRadiusM;
   int region = bld_detail::roofRegionCode(centerLat, centerLon);

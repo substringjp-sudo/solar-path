@@ -31,9 +31,13 @@ export const ROAD_RANK: Record<string, number> = {
   tram: 2, monorail: 2, light_rail: 3, subway: 3, rail: 4,
 };
 
-/** 도로 옆 보도 폭(m). 진입로(service)·자동차 전용 도로·철도에는 없음. */
+/** 도로 옆 보도 폭(m). 진입로(service)·자동차 전용 도로·철도에는 없고, 등급별 실제 비율에 맞춰 차등 적용. */
 export function sidewalkOf(e: { cls: string; noSidewalk: boolean }): number {
-  return e.noSidewalk || e.cls === 'service' || isRailClass(e.cls) ? 0 : ROAD_SIDEWALK_M;
+  if (e.noSidewalk || e.cls === 'service' || isRailClass(e.cls)) return 0;
+  if (e.cls === 'minor') return 1.0;
+  if (e.cls === 'tertiary') return 1.8;
+  if (e.cls === 'secondary') return 2.5;
+  return Math.min(ROAD_SIDEWALK_M, 3.0);
 }
 
 export interface RoadArm { chain: number; start: boolean; /** 노드에서 나가는 단위 방향 */ dx: number; dz: number }

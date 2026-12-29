@@ -46,14 +46,14 @@ export function visibleAngleDeg(p: HorizonProfile, azDeg: number, distM: number,
 
 /** 관측점 중심 위경도 → 지상 좌표 (동, 남) m. buildMergedBuildingGeometry 와 같은 환산입니다. */
 export function lonLatToEastSouth(lat0: number, lon0: number, lat: number, lon: number): [number, number] {
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((lat0 * Math.PI) / 180);
   return [(lon - lon0) * mPerDegLon, -(lat - lat0) * mPerDegLat];
 }
 
 /** 지상 좌표 (동, 남) m → 위경도 [lat, lon]. `lonLatToEastSouth` 의 역변환입니다. */
 export function eastSouthToLonLat(lat0: number, lon0: number, eastM: number, southM: number): [number, number] {
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((lat0 * Math.PI) / 180);
   return [lat0 - southM / mPerDegLat, lon0 + eastM / mPerDegLon];
 }

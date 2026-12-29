@@ -1,14 +1,8 @@
-/** WebGpuStreetLamps.web.ts — 가로등 입체(400 m 안), 교차로 신호등, 가로수/공원나무, 밤 빛점(240 m ~ 30 km)의 버퍼 · 파이프라인. */
+/** WebGpuStreetLamps.web.ts — 가로등 입체(400 m 안), 교차로 신호등, 밤 빛점(240 m ~ 30 km)의 버퍼 · 파이프라인. */
 import { deckAt, deckLampEncoding, type BridgeDeck } from '../utils/buildings/bridgeDecks';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import {
-  buildForestClumpPrototypes,
   buildSignalPrototype,
-  buildTreePrototypes,
-  extractForestClumps,
-  extractStreetTreesBySpecies,
-  FOREST_CLUMP_SPECIES_COUNT,
-  TREE_SPECIES_COUNT,
   type StreetPropInstances,
 } from '../utils/buildings/streetProps';
 import { LAMP_GLOW_WGSL, LAMP_MESH_WGSL } from './shaders/streetLamps.wgsl';
@@ -20,10 +14,8 @@ import {
 } from './webgpuTypes';
 
 const MESH_RADIUS_M = 420;
-const CLUMP_RADIUS_M = 3480;
 /** 이 눈높이 위에서는 WebGL2 엔진처럼 입체 / 빛점을 그리지 않습니다. */
 const MESH_MAX_EYE_M = 220;
-const CLUMP_MAX_EYE_M = 1800;
 const GLOW_MAX_EYE_M = 1800;
 /** 도로 자료(가까운 것 · 먼 것)가 겹치는 곳에서 같은 등을 두 번 켜지 않게 하는 칸 크기 */
 const DEDUPE_CELL_M = 22;
@@ -63,24 +55,14 @@ export class WebGpuStreetLamps {
   private readonly glowPipeline: unknown;
   private readonly meshVb: MinimalGPUBuffer;
   private readonly meshVertexCount: number;
-  private readonly treeVbs: MinimalGPUBuffer[];
-  private readonly treeVertexCounts: number[];
-  private readonly clumpVbs: MinimalGPUBuffer[];
-  private readonly clumpVertexCounts: number[];
   private readonly signalVb: MinimalGPUBuffer;
   private readonly signalVertexCount: number;
   private near: { xz: Float32Array; dirs: Float32Array | null } | null = null;
   private farXz: Float32Array | null = null;
   private decks: BridgeDeck[] | null = null;
   private urbanMask: UrbanMaskResult | null = null;
-  private urbanLat: number | undefined;
-  private urbanLon: number | undefined;
   private meshInstances: MinimalGPUBuffer | null = null;
   private meshCount = 0;
-  private treeInstances: (MinimalGPUBuffer | null)[] = new Array(TREE_SPECIES_COUNT).fill(null);
-  private treeCounts: number[] = new Array(TREE_SPECIES_COUNT).fill(0);
-  private clumpInstances: (MinimalGPUBuffer | null)[] = new Array(FOREST_CLUMP_SPECIES_COUNT).fill(null);
-  private clumpCounts: number[] = new Array(FOREST_CLUMP_SPECIES_COUNT).fill(0);
   private signalInstances: MinimalGPUBuffer | null = null;
   private signalCount = 0;
   private glowInstances: MinimalGPUBuffer | null = null;
@@ -91,14 +73,6 @@ export class WebGpuStreetLamps {
     const mesh = buildLampMesh();
     this.meshVertexCount = mesh.length / 7;
     this.meshVb = this.makeVb(mesh, 'ForeScape.LampMeshVB');
-
-    const treeProtos = buildTreePrototypes();
-    this.treeVertexCounts = treeProtos.map((p) => p.vertexCount);
-    this.treeVbs = treeProtos.map((p, i) => this.makeVb(p.interleaved, `ForeScape.TreeMeshVB_${i}`));
-
-    const clumpProtos = buildForestClumpPrototypes();
-    this.clumpVertexCounts = clumpProtos.map((p) => p.vertexCount);
-    this.clumpVbs = clumpProtos.map((p, i) => this.makeVb(p.interleaved, `ForeScape.ForestClumpVB_${i}`));
 
     const signalProto = buildSignalPrototype();
     this.signalVertexCount = signalProto.vertexCount;
@@ -182,11 +156,9 @@ export class WebGpuStreetLamps {
     this.rebuild();
   }
 
-  /** 도시 마스크로부터 가로수·공원나무(수종별 5종) 및 교차로 신호등 인스턴스를 갱신합니다. */
-  setProps(mask: UrbanMaskResult | null | undefined, lat?: number, lon?: number): void {
+  /** 도시 마스크로부터 교차로 신호등 인스턴스를 갱신합니다. */
+  setProps(mask: UrbanMaskResult | null | undefined, _lat?: number, _lon?: number): void {
     this.urbanMask = mask ?? null;
-    this.urbanLat = lat;
-    this.urbanLon = lon;
     this.rebuildProps();
     if (this.near || this.farXz) this.rebuild();
   }
@@ -197,7 +169,7 @@ export class WebGpuStreetLamps {
     this.rebuild();
   }
 
-  /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리고 나무를 제외하는 데 사용). */
+  /** 다리 상판 목록(상판 위 가로등을 상판 높이로 올리는 데 사용). */
   setDecks(decks: readonly BridgeDeck[] | null | undefined): void {
     this.decks = decks && decks.length > 0 ? [...decks] : null;
     this.rebuild();
@@ -245,26 +217,6 @@ export class WebGpuStreetLamps {
   private rebuildProps(): void {
     this.destroyPropInstances();
     if (!this.urbanMask) return;
-    const treeGroups = extractStreetTreesBySpecies(this.urbanMask, this.decks, {
-      maxRadiusM: MESH_RADIUS_M,
-      lat: this.urbanLat,
-      lon: this.urbanLon,
-    });
-    for (let s = 0; s < TREE_SPECIES_COUNT; s++) {
-      const built = this.buildGroundPropBuffer(treeGroups[s], `ForeScape.TreeInst_${s}`, MESH_RADIUS_M);
-      this.treeInstances[s] = built.buf;
-      this.treeCounts[s] = built.count;
-    }
-    const clumpGroups = extractForestClumps(this.urbanMask, this.decks, {
-      lat: this.urbanLat,
-      lon: this.urbanLon,
-    });
-    for (let s = 0; s < FOREST_CLUMP_SPECIES_COUNT; s++) {
-      const built = this.buildGroundPropBuffer(clumpGroups[s], `ForeScape.ForestClumpInst_${s}`, CLUMP_RADIUS_M);
-      this.clumpInstances[s] = built.buf;
-      this.clumpCounts[s] = built.count;
-    }
-
     const builtSignals = this.buildGroundPropBuffer(this.urbanMask.signals, 'ForeScape.SignalInst', MESH_RADIUS_M);
     this.signalInstances = builtSignals.buf;
     this.signalCount = builtSignals.count;
@@ -306,43 +258,18 @@ export class WebGpuStreetLamps {
   }
 
   encodeMesh(pass: MinimalGPURenderPassEncoder, bindGroup: unknown, eyeHeightM: number): void {
-    const drawNear = eyeHeightM <= MESH_MAX_EYE_M;
-    const drawClumps = eyeHeightM <= CLUMP_MAX_EYE_M && this.clumpCounts.some((c) => c > 0);
-    const hasNear = drawNear && (Boolean(this.meshInstances) || this.treeCounts.some((c) => c > 0) || Boolean(this.signalInstances));
-    if (!hasNear && !drawClumps) return;
+    if (eyeHeightM > MESH_MAX_EYE_M || (!this.meshInstances && !this.signalInstances)) return;
     pass.setPipeline(this.meshPipeline);
     pass.setBindGroup(0, bindGroup);
-    if (drawNear) {
-      if (this.meshInstances && this.meshCount > 0) {
-        pass.setVertexBuffer(0, this.meshVb);
-        pass.setVertexBuffer(1, this.meshInstances);
-        pass.draw(this.meshVertexCount, this.meshCount, 0, 0);
-      }
-      if (this.signalInstances && this.signalCount > 0) {
-        pass.setVertexBuffer(0, this.signalVb);
-        pass.setVertexBuffer(1, this.signalInstances);
-        pass.draw(this.signalVertexCount, this.signalCount, 0, 0);
-      }
-      for (let s = 0; s < this.treeVbs.length; s++) {
-        const inst = this.treeInstances[s];
-        const count = this.treeCounts[s];
-        if (inst && count > 0) {
-          pass.setVertexBuffer(0, this.treeVbs[s]);
-          pass.setVertexBuffer(1, inst);
-          pass.draw(this.treeVertexCounts[s], count, 0, 0);
-        }
-      }
+    if (this.meshInstances && this.meshCount > 0) {
+      pass.setVertexBuffer(0, this.meshVb);
+      pass.setVertexBuffer(1, this.meshInstances);
+      pass.draw(this.meshVertexCount, this.meshCount, 0, 0);
     }
-    if (drawClumps) {
-      for (let s = 0; s < this.clumpVbs.length; s++) {
-        const inst = this.clumpInstances[s];
-        const count = this.clumpCounts[s];
-        if (inst && count > 0) {
-          pass.setVertexBuffer(0, this.clumpVbs[s]);
-          pass.setVertexBuffer(1, inst);
-          pass.draw(this.clumpVertexCounts[s], count, 0, 0);
-        }
-      }
+    if (this.signalInstances && this.signalCount > 0) {
+      pass.setVertexBuffer(0, this.signalVb);
+      pass.setVertexBuffer(1, this.signalInstances);
+      pass.draw(this.signalVertexCount, this.signalCount, 0, 0);
     }
   }
 
@@ -365,16 +292,6 @@ export class WebGpuStreetLamps {
   }
 
   private destroyPropInstances(): void {
-    for (let s = 0; s < this.treeInstances.length; s++) {
-      try { this.treeInstances[s]?.destroy(); } catch { /* ignore */ }
-      this.treeInstances[s] = null;
-      this.treeCounts[s] = 0;
-    }
-    for (let s = 0; s < this.clumpInstances.length; s++) {
-      try { this.clumpInstances[s]?.destroy(); } catch { /* ignore */ }
-      this.clumpInstances[s] = null;
-      this.clumpCounts[s] = 0;
-    }
     try { this.signalInstances?.destroy(); } catch { /* ignore */ }
     this.signalInstances = null;
     this.signalCount = 0;
@@ -384,12 +301,6 @@ export class WebGpuStreetLamps {
     this.destroyInstances();
     this.destroyPropInstances();
     try { this.meshVb.destroy(); } catch { /* ignore */ }
-    for (const vb of this.treeVbs) {
-      try { vb.destroy(); } catch { /* ignore */ }
-    }
-    for (const vb of this.clumpVbs) {
-      try { vb.destroy(); } catch { /* ignore */ }
-    }
     try { this.signalVb.destroy(); } catch { /* ignore */ }
   }
 }

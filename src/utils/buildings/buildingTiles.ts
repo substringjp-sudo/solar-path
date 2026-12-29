@@ -681,7 +681,7 @@ function tagNearWallExposure(
   centerLon: number,
 ): BuildingMeshData | null {
   if (!data || !data.styles || data.vertexCount < 3) return data;
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const evalFace = buildWallExposureEvaluator(elements, majorRoads, mPerDegLat, mPerDegLon, centerLat, centerLon);
   const pos = data.positions;
@@ -722,7 +722,7 @@ export function buildMergedBuildingGeometry(
   maxRadiusM = BUILDING_RADIUS_M,
   majorRoads?: MajorRoadSeg[],
 ): BuildingMeshData | null {
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const maxR2 = maxRadiusM * maxRadiusM;
   const region = roofRegionCode(centerLat, centerLon);
@@ -1473,7 +1473,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v10_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v11_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1484,7 +1484,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v10_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v11_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1521,7 +1521,7 @@ async function fetchBuildingsFromMvt(
   forceRefresh = false,
   onCenterReady?: (res: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => void,
 ): Promise<{ elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[]; partial: boolean; stoppedAtDistM?: number }> {
-  const mPerDegLatR = 110574.0;
+  const mPerDegLatR = 111320.0;
   const mPerDegLonR = 111320.0 * Math.cos((lat * Math.PI) / 180);
   const tileDistM = (tc: { x: number; y: number; z: number }) => {
     const mid = tilePointToLonLat(tc.x, tc.y, tc.z, 0.5, 0.5, 1);
@@ -1925,7 +1925,7 @@ function capMobileBuildingElements(
     const end = stoppedAtDistM != null ? clampEnd(stoppedAtDistM) : radiusM;
     return { elements, detailEndM: end };
   }
-  const mPerDegLat = 110574;
+  const mPerDegLat = 111320;
   const mPerDegLon = 111320 * Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
   const scored: { el: OsmBuildingElement; d: number }[] = [];
   for (let i = 0; i < elements.length; i++) {

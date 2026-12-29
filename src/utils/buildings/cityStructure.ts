@@ -35,7 +35,7 @@ interface Raster { act: Float32Array; road: Float32Array }
 
 /** 타일 한 장을 격자에 얹습니다. 타일 둘레의 겹침(buffer)은 빼서 두 번 세지 않음. */
 export function rasterTile(tc: TileCoord, layers: Record<string, MvtLayer>, lat0: number, lon0: number, halfM: number, out: Raster, n = N): void {
-  const mLat = 110574, mLon = 111320 * Math.max(0.05, Math.cos((lat0 * Math.PI) / 180)), cell = (2 * halfM) / n;
+  const mLat = 111320, mLon = 111320 * Math.max(0.05, Math.cos((lat0 * Math.PI) / 180)), cell = (2 * halfM) / n;
   const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1), se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
   const gx0 = ((nw.lon - lon0) * mLon + halfM) / cell, gx1 = ((se.lon - lon0) * mLon + halfM) / cell;
   const gy0 = ((nw.lat - lat0) * mLat + halfM) / cell, gy1 = ((se.lat - lat0) * mLat + halfM) / cell;   // 행 0 = 남쪽

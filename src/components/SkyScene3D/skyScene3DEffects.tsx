@@ -10,10 +10,9 @@ import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
 import { flattenDemForBuildingsAsync, mergeBuildings, mergeBuildingsAsync } from '../../engine';
-import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGroundPlane, disposeCompassGroup } from '../../engine';
+import { seaHorizonDipDeg, disposeTerrainRing, disposeCompassGroup } from '../../engine';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { perfBegin, perfEnd as appPerfEnd, perfMark } from '../../utils/perf/appPerf';
-import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
 import { createTerrainClipmapManager, createDemService, publishBuildingPatch, type TerrainClipmapManager } from '../../engine';
@@ -27,7 +26,6 @@ import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { SEA_MASK_RADIUS_M } from '../../engine';
-import { assignLayer, LAYER_MID } from '../../engine';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
 import { P_MAP_MOUNT, P_HANDOFF, P_BRIDGE_STRAIGHTEN_START, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForContinuumLonDelta } from '../../utils/navigation/zoomContinuum';
 import { syncStageToStore } from './stageDialActions';
@@ -41,7 +39,7 @@ import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
-  const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
+  const { sceneRef, sim, location, groundYRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
   /** 도로 메시: 자리와 다듬은 노면 높이가 바뀔 때마다 부름(`roadMesh.ts`) */
   const roadsRef = useRef<RoadMeshLoader | null>(null);
   const syncRoads = useCallback((lat: number, lng: number) => {
@@ -54,64 +52,13 @@ export function useSky3D4(c: C4) {
     const solved = patch && cover && patch.flattenedBy === cover.cover && cover.lat === lat && cover.lng === lng;
     roadsRef.current.update(lat, lng, solved ? patch.solidRoads : null);
   }, [terrainFieldRef, demPatchRef, bldCoverRef, sceneDirtyRef, requestRender]);
+  const obsElevM = sim?.terrain?.observerElevation ?? 0;
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene || !sim?.terrain?.bandAngles) return;
-    const lat = location?.coords?.latitude ?? 37.5;
-    const lng = location?.coords?.longitude ?? 127.0;
-    const prevBand = bandCenterRef.current;
-    if (
-      prevBand &&
-      prevBand.bandAngles === sim.terrain.bandAngles &&
-      terrainBandsRef.current &&
-      waterMaskHandleRef.current
-    ) {
-      const off = localOffsetM({ latitude: prevBand.lat, longitude: prevBand.lng }, lat, lng);
-      if (Math.hypot(off.eastM, off.northM) < 500) return;
-    }
-    bandCenterRef.current = { lat, lng, bandAngles: sim.terrain.bandAngles };
-
-    if (terrainBandsRef.current) {
-      scene.remove(terrainBandsRef.current.group);
-      terrainBandsRef.current.dispose();
-      terrainBandsRef.current = null;
-    }
-
-    const bands = createTerrainBands(
-      sim.terrain.bandAngles,
-      sim.terrain.bandDistancesKm,
-      undefined,
-      sim.terrain.waterFrac,
-      sim.terrain.observerElevation ?? 50
-    );
-    scene.add(bands.group);
-    // 지형은 다시 만들어질 수 있습니다 — 그때도 층 배정을 잊으면 안 됩니다.
-    assignLayer(bands.group, LAYER_MID);
-    terrainBandsRef.current = bands;
-
-    // 2D 수역 마스크(해안선·만·반도 + 강·호수)와 바다 수평선 각도 갱신
-    waterMaskHandleRef.current?.dispose();
-    const waterHandle = createWaterMask2DTexture({
-      latitude: lat,
-      longitude: lng,
-      observerElevation: sim.terrain.observerElevation ?? 50,
-      elevations: (sim.terrain as any).elevations,
-      waterFrac: sim.terrain.waterFrac,
-    });
-    waterMaskHandleRef.current = waterHandle;
-    waterTexRef.current = waterHandle.texture;
-
-    if (groundRef.current) {
-      setGroundHorizon(groundRef.current, sim.terrain.observerElevation ?? 0);
-      const mat = groundRef.current.material as THREE.ShaderMaterial;
-      if (mat?.uniforms?.uWaterTex2D) {
-        mat.uniforms.uWaterTex2D.value = waterHandle.texture;
-        mat.uniforms.uHasWater.value = 1.0;
-      }
-    }
+    const dip = seaHorizonDipDeg(obsElevM);
+    groundYRef.current = -480 * Math.tan((dip * Math.PI) / 180);
     lastSkyMeanSunAltRef.current = -999;
-    requestRender(10);
-  }, [sim?.terrain?.bandAngles, location, requestRender]);
+    requestRender(4);
+  }, [obsElevM, requestRender]);
 
   /**
    * **DEM 높이장 패치 요청** (docs/COASTLINE_PLAN.md 1단계).
@@ -716,18 +663,9 @@ export function useSky3D4(c: C4) {
       volHasSceneRef.current = false;
       volPendingRef.current = false;
 
-      if (terrainBandsRef.current) {
-        terrainBandsRef.current.dispose();
-        terrainBandsRef.current = null;
-      }
       if (terrainRef.current) {
         disposeTerrainRing(terrainRef.current);
         terrainRef.current = null;
-      }
-
-      if (groundRef.current) {
-        disposeGroundPlane(groundRef.current);
-        groundRef.current = null;
       }
 
       if (terrainFieldRef.current) {
@@ -777,9 +715,7 @@ export function useSky3D4(c: C4) {
       //   하늘 탭)이 쓰던 패치까지 지워 그쪽 지형이 사라집니다(§100).
       if (rendererRef.current) clearDemCache(rendererRef.current);
 
-      waterMaskHandleRef.current?.dispose();
-      waterMaskHandleRef.current = null;
-      waterTexRef.current = null;
+
 
       if (compassGroupRef.current) {
         disposeCompassGroup(compassGroupRef.current);

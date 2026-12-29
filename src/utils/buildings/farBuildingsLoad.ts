@@ -103,7 +103,7 @@ export function candidatesFromLayer(
   const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
   const midLatRad = ((nw.lat + se.lat) * 0.5 * Math.PI) / 180;
   const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
-  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
+  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 111320) / ext;
   const areaScale = mPerUnitX * mPerUnitY;
 
   // 1차 패스: hide_3d 기반 발자국(오페라하우스·대성당·의사당 등 다중 building:part 랜드마크)의 경계 상자를 수집합니다.
@@ -202,7 +202,7 @@ export function roadLampsFromLayer(tc: TileCoord, layer: MvtLayer, spacingM = LA
   const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
   const midLatRad = ((nw.lat + se.lat) * 0.5 * Math.PI) / 180;
   const mPerUnitX = (Math.abs(se.lon - nw.lon) * 111320 * Math.cos(midLatRad)) / ext;
-  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 110574) / ext;
+  const mPerUnitY = (Math.abs(nw.lat - se.lat) * 111320) / ext;
   const out: number[] = [];
   const MAX_PER_TILE = 2400;
 
@@ -350,7 +350,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     if (farLayer && !signal?.aborted) {
       const farZ = farLayer.maxZoom;
       const farOuterM = args.outerM ?? FAR_OUTER_M;
-      const mPerDegLatF = 110574.0;
+      const mPerDegLatF = 111320.0;
       const mPerDegLonF = 111320.0 * Math.cos((lat * Math.PI) / 180);
       const rawFarTiles = tileListForRadius(lat, lon, farOuterM, farZ).filter((tc) => {
         if (!args.keepTile) return true;

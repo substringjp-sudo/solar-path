@@ -105,18 +105,8 @@ void tc_evalCanopy(
   float subVis = smoothstep(1.0, 3.0, (scaleM * 0.48) / pixG);
   float tuftVis = smoothstep(1.0, 3.0, 2.8 / pixG);
 
+  // 2-스텝 POM 좌표 워핑은 수관 돔을 동심원 소용돌이(지문 무늬)로 접히게 만들어 제거했습니다.
   vec2 pCan = wGround;
-  float pomW = detailW * smoothstep(0.14, 0.48, ndv) * smoothstep(35.0, 200.0, distM) * (1.0 - smoothstep(2600.0, 4800.0, distM));
-  if (pomW > 0.01) {
-    vec2 rayXZ = -viewToEye.xz / max(abs(viewToEye.y), 0.38);
-    float rayLen = length(rayXZ);
-    if (rayLen > 2.0) rayXZ *= (2.0 / rayLen);
-    vec2 gTmp = vec2(0.0);
-    float h0 = tc_crownLayer(wGround / scaleM + vec2(3.1, 8.7), radSq, peakPow, gTmp).x;
-    vec2 pMid = wGround + rayXZ * ((1.0 - h0) * canopyH * 0.42 * pomW);
-    float h1 = tc_crownLayer(pMid / scaleM + vec2(3.1, 8.7), radSq, peakPow, gTmp).x;
-    pCan = wGround + rayXZ * ((1.0 - 0.5 * (h0 + h1)) * canopyH * 0.42 * pomW);
-  }
 
   // 미세한 유기적 윤곽만 남기고 원형 수관이 찌그러지지 않게 도메인 워프를 최소화(0.08×)합니다.
   vec2 warpY = (vec2(
@@ -143,11 +133,11 @@ void tc_evalCanopy(
   vec3 normDelta = vec3(-gY.x, 0.0, -gY.y);
 
   // 겨울 활엽수도 가지 군락의 3D 입체감을 유지해 민둥 얼룩처럼 뭉개지지 않게 합니다.
-  float foliageDensity = mix(1.0, 0.72, winterBare) * mix(1.0, 0.72, aridW);
+  float foliageDensity = mix(1.0, 0.85, winterBare) * mix(1.0, 0.72, aridW);
   float effectiveH = clamp(crownH * (0.76 + 0.44 * tuftAcc) * foliageDensity, 0.0, 1.0);
 
   // 스침각에서는 과도한 법선 요철을 부드럽게 줄여 실루엣 지글거림을 막습니다.
-  float gradGain = mix(0.62, 0.86, coniferW) * foliageDensity * detailW * smoothstep(0.08, 0.38, ndv);
+  float gradGain = mix(0.58, 0.78, coniferW) * foliageDensity * detailW * smoothstep(0.08, 0.38, ndv);
   outNormDelta = clamp(normDelta * gradGain, vec3(-0.75), vec3(0.75));
 
   // 3) 태양 방향 2-탭 자체 그림자: 앞쪽(해 방향) 수관이 더 높으면 직달을 가립니다.
@@ -166,13 +156,13 @@ void tc_evalCanopy(
     float occ2 = smoothstep(0.0, canopyH * 0.55 + 0.5, rise2) * 0.78;
     float occ = clamp(max(occ1, occ2), 0.0, 1.0);
     float gapBoost = mix(1.0, 0.65, effectiveH);
-    sunOcc = mix(1.0, 1.0 - occ * (0.52 * gapBoost) * foliageDensity, detailW);
+    sunOcc = mix(1.0, 1.0 - occ * (0.62 * gapBoost) * foliageDensity, detailW);
   }
 
   // 4) 수관 틈새 AO & 개체별 색 변주
   float groveN = tn_gnoise(pCan / (scaleM * 3.8) + vec2(27.3, 9.4));
   float crevice = smoothstep(0.04, 0.78, effectiveH);
-  outAo = mix(1.0, mix(0.64, 1.12, crevice) * mix(0.92, 1.08, groveN), detailW);
+  outAo = mix(1.0, mix(0.28, 1.08, crevice) * mix(0.84, 1.10, groveN), detailW);
   outSunOcc = sunOcc;
   outTint = mix(0.5, clamp(crownId * 0.58 + groveN * 0.42, 0.0, 1.0), detailW);
   outCrownTop = mix(0.5, clamp(effectiveH * (0.75 + 0.35 * tuftAcc), 0.0, 1.0), detailW);

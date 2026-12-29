@@ -49,7 +49,7 @@ export const roadVertMain = (eyeM: string): string => /* glsl */ `
     r = clamp(${f(RADIUS_NEAR)} + rk * log(max(d, ${RADIUS_REF_NEAR_M.toFixed(2)}) / ${RADIUS_REF_NEAR_M.toFixed(2)}), ${f(RADIUS_NEAR)}, ${f(RADIUS_FAR)});
     float rl = floor(aRoad.y / ${f(ROAD_LAYER)});   // 겹치는 도로끼리의 층
     float rs = (aRoad.y - rl * ${f(ROAD_LAYER)}) / d;
-    r -= min(0.5 * r, 0.2 + 0.1 * rl + rk * 0.125 * rs * rs * (1.0 + 0.35 * rl));
+    r -= min(0.25 * r, 0.045 + 0.025 * rl + rk * 0.04 * rs * rs * (1.0 + 0.25 * rl));
   }
   float h = aRoad.y > 0.0 ? (aRoad.x < ${f(ROAD_DRAPE_T)} ? fieldElev(g) + aRoad.x - (${f(ROAD_DRAPE_BASE)}) : aRoad.x) : fieldElev(g);
 `;

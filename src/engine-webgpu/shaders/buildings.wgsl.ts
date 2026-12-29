@@ -737,13 +737,31 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     diffuseIrr = (directSun + light.skyIrr * roofHemi) * roofAo;
   } else {
     let wallY = max(in.wallCoord.y, 0.0);
-    let groundAo = 0.64 + 0.36 * smoothstep(0.0, 15.0, wallY);
+    let contactAo = 0.58 + 0.42 * smoothstep(0.0, 2.2, wallY);
+    let streetAo = 0.78 + 0.22 * smoothstep(0.0, 14.0, wallY);
+    let groundAo = contactAo * streetAo;
     let wallTotalH = max(3.2, in.wallCoord.w * 3.2);
     let topEdgeDist = max(0.0, wallTotalH - wallY);
     let rimFade = select(0.0, 1.0 - smoothstep(950.0, 2000.0, distM), in.wallCoord.w > 0.5);
     let parapetRim = (1.0 - smoothstep(0.0, 0.55, topEdgeDist)) * rimFade;
     let corniceShadow = smoothstep(0.45, 0.78, topEdgeDist) * (1.0 - smoothstep(0.88, 1.75, topEdgeDist)) * rimFade;
     let verticalLift = 0.78 + 0.26 * smoothstep(0.0, min(30.0, wallTotalH), wallY);
+
+    // 1층 하단 기단부(Plinth: 0~2.6 m) + 상단 수평 몰딩/줄눈 + 최하단 0~0.65 m 접지 다크닝
+    let plinthFade = 1.0 - smoothstep(450.0, 1250.0, distM);
+    let plinthH = select(2.6, 1.8, st == 3);
+    if (wallY < plinthH + 0.30 && plinthFade > 0.005) {
+      let inPlinth = 1.0 - smoothstep(plinthH - 0.14, plinthH + 0.04, wallY);
+      let capLip = smoothstep(plinthH - 0.20, plinthH - 0.08, wallY) * (1.0 - smoothstep(plinthH - 0.04, plinthH + 0.08, wallY));
+      let capGroove = smoothstep(plinthH - 0.34, plinthH - 0.22, wallY) * (1.0 - smoothstep(plinthH - 0.18, plinthH - 0.08, wallY));
+      let stoneSeam = (1.0 - smoothstep(0.02, 0.08, abs(fract(in.wallCoord.x / 1.8 + 0.5) - 0.5) * 1.8)) * (1.0 - smoothstep(120.0, 320.0, distM));
+      let plinthCol = vec3<f32>(0.155, 0.158, 0.165) * (0.90 + 0.18 * h0) * (1.0 - 0.16 * stoneSeam);
+      let nonGlass = 1.0 - glassMask;
+      albedo = mix(albedo, plinthCol, inPlinth * 0.72 * nonGlass * plinthFade);
+      albedo *= 1.0 + (0.10 * capLip - 0.20 * capGroove) * nonGlass * plinthFade;
+    }
+    let baseContact = 1.0 - smoothstep(0.0, 0.65, wallY);
+    albedo *= 1.0 - 0.34 * baseContact * (1.0 - glassMask * 0.6);
 
     let sunH = select(vec2<f32>(1.0, 0.0), normalize(sunDir.xz), dot(sunDir.xz, sunDir.xz) > 1e-8);
     let nXZDir = select(vec2<f32>(1.0, 0.0), normalize(N.xz), dot(N.xz, N.xz) > 1e-8);

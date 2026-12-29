@@ -14,7 +14,6 @@ import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
 import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
-import { CANOPY_SHELL_WGSL } from './shaders/canopyShell.wgsl';
 import { FAR_BLD_SIL_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
@@ -303,17 +302,13 @@ export class WebGpuSceneWorld {
   private readonly buildingShadowUniformBuffer: MinimalGPUBuffer;
   private readonly buildingShadowData = new Float32Array(BLD_SHADOW_UNIFORM_FLOATS);
   private readonly terrainPipeline: unknown;
-  private readonly canopyShellPipeline: unknown;
   private readonly buildingPipeline: unknown;
   private readonly farSilPipeline: unknown;
 
-  // 지형 및 3겹 캐노피 쉘 동심원 메쉬 버퍼
+  // 지형 동심원 메쉬 버퍼
   private readonly terrainVb: MinimalGPUBuffer;
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
-  private readonly canopyShellVb: MinimalGPUBuffer;
-  private readonly canopyShellIb: MinimalGPUBuffer;
-  private readonly canopyShellIndexCount: number;
 
   // DEM / 바다 / 도시 / 포장·하천 / 토지피복·자연아틀라스 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
@@ -400,22 +395,6 @@ export class WebGpuSceneWorld {
     });
     device.queue.writeBuffer(this.terrainIb, 0, mesh.indices);
 
-    // 근·중거리 산림 5겹 캐노피 쉘 전용 경량 동심원 메쉬 (8.6 km 이내)
-    const shellMesh = buildRadialTerrainMesh(144, 56, 8600);
-    this.canopyShellIndexCount = shellMesh.indexCount;
-    this.canopyShellVb = device.createBuffer({
-      label: 'ForeScape.CanopyShellVB',
-      size: shellMesh.positionsXZ.byteLength,
-      usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
-    });
-    device.queue.writeBuffer(this.canopyShellVb, 0, shellMesh.positionsXZ);
-    this.canopyShellIb = device.createBuffer({
-      label: 'ForeScape.CanopyShellIB',
-      size: shellMesh.indices.byteLength,
-      usage: GPU_BUFFER_USAGE.INDEX | GPU_BUFFER_USAGE.COPY_DST,
-    });
-    device.queue.writeBuffer(this.canopyShellIb, 0, shellMesh.indices);
-
     // 명시적 공용 BindGroupLayout (지형/건물/원거리 도시 파이프라인 공용, binding 0..12)
     const vf = GPU_SHADER_STAGE.VERTEX | GPU_SHADER_STAGE.FRAGMENT;
     this.bindGroupLayout = device.createBindGroupLayout({
@@ -494,40 +473,6 @@ export class WebGpuSceneWorld {
       },
       fragment: {
         module: terrainModule,
-        entryPoint: 'fsMain',
-        targets: [{ format }],
-      },
-      primitive: {
-        topology: 'triangle-list',
-        cullMode: 'none',
-      },
-      depthStencil: {
-        format: 'depth32float',
-        depthWriteEnabled: true,
-        depthCompare: 'greater',
-      },
-    });
-
-    // 1.5) 근·중거리 산림 3겹 인스턴스 캐노피 쉘 파이프라인
-    const canopyShellModule = device.createShaderModule({
-      label: 'ForeScape.CanopyShellWGSL',
-      code: CANOPY_SHELL_WGSL,
-    });
-    this.canopyShellPipeline = device.createRenderPipeline({
-      label: 'ForeScape.CanopyShellPipeline',
-      layout: terrainPipelineLayout,
-      vertex: {
-        module: canopyShellModule,
-        entryPoint: 'vsMain',
-        buffers: [
-          {
-            arrayStride: 8,
-            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }],
-          },
-        ],
-      },
-      fragment: {
-        module: canopyShellModule,
         entryPoint: 'fsMain',
         targets: [{ format }],
       },
@@ -1096,17 +1041,6 @@ export class WebGpuSceneWorld {
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
       this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup);
-
-      // 비탈면 등고선 뒤틀림 제거: 수평 5겹 수관 쉘을 끄고 직립 수목(streetLamps/clumps)으로 통일합니다.
-      const enableCanopyShell = false;
-      if (enableCanopyShell) {
-        pass.setPipeline(this.canopyShellPipeline);
-        pass.setBindGroup(0, this.worldBindGroup);
-        pass.setBindGroup(1, this.terrainBindGroup);
-        pass.setVertexBuffer(0, this.canopyShellVb);
-        pass.setIndexBuffer(this.canopyShellIb, 'uint32');
-        pass.drawIndexed(this.canopyShellIndexCount, 5, 0, 0, 0);
-      }
     }
 
     // 2.5) 다리 · 고가도로 상판 및 교각 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
@@ -1177,8 +1111,6 @@ export class WebGpuSceneWorld {
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }
-    try { this.canopyShellVb.destroy(); } catch { /* ignore */ }
-    try { this.canopyShellIb.destroy(); } catch { /* ignore */ }
     try { this.nearDemTex.destroy(); } catch { /* ignore */ }
     try { this.farDemTex.destroy(); } catch { /* ignore */ }
     try { this.seaMaskTex.destroy(); } catch { /* ignore */ }

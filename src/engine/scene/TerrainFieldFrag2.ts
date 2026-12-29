@@ -100,7 +100,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
   float paveSlopeW = (1.0 - smoothstep(paveSlopeLo, paveSlopeHi, slope)) * (1.0 - ((uDemValid > 0.5 && isSeaZone) ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0));
   // SDF 1단위 = 2 * PAVE_SDF_HALF_PX(2.75) * 3.125m ≈ 17.19m. 고도 시점에서도 도로 경계가 뭉개지지 않게 AA 폭을 조임.
-  float pvAa = clamp(pixG * 0.055, 0.008, 0.075);
+  float pvAa = clamp(pixG * 0.038, 0.006, 0.045);
   float paveC = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.r) * paveSlopeW;
   float paveA = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.g) * paveSlopeW;
   float roadEdgeLine = 0.0;
@@ -431,13 +431,15 @@ ${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.1
   float seaHillGuard = (uDemValid > 0.5 && isSeaZone)
     ? (1.0 - smoothstep(4.0, 7.0, elevF)) * smoothstep(0.25, 0.75, wHi.y)
     : 1.0;
-  // 호수·강은 평탄한 수면(tanθ < 0.12, 오목/평지)에만 제한해 MVT 수면 폴리곤이 주변 산비탈 위로 기어오르는 현상을 차단합니다.
+  // 호수·강은 평탄한 수면(tanθ < 0.28, 오목/평지)에만 제한하되, 15 m DEM 제방 경사가 벡터 SDF 해안선을 계단식으로 갉아먹지 않게
+  // 경사 가드(flatWaterGuard)는 SDF 0.5 등고선 평가 뒤에 곱해 경계를 매끄럽게 유지합니다.
   float roadDryGuard = 1.0 - (onRoad ? vIsRoad : 0.0);
-  float flatWaterGuard = (1.0 - smoothstep(0.04, 0.12, slope)) * (1.0 - smoothstep(0.54, 0.68, convex));
-  float waterRawFlat = waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard * roadDryGuard;
-  float waterAa = mix(0.18, clamp(pixG * 0.06, 0.015, 0.10), wHi.y);
-  float waterMix = smoothstep(0.50 - waterAa, 0.50 + waterAa, waterRawFlat);
-  float lakeShoreWet = smoothstep(0.08, 0.45, waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * roadDryGuard) * (1.0 - waterMix) * (1.0 - smoothstep(0.14, 0.34, slope));
+  float flatWaterGuard = (1.0 - smoothstep(0.14, 0.28, slope)) * (1.0 - smoothstep(0.58, 0.74, convex));
+  float waterMaskBase = waterRaw * seaHillGuard * (1.0 - smoothstep(0.45, 0.75, paveAny)) * roadDryGuard;
+  float waterRawFlat = waterMaskBase * flatWaterGuard;
+  float waterAa = mix(0.18, clamp(pixG * 0.075, 0.055, 0.14), wHi.y);
+  float waterMix = smoothstep(0.50 - waterAa, 0.50 + waterAa, waterMaskBase) * flatWaterGuard;
+  float lakeShoreWet = smoothstep(0.06, 0.48, waterMaskBase) * (1.0 - waterMix) * (1.0 - smoothstep(0.18, 0.38, slope));
 
   // ── 구름 특유의 십자(+) 무늬가 겹쳐진 지면 스티플 직조 질감 (0.6 m ~ 4.5 km 전 구간) ──
   // 대각선 이웃은 배제하고 중심(0,0)과 상하좌우 팔(±1, ±2)만 합산하는 십자(+) 임펄스 컨볼루션을 2겹으로 중첩합니다.

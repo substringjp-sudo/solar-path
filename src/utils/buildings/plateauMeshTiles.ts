@@ -452,7 +452,7 @@ export async function fetchPlateau3dOverlay(
   if (signal?.aborted) return null;
   const tFetch = Date.now();
 
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
 
   const posOut: number[] = [];
@@ -849,7 +849,7 @@ export function suppressOverlappingOsmElements(
 ): OsmBuildingElement[] {
   if (footprints.length === 0 || elements.length === 0) return elements;
   const t0 = Date.now();
-  const mPerDegLat = 110574.0;
+  const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const pad = 1.5;
 

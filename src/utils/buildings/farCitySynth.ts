@@ -115,7 +115,7 @@ export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySe
     else { pool[b].push(it); lowCells[b].add(`${Math.floor(e / BASE_CELL_M)}:${Math.floor(s / BASE_CELL_M)}`); }
   }
   // 확률의 분모: 같은 범위에서 받은 타일 안의 지을 만한 칸. 네 칸에 하나만 세어도 충분합니다.
-  const step = BASE_CELL_M * 2, mLat = 110574, mLon = 111320 * Math.max(0.05, Math.cos(lat0 * RAD));
+  const step = BASE_CELL_M * 2, mLat = 111320, mLon = 111320 * Math.max(0.05, Math.cos(lat0 * RAD));
   for (let s = -FAR_CLUSTER_MAX_DIST_M; s <= FAR_CLUSTER_MAX_DIST_M; s += step) for (let e = -FAR_CLUSTER_MAX_DIST_M; e <= FAR_CLUSTER_MAX_DIST_M; e += step) {
     const d2 = e * e + s * s;
     if (d2 < LEARN_FROM_M ** 2 || d2 > FAR_CLUSTER_MAX_DIST_M ** 2) continue;
@@ -158,9 +158,9 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
     const toM = Math.min(band.toM, outerM);
     if (toM <= fromM) continue;
     // 칸은 위경도에 고정 — 관측점을 조금 옮겨도 같은 건물이 같은 자리에 섭니다.
-    const cellM = BASE_CELL_M * band.scale, stepLat = cellM / 110574;
+    const cellM = BASE_CELL_M * band.scale, stepLat = cellM / 111320;
     const stepLon = cellM / (111320 * Math.max(0.05, Math.cos(Math.round(lat0) * RAD)));
-    const iy0 = Math.floor((lat0 - toM / 110574) / stepLat), iy1 = Math.ceil((lat0 + toM / 110574) / stepLat);
+    const iy0 = Math.floor((lat0 - toM / 111320) / stepLat), iy1 = Math.ceil((lat0 + toM / 111320) / stepLat);
     const dLon = toM / (111320 * Math.max(0.05, Math.cos(lat0 * RAD)));
     const ix0 = Math.floor((lon0 - dLon) / stepLon), ix1 = Math.ceil((lon0 + dLon) / stepLon);
     for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {

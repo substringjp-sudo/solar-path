@@ -104,7 +104,6 @@ export const FAR_FIELD_RINGS = 96;
 import {
   FIELD_VERT, FIELD_FRAG, FIELD_VERT_WEB, FIELD_VERT_WEB_DIST, FIELD_FRAG_DIST, FIELD_FRAG_MAIN_LITE, SUN_RIDGE_DECODE_GLSL,
 } from './TerrainFieldShaders';
-import { CANOPY_SHELL_VERT, CANOPY_SHELL_FRAG } from './terrainCanopyShellGlsl';
 export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 
 export const VOLUMETRIC_TERRAIN_ALBEDO = { r: 0.048, g: 0.065, b: 0.048 };
@@ -187,10 +186,6 @@ export interface TerrainFieldHandle {
   litMesh: THREE.Mesh;
   /** 2026-11-18 가로등 빛 웅덩이(더하기). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   lampMesh: THREE.Mesh;
-  /** 근·중거리 산림 3겹 인스턴스 캐노피 쉘 (LAYER_MID / 폴백 및 깊이). */
-  canopyShellMesh: THREE.InstancedMesh;
-  /** 근·중거리 산림 3겹 인스턴스 캐노피 쉘 볼륨 빛 판 쌍둥이 (LAYER_TERRAIN_LIT MRT×3). */
-  canopyShellLitMesh: THREE.InstancedMesh;
   /** 가로등 밝기(0 = 낮·끔). 0 이면 메시를 숨깁니다. */
   setLampGlow: (glow: number) => void;
   /** §대기통합2 지형 공기원근을 Bruneton LUT 에서 구운 표(terrainAerialLut)로. tex=null 이거나 on=false 면 옛 식(A/B). */
@@ -486,44 +481,6 @@ export function createTerrainField(opts: {
   lampMesh.frustumCulled = false;
   lampMesh.visible = false;
 
-  // 근·중거리 산림 5겹 인스턴스 캐노피 쉘 (48 m ~ 8.6 km, layerT = 0.20 .. 1.00)
-  const CANOPY_SHELL_LAYERS = 5;
-  const canopyShellGeo = createConcentricGeometry(64, 168, 8600, 48);
-  const canopyShellMaterial = new THREE.ShaderMaterial({
-    uniforms: material.uniforms,
-    vertexShader: CANOPY_SHELL_VERT,
-    fragmentShader: CANOPY_SHELL_FRAG,
-    side: THREE.DoubleSide,
-    depthWrite: true,
-    depthTest: true,
-    transparent: false,
-  });
-  if (nearDetailOn() || natureOn()) canopyShellMaterial.defines = terrainDefines();
-  canopyShellMaterial.name = 'terrainField:canopyShell';
-  const canopyShellMesh = new THREE.InstancedMesh(canopyShellGeo, canopyShellMaterial, CANOPY_SHELL_LAYERS);
-  canopyShellMesh.name = 'terrainFieldCanopyShell';
-  canopyShellMesh.frustumCulled = false;
-
-  const canopyShellLitMaterial = canopyShellMaterial.clone();
-  canopyShellLitMaterial.name = 'terrainField:canopyShellLit';
-  canopyShellLitMaterial.uniforms = material.uniforms;
-  canopyShellLitMaterial.defines = { TERRAIN_LIT_OUT: 1, ...terrainDefines() };
-  canopyShellLitMaterial.transparent = false;
-  canopyShellLitMaterial.blending = THREE.NoBlending;
-  const canopyShellLitMesh = new THREE.InstancedMesh(canopyShellGeo, canopyShellLitMaterial, CANOPY_SHELL_LAYERS);
-  canopyShellLitMesh.name = 'terrainFieldCanopyShellLit';
-  canopyShellLitMesh.frustumCulled = false;
-  canopyShellLitMesh.layers.set(LAYER_TERRAIN_LIT);
-
-  const shellLayerMat = new THREE.Matrix4();
-  for (let i = 0; i < CANOPY_SHELL_LAYERS; i++) {
-    shellLayerMat.makeTranslation(0, (i + 1) / CANOPY_SHELL_LAYERS, 0);
-    canopyShellMesh.setMatrixAt(i, shellLayerMat);
-    canopyShellLitMesh.setMatrixAt(i, shellLayerMat);
-  }
-  canopyShellMesh.instanceMatrix.needsUpdate = true;
-  canopyShellLitMesh.instanceMatrix.needsUpdate = true;
-
   // Layer 2 GPU FBO 패스 매니저 (ambient · ridge · terrainShade · bldShade · surfaceWeather 통합 관리)
   const baker = createTerrainBaker(material.uniforms);
   let lastBldHeightTex: THREE.Texture | null = null;
@@ -558,8 +515,6 @@ export function createTerrainField(opts: {
     distMesh,
     litMesh,
     lampMesh,
-    canopyShellMesh,
-    canopyShellLitMesh,
     setLutAerial: (on, tex, skyGain = 0) => {
       const u = material.uniforms;
       u.uLutSkyGain.value = on && tex ? Math.max(0, skyGain) : 0.0;
@@ -852,9 +807,6 @@ export function createTerrainField(opts: {
       distMaterial.dispose();
       litMaterial.dispose();
       lampMaterial.dispose();
-      canopyShellGeo.dispose();
-      canopyShellMaterial.dispose();
-      canopyShellLitMaterial.dispose();
       baker.dispose();
       emptyUrbanTex.dispose();
       activeUrbanTex?.dispose();
@@ -919,13 +871,6 @@ export function updateTerrainFieldEye(
   if (handle.lampMesh) {
     handle.lampMesh.position.copy(camera.position);
     handle.lampMesh.visible = handle.mesh.visible && !!handle.lampMesh.userData.glowOn;
-  }
-  // 비탈면 등고선 뒤틀림 제거: 수평 5겹 수관 쉘을 끄고 직립 forestClumpMeshes/treeSpeciesMeshes로 통일합니다.
-  if (handle.canopyShellMesh) {
-    handle.canopyShellMesh.visible = false;
-  }
-  if (handle.canopyShellLitMesh) {
-    handle.canopyShellLitMesh.visible = false;
   }
 }
 

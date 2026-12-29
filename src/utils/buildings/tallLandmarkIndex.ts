@@ -224,7 +224,7 @@ export function planTallLandmarkTiles(
   const z = opts.z ?? 14;
 
   // 빠른 위경도 바운딩 박스 사전 필터 (30km ≈ 0.3°)
-  const dLat = outerM / 110574 + 0.05;
+  const dLat = outerM / 111320 + 0.05;
   const dLon = outerM / Math.max(10000, 111320 * Math.cos(lat0 * RAD)) + 0.05;
 
   const byTile = new Map<string, { tc: TileCoord; bestVis: number; distM: number }>();

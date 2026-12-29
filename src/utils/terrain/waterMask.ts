@@ -185,9 +185,9 @@ function applyWaterwaySegments(
       const p0 = geom[i];
       const p1 = geom[i + 1];
       const dx0 = (p0.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
-      const dy0 = (p0.lat - lat) * 110574.0;
+      const dy0 = (p0.lat - lat) * 111320.0;
       const dx1 = (p1.lon - lon) * (111.32 * Math.cos((lat * Math.PI) / 180)) * 1000.0;
-      const dy1 = (p1.lat - lat) * 110574.0;
+      const dy1 = (p1.lat - lat) * 111320.0;
       const x0 = Math.round(center + (dx0 / MAX_RADIUS_M) * center);
       const y0 = Math.round(center - (dy0 / MAX_RADIUS_M) * center);
       const x1 = Math.round(center + (dx1 / MAX_RADIUS_M) * center);

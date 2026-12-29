@@ -11,11 +11,10 @@ import { initWebglCapabilities } from '../../utils/perf/webglCapabilities';
 import { PixelRatio, Platform } from 'react-native';
 import { Renderer } from 'expo-three';
 import * as THREE from 'three';
-import { createTerrainBands, createGroundPlane } from '../../engine';
+import { seaHorizonDipDeg } from '../../engine';
 import { createSun } from '../../engine';
 import { createMoonGroup, setMoonSurfaceTexture } from '../../engine';
 import { attachMoonSurfaceTexture } from './loadMoonTexture';
-import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { clearDemCache } from '../../utils/terrain/demTiles';
 import { createTerrainField, FAR_FIELD_FAR_M, FAR_FIELD_RINGS, FIELD_RINGS } from '../../engine';
 import { createFarHorizonField } from '../../engine';
@@ -29,7 +28,7 @@ import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_
 import { attachPrecipitationField, attachToyboxField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {
-  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, farHorizonFieldRef, farHorizonKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, terrainBandsRef, locationRef, waterMaskHandleRef, waterTexRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
+  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, farHorizonFieldRef, farHorizonKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundYRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
   const gst = {} as GlState;
 
     perfMark('GL:컨텍스트 받음');
@@ -231,13 +230,9 @@ export function glStage0(k: GK0) {
     camera.position.set(0, 1.6, 0);
     cameraRef.current = camera;
 
-    // 2a. Ground Plane (3D 대지 원반) — 지금은 근거리(0~3km)의 **대비책**입니다.
-    // DEM 이 없거나 아직 못 받았을 때, 그리고 3km 밖에서 계속 이 자리를
-    // 채웁니다. 아래 2a′ 가 그 위에 실제 지형을 얹습니다.
-    const ground = createGroundPlane();
-    scene.add(ground);
-    assignLayer(ground, LAYER_MID);
-    groundRef.current = ground;
+    // 2a. 해수평선 부각 기준 오프셋 초기화 (구형 480m 평면 원반·능선 띠는 55km DEM/평면 폴백으로 대체됨)
+    const initDipDeg = seaHorizonDipDeg(simRef.current?.terrain?.observerElevation ?? 0);
+    groundYRef.current = -480 * Math.tan((initDipDeg * Math.PI) / 180);
 
     // 2a′. DEM 높이장 근거리 지형 · 해수면 (docs/COASTLINE_PLAN.md).
     //
@@ -297,14 +292,6 @@ export function glStage0(k: GK0) {
     terrainField.litMesh.visible = true;
     scene.add(terrainField.litMesh);
     assignLayer(terrainField.litMesh, LAYER_TERRAIN_LIT);
-    // 근·중거리 산림 3겹 인스턴스 캐노피 쉘 (지형 직후, 건물·빌보드와 깊이 경쟁)
-    terrainField.canopyShellMesh.renderOrder = -0.478;
-    terrainField.canopyShellMesh.visible = true;
-    scene.add(terrainField.canopyShellMesh);
-    assignLayer(terrainField.canopyShellMesh, LAYER_MID);
-    terrainField.canopyShellLitMesh.visible = true;
-    scene.add(terrainField.canopyShellLitMesh);
-    assignLayer(terrainField.canopyShellLitMesh, LAYER_TERRAIN_LIT);
     // 2026-11-18 가로등 빛 웅덩이(더하기) — 지형·건물 깊이 뒤에.
     terrainField.lampMesh.renderOrder = -0.47;
     scene.add(terrainField.lampMesh);
@@ -328,24 +315,18 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.mesh, LAYER_MID);
     // 원거리 건물 실루엣(depthWrite: true)을 3D 창문(windowMesh)·원거리 불빛 점보다 먼저 그려,
     // 볼륨 하늘 모드(colorWrite: false)에서도 앞쪽 건물이 뒤쪽 도로·창문·불빛을 깊이 버퍼로 정확히 가리게 합니다.
-    buildingField.forestClumpGroup.renderOrder = -0.471;
-    scene.add(buildingField.forestClumpGroup);
-    assignLayer(buildingField.forestClumpGroup, LAYER_MID);
     buildingField.farLightSilhouettes.renderOrder = -0.470;
     scene.add(buildingField.farLightSilhouettes);
     assignLayer(buildingField.farLightSilhouettes, LAYER_MID);
     // 주간 중·원거리 도로 리본(depthTest, depthWrite 끔, r - 0.04)은 원거리 건물 실루엣(-0.470) 뒤에 그려 가려진 도로가 건물 위로 튀어나오지 않게 합니다.
     buildingField.lampMesh3D.renderOrder = -0.467;
     scene.add(buildingField.lampMesh3D);
-    // 근거리 3D 가로등·신호등·가로수는 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
+    // 근거리 3D 가로등·신호등은 거리 판(LAYER_TERRAIN_DIST)에 들어가지 않으므로, extFrontQuad(하늘·구름 안개 덮기) 이후 LAYER_FRONT에서
     // 기존 깊이 버퍼(depthTest: true)를 유지한 채 자기 거리(vDistM)의 안개 투과율로 균일하게 블렌딩합니다.
     assignLayer(buildingField.lampMesh3D, LAYER_FRONT);
     buildingField.signalMesh3D.renderOrder = -0.467;
     scene.add(buildingField.signalMesh3D);
     assignLayer(buildingField.signalMesh3D, LAYER_FRONT);
-    buildingField.treeMesh3D.renderOrder = -0.467;
-    scene.add(buildingField.treeMesh3D);
-    assignLayer(buildingField.treeMesh3D, LAYER_FRONT);
     buildingField.windowMesh.renderOrder = -0.466;
     scene.add(buildingField.windowMesh);
     assignLayer(buildingField.windowMesh, LAYER_MID);
@@ -355,9 +336,6 @@ export function glStage0(k: GK0) {
     buildingField.lampPoints.renderOrder = -0.465;
     scene.add(buildingField.lampPoints);
     assignLayer(buildingField.lampPoints, LAYER_MID);
-    buildingField.farLightPoints.renderOrder = -0.464;
-    scene.add(buildingField.farLightPoints);
-    assignLayer(buildingField.farLightPoints, LAYER_MID);
     buildingField.cityLightPoints.renderOrder = -0.463;
     scene.add(buildingField.cityLightPoints);
     assignLayer(buildingField.cityLightPoints, LAYER_MID);
@@ -365,8 +343,6 @@ export function glStage0(k: GK0) {
     assignLayer(buildingField.distMesh, LAYER_TERRAIN_DIST);
     scene.add(buildingField.litMesh);
     assignLayer(buildingField.litMesh, LAYER_TERRAIN_LIT);
-    scene.add(buildingField.forestClumpLitGroup);
-    assignLayer(buildingField.forestClumpLitGroup, LAYER_TERRAIN_LIT);
     scene.add(buildingField.farLightSilhouettesLit);
     assignLayer(buildingField.farLightSilhouettesLit, LAYER_TERRAIN_LIT);
     scene.add(buildingField.farLightShadowsLit);
@@ -392,39 +368,7 @@ export function glStage0(k: GK0) {
     const compassGroup: THREE.Group | null = null;
     compassGroupRef.current = null;
 
-    // 2c. 거리대별 능선.
-    //
-    // 예전에는 `createTerrainRing(panoramicAngles)` 하나였습니다. 그 배열은
-    // 5·15·40km 지형각의 **최댓값**이라 "가까운 언덕 뒤에 먼 산"이 사라지고,
-    // 게다가 재질이 FrontSide여서 안쪽에서 보면 통째로 컬링돼 **한 번도
-    // 화면에 안 나왔습니다** (docs/GROUND_PLAN.md 3단계).
-    const bandAngles = simRef.current?.terrain?.bandAngles;
-    const bandDist = simRef.current?.terrain?.bandDistancesKm;
-    if (bandAngles && bandDist && bandAngles.length > 0) {
-      const bands = createTerrainBands(
-        bandAngles,
-        bandDist,
-        undefined,
-        simRef.current?.terrain?.waterFrac,
-        simRef.current?.terrain?.observerElevation ?? 50
-      );
-      scene.add(bands.group);
-      assignLayer(bands.group, LAYER_MID);
-      terrainBandsRef.current = bands;
-    }
 
-    // 초기 2D 수역 마스크(해안선·만·반도·강·호수) 즉시 생성
-    const initLat = locationRef.current?.coords?.latitude ?? 37.5;
-    const initLng = locationRef.current?.coords?.longitude ?? 127.0;
-    const initWaterHandle = createWaterMask2DTexture({
-      latitude: initLat,
-      longitude: initLng,
-      observerElevation: simRef.current?.terrain?.observerElevation ?? 50,
-      elevations: (simRef.current?.terrain as any)?.elevations,
-      waterFrac: simRef.current?.terrain?.waterFrac,
-    });
-    waterMaskHandleRef.current = initWaterHandle;
-    waterTexRef.current = initWaterHandle.texture;
 
     // 3. Sun
     const sun = createSun();
@@ -487,8 +431,6 @@ export function glStage0(k: GK0) {
       { id: 'ter:lit', label: 'terrain:lit', object: terrainField.litMesh, camera, targetScene: scene, priority: 10 },
       { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
       { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
-      { id: 'ter:shellLit', label: 'terrain:shellLit', object: terrainField.canopyShellLitMesh, camera, targetScene: scene, priority: 12 },
-      { id: 'ter:shell', label: 'terrain:shell', object: terrainField.canopyShellMesh, camera, targetScene: scene, priority: 13 },
       { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:lit', label: 'farHorizon:lit', object: farHorizonField.litMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:dist', label: 'farHorizon:dist', object: farHorizonField.distMesh, camera, targetScene: scene, priority: 13 },
@@ -502,15 +444,11 @@ export function glStage0(k: GK0) {
       { id: 'bld:win', label: 'bld:window', object: buildingField.windowMesh, camera, targetScene: scene, priority: 23 },
       { id: 'bld:lamp3d', label: 'bld:lamp3d', object: buildingField.lampMesh3D, camera, targetScene: scene, priority: 24 },
       { id: 'bld:sig3d', label: 'bld:sig3d', object: buildingField.signalMesh3D, camera, targetScene: scene, priority: 24 },
-      { id: 'bld:tree3d', label: 'bld:tree3d', object: buildingField.treeMesh3D, camera, targetScene: scene, priority: 24 },
-      { id: 'bld:clump', label: 'bld:clump', object: buildingField.forestClumpGroup, camera, targetScene: scene, priority: 24 },
-      { id: 'bld:clumpLit', label: 'bld:clumpLit', object: buildingField.forestClumpLitGroup, camera, targetScene: scene, priority: 24 },
       { id: 'bld:farSil', label: 'bld:farSil', object: buildingField.farLightSilhouettes, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSilLit', label: 'bld:farSilLit', object: buildingField.farLightSilhouettesLit, camera, targetScene: scene, priority: 25 },
       { id: 'bld:farSilWin', label: 'bld:farSilWin', object: buildingField.farLightSilhouettesWindows, camera, targetScene: scene, priority: 26 },
       { id: 'bld:farShdLit', label: 'bld:farShdLit', object: buildingField.farLightShadowsLit, camera, targetScene: scene, priority: 25 },
       { id: 'bld:lampPt', label: 'bld:lampPt', object: buildingField.lampPoints, camera, targetScene: scene, priority: 26 },
-      { id: 'bld:farPt', label: 'bld:farPt', object: buildingField.farLightPoints, camera, targetScene: scene, priority: 27 },
       { id: 'bld:cityPt', label: 'bld:cityPt', object: buildingField.cityLightPoints, camera, targetScene: scene, priority: 28 },
     ]);
 
@@ -518,6 +456,6 @@ export function glStage0(k: GK0) {
     attachToyboxField(gst, scene, camera, sceneShaderCompiler);
     updateScene();
 
-  return { renderer, scene, camera, ground, terrainField, buildingField, seaPlane, compassGroup, bandAngles, bandDist, initLat, initLng, initWaterHandle, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };
+  return { renderer, scene, camera, terrainField, buildingField, seaPlane, compassGroup, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };
 }
 export type GK1 = GK0 & ReturnType<typeof glStage0>;

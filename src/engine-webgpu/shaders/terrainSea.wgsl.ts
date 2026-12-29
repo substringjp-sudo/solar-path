@@ -518,6 +518,17 @@ fn computeLandcoverAlbedo(
   let rawSand = mix(procShore, lcSand, known);
   let rawBarren = lcBarren * known;
 
+  // 자연 재질 경계 샤프닝(고주파 도메인 워핑 + 좁은 높이맵 스플랫으로 저해상도 에어브러시 번짐 제거)
+  let splatWarp = vec2<f32>(
+    valueNoise2(groundXZ * 0.045 + vec2<f32>(3.1, 11.7)),
+    valueNoise2(groundXZ * 0.045 + vec2<f32>(19.4, 5.3))
+  ) - 0.5;
+  let spPos = groundXZ + splatWarp * 5.5;
+  let spFine = valueNoise2(spPos * 0.16 + vec2<f32>(7.2, 2.9));
+  let spMid = valueNoise2(spPos * 0.055 + vec2<f32>(13.5, 17.1));
+  let hSplat = 0.58 * spFine + 0.42 * spMid;
+  let hBias = (hSplat - 0.5) * 0.32;
+
   // 암반 분류: 급경사(tanSlope > 0.62), 위도 연동 고산 수목한계선(treelineM), 맨땅 경사지(lcBarren * slope)
   let steepRock = smoothstep(0.62, 1.24, tanSlope);
   let alpineRock = smoothstep(treelineM - 200.0, treelineM + 400.0, elevM);
@@ -525,17 +536,21 @@ fn computeLandcoverAlbedo(
   var rockW = clamp(max(max(steepRock, alpineRock * 0.85), barrenRock), 0.0, 1.0);
   // 실제 숲이 덮인 사면은 매우 가파른 절벽(tanSlope > 1.2)이 아니면 암반 침범 억제
   rockW *= 1.0 - 0.82 * clamp(rawForest, 0.0, 1.0) * (1.0 - smoothstep(1.15, 1.95, tanSlope));
+  rockW = smoothstep(0.36, 0.64, rockW + hBias) * smoothstep(0.02, 0.12, rockW);
 
   // 위도 연동 고산 설선(만년설/고봉 능선, 급경사 암벽 제외)
   let snowNoise = valueNoise2(groundXZ * 0.004 + vec2<f32>(3.7, 9.2)) * 220.0;
   let snowW = smoothstep(treelineM + 250.0, treelineM + 850.0, elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
 
-  // 각 재질 가중치 정규화
+  // 각 재질 가중치 정규화 (좁은 높이맵 스플랫으로 풀·흙·모래 경계를 유기적으로 끊음)
   let vegBudget = (1.0 - rockW) * (1.0 - snowW);
-  let sandW = clamp(rawSand, 0.0, 1.0) * (1.0 - rockW * 0.8) * (1.0 - snowW);
+  let sharpSand = smoothstep(0.34, 0.64, rawSand + hBias) * smoothstep(0.02, 0.10, rawSand);
+  let sharpForest = smoothstep(0.35, 0.65, rawForest + hBias) * smoothstep(0.02, 0.12, rawForest);
+  let sharpBarren = smoothstep(0.34, 0.64, rawBarren - hBias) * smoothstep(0.02, 0.10, rawBarren);
+  let sandW = clamp(sharpSand, 0.0, 1.0) * (1.0 - rockW * 0.8) * (1.0 - snowW);
   let farmW = clamp(rawFarm, 0.0, 1.0) * vegBudget * (1.0 - sandW);
-  let forestW = clamp(rawForest, 0.0, 1.0) * vegBudget * (1.0 - sandW) * (1.0 - farmW);
-  let barrenW = clamp(rawBarren, 0.0, 1.0) * vegBudget * (1.0 - sandW) * (1.0 - farmW) * (1.0 - forestW);
+  let forestW = clamp(sharpForest, 0.0, 1.0) * vegBudget * (1.0 - sandW) * (1.0 - farmW);
+  let barrenW = clamp(sharpBarren, 0.0, 1.0) * vegBudget * (1.0 - sandW) * (1.0 - farmW) * (1.0 - forestW);
   let grassW = max(0.0, (1.0 - snowW) - rockW - sandW - farmW - forestW - barrenW);
 
   // ── 3) 재질별 선형 알베도 & 절차적 미시 디테일 (WebGL 팔레트 기반 WebGPU 노출 보정) ──
@@ -909,26 +924,39 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let surf = computeLandcoverAlbedo(in.groundXZ, elevPx, tanSlope, footM, seaSmooth, detailN.cliffStrata, lc, highQ);
     var albedo = surf.albedo;
 
-    // 1) 도시·거주지 토지이용 기반 회색 콘크리트/시가지 지반 (명시적 숲·공원 보호)
+    // 1) 도시·거주지 토지이용 기반 대지 지반 (25 m 텍셀 블러 완화 + 18 m 필지 톤 + 3 m 콘크리트 줄눈)
     let parkForestKeep = clamp(lc.weights.r * 0.90 + lc.weights.g * 0.65, 0.0, 1.0);
-    let urbanMask = clamp(max(urban.r * 0.78, urban.b * 0.92), 0.0, 1.0) * flatW * (1.0 - parkForestKeep * 0.75);
-    let urbanCol = vec3<f32>(0.155, 0.158, 0.162) * (0.90 + 0.20 * valueNoise2(in.groundXZ * 0.04));
-    albedo = mix(albedo, urbanCol, urbanMask * 0.80);
+    let urbanRaw = clamp(max(urban.r * 0.78, urban.b * 0.92), 0.0, 1.0) * flatW * (1.0 - parkForestKeep * 0.75);
+    let urbEdgeN = (valueNoise2(in.groundXZ * 0.09 + vec2<f32>(4.7, 13.1)) - 0.5) * 0.22;
+    let urbanMask = smoothstep(0.24, 0.62, urbanRaw + urbEdgeN) * smoothstep(0.02, 0.14, urbanRaw);
+    let lotId = floor(in.groundXZ / 18.0);
+    let lotTone = 0.88 + 0.24 * hash21(lotId + vec2<f32>(3.7, 11.3));
+    let slabVis = (1.0 - smoothstep(140.0, 340.0, distM)) * (1.0 - smoothstep(0.18, 0.55, footM / 3.0));
+    let slabCell = abs(fract(in.groundXZ / 3.0 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 3.0;
+    let slabJoint = (1.0 - smoothstep(0.03, max(0.07, footM * 0.8), min(slabCell.x, slabCell.y))) * slabVis;
+    let urbanCol = vec3<f32>(0.142, 0.145, 0.148) * lotTone * (0.93 + 0.14 * valueNoise2(in.groundXZ * 0.05)) * (1.0 - 0.15 * slabJoint);
+    albedo = mix(albedo, urbanCol, urbanMask * 0.86);
 
-    // 2) 근거리 포장(시멘트 인도 + 아스팔트 도로 SDF, 0.5 등고선에서 대각선 직선 복원; 강변·제방 경사 투영 차단)
+    // 2) 근거리 포장(시멘트 광장/마당 + 활주로 SDF) — 선명한 경계석 + 바깥쪽 마른 흙/접촉 음영 엣지
     let bankWaterProx = smoothstep(0.02, 0.35, waterBroad);
     let paveSlopeLo = mix(0.24, 0.11, bankWaterProx);
     let paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
     let paveFlatW = 1.0 - smoothstep(paveSlopeLo, paveSlopeHi, tanSlope);
     let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
-    // 도로는 메시(roads.wgsl.ts)가 그림 — 여기 아스팔트는 활주로뿐
-    let concreteW = smoothstep(0.44, 0.56, pave.r) * paveFlatW;
-    let asphaltW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
+    let concreteW = smoothstep(0.47, 0.53, pave.r) * paveFlatW;
+    let asphaltW = smoothstep(0.47, 0.53, pave.g) * paveFlatW;
 
-    let concreteCol = vec3<f32>(0.21, 0.212, 0.208) * paveGrain;
+    let vergeVis = (1.0 - smoothstep(260.0, 680.0, distM)) * paveFlatW;
+    let vergeBand = smoothstep(0.36, 0.47, pave.r) * (1.0 - concreteW) * vergeVis;
+    let curbEdge = smoothstep(0.47, 0.505, pave.r) * (1.0 - smoothstep(0.515, 0.555, pave.r)) * vergeVis;
+    albedo = mix(albedo, vec3<f32>(0.108, 0.098, 0.082) * paveGrain, vergeBand * 0.65 * (1.0 - urbanMask * 0.5));
+    albedo *= 1.0 - 0.16 * vergeBand;
+
+    let concreteCol = vec3<f32>(0.172, 0.174, 0.170) * paveGrain * (1.0 - 0.14 * slabJoint);
     let asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
 
-    albedo = mix(albedo, concreteCol, concreteW * 0.88);
+    albedo = mix(albedo, concreteCol, concreteW * 0.90);
+    albedo = mix(albedo, vec3<f32>(0.225, 0.226, 0.222) * paveGrain, curbEdge * 0.72 * (1.0 - asphaltW));
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
     let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);

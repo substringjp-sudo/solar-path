@@ -50,8 +50,8 @@ fn vsRoad(@location(0) v: vec4<f32>, @location(1) a: vec4<f32>) -> RoadVsOut {
   if (v.z < ${f(ROAD_DRAPE_T)}) { elev = sampleDemElevM(g) + v.z - (${f(ROAD_DRAPE_BASE)}); }
   let worldPos = vec3<f32>(g.x, elev - earthCurvatureDrop(g), g.y);
   let clip = projectWorld(worldPos);
-  // 땅 격자가 성겨 노면을 뚫지 않게 깊이만 거리의 0.6 % 앞으로, 겹치는 도로는 층마다 조금 더
-  let pull = select(1.0, 0.994 - 0.0008 * floor(v.w / ${f(ROAD_LAYER)}), clip.w > 0.5);
+  // 땅 격자가 성겨 노면을 뚫지 않도록 깊이만 미세하게 당김 (과도한 당김으로 건물 벽을 뚫는 현상 방지)
+  let pull = select(1.0, 0.9991 - 0.00015 * floor(v.w / ${f(ROAD_LAYER)}), clip.w > 0.5);
 
   var out: RoadVsOut;
   out.pos = vec4<f32>(clip.xy * pull, clip.z, clip.w * pull);
@@ -126,6 +126,20 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let fw = max(vec2<f32>(length(vec2<f32>(dpdx(in.roadAttr.x), dpdy(in.roadAttr.x))), length(vec2<f32>(dpdx(in.roadAttr.y), dpdy(in.roadAttr.y)))), vec2<f32>(1e-3));
   let dpdxPos = dpdx(in.worldPos);
   let dpdyPos = dpdy(in.worldPos);
+
+  // 근거리 지면 도로·보도가 건물 발자국 내부로 파고드는 화소 차단 (bldHeightTex 텍셀 직접 조회로 경계 번짐 방지)
+  let baseRoadCode = in.code & (${ROAD_CODE.RAIL - 1}u);
+  if (baseRoadCode < ${ROAD_CODE.FAR}u && terrainExtra.bldHeightMeta.y > 0.5 && terrainExtra.bldHeightMeta.x > 1.0) {
+    let bHalf = terrainExtra.bldHeightMeta.x;
+    let bUv = (in.groundXZ + vec2<f32>(bHalf)) / (2.0 * bHalf);
+    if (bUv.x > 0.002 && bUv.x < 0.998 && bUv.y > 0.002 && bUv.y < 0.998) {
+      let bMaxIdx = i32(terrainExtra.bldHeightMeta.z) - 1;
+      let bTc = clamp(vec2<i32>(bUv * terrainExtra.bldHeightMeta.z), vec2<i32>(0), vec2<i32>(bMaxIdx));
+      if (textureLoad(bldHeightTex, bTc, 0).r > 1.5) {
+        discard;
+      }
+    }
+  }
 
   let toSurf = in.worldPos - world.eye.xyz;
   let distM = length(toSurf);

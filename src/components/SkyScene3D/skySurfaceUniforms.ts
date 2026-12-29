@@ -416,7 +416,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const prevLat = prevParts.length === 2 ? Number(prevParts[0]) : NaN;
   const prevLng = prevParts.length === 2 ? Number(prevParts[1]) : NaN;
   const farJumpDistM = Number.isFinite(prevLat) && Number.isFinite(prevLng)
-    ? Math.hypot((center.lat - prevLat) * 110574, (center.lng - prevLng) * 111320 * Math.cos((center.lat * Math.PI) / 180))
+    ? Math.hypot((center.lat - prevLat) * 111320, (center.lng - prevLng) * 111320 * Math.cos((center.lat * Math.PI) / 180))
     : Infinity;
   farLightAbortRef.current?.abort();
   const ctl = new AbortController();

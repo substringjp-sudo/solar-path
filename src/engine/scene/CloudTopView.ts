@@ -34,9 +34,10 @@
  */
 import * as THREE from 'three';
 import { nativeCanvasDownsample2x2Sync } from '../../../modules/native-bake';
+import { CLOUD_SLAB_GLSL } from './CloudSlabCommon';
 import {
-  CLOUD_SLAB_GLSL, substituteSlabConstants, IDENTITY_COVER_REMAP, bakeCoverageData, coverageFromSamples, SLAB_TEX, SLAB_RANGE_KM,
-} from './CloudSlab';
+  substituteSlabConstants, IDENTITY_COVER_REMAP, bakeCoverageData, coverageFromSamples, SLAB_TEX, SLAB_RANGE_KM,
+} from './cloudTopViewCore';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
 import {
   resolveLayerWinds, WeatherFan, LAYER_ALTITUDE_KM, buildSkyColumns,
