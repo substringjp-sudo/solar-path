@@ -356,7 +356,7 @@ def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, floa
     name = lambda e: CLS_NAMES[e.cls_id] if e.cls_id < len(CLS_NAMES) else str(e.cls_id)
     out: Dict[str, List[Tuple[float, float, float, str]]] = {"kink": [], "pit_overlap": [], "pit_steep": []}
     CELL = 40.0
-    grid: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = defaultdict(list)
+    grid: Dict[Tuple[int, int], List[Tuple[float, float, float, float, float]]] = defaultdict(list)
     pits = []
     for e in edges:
         p = [xy(q) for q in e.pts]
@@ -364,10 +364,14 @@ def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, floa
             pits.append((e, p))
         elif not e.is_tunnel and not e.is_baked_deck and e.layer >= 0:
             for a, b in zip(p, p[1:]):
-                m = max(1, math.ceil(math.dist(a, b) / 6.0))
+                l = math.dist(a, b)
+                if l < 0.1:
+                    continue
+                vx, vy = (b[0] - a[0]) / l, (b[1] - a[1]) / l
+                m = max(1, math.ceil(l / 3.0))
                 for k in range(m + 1):
                     x, y = a[0] + (b[0] - a[0]) * k / m, a[1] + (b[1] - a[1]) * k / m
-                    grid[(math.floor(x / CELL), math.floor(y / CELL))].append((x, y, e.width_m))
+                    grid[(math.floor(x / CELL), math.floor(y / CELL))].append((x, y, e.width_m, vx, vy))
         if e.is_ramp or e.ef & (EF_ONEWAY | EF_REV_ONEWAY):
             worst = (0.0, 0)
             for i in range(1, len(p) - 1):
@@ -387,11 +391,17 @@ def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, floa
                     steep = max(steep, (abs(e.pts[i][3] - e.pts[i - 1][3]) / l, i))
             if e.pts[i][3] < PIT_DEEP_M:
                 continue
+            pa, pb = p[max(0, i - 1)], p[min(len(p) - 1, i + 1)]
+            pl = math.dist(pa, pb) or 1.0
+            ux, uy = (pb[0] - pa[0]) / pl, (pb[1] - pa[1]) / pl
             cx, cy = math.floor(x / CELL), math.floor(y / CELL)
             for a in (-1, 0, 1):
                 for b in (-1, 0, 1):
-                    for gx, gy, gw in grid.get((cx + a, cy + b), ()):
-                        over = max(over, ((e.width_m + gw) * 0.5 - math.hypot(gx - x, gy - y), i))
+                    for gx, gy, gw, vx, vy in grid.get((cx + a, cy + b), ()):
+                        # 길 끝은 폭만큼 앞으로 튀어나오지 않으므로 가로 · 세로를 따로 잼
+                        cs, sn = abs(ux * vx + uy * vy), abs(ux * vy - uy * vx)
+                        if abs((gx - x) * ux + (gy - y) * uy) <= (3.2 if sn < 0.5 else gw * 0.5 * sn - 1.0):
+                            over = max(over, (e.width_m * 0.5 + gw * 0.5 * cs - abs((gx - x) * uy - (gy - y) * ux), i))
         for key, (v, i), lim in (("pit_overlap", over, PIT_OVERLAP_M), ("pit_steep", steep, PIT_GRADE)):
             if v > lim:
                 out[key].append((v, e.pts[i][0], e.pts[i][1], name(e)))

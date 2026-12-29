@@ -698,6 +698,8 @@ function detectTunnelPortals(
     ];
     for (const [end, inside] of ends) {
       if (Math.hypot(end.x, end.z) > REACH_M) continue;
+      // 터널이 다른 터널로 이어지는 자리는 땅속이라 입구가 아님
+      if (tunnels.some((o) => o !== tn && o.pts.length > 1 && (dist(o.pts[0], end) < 1 || dist(o.pts[o.pts.length - 1], end) < 1))) continue;
       const cx = Math.floor(end.x / CELL) + 32768;
       const cz = Math.floor(end.z / CELL) + 32768;
       let bestD = Infinity;
@@ -1283,8 +1285,11 @@ float bf_deckLocalH(float h, float ground, float y) {
   if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) return aDeckEnd.x > 0.0 ? max(0.0, aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
   return aDeckT >= 2.5 ? max(0.0, aDeckT - 3.0 + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
 }
-// 땅에 붙는 양 끝이 지형 조각과 깜박이지 않게 깊이만 살짝 앞으로(원거리 능선 관통을 막기 위해 거리별로 감쇠).
-float bf_deckPull(float d) { return aDeckT < 0.5 ? 0.0 : mix(0.3, 0.08, smoothstep(400.0, 1800.0, d)); }
+// 땅에 닿는 상판 끝·지하차도만 지형과 깜박이지 않게 아주 살짝 당깁니다(건물과 같은 반경 기준인 고가·승강장·옹벽·방음벽·전철주는 당기지 않음).
+float bf_deckPull(float d) {
+  if (aDeckT < 0.5 || abs(aDeckEnd.z) < 0.01) return 0.0;
+  return mix(0.03, 0.015, smoothstep(400.0, 1800.0, d));
+}
 `;
 
 /** 상판 밤빛에 쓰는 가까운 가로등 수(더 먼 등은 평균 밝기로만). */

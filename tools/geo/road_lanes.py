@@ -19,14 +19,28 @@ LANE_M = 3.25
 AUX_M = 70.0         # 가속 · 감속 차로가 본선으로 좁혀지는 길이
 REACH_M = 320.0      # 가지를 따라가며 자리를 맞추는 거리
 STEP_M = 8.0
+CLASS_W = (24.0, 20.0, 16.0, 12.0, 10.0, 7.0, 5.0)   # 종류별 가장 넓은 기본 폭(차로 수 자료가 없는 지역)
 WEAVE_M = 250.0       # 합류와 다음 분기가 이보다 가까우면 옆 차로를 끝까지 이음
-DRIVE_SIDE = 1        # 오른쪽 통행 1, 왼쪽 통행(일본 · 영국) -1
+DRIVE_SIDE = 1        # 오른쪽 통행 1, 왼쪽 통행 -1. 굽기 때 set_drive_side 가 회전교차로가 도는 방향으로 정함
 Arm = Tuple[int, bool]
 SPLIT_DOT = -0.9     # 두 길이 이보다 나란히 갈라질 때만 차로를 나눠 가짐
 
 
 def width_of(lanes: int) -> float:
     return lanes * LANE_M + 1.0 if lanes >= 2 else 6.0   # 한 차로 길은 갓길까지
+
+
+def set_drive_side(ccw: int, cw: int) -> int:
+    """회전교차로는 오른쪽 통행이면 반시계, 왼쪽 통행이면 시계로 돕니다. 표가 모자라거나 엇갈리면 그대로 둡니다."""
+    global DRIVE_SIDE
+    n = ccw + cw
+    if n >= 5 and max(ccw, cw) >= 0.7 * n:
+        DRIVE_SIDE = 1 if ccw > cw else -1
+        why = "회전교차로"
+    else:
+        why = "표가 모자라 기본값 — 확인 필요"
+    print(f"[lanes] 통행 방향: {'오른쪽' if DRIVE_SIDE > 0 else '왼쪽'} (반시계 {ccw:,} · 시계 {cw:,}, {why})")
+    return DRIVE_SIDE
 
 
 def _key(p) -> Tuple[int, int]:
@@ -54,13 +68,13 @@ def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
     E: List[list] = []
     for it in raw:
         w, c, f, n, ly, pts = it[:6]
-        bs = it[6] if len(it) > 6 else 0
+        bs = tuple(it[6:]) or (0,)
         if f & REV:
             pts, f = list(pts)[::-1], (f & ~REV) | ONEWAY
         ends = rail_ends if c >= 7 else road_ends
         cut = [0] + [k for k in range(1, len(pts) - 1) if not f & TUNNEL and _key(pts[k]) in ends] + [len(pts) - 1]
         for a, b in zip(cut, cut[1:]):
-            E.append([w, c, f, n, ly, list(pts[a:b + 1]), bs])
+            E.append([w, c, f, n, ly, list(pts[a:b + 1]), *bs])
     inn, out, deg = defaultdict(list), defaultdict(list), defaultdict(list)
     for i, e in enumerate(E):
         for s in (True, False):
@@ -69,6 +83,7 @@ def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
             out[_key(e[5][0])].append(i)
             inn[_key(e[5][-1])].append(i)
 
+    _halve_both_ways(E, ml, mo)
     # 1) 차로 수: 들어온 만큼 나감
     known = {i: e[3] for i, e in enumerate(E) if e[3] > 0}
     had = len(known)
@@ -149,6 +164,8 @@ def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
         if E[i][3] == 0:
             E[i][3], E[i][0] = n, width_of(n)
 
+    _fill_widths(E, deg, ml, mo)
+
     # 2) 굽이: 이음매(둘만 만나는 끝)를 지나는 모서리까지 한 곡선으로
     for k, arms in deg.items():
         if len(arms) != 2 or arms[0][0] == arms[1][0]:
@@ -168,25 +185,169 @@ def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
         E[i][5] = a1[::-1] + P[1:] if si else P[:-1] + a1
         E[j][5] = a2 + Q[1:] if sj else Q[:-1] + a2[::-1]
     for e in E:
-        if e[1] > MAJOR or e[2] & TUNNEL or len(e[5]) < 3:
+        turn = bool(e[2] & (RAMP | ONEWAY)) and e[1] < 7      # 유턴 · 연결로 · 일방통행은 직각 모서리도 둥글게
+        if (e[1] > MAJOR and not turn) or e[2] & TUNNEL or len(e[5]) < 3:
             continue
         p, o = e[5], [e[5][0]]
         for k in range(1, len(p) - 1):
-            o += _corner(p[k - 1], p[k], p[k + 1], ml, mo, 0.45, 0.45) or [p[k]]
+            o += _corner(p[k - 1], p[k], p[k + 1], ml, mo, 0.45, 0.45, -0.7 if turn else 0.3) or [p[k]]
         near = lambda q, r: math.hypot((q[1] - r[1]) * mo, (q[0] - r[0]) * ml) < 4.0
         e[5] = [p[0]] + [q for q in o[1:] if not near(q, p[0]) and not near(q, p[-1])] + [p[-1]]
     print(f"[lanes] 차로 수: 적힌 마디 {had:,} → 채운 뒤 {len(known):,} / 큰길 일방 {sum(len(v) for v in out.values()):,}")
     return [tuple(e) for e in E]
 
 
-def _corner(a, b, c, ml: float, mo: float, fa: float, fc: float):
+def _gap_to_twin(E, ml: float, mo: float, want) -> Dict[int, Tuple[float, int]]:
+    """want 인 일방 길마다 마주 보고 나란히 가는 길까지의 거리(중앙값)와 그 길."""
+    C, grid = 30.0, defaultdict(list)
+    for j, e in enumerate(E):
+        if e[1] <= MAJOR and e[2] & ONEWAY and not e[2] & RAMP:
+            for a, b in zip(e[5], e[5][1:]):
+                s = (j, a[1] * mo, a[0] * ml, b[1] * mo, b[0] * ml)
+                for cx in range(int(min(s[1], s[3]) // C) - 1, int(max(s[1], s[3]) // C) + 2):
+                    for cy in range(int(min(s[2], s[4]) // C) - 1, int(max(s[2], s[4]) // C) + 2):
+                        grid[cx, cy].append(s)
+    out = {}
+    for i, e in enumerate(E):
+        if not want(e):
+            continue
+        ln = _Line([(p[1] * mo, p[0] * ml) for p in e[5]])
+        if len(ln.p) < 2:
+            continue
+        m, got = max(1, min(40, round(ln.len / 15.0))), []
+        for z in range(m):
+            x, y, tx, ty = ln.at((z + 0.5) * ln.len / m)
+            near = (1e9, -1)
+            for j, x0, y0, x1, y1 in grid.get((int(x // C), int(y // C)), ()):
+                ex, ey = x1 - x0, y1 - y0
+                l = math.hypot(ex, ey)
+                if j == i or E[j][1] != e[1] or E[j][4] != e[4] or l < 1.0 or ex * tx + ey * ty > -0.97 * l:
+                    continue
+                if 0 <= ((x - x0) * ex + (y - y0) * ey) / (l * l) <= 1:
+                    near = min(near, (abs((x - x0) * ey - (y - y0) * ex) / l, j))
+            if near[1] >= 0:
+                got.append(near)
+        if len(got) * 2 >= m:
+            got.sort()
+            out[i] = got[len(got) // 2]
+    return out
+
+
+def _halve_both_ways(E: List[list], ml: float, mo: float) -> None:
+    """마주 보는 두 길에 같은 차로 수가 적혔는데 그 폭이 둘 사이에 도저히 안 들어가면, 두 방향을 합친 수로 봄."""
+    twin = _gap_to_twin(E, ml, mo, lambda e: e[1] <= MAJOR and e[2] & ONEWAY and not e[2] & RAMP and e[3] >= 4)
+    hit = [i for i, (d, j) in twin.items() if abs(E[j][3] - E[i][3]) <= 1 and d < 0.6 * width_of(E[i][3])]
+    for i in hit:
+        E[i][3] = (E[i][3] + 1) // 2
+        E[i][0] = width_of(E[i][3])
+    print(f"[lanes] 두 방향을 합쳐 적은 차로 수를 나눈 마디 {len(hit):,}")
+
+
+def _fill_widths(E: List[list], deg, ml: float, mo: float) -> None:
+    """폭을 모르는 길(폭 0)을 이웃과 자료에서 채움.
+    1) 이어지는 같은 길의 폭  2) 이 지역에서 차로 수가 적힌 같은 종류 길의 중앙값  3) 나란한 길과의 간격을 넘지 않게."""
+    unknown = {i for i, e in enumerate(E) if e[0] <= 0}
+    same = lambda a, b: a[1] == b[1] and (a[2] ^ b[2]) & (RAMP | ONEWAY) == 0
+    todo, linked = list(unknown), 0
+    while todo:
+        nxt = []
+        for i in todo:
+            got = []
+            for s in (True, False):
+                d0 = _dir(E[i][5], s, ml, mo)
+                for j, t in deg[_key(E[i][5][0 if s else -1])]:
+                    if j != i and E[j][0] > 0 and E[j][3] > 0 and same(E[i], E[j]):
+                        d = _dir(E[j][5], t, ml, mo)
+                        if d[0] * d0[0] + d[1] * d0[1] < -0.94:
+                            got.append((E[j][0], E[j][3]))
+            if got:
+                nxt.append((i, min(got)))
+        for i, (w, n) in nxt:
+            E[i][0], E[i][3] = w, n
+        linked += len(nxt)
+        done = {i for i, _ in nxt}
+        todo = [i for i in todo if i not in done] if nxt else []
+    tagged = defaultdict(list)
+    for e in E:
+        if e[3] > 0 and e[0] > 0 and e[1] < 7 and not e[2] & RAMP:
+            tagged[e[1], bool(e[2] & ONEWAY)].append((e[0], _len(e[5], ml, mo)))
+    usual = {}
+    for k, v in tagged.items():
+        if len(v) >= 30:      # 길이로 단 중앙값
+            v.sort()
+            half, run = sum(l for _, l in v) / 2, 0.0
+            for w, l in v:
+                run += l
+                if run >= half:
+                    usual[k] = w
+                    break
+    rest = {i for i in unknown if E[i][0] <= 0}
+    for i in rest:
+        e = E[i]
+        e[0] = min(CLASS_W[e[1]], usual.get((e[1], bool(e[2] & ONEWAY)), CLASS_W[e[1]]))
+    # 나란한 길과의 간격
+    C, grid = 30.0, defaultdict(list)
+    kind = lambda e: (bool(e[2] & TUNNEL), e[4])
+    for j, e in enumerate(E):
+        if e[1] >= 7 or e[2] & RAMP:
+            continue
+        for a, b in zip(e[5], e[5][1:]):
+            x0, y0, x1, y1 = a[1] * mo, a[0] * ml, b[1] * mo, b[0] * ml
+            for cx in range(int(min(x0, x1) // C) - 1, int(max(x0, x1) // C) + 2):
+                for cy in range(int(min(y0, y1) // C) - 1, int(max(y0, y1) // C) + 2):
+                    grid[cx, cy].append((j, x0, y0, x1, y1))
+    was = {i: E[i][0] for i in rest}
+    new = {}
+    for i in rest:
+        e = E[i]
+        if e[2] & RAMP:
+            continue
+        L, caps, n = _len(e[5], ml, mo), [], 0
+        ln = _Line([(p[1] * mo, p[0] * ml) for p in e[5]])
+        if len(ln.p) < 2:
+            continue
+        m = max(1, min(40, round(L / 15.0)))
+        for z in range(m):
+            x, y, tx, ty = ln.at((z + 0.5) * ln.len / m)
+            near = None
+            for j, x0, y0, x1, y1 in grid.get((int(x // C), int(y // C)), ()):
+                if j == i or kind(E[j]) != kind(e):
+                    continue
+                ex, ey = x1 - x0, y1 - y0
+                l = math.hypot(ex, ey)
+                if l < 1.0 or abs(ex * tx + ey * ty) < 0.97 * l:
+                    continue
+                u = ((x - x0) * ex + (y - y0) * ey) / (l * l)
+                if u < 0 or u > 1:
+                    continue
+                d = abs((x - x0) * ey - (y - y0) * ex) / l
+                if d < 2.5:
+                    continue
+                c = 2.0 * d - min(was.get(j, E[j][0]), d) if j in rest else 2.0 * d - E[j][0]
+                near = c if near is None else min(near, c)
+            n += 1
+            if near is not None:
+                caps.append(near)
+        if len(caps) * 3 >= n:
+            caps.sort()
+            new[i] = max(LANE_M + 1.0 if e[2] & ONEWAY else 6.0, min(e[0], caps[len(caps) // 2]))
+    cut = 0
+    for i, w in new.items():
+        cut += w < E[i][0] - 0.1
+        E[i][0] = w
+    names = {c: f"{w:.0f}" for (c, o), w in sorted(usual.items()) if o}
+    both = {c: f"{w:.0f}" for (c, o), w in sorted(usual.items()) if not o}
+    print(f"[lanes] 폭을 모르는 마디 {len(unknown):,}: 이어진 길에서 {linked:,}, 지역 중앙값 {len(rest):,}(일방 {names} · 양방 {both}), 나란한 길에 맞춰 줄임 {cut:,}")
+
+
+def _corner(a, b, c, ml: float, mo: float, fa: float, fc: float, sharp: float = 0.3):
     """모서리 b 를 접선이 이어지는 곡선으로. 거의 곧으면 None."""
     ax, ay, cx, cy = (b[1] - a[1]) * mo, (b[0] - a[0]) * ml, (c[1] - b[1]) * mo, (c[0] - b[0]) * ml
     la, lc = math.hypot(ax, ay), math.hypot(cx, cy)
     if la < 1.0 or lc < 1.0:
         return None
     dot = (ax * cx + ay * cy) / (la * lc)
-    if dot > 0.9994 or dot < 0.3:
+    if dot > 0.9994 or dot < sharp:
         return None
     cut = min(fa * la, fc * lc, 45.0)
     p = (b[0] - ay / la * cut / ml, b[1] - ax / la * cut / mo)
@@ -306,6 +467,19 @@ def align(edges: list, ref_lat: float) -> None:
                 t, m = sorted(T, key=lambda x: dot(head(x), head(r)))
                 if dot(head(t), head(r)) < -0.6:
                     jobs.append((n, t, [m, r], lanes_of(t[0]), edges[t[0]].width_m * 0.5, True))
+
+    def turns_back(a: Arm) -> bool:
+        """맞은편 차도로 돌아가는 짧은 유턴 길. 양 끝을 따로 맞추면 서로 엉키므로 지도 그대로 둠."""
+        q = follow(a, 100.0)
+        i, st = q[-1]
+        return bool(edges[a[0]].flags & RAMP) and _len_path(edges, q, ml, mo) < 90.0 and dot(head(a, 6.0), _dir(edges[i].pts, not st, ml, mo, 6.0)) > 0.3
+
+    kept = []
+    for n, t, br, *more in jobs:
+        rest = [x for x in br if not turns_back(x)]
+        if len(rest) > 1:
+            kept.append((n, t, rest, *more))
+    uturns, jobs = len(jobs) - len(kept), kept
 
     # ── 2) 갈래마다 제자리와의 차이. 다른 갈림에서 밀려온 몫과 섞이지 않게 갈림별로 적어 둠
     dense = set()
@@ -506,7 +680,7 @@ def align(edges: list, ref_lat: float) -> None:
     # 점검: 갈림이 아닌 이음매는 옮긴 뒤에도 맞닿아 있어야 함
     apart = sorted(((spread(n) - d, n) for n, d in before.items() if n not in jobn and spread(n) > d + 0.3), reverse=True)
     print(f"[lanes] 옮긴 뒤 벌어진 이음매: {len(apart):,}{f' (최대 {apart[0][0]:.1f} m)' if apart else ''}")
-    print(f"[lanes] 자리 맞춤: 나뉘는 갈림 {split_n:,}, 옆으로 붙는 램프 {side_n:,}, 세 갈래 이상 {sum(many.values()):,}, 합류 뒤 바로 분기 {weave:,}, 구멍에서 비킨 점 {len(away):,}, 편 꺾임 {bent:,}, 옮긴 점 {len(move):,}")
+    print(f"[lanes] 자리 맞춤: 나뉘는 갈림 {split_n:,}, 옆으로 붙는 램프 {side_n:,}, 세 갈래 이상 {sum(many.values()):,}, 합류 뒤 바로 분기 {weave:,}, 그대로 둔 유턴 {uturns:,}, 구멍에서 비킨 점 {len(away):,}, 편 꺾임 {bent:,}, 옮긴 점 {len(move):,}")
 
 
 def _len_path(edges, path, ml, mo) -> float:
@@ -540,7 +714,7 @@ def _clear_pits(edges, arms, pit, densify, ml: float, mo: float) -> Dict[Tuple[i
             x, y = p[1] * mo, p[0] * ml
             tx, ty = (b[1] - a[1]) * mo, (b[0] - a[0]) * ml
             l = math.hypot(tx, ty) or 1.0
-            best = (0.0, 0.0, 0.0)
+            best = (0.0, 0.0, 0.0, 0.0)
             for ax, ay, bx, by, w, f in grid.get((int(x // C), int(y // C)), ()):
                 ex, ey = bx - ax, by - ay
                 m = math.hypot(ex, ey)
@@ -551,9 +725,10 @@ def _clear_pits(edges, arms, pit, densify, ml: float, mo: float) -> Dict[Tuple[i
                     continue
                 d = ((x - ax) * ey - (y - ay) * ex) / m   # 오른쪽 +
                 need = (w + e.width_m) * 0.5 + 0.7 - abs(d)
-                if 0.2 < need < 9.0 and need * f > best[0]:
+                if need > 0.2 and abs(d) > 1.5 and need * f > best[0]:
                     sg = math.copysign(1.0, d)
-                    best = (need * f, sg * ey / m, -sg * ex / m)
+                    # 길의 진행 방향으로 본 쪽도 함께 돌려줌
+                    best = (need * f, sg * ey / m, -sg * ex / m, sg * math.copysign(1.0, ex * tx + ey * ty))
             return best
 
         # 성긴 점에서도 놓치지 않도록 먼저 구간을 훑어봄
@@ -565,6 +740,8 @@ def _clear_pits(edges, arms, pit, densify, ml: float, mo: float) -> Dict[Tuple[i
         got = [push(k) for k in range(len(e.pts))]
         if not any(g[0] for g in got):
             continue
+        lean = sum(g[0] * g[3] for g in got)     # 구덩이 위에서 이쪽저쪽으로 흔들리지 않게 한쪽으로만
+        got = [g if g[3] * lean > 0 else (0.0, 0.0, 0.0, 0.0) for g in got]
         s = [0.0]
         for a, b in zip(e.pts, e.pts[1:]):
             s.append(s[-1] + math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml))

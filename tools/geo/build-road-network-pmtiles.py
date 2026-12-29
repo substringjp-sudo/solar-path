@@ -242,6 +242,8 @@ class RoadEdge:
     bridge_struct: int = 0
     # In-memory only: OSM embankment=yes on rail (low raised earth deck)
     embankment: bool = False
+    # In-memory only: 지하도 높이 제한(m, 0 = 모름)
+    clear_m: float = 0.0
 
 
 @dataclass
@@ -758,8 +760,9 @@ def _solve_global_3d_network(
         width_m, cls_id, flags, lanes, layer, pts = item[:6]
         bstruct = int(item[6]) if len(item) >= 7 else 0
         is_emb = bool(item[7]) if len(item) >= 8 else False
+        clear = float(item[8]) if len(item) >= 9 else 0.0
         if (flags & FLAG_TUNNEL) != 0 or len(pts) < 3:
-            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb))
+            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb, clear))
             continue
         is_rail_e = cls_id in RAIL_CLASS_IDS
         cut_idxs: List[int] = [0]
@@ -785,12 +788,12 @@ def _solve_global_3d_network(
                 cut_idxs.append(k)
         cut_idxs.append(len(pts) - 1)
         if len(cut_idxs) == 2:
-            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb))
+            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb, clear))
         else:
             for ci in range(len(cut_idxs) - 1):
                 sub = pts[cut_idxs[ci] : cut_idxs[ci + 1] + 1]
                 if len(sub) >= 2:
-                    split_raw_edges.append((width_m, cls_id, flags, lanes, layer, sub, bstruct, is_emb))
+                    split_raw_edges.append((width_m, cls_id, flags, lanes, layer, sub, bstruct, is_emb, clear))
 
     # 1) 공간+layer+철도여부 기반 초기 노드 생성 (철도와 도로 노드는 병합하지 않음)
     key_to_nid: Dict[Tuple[int, int, int, bool], int] = {}
@@ -813,7 +816,7 @@ def _solve_global_3d_network(
     edges: List[RoadEdge] = []
     core_elev: List[bool] = []
     for item in split_raw_edges:
-        width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb = item
+        width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb, clear = item
         if len(pts) < 2:
             continue
         is_core = _is_core_elevated_deck(width_m, cls_id, flags, layer) or (is_emb and (flags & FLAG_TUNNEL) == 0)
@@ -832,6 +835,7 @@ def _solve_global_3d_network(
             pts=pts,
             bridge_struct=bstruct,
             embankment=is_emb,
+            clear_m=clear,
         ))
         core_elev.append(is_core)
 
@@ -1081,7 +1085,25 @@ def _solve_global_3d_network(
             e.banks_deg = [0.0] * len(e.pts)
 
     # 6c) 평지 지하차도(flat-ground underpass) vs 산악 터널 분류 및 진입부 침하(depressed) 승격
-    UNDERPASS_DEPTH_M = 4.8
+    UNDERPASS_DEPTH_M = 4.8       # 높이 제한 자료가 없을 때 · 철도. 노면에서 천장까지 4.5 + 천장 두께 0.3
+    UNDERPASS_ROOF_M = 0.3
+    UNDERPASS_GRADE = 0.12        # 자리가 짧으면 이 경사가 되는 깊이까지 얕게(같은 종류 길에 실제로 있는 낮은 높이 제한까지만)
+    limits: Dict[bool, List[float]] = defaultdict(list)     # 골목인가 → 이 지역의 높이 제한들
+    for e in edges:
+        if e.clear_m > 0:
+            limits[e.cls_id >= 5].append(e.clear_m)
+    usual_h = {k: sorted(v)[len(v) // 2] for k, v in limits.items() if len(v) >= 8}
+    low_h = {k: sorted(v)[len(v) // 10] for k, v in limits.items() if len(v) >= 8}
+    print(f"[deck] 지하도 높이 제한(골목인가: 중앙값): {usual_h}, 낮은 쪽 10 %: {low_h}")
+
+    def _full_depth(e: RoadEdge) -> Tuple[float, float]:
+        """(제 깊이, 자리가 짧을 때 줄일 수 있는 깊이)."""
+        if e.cls_id in RAIL_CLASS_IDS:
+            return UNDERPASS_DEPTH_M, UNDERPASS_DEPTH_M
+        alley = e.cls_id >= 5
+        full = (e.clear_m or usual_h.get(alley, UNDERPASS_DEPTH_M - UNDERPASS_ROOF_M)) + UNDERPASS_ROOF_M
+        return full, full if e.clear_m > 0 else min(full, low_h.get(alley, full) + UNDERPASS_ROOF_M)
+
     UNDERPASS_RAMP_LEN_M = 90.0   # 가장 가파른 곳이 8 % (= 1.5 · 깊이 / 길이). 갈림길까지가 더 짧으면 거기까지
     UNDERPASS_MIN_LEN_M = 14.0
     UNDERPASS_SHORT_M = 60.0      # 땅 위에 자리가 모자라면 입구를 터널 쪽으로 옮겨서라도 확보하는 길이(가장 가파른 곳 12 %)
@@ -1126,7 +1148,7 @@ def _solve_global_3d_network(
         return not baked_deck[ei] and not e.flags & (FLAG_TUNNEL | FLAG_BRIDGE) and e.width_m >= min_w and len(e.pts) >= 2
 
     # 엣지 → [(입구에 가까운 끝이 시작점인가, 그 끝까지 이미 내려온 거리, 진입로 전체 길이, 입구 노드, 입구 땅 높이)]
-    sink: Dict[int, List[Tuple[bool, float, float]]] = defaultdict(list)
+    sink: Dict[int, List[Tuple[bool, float, float, float]]] = defaultdict(list)
     started: set[Tuple[int, bool]] = set()
     inner_n = none_n = 0
     n_orig_edges = len(edges)
@@ -1258,11 +1280,18 @@ def _solve_global_3d_network(
                 line = [p for ei, st, _ in ch for p in (edges[ei].pts if st else edges[ei].pts[::-1])]
                 blocks += _blocks(line, 1.0, UNDERPASS_RAMP_LEN_M, t_e.width_m, own)
             free, hi = [], min(limit, UNDERPASS_RAMP_LEN_M)
+            # 입구에서 땅 도로가 함께 갈라지면 갈림점은 땅 높이여야 하므로 진입로를 모두 터널 쪽에 둠
+            mine = {t_ei, *(g for g, _ in matched_ground)}
+            if any(x not in mine and _can_sink(x) for g, st in todo for x, _ in node_arms[edges[g].u_node if st else edges[g].v_node]):
+                hi = min(hi, 0.0)
             for b0, b1 in sorted(blocks, key=lambda b: -b[1]):
                 if b1 < hi:
                     free.append((b1, hi))
                 hi = min(hi, b0)
-            free.append((-room, hi))
+                if (b0 + b1) * 0.5 < -2.0:      # 터널이 밑으로 지나는 도로. 이걸 넘어 입구를 놓으면 평면으로 가로지르게 됨
+                    break
+            else:
+                free.append((-room, hi))
             spot = next((f for need in (45.0, 24.0, UNDERPASS_MIN_LEN_M) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
             if spot is None:
                 none_n += 1
@@ -1272,6 +1301,8 @@ def _solve_global_3d_network(
             if inner < 2.0:
                 inner = 0.0
             ramp = min(UNDERPASS_RAMP_LEN_M, spot[1] + inner)
+            full, low = _full_depth(t_e)
+            deep_m = max(low, min(full, ramp * UNDERPASS_GRADE / 1.5))
             started.update(todo)
             if inner > 0.0:
                 q = t_e.pts if t_at_start else t_e.pts[::-1]
@@ -1286,7 +1317,7 @@ def _solve_global_3d_network(
                 near.append((cut[0], cut[1], None))
                 nid = len(juncs)
                 gz = dem_sampler.sample(cut[0], cut[1])
-                juncs.append(RoadJunction(lat=cut[0], lon=cut[1], elev_m=(gz if gz is not None and math.isfinite(gz) else dem_portal) - UNDERPASS_DEPTH_M, degree=2))
+                juncs.append(RoadJunction(lat=cut[0], lon=cut[1], elev_m=(gz if gz is not None and math.isfinite(gz) else dem_portal) - deep_m, degree=2))
                 t_e.pts = far if t_at_start else far[::-1]
                 if t_at_start:
                     t_e.u_node = nid
@@ -1297,16 +1328,16 @@ def _solve_global_3d_network(
                     u_node=tn_nid if t_at_start else nid, v_node=nid if t_at_start else tn_nid, width_m=t_e.width_m, cls_id=t_e.cls_id,
                     flags=t_e.flags & ~FLAG_TUNNEL, lanes=t_e.lanes, layer=0, pts=near if t_at_start else near[::-1], bridge_struct=0,
                 ))
-                sink[len(edges) - 1].append((not t_at_start, 0.0, ramp))
+                sink[len(edges) - 1].append((not t_at_start, 0.0, ramp, deep_m))
                 inner_n += 1
             else:
-                juncs[tn_nid].elev_m = dem_portal - UNDERPASS_DEPTH_M
+                juncs[tn_nid].elev_m = dem_portal - deep_m
                 for g_ei, g_at_start in todo:
-                    juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = dem_portal - UNDERPASS_DEPTH_M
+                    juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = dem_portal - deep_m
             for ch in chains:
                 for ei, st, d0 in ch:
                     if d0 + inner < ramp - 1.0:
-                        sink[ei].append((st, d0 + inner, ramp))
+                        sink[ei].append((st, d0 + inner, ramp, deep_m))
 
     print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}")
     new_edges: List[RoadEdge] = []
@@ -1314,7 +1345,7 @@ def _solve_global_3d_network(
         e = edges[ei]
         L = _edge_length_m(e.pts, m_lat, m_lon)
         # 내려가는 구간(시작점부터 잰 거리)과 그대로 땅 위인 구간으로 나눔
-        spans = sorted((0.0, min(L, r - d0)) if st else (max(0.0, L - (r - d0)), L) for st, d0, r in src)
+        spans = sorted((0.0, min(L, r - d0)) if st else (max(0.0, L - (r - d0)), L) for st, d0, r, _ in src)
         cuts, low = [], []
         for a, b in spans:
             if b - a < 2.0:
@@ -1340,10 +1371,10 @@ def _solve_global_3d_network(
 
         def depth_at(s_m: float) -> float:
             best = 0.0
-            for st, d0, r in src:
+            for st, d0, r, dm in src:
                 t = max(0.0, min(1.0, 1.0 - (d0 + (s_m if st else L - s_m)) / r))
-                best = max(best, t * t * (3.0 - 2.0 * t))
-            return UNDERPASS_DEPTH_M * best
+                best = max(best, dm * t * t * (3.0 - 2.0 * t))
+            return best
 
         cum = [0.0]
         for p, q in zip(e.pts, e.pts[1:]):
@@ -1865,6 +1896,25 @@ def _extract_from_mvt(
     return _tiles_all_zooms(juncs, edges, zoom, has_z)
 
 
+def _is_underground(tags: dict, layer: int) -> bool:
+    """땅 밑으로 지나는 길인가. 건물 밑 통로 · 지붕 덮인 길 · 낙석 덮개는 땅 높이 그대로라 아님."""
+    return (
+        layer < 0
+        or str(tags.get("tunnel") or "").strip().lower() in ("yes", "true", "1")
+        or str(tags.get("location") or "").strip().lower() == "underground"
+    )
+
+
+def _parse_clear_m(tags: dict) -> float:
+    """높이 제한(m). 단위가 없거나 m 인 것만, 1.8 ~ 6 m 밖은 버림."""
+    raw = str(tags.get("maxheight") or tags.get("maxheight:physical") or "").strip().lower().removesuffix("m").strip()
+    try:
+        v = float(raw)
+    except ValueError:
+        return 0.0
+    return v if 1.8 <= v <= 6.0 else 0.0
+
+
 def _parse_bridge_struct(raw: object) -> int:
     s = str(raw or "").strip().lower()
     if not s:
@@ -1889,6 +1939,7 @@ def _extract_from_pbf(
         raise RuntimeError("PBF 직접 추출에는 osmium-tool이 필요합니다 (`brew install osmium-tool`). 또는 --mvt 모드를 쓰세요.")
 
     raw_edges: List[Tuple] = []
+    spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
     raw_prop_points: List[PropPoint] = []
     lat_sum = 0.0
@@ -2016,18 +2067,11 @@ def _extract_from_pbf(
                     cls_id = CLASS_TO_ID[cls]
                     is_ramp = hw.endswith("_link")
                     br = str(tags.get("bridge") or "").strip().lower()
-                    cv = str(tags.get("covered") or "").strip().lower()
-                    loc = str(tags.get("location") or "").strip().lower()
                     layer = max(-5, min(5, int(round(_parse_float(tags.get("layer")) or 0))))
                     flags = 0
                     if br in ("yes", "true", "1", "viaduct", "cantilever", "trestle") and layer >= 0:
                         flags |= FLAG_BRIDGE
-                    elif (
-                        tn in ("yes", "true", "1", "building_passage", "avalanche_protector")
-                        or cv in ("yes", "true", "1")
-                        or loc == "underground"
-                        or layer < 0
-                    ):
+                    elif _is_underground(tags, layer):
                         flags |= FLAG_TUNNEL
                     if is_ramp:
                         flags |= FLAG_RAMP
@@ -2043,13 +2087,16 @@ def _extract_from_pbf(
                     lanes = int(round(_parse_float(tags.get("lanes")) or 0))
                     lanes = max(0, min(16, lanes))
                     one_way = flags & (FLAG_ONEWAY | FLAG_REV_ONEWAY)
-                    raw_w = _parse_float(tags.get("width")) or (road_lanes.width_of(lanes) if lanes >= 2 or (lanes == 1 and one_way) else ROAD_WIDTH_M.get(cls, 7.0))
+                    raw_w = _parse_float(tags.get("width")) or (road_lanes.width_of(lanes) if lanes >= 2 or (lanes == 1 and one_way) else 0.0)   # 0 = 모름, road_lanes 가 채움
                     if is_ramp and lanes < 2:
-                        raw_w = min(raw_w, 8.5 if cls == "motorway" else 8.0 if cls == "trunk" else 7.5)
+                        raw_w = min(raw_w or 99.0, 8.5 if cls == "motorway" else 8.0 if cls == "trunk" else 7.5)
                     bstruct = _parse_bridge_struct(tags.get("bridge:structure")) if ((flags & FLAG_BRIDGE) or layer >= 1) else 0
                     lat_sum += pts[0][0]
                     lat_cnt += 1
-                    raw_edges.append((raw_w, cls_id, flags, lanes, layer, pts, bstruct))
+                    if str(tags.get("junction") or "").strip().lower() == "roundabout" and pts[0][:2] == pts[-1][:2]:
+                        turn = sum((a[1] - pts[0][1]) * (b[0] - pts[0][0]) - (b[1] - pts[0][1]) * (a[0] - pts[0][0]) for a, b in zip(pts, pts[1:]))
+                        spins[turn < 0] += 1
+                    raw_edges.append((raw_w, cls_id, flags, lanes, layer, pts, bstruct, False, _parse_clear_m(tags) if flags & FLAG_TUNNEL else 0.0))
                     # 도로 way 자체에 tunnel=noise_barrier 가 붙은 경우 방음터널 구조물도 함께 등록
                     if tn == "noise_barrier":
                         h_val = max(4.5, min(12.0, _parse_float(tags.get("height")) or 6.5))
@@ -2064,18 +2111,11 @@ def _extract_from_pbf(
                     rcls = RAIL_CLASS_MAP[rw]
                     rcls_id = CLASS_TO_ID[rcls]
                     br = str(tags.get("bridge") or "").strip().lower()
-                    cv = str(tags.get("covered") or "").strip().lower()
-                    loc = str(tags.get("location") or "").strip().lower()
                     layer = max(-5, min(5, int(round(_parse_float(tags.get("layer")) or 0))))
                     rflags = FLAG_NO_SIDEWALK
                     if br in ("yes", "true", "1", "viaduct", "cantilever", "trestle") and layer >= 0:
                         rflags |= FLAG_BRIDGE
-                    elif (
-                        tn in ("yes", "true", "1", "building_passage", "avalanche_protector")
-                        or cv in ("yes", "true", "1")
-                        or loc == "underground"
-                        or layer < 0
-                    ):
+                    elif _is_underground(tags, layer):
                         rflags |= FLAG_TUNNEL
                     tracks = int(round(_parse_float(tags.get("tracks")) or 1))
                     svc = str(tags.get("service") or "").strip().lower()
@@ -2117,6 +2157,7 @@ def _extract_from_pbf(
 
     ref_lat = lat_sum / max(1, lat_cnt)
     print(f"[rdn1] 글로벌 3D 그래프 풀이 시작: {len(raw_edges):,}개 도로 선분...")
+    road_lanes.set_drive_side(*spins)
     raw_edges = road_lanes.prepare(raw_edges, ref_lat)
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
     road_lanes.align(edges, ref_lat)

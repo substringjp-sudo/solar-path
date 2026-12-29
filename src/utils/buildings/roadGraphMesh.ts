@@ -32,6 +32,8 @@ const PORTAL_WING_W_M = 1.4;
 const PORTAL_DEPTH_M = 3.2;
 /** 터널 입구에서 안쪽으로 보이는 깊이 */
 const UNDERPASS_INSIDE_M = 18;
+/** 이보다 얕은 끝은 터널 입구로 보지 않음(m). 굽기의 가장 낮은 높이 제한 1.8 m + 천장보다 조금 아래 */
+const UNDERPASS_MIN_M = 1.9;
 const UNDERPASS_CURB_H_M = 0.85;
 const UNDERPASS_WALL_W_M = 0.55;
 
@@ -161,7 +163,7 @@ export function buildRoadGraphDeckMesh(
       // 터널 입구(상인방 + 안쪽 벽 · 천장 · 바닥): 다 내려간 끝이고, 이어지는 다른 진입로가 없을 때
       const deepest = Math.max(...depths);
       for (const pIdx of [0, n - 1]) {
-      if (depths[pIdx] < Math.max(3.5, deepest - 0.1)) continue;
+      if (depths[pIdx] < Math.max(UNDERPASS_MIN_M, deepest - 0.1)) continue;
       const pEnd = pts[pIdx], pNext = pts[pIdx === 0 ? 1 : n - 2];
       if (decks.some((o, oi) => oi !== di && o.depressed && (dist(o.pts[0], pEnd) < 1.5 || dist(o.pts[o.pts.length - 1], pEnd) < 1.5))) continue;
       const pl = dist(pEnd, pNext) || 1;
@@ -169,7 +171,7 @@ export function buildRoadGraphDeckMesh(
       const rx = fz, rz = -fx;
       const pDepth = depths[pIdx];
       const ow = hw + UNDERPASS_WALL_W_M + 0.35;
-      const hOpen = 4.4;
+      const hOpen = pDepth - 0.4;   // 깊이는 그 길의 높이 제한에서 나옴(굽기)
       const hTop = pDepth + UNDERPASS_CURB_H_M;
       const quadSP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[] | ((f: number) => number[])) => {
         const toW = (v: [number, number, number]): [number, number, number] => [
@@ -193,7 +195,7 @@ export function buildRoadGraphDeckMesh(
       // 안쪽: 들어갈수록 어두워짐
       const D = -UNDERPASS_INSIDE_M;
       const inside = (bright: number) => (f: number) => [-1, -1, -2, bright * Math.max(0, 1 - f / D) ** 2];
-      const hIn = hOpen - 1;   // 상인방 뒤 천장은 위 땅과 겹치지 않게 낮춤
+      const hIn = Math.max(hOpen - 1, hOpen * 0.7);   // 상인방 뒤 천장은 위 땅과 겹치지 않게 낮춤
       for (const [f0, f1] of [[0, -2.5], [-2.5, D * 0.5], [D * 0.5, D]]) {
         const h = f0 < 0 ? hIn : hOpen;
         quadSP([[-hw, 0, f0], [hw, 0, f0], [hw, 0, f1], [-hw, 0, f1]], 0, 1, 0, inside(0.30));
@@ -262,14 +264,18 @@ export function buildRoadGraphDeckMesh(
       return PARAPET_H_M * clamp((lifts?.[kk] ?? 0) / 1.5, 0, 1);
     };
 
+    const steelMat = [-1, -1, -4, 0];
+    const bStruct = rawDeck.bridgeStruct;
+    const hasSpecialStruct = Boolean(bStruct && bStruct !== 'beam');
+
     for (let k = 1; k < n; k++) {
       if (buried[k]) continue;
       const topCode = codeAt(k);
-      const quadW = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
+      const quadW = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false, mat = plain) => {
         for (const i of [0, 1, 2, 0, 2, 3]) {
           const [kk, wOff, y] = c[i], p = pts[kk], m = side[kk];
           const yy = y + wOff * Math.sin(banksRad?.[kk] ?? 0) + fixAt(kk, wOff);
-          put(p.x + m.x * wOff, yy, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], rb.road[kk], topCode] : plain, tArr[kk], along[kk], p, lifts?.[kk], absElevM?.[kk]);
+          put(p.x + m.x * wOff, yy, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], rb.road[kk], topCode] : mat, tArr[kk], along[kk], p, lifts?.[kk], absElevM?.[kk]);
         }
       };
       const wP0 = half[1].w[k - 1], wP1 = half[1].w[k], wM0 = -half[0].w[k - 1], wM1 = -half[0].w[k];
@@ -284,118 +290,171 @@ export function buildRoadGraphDeckMesh(
       quadW([[k - 1, wP0, -thick], [k - 1, wM0, -thick], [k, wM1, -thick], [k, wP1, -thick]], 0, -1, 0);
 
       const ph0 = parapetH(k - 1), ph1 = parapetH(k), rail = ph0 > 0.01 || ph1 > 0.01;
+      // 특수 상부구조물이 없는 철교(하천 철교 · 높이 3.6m+ 철도 고가)는 양측 강재 플레이트 거더로 마감
+      const useRailGirder = Boolean(rawDeck.isRail && !hasSpecialStruct && (!isViaduct || segLift >= 3.6));
+      const girderH = !isViaduct ? 1.35 : 1.2;
       if (!half[1].joined && !open[1][k]) {
-        quadW([[k - 1, wP0, 0], [k - 1, wP0, low], [k, wP1, low], [k, wP1, 0]], m.x, 0, m.z);
-        if (rail) {
-          const i0 = wP0 - PARAPET_W_M, i1 = wP1 - PARAPET_W_M;
-          quadW([[k - 1, wP0, ph0], [k - 1, wP0, 0], [k, wP1, 0], [k, wP1, ph1]], m.x, 0, m.z);
-          quadW([[k - 1, i0, ph0], [k - 1, wP0, ph0], [k, wP1, ph1], [k, i1, ph1]], 0, 1, 0);
-          quadW([[k - 1, i0, 0], [k - 1, i0, ph0], [k, i1, ph1], [k, i1, 0]], -m.x, 0, -m.z);
+        if (useRailGirder) {
+          if (low < -thick) quadW([[k - 1, wP0, -thick], [k - 1, wP0, low], [k, wP1, low], [k, wP1, -thick]], m.x, 0, m.z);
+          const flOut0 = wP0 + 0.18, flOut1 = wP1 + 0.18;
+          const webOut0 = wP0 + 0.06, webOut1 = wP1 + 0.06;
+          const flIn0 = wP0 - 0.22, flIn1 = wP1 - 0.22;
+          // 하부 플랜지 · 복부(web) · 상부 플랜지 · 안쪽 벽
+          quadW([[k - 1, flOut0, -thick + 0.22], [k - 1, flOut0, -thick], [k, flOut1, -thick], [k, flOut1, -thick + 0.22]], m.x, 0, m.z, false, steelMat);
+          quadW([[k - 1, webOut0, -thick + 0.22], [k - 1, flOut0, -thick + 0.22], [k, flOut1, -thick + 0.22], [k, webOut1, -thick + 0.22]], 0, 1, 0, false, steelMat);
+          quadW([[k - 1, webOut0, girderH - 0.18], [k - 1, webOut0, -thick + 0.22], [k, webOut1, -thick + 0.22], [k, webOut1, girderH - 0.18]], m.x, 0, m.z, false, steelMat);
+          quadW([[k - 1, flOut0, girderH], [k - 1, flOut0, girderH - 0.18], [k, flOut1, girderH - 0.18], [k, flOut1, girderH]], m.x, 0, m.z, false, steelMat);
+          quadW([[k - 1, flIn0, girderH], [k - 1, flOut0, girderH], [k, flOut1, girderH], [k, flIn1, girderH]], 0, 1, 0, false, steelMat);
+          quadW([[k - 1, flIn0, 0], [k - 1, flIn0, girderH], [k, flIn1, girderH], [k, flIn1, 0]], -m.x, 0, -m.z, false, steelMat);
+        } else {
+          quadW([[k - 1, wP0, 0], [k - 1, wP0, low], [k, wP1, low], [k, wP1, 0]], m.x, 0, m.z);
+          if (rail) {
+            const i0 = wP0 - PARAPET_W_M, i1 = wP1 - PARAPET_W_M;
+            quadW([[k - 1, wP0, ph0], [k - 1, wP0, 0], [k, wP1, 0], [k, wP1, ph1]], m.x, 0, m.z);
+            quadW([[k - 1, i0, ph0], [k - 1, wP0, ph0], [k, wP1, ph1], [k, i1, ph1]], 0, 1, 0);
+            quadW([[k - 1, i0, 0], [k - 1, i0, ph0], [k, i1, ph1], [k, i1, 0]], -m.x, 0, -m.z);
+          }
         }
       }
       if (!half[0].joined && !open[0][k]) {
-        quadW([[k - 1, wM0, low], [k - 1, wM0, 0], [k, wM1, 0], [k, wM1, low]], -m.x, 0, -m.z);
-        if (rail) {
-          const i0 = wM0 + PARAPET_W_M, i1 = wM1 + PARAPET_W_M;
-          quadW([[k - 1, wM0, 0], [k - 1, wM0, ph0], [k, wM1, ph1], [k, wM1, 0]], -m.x, 0, -m.z);
-          quadW([[k - 1, wM0, ph0], [k - 1, i0, ph0], [k, i1, ph1], [k, wM1, ph1]], 0, 1, 0);
-          quadW([[k - 1, i0, ph0], [k - 1, i0, 0], [k, i1, 0], [k, i1, ph1]], m.x, 0, m.z);
+        if (useRailGirder) {
+          if (low < -thick) quadW([[k - 1, wM0, low], [k - 1, wM0, -thick], [k, wM1, -thick], [k, wM1, low]], -m.x, 0, -m.z);
+          const flOut0 = wM0 - 0.18, flOut1 = wM1 - 0.18;
+          const webOut0 = wM0 - 0.06, webOut1 = wM1 - 0.06;
+          const flIn0 = wM0 + 0.22, flIn1 = wM1 + 0.22;
+          quadW([[k - 1, flOut0, -thick], [k - 1, flOut0, -thick + 0.22], [k, flOut1, -thick + 0.22], [k, flOut1, -thick]], -m.x, 0, -m.z, false, steelMat);
+          quadW([[k - 1, flOut0, -thick + 0.22], [k - 1, webOut0, -thick + 0.22], [k, webOut1, -thick + 0.22], [k, flOut1, -thick + 0.22]], 0, 1, 0, false, steelMat);
+          quadW([[k - 1, webOut0, -thick + 0.22], [k - 1, webOut0, girderH - 0.18], [k, webOut1, girderH - 0.18], [k, webOut1, -thick + 0.22]], -m.x, 0, -m.z, false, steelMat);
+          quadW([[k - 1, flOut0, girderH - 0.18], [k - 1, flOut0, girderH], [k, flOut1, girderH], [k, flOut1, girderH - 0.18]], -m.x, 0, -m.z, false, steelMat);
+          quadW([[k - 1, flOut0, girderH], [k - 1, flIn0, girderH], [k, flIn1, girderH], [k, flOut1, girderH]], 0, 1, 0, false, steelMat);
+          quadW([[k - 1, flIn0, girderH], [k - 1, flIn0, 0], [k, flIn1, 0], [k, flIn1, girderH]], m.x, 0, m.z, false, steelMat);
+        } else {
+          quadW([[k - 1, wM0, low], [k - 1, wM0, 0], [k, wM1, 0], [k, wM1, low]], -m.x, 0, -m.z);
+          if (rail) {
+            const i0 = wM0 + PARAPET_W_M, i1 = wM1 + PARAPET_W_M;
+            quadW([[k - 1, wM0, 0], [k - 1, wM0, ph0], [k, wM1, ph1], [k, wM1, 0]], -m.x, 0, -m.z);
+            quadW([[k - 1, wM0, ph0], [k - 1, i0, ph0], [k, i1, ph1], [k, wM1, ph1]], 0, 1, 0);
+            quadW([[k - 1, i0, ph0], [k - 1, i0, 0], [k, i1, 0], [k, i1, ph1]], m.x, 0, m.z);
+          }
         }
       }
     }
 
-    // 고가 철도 상판 전철주(catenary pole): 40m 간격 양측 강재 기둥 + 상부 가로 빔
-    if (isViaduct && rawDeck.isRail && len >= 30) {
-      const steelPole = [-1, -1, -4, 0];
-      const poleH = 6.2, beamH = 5.6, pw = 0.22;
-      for (let s = 20; s < len - 10; s += 40) {
-        let kk = 1;
-        while (kk < n - 1 && along[kk] < s) kk++;
-        if (buried[kk]) continue;
-        const p = pts[kk], sl = Math.hypot(side[kk].x, side[kk].z) || 1;
-        const mx = side[kk].x / sl, mz = side[kk].z / sl;
-        const tx = -mz, tz = mx;
-        const wL = -half[0].w[kk] + 0.35, wR = half[1].w[kk] - 0.35;
-        const liftV = lifts?.[kk], absV = absElevM?.[kk];
-        const emitBox = (u0: number, u1: number, y0: number, y1: number, f0: number, f1: number) => {
-          const v = (u: number, y: number, ff: number): [number, number, number] => [
-            p.x + mx * u + tx * ff, y, p.z + mz * u + tz * ff,
-          ];
-          const fQuad = (c: [number, number, number][], nx: number, ny: number, nz: number) => {
-            for (const idx of [0, 1, 2, 0, 2, 3]) {
-              put(c[idx][0], c[idx][1], c[idx][2], nx, ny, nz, steelPole, tArr[kk], along[kk], p, liftV, absV);
-            }
+    const needDeckBeams = (rawDeck.isRail && len >= 30) || (hasSpecialStruct && len >= 25);
+    const sampleDeckAt = (sPos: number) => {
+      const sc = clamp(sPos, 0, len);
+      let kk = 1;
+      while (kk < n - 1 && along[kk] < sc) kk++;
+      const ff = (sc - along[kk - 1]) / Math.max(1e-3, along[kk] - along[kk - 1]);
+      const p0 = pts[kk - 1], p1 = pts[kk];
+      const cx = p0.x + (p1.x - p0.x) * ff, cz = p0.z + (p1.z - p0.z) * ff;
+      const ttVal = tArr[kk - 1] + (tArr[kk] - tArr[kk - 1]) * ff;
+      const liftVal = lifts ? lifts[kk - 1] + (lifts[kk] - lifts[kk - 1]) * ff : undefined;
+      const absVal = absElevM ? absElevM[kk - 1] + (absElevM[kk] - absElevM[kk - 1]) * ff : undefined;
+      const wPlus = half[1].w[kk - 1] + (half[1].w[kk] - half[1].w[kk - 1]) * ff;
+      const wMinus = half[0].w[kk - 1] + (half[0].w[kk] - half[0].w[kk - 1]) * ff;
+      const sl = Math.hypot(side[kk].x, side[kk].z) || 1;
+      return {
+        x: cx, z: cz, m: { x: side[kk].x / sl, z: side[kk].z / sl },
+        t: ttVal, s: sc, lift: liftVal, abs: absVal, wPlus, wMinus, buried: Boolean(buried[kk]),
+      };
+    };
+    const addDeckBeam = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      rad: number,
+      w4: number[],
+      sa: ReturnType<typeof sampleDeckAt>,
+      sb: ReturnType<typeof sampleDeckAt>,
+    ) => {
+      const ex = bx - ax, ey = by - ay, ez = bz - az;
+      const el = Math.hypot(ex, ey, ez);
+      if (el < 0.2) return;
+      const ux = ex / el, uy = ey / el, uz = ez / el;
+      let vx = -uz, vy = 0, vz = ux;
+      let vl = Math.hypot(vx, vz);
+      if (vl < 0.05) { vx = 1; vy = 0; vz = 0; vl = 1; }
+      vx /= vl; vz /= vl;
+      const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+      const offs: [number, number][] = [[-rad, -rad], [rad, -rad], [rad, rad], [-rad, rad]];
+      const pA = offs.map(([o1, o2]) => [ax + vx * o1 + wx * o2, ay + vy * o1 + wy * o2, az + vz * o1 + wz * o2]);
+      const pB = offs.map(([o1, o2]) => [bx + vx * o1 + wx * o2, by + vy * o1 + wy * o2, bz + vz * o1 + wz * o2]);
+      const fNorm: [number, number, number][] = [
+        [-wx, -wy, -wz], [vx, vy, vz], [wx, wy, wz], [-vx, -vy, -vz],
+      ];
+      for (let fi = 0; fi < 4; fi++) {
+        const fj = (fi + 1) % 4;
+        const [nx, ny, nz] = fNorm[fi];
+        const verts: [number[], ReturnType<typeof sampleDeckAt>][] = [
+          [pA[fi], sa], [pA[fj], sa], [pB[fj], sb], [pB[fi], sb],
+        ];
+        const v0 = verts[0][0], v1 = verts[1][0], v2 = verts[2][0];
+        const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+        const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+        const dotN = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
+        const order = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        for (const idx of order) {
+          const [vp, sm] = verts[idx];
+          put(vp[0], vp[1], vp[2], nx, ny, nz, w4, sm.t, sm.s, { x: sm.x, z: sm.z }, sm.lift, sm.abs);
+        }
+      }
+    };
+
+    // 고가·하천 철교 전철주(catenary pole) 및 전차선(contact + messenger wire)
+    if (needDeckBeams && rawDeck.isRail && len >= 30) {
+      const skipPortalPoles = bStruct === 'truss' || bStruct === 'arch';
+      const poleH = 6.2, beamH = 5.65, wireH = 5.15, msgH = 5.75, pw = 0.20;
+      const sList: number[] = [];
+      if (len < 60) {
+        sList.push(len * 0.2, len * 0.8);
+      } else {
+        for (let s = 20; s < len - 10; s += 40) sList.push(s);
+      }
+      let prevSm: ReturnType<typeof sampleDeckAt> | null = null;
+      for (const s of sList) {
+        const sm = sampleDeckAt(s);
+        if (sm.buried) { prevSm = null; continue; }
+        const mx = sm.m.x, mz = sm.m.z;
+        const wL = -sm.wMinus + 0.32, wR = sm.wPlus - 0.32;
+        if (!skipPortalPoles) {
+          const tx = -mz, tz = mx;
+          const emitBox = (u0: number, u1: number, y0: number, y1: number, f0: number, f1: number) => {
+            const v = (u: number, y: number, ff: number): [number, number, number] => [
+              sm.x + mx * u + tx * ff, y, sm.z + mz * u + tz * ff,
+            ];
+            const fQuad = (c: [number, number, number][], nx: number, ny: number, nz: number) => {
+              for (const idx of [0, 1, 2, 0, 2, 3]) {
+                put(c[idx][0], c[idx][1], c[idx][2], nx, ny, nz, steelMat, sm.t, sm.s, { x: sm.x, z: sm.z }, sm.lift, sm.abs);
+              }
+            };
+            fQuad([v(u0, y0, f1), v(u1, y0, f1), v(u1, y1, f1), v(u0, y1, f1)], tx, 0, tz);
+            fQuad([v(u1, y0, f0), v(u0, y0, f0), v(u0, y1, f0), v(u1, y1, f0)], -tx, 0, -tz);
+            fQuad([v(u1, y0, f1), v(u1, y0, f0), v(u1, y1, f0), v(u1, y1, f1)], mx, 0, mz);
+            fQuad([v(u0, y0, f0), v(u0, y0, f1), v(u0, y1, f1), v(u0, y1, f0)], -mx, 0, -mz);
+            fQuad([v(u0, y1, f1), v(u1, y1, f1), v(u1, y1, f0), v(u0, y1, f0)], 0, 1, 0);
           };
-          fQuad([v(u0, y0, f1), v(u1, y0, f1), v(u1, y1, f1), v(u0, y1, f1)], tx, 0, tz);
-          fQuad([v(u1, y0, f0), v(u0, y0, f0), v(u0, y1, f0), v(u1, y1, f0)], -tx, 0, -tz);
-          fQuad([v(u1, y0, f1), v(u1, y0, f0), v(u1, y1, f0), v(u1, y1, f1)], mx, 0, mz);
-          fQuad([v(u0, y0, f0), v(u0, y0, f1), v(u0, y1, f1), v(u0, y1, f0)], -mx, 0, -mz);
-          fQuad([v(u0, y1, f1), v(u1, y1, f1), v(u1, y1, f0), v(u0, y1, f0)], 0, 1, 0);
-        };
-        emitBox(wL - pw, wL + pw, 0, poleH, -pw, pw);
-        emitBox(wR - pw, wR + pw, 0, poleH, -pw, pw);
-        emitBox(wL, wR, beamH - 0.16, beamH + 0.16, -0.14, 0.14);
+          emitBox(wL - pw, wL + pw, 0, poleH, -pw, pw);
+          emitBox(wR - pw, wR + pw, 0, poleH, -pw, pw);
+          emitBox(wL, wR, beamH - 0.15, beamH + 0.15, -0.13, 0.13);
+        }
+        if (prevSm && sm.s - prevSm.s <= 48) {
+          const spanW = sm.wPlus + sm.wMinus;
+          const wireUs: [number, number][] = spanW > 6.5
+            ? [[-prevSm.wMinus * 0.45, -sm.wMinus * 0.45], [prevSm.wPlus * 0.45, sm.wPlus * 0.45]]
+            : [[(prevSm.wPlus - prevSm.wMinus) * 0.5, (sm.wPlus - sm.wMinus) * 0.5]];
+          for (const [uA, uB] of wireUs) {
+            const ax = prevSm.x + prevSm.m.x * uA, az = prevSm.z + prevSm.m.z * uA;
+            const bx = sm.x + mx * uB, bz = sm.z + mz * uB;
+            addDeckBeam(ax, wireH, az, bx, wireH, bz, 0.05, steelMat, prevSm, sm);
+            addDeckBeam(ax, msgH, az, bx, msgH, bz, 0.04, steelMat, prevSm, sm);
+          }
+        }
+        prevSm = sm;
       }
     }
 
     // RDN1 v3 교량 상부 구조물 (arch · truss · cable-stayed · suspension)
-    const bStruct = rawDeck.bridgeStruct;
-    if (bStruct && bStruct !== 'beam' && len >= 25) {
-      const steelMat = [-1, -1, -4, 0];
-      const sampleDeckAt = (sPos: number) => {
-        const sc = clamp(sPos, 0, len);
-        let kk = 1;
-        while (kk < n - 1 && along[kk] < sc) kk++;
-        const ff = (sc - along[kk - 1]) / Math.max(1e-3, along[kk] - along[kk - 1]);
-        const p0 = pts[kk - 1], p1 = pts[kk];
-        const cx = p0.x + (p1.x - p0.x) * ff, cz = p0.z + (p1.z - p0.z) * ff;
-        const ttVal = tArr[kk - 1] + (tArr[kk] - tArr[kk - 1]) * ff;
-        const liftVal = lifts ? lifts[kk - 1] + (lifts[kk] - lifts[kk - 1]) * ff : undefined;
-        const absVal = absElevM ? absElevM[kk - 1] + (absElevM[kk] - absElevM[kk - 1]) * ff : undefined;
-        const wPlus = half[1].w[kk - 1] + (half[1].w[kk] - half[1].w[kk - 1]) * ff;
-        const wMinus = half[0].w[kk - 1] + (half[0].w[kk] - half[0].w[kk - 1]) * ff;
-        return { x: cx, z: cz, m: side[kk], t: ttVal, s: sc, lift: liftVal, abs: absVal, wPlus, wMinus };
-      };
-      const addDeckBeam = (
-        ax: number, ay: number, az: number,
-        bx: number, by: number, bz: number,
-        rad: number,
-        w4: number[],
-        sa: ReturnType<typeof sampleDeckAt>,
-        sb: ReturnType<typeof sampleDeckAt>,
-      ) => {
-        const ex = bx - ax, ey = by - ay, ez = bz - az;
-        const el = Math.hypot(ex, ey, ez);
-        if (el < 0.2) return;
-        const ux = ex / el, uy = ey / el, uz = ez / el;
-        let vx = -uz, vy = 0, vz = ux;
-        let vl = Math.hypot(vx, vz);
-        if (vl < 0.05) { vx = 1; vy = 0; vz = 0; vl = 1; }
-        vx /= vl; vz /= vl;
-        const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
-        const offs: [number, number][] = [[-rad, -rad], [rad, -rad], [rad, rad], [-rad, rad]];
-        const pA = offs.map(([o1, o2]) => [ax + vx * o1 + wx * o2, ay + vy * o1 + wy * o2, az + vz * o1 + wz * o2]);
-        const pB = offs.map(([o1, o2]) => [bx + vx * o1 + wx * o2, by + vy * o1 + wy * o2, bz + vz * o1 + wz * o2]);
-        const fNorm: [number, number, number][] = [
-          [-wx, -wy, -wz], [vx, vy, vz], [wx, wy, wz], [-vx, -vy, -vz],
-        ];
-        for (let fi = 0; fi < 4; fi++) {
-          const fj = (fi + 1) % 4;
-          const [nx, ny, nz] = fNorm[fi];
-          const verts: [number[], ReturnType<typeof sampleDeckAt>][] = [
-            [pA[fi], sa], [pA[fj], sa], [pB[fj], sb], [pB[fi], sb],
-          ];
-          const v0 = verts[0][0], v1 = verts[1][0], v2 = verts[2][0];
-          const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
-          const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
-          const dotN = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
-          const order = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-          for (const idx of order) {
-            const [vp, sm] = verts[idx];
-            put(vp[0], vp[1], vp[2], nx, ny, nz, w4, sm.t, sm.s, { x: sm.x, z: sm.z }, sm.lift, sm.abs);
-          }
-        }
-      };
+    if (hasSpecialStruct && len >= 25) {
       const sidesToBuild: number[] = [];
       if (!half[1].joined) sidesToBuild.push(1);
       if (!half[0].joined) sidesToBuild.push(-1);
@@ -613,6 +672,57 @@ export function buildRoadGraphDeckMesh(
       if (nPts < 2) continue;
       const h = pl.heightM;
       if (pl.kind === 'platform') {
+        type CanopySlice = { cx: number; cz: number; ux: number; uz: number; vx: number; vz: number; hw: number; zM: number | null };
+        const emitCanopy = (slices: CanopySlice[]) => {
+          if (slices.length < 2) return;
+          const yEdge = h + 3.45;
+          const yPeak = h + 3.72;
+          const quadC = (c: [number, number, number, number, number, number | null][], fnx: number, fny: number, fnz: number, w4: number[]) => {
+            const v0 = c[0], v1 = c[1], v2 = c[2];
+            const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+            const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+            const dotN = (e1y * e2z - e1z * e2y) * fnx + (e1z * e2x - e1x * e2z) * fny + (e1x * e2y - e1y * e2x) * fnz;
+            const ord = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+            for (const idx of ord) {
+              const [x, y, z, gx, gz, zm] = c[idx];
+              putProp(x, y, z, fnx, fny, fnz, w4, gx, gz, zm);
+            }
+          };
+          const boxC = (sl: CanopySlice, u0: number, u1: number, v0: number, v1: number, y0: number, y1: number, w4: number[]) => {
+            const pt = (u: number, v: number, y: number): [number, number, number, number, number, number | null] => [
+              sl.cx + sl.ux * u + sl.vx * v, y, sl.cz + sl.uz * u + sl.vz * v, sl.cx, sl.cz, sl.zM,
+            ];
+            quadC([pt(u1, v0, y0), pt(u1, v1, y0), pt(u1, v1, y1), pt(u1, v0, y1)], sl.ux, 0, sl.uz, w4);
+            quadC([pt(u0, v1, y0), pt(u0, v0, y0), pt(u0, v0, y1), pt(u0, v1, y1)], -sl.ux, 0, -sl.uz, w4);
+            quadC([pt(u0, v1, y0), pt(u1, v1, y0), pt(u1, v1, y1), pt(u0, v1, y1)], sl.vx, 0, sl.vz, w4);
+            quadC([pt(u1, v0, y0), pt(u0, v0, y0), pt(u0, v0, y1), pt(u1, v0, y1)], -sl.vx, 0, -sl.vz, w4);
+            quadC([pt(u0, v0, y1), pt(u1, v0, y1), pt(u1, v1, y1), pt(u0, v1, y1)], 0, 1, 0, w4);
+          };
+          for (const sl of slices) {
+            // 중앙 강재 기둥 + 지붕 횡보
+            boxC(sl, -0.14, 0.14, -0.14, 0.14, h, yPeak - 0.12, steelMat);
+            boxC(sl, -0.10, 0.10, -sl.hw, sl.hw, yEdge - 0.14, yEdge, steelMat);
+          }
+          for (let i = 1; i < slices.length; i++) {
+            const a = slices[i - 1], b = slices[i];
+            if (Math.hypot(b.cx - a.cx, b.cz - a.cz) > 24) continue;
+            const ptA = (v: number, y: number): [number, number, number, number, number, number | null] => [
+              a.cx + a.vx * v, y, a.cz + a.vz * v, a.cx, a.cz, a.zM,
+            ];
+            const ptB = (v: number, y: number): [number, number, number, number, number, number | null] => [
+              b.cx + b.vx * v, y, b.cz + b.vz * v, b.cx, b.cz, b.zM,
+            ];
+            // 박공형 유리 지붕 윗면 + 강재 하면
+            quadC([ptA(-a.hw, yEdge), ptA(0, yPeak), ptB(0, yPeak), ptB(-b.hw, yEdge)], 0, 1, 0, glassMat);
+            quadC([ptA(0, yPeak), ptA(a.hw, yEdge), ptB(b.hw, yEdge), ptB(0, yPeak)], 0, 1, 0, glassMat);
+            quadC([ptA(-a.hw, yEdge - 0.10), ptA(0, yPeak - 0.10), ptB(0, yPeak - 0.10), ptB(-b.hw, yEdge - 0.10)], 0, -1, 0, steelMat);
+            quadC([ptA(0, yPeak - 0.10), ptA(a.hw, yEdge - 0.10), ptB(b.hw, yEdge - 0.10), ptB(0, yPeak - 0.10)], 0, -1, 0, steelMat);
+            // 양측 강재 처마 테두리
+            quadC([ptA(a.hw, yEdge - 0.14), ptB(b.hw, yEdge - 0.14), ptB(b.hw, yEdge + 0.08), ptA(a.hw, yEdge + 0.08)], a.vx, 0, a.vz, steelMat);
+            quadC([ptB(-b.hw, yEdge - 0.14), ptA(-a.hw, yEdge - 0.14), ptA(-a.hw, yEdge + 0.08), ptB(-b.hw, yEdge + 0.08)], -a.vx, 0, -a.vz, steelMat);
+          }
+        };
+
         const isClosed = nPts >= 4 && dist(pl.pts[0], pl.pts[nPts - 1]) < 0.8;
         if (isClosed) {
           const ring = pl.pts.slice(0, nPts - 1);
@@ -684,16 +794,101 @@ export function buildRoadGraphDeckMesh(
               putProp(ptsCCW[i].x, h, ptsCCW[i].z, 0, 1, 0, plain, ptsCCW[i].x, ptsCCW[i].z, zCCW[i] ?? null);
             }
           }
+          // 폴리곤 승강장 캐노피(지붕 + 기둥): 2D 주축(PCA) 따라 14m 간격 단면 교차로 곡선 승강장도 내부 맞춤
+          if (m >= 3) {
+            let cx = 0, cz = 0;
+            for (let i = 0; i < m; i++) { cx += ptsCCW[i].x; cz += ptsCCW[i].z; }
+            cx /= m; cz /= m;
+            let cxx = 0, cxz = 0, czz = 0;
+            for (let i = 0; i < m; i++) {
+              const dx = ptsCCW[i].x - cx, dz = ptsCCW[i].z - cz;
+              cxx += dx * dx; cxz += dx * dz; czz += dz * dz;
+            }
+            const ang = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+            const ux = Math.cos(ang), uz = Math.sin(ang);
+            const vx = -uz, vz = ux;
+            const uProj = new Float64Array(m), vProj = new Float64Array(m);
+            let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+            for (let i = 0; i < m; i++) {
+              const dx = ptsCCW[i].x - cx, dz = ptsCCW[i].z - cz;
+              const u = dx * ux + dz * uz, v = dx * vx + dz * vz;
+              uProj[i] = u; vProj[i] = v;
+              if (u < uMin) uMin = u; if (u > uMax) uMax = u;
+              if (v < vMin) vMin = v; if (v > vMax) vMax = v;
+            }
+            const pLen = uMax - uMin, pWid = vMax - vMin;
+            if (pLen >= 20 && pWid >= 2.2) {
+              const u0 = uMin + pLen * 0.10, u1 = uMax - pLen * 0.10;
+              const nSegs = Math.max(1, Math.round((u1 - u0) / 14));
+              const slices: CanopySlice[] = [];
+              for (let si = 0; si <= nSegs; si++) {
+                const u = u0 + ((u1 - u0) * si) / nSegs;
+                let vLo = Infinity, vHi = -Infinity, zSum = 0, zCnt = 0, hits = 0;
+                for (let i = 0; i < m; i++) {
+                  const j = (i + 1) % m;
+                  const ua = uProj[i], ub = uProj[j];
+                  if ((ua <= u && ub > u) || (ub <= u && ua > u)) {
+                    const f = (u - ua) / (ub - ua);
+                    const vv = vProj[i] + (vProj[j] - vProj[i]) * f;
+                    if (vv < vLo) vLo = vv;
+                    if (vv > vHi) vHi = vv;
+                    hits++;
+                    const za = zCCW[i], zb = zCCW[j];
+                    if (za !== null && zb !== null) { zSum += za + (zb - za) * f; zCnt++; }
+                    else if (za !== null) { zSum += za; zCnt++; }
+                    else if (zb !== null) { zSum += zb; zCnt++; }
+                  }
+                }
+                if (hits < 2) continue;
+                const hw = Math.min((vHi - vLo) * 0.44, 4.2);
+                if (hw < 0.9) continue;
+                const vMid = (vLo + vHi) * 0.5;
+                slices.push({
+                  cx: cx + ux * u + vx * vMid,
+                  cz: cz + uz * u + vz * vMid,
+                  ux, uz, vx, vz, hw,
+                  zM: zCnt > 0 ? zSum / zCnt : null,
+                });
+              }
+              emitCanopy(slices);
+            }
+          }
         } else {
-          // 선형 승강장(LineString): 폭 3.2m 콘크리트 덱
+          // 선형 승강장(LineString): 폭 3.2m 콘크리트 덱 + 캐노피
           const halfPlat = 1.6;
+          const pAlong = [0];
           for (let k = 1; k < nPts; k++) {
             const p0 = pl.pts[k - 1], p1 = pl.pts[k];
             const l = dist(p0, p1);
+            pAlong.push(pAlong[k - 1] + l);
             if (l < 0.3) continue;
             const nx = -(p1.z - p0.z) / l, nz = (p1.x - p0.x) / l;
             const z0 = pl.absElevM[k - 1] ?? null, z1 = pl.absElevM[k] ?? null;
             addWallBand(p0, p1, z0, z1, nx, nz, halfPlat, -0.8, h, plain);
+          }
+          const pLen = pAlong[nPts - 1];
+          if (pLen >= 20) {
+            const s0 = pLen * 0.10, s1 = pLen * 0.90;
+            const nSegs = Math.max(1, Math.round((s1 - s0) / 14));
+            const slices: CanopySlice[] = [];
+            for (let si = 0; si <= nSegs; si++) {
+              const sPos = s0 + ((s1 - s0) * si) / nSegs;
+              let kk = 1;
+              while (kk < nPts - 1 && pAlong[kk] < sPos) kk++;
+              const p0 = pl.pts[kk - 1], p1 = pl.pts[kk];
+              const segL = Math.max(1e-3, pAlong[kk] - pAlong[kk - 1]);
+              const ff = clamp((sPos - pAlong[kk - 1]) / segL, 0, 1);
+              const ux = (p1.x - p0.x) / segL, uz = (p1.z - p0.z) / segL;
+              const vx = -uz, vz = ux;
+              const z0 = pl.absElevM[kk - 1] ?? null, z1 = pl.absElevM[kk] ?? null;
+              const zM = z0 !== null && z1 !== null ? z0 + (z1 - z0) * ff : (z0 ?? z1);
+              slices.push({
+                cx: p0.x + (p1.x - p0.x) * ff,
+                cz: p0.z + (p1.z - p0.z) * ff,
+                ux, uz, vx, vz, hw: 1.45, zM,
+              });
+            }
+            emitCanopy(slices);
           }
         }
         continue;
