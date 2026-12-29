@@ -1125,13 +1125,16 @@ export class WebGpuSceneWorld {
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
 
-      // 1.5) 근·중거리 산림 5겹 인스턴스 캐노피 쉘
-      pass.setPipeline(this.canopyShellPipeline);
-      pass.setBindGroup(0, this.worldBindGroup);
-      pass.setBindGroup(1, this.terrainBindGroup);
-      pass.setVertexBuffer(0, this.canopyShellVb);
-      pass.setIndexBuffer(this.canopyShellIb, 'uint32');
-      pass.drawIndexed(this.canopyShellIndexCount, 5, 0, 0, 0);
+      // 비탈면 등고선 뒤틀림 제거: 수평 5겹 수관 쉘을 끄고 직립 수목(streetLamps/clumps)으로 통일합니다.
+      const enableCanopyShell = false;
+      if (enableCanopyShell) {
+        pass.setPipeline(this.canopyShellPipeline);
+        pass.setBindGroup(0, this.worldBindGroup);
+        pass.setBindGroup(1, this.terrainBindGroup);
+        pass.setVertexBuffer(0, this.canopyShellVb);
+        pass.setIndexBuffer(this.canopyShellIb, 'uint32');
+        pass.drawIndexed(this.canopyShellIndexCount, 5, 0, 0, 0);
+      }
     }
 
     // 2) 원거리 간선도로 리본 (820m ~ 26km)

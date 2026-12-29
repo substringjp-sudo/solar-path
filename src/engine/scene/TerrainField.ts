@@ -913,13 +913,12 @@ export function updateTerrainFieldEye(
     handle.lampMesh.position.copy(camera.position);
     handle.lampMesh.visible = handle.mesh.visible && !!handle.lampMesh.userData.glowOn;
   }
+  // 비탈면 등고선 뒤틀림 제거: 수평 5겹 수관 쉘을 끄고 직립 forestClumpMeshes/treeSpeciesMeshes로 통일합니다.
   if (handle.canopyShellMesh) {
-    handle.canopyShellMesh.position.copy(camera.position);
-    handle.canopyShellMesh.visible = handle.mesh.visible;
+    handle.canopyShellMesh.visible = false;
   }
   if (handle.canopyShellLitMesh) {
-    handle.canopyShellLitMesh.position.copy(camera.position);
-    handle.canopyShellLitMesh.visible = handle.mesh.visible;
+    handle.canopyShellLitMesh.visible = false;
   }
 }
 
