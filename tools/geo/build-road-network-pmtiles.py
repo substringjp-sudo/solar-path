@@ -104,6 +104,7 @@ HFLAG_HAS_PROPS = 4
 PROP_FLAG_HAS_Z = 1
 PROP_FLAG_ON_DECK = 2
 
+TUNNEL_PLAIN_U, TUNNEL_PLAIN_V = 1, 2
 FLAG_BRIDGE = 1
 FLAG_TUNNEL = 2
 FLAG_RAMP = 4
@@ -239,6 +240,7 @@ class RoadEdge:
     lifts: Optional[List[float]] = None
     banks_deg: Optional[List[float]] = None
     # RDN1 v3: 0=beam, 1=arch, 2=truss, 3=cable-stayed, 4=suspension
+    # 터널 엣지에서는 뜻이 다름: 산악 터널 입구를 세우지 않을 끝(TUNNEL_PLAIN_U · TUNNEL_PLAIN_V)
     bridge_struct: int = 0
     # In-memory only: OSM embankment=yes on rail (low raised earth deck)
     embankment: bool = False
@@ -1150,7 +1152,7 @@ def _solve_global_3d_network(
     # 엣지 → [(입구에 가까운 끝이 시작점인가, 그 끝까지 이미 내려온 거리, 진입로 전체 길이, 입구 노드, 입구 땅 높이)]
     sink: Dict[int, List[Tuple[bool, float, float, float]]] = defaultdict(list)
     started: set[Tuple[int, bool]] = set()
-    inner_n = none_n = 0
+    inner_n = none_n = gates_n = 0
     n_orig_edges = len(edges)
 
     # 땅 위 도로 조각을 칸에 담아 두고 터널 축을 가로지르는 곳을 찾음
@@ -1226,7 +1228,13 @@ def _solve_global_3d_network(
             if not dem_inside_vals:
                 continue
             dem_inside = max(dem_inside_vals)
-            if (dem_inside - dem_portal) >= UNDERPASS_MOUNTAIN_RISE_M:
+            mountain = (dem_inside - dem_portal) >= UNDERPASS_MOUNTAIN_RISE_M
+            joint = any(x != t_ei and edges[x].flags & FLAG_TUNNEL for x, _ in node_arms[tn_nid])
+            if mountain and not joint:
+                gates_n += 1
+            else:       # 평지 지하도이거나 터널끼리 이어지는 땅속 자리
+                t_e.bridge_struct |= TUNNEL_PLAIN_U if t_at_start else TUNNEL_PLAIN_V
+            if mountain:
                 # 산악 터널: 지면 진입부 그대로 유지
                 continue
 
@@ -1339,7 +1347,7 @@ def _solve_global_3d_network(
                     if d0 + inner < ramp - 1.0:
                         sink[ei].append((st, d0 + inner, ramp, deep_m))
 
-    print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}")
+    print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}, 산악 터널 입구 {gates_n:,}")
     new_edges: List[RoadEdge] = []
     for ei, src in sink.items():
         e = edges[ei]
@@ -2164,7 +2172,7 @@ def _extract_from_pbf(
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
     depressed_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0)
-    bstruct_cnt = sum(1 for e in edges if e.bridge_struct != 0)
+    bstruct_cnt = sum(1 for e in edges if e.bridge_struct != 0 and not e.flags & FLAG_TUNNEL)
     rail_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS)
     rail_baked_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS and (e.flags & FLAG_BAKED_DECK) != 0)
     print(f"[rdn1] 글로벌 풀이 완료: 교차점={len(juncs):,}, 3D 상판={baked_cnt:,} (램프={ramp_baked_cnt:,}, 지하차도 진입부={depressed_cnt:,}, 특수교량={bstruct_cnt:,}) | 철도={rail_cnt:,} (3D 철도상판={rail_baked_cnt:,})")
@@ -2259,6 +2267,11 @@ def run_self_test() -> int:
     mtn_dep = [e for e in mtn_edges if (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0]
     assert len(mtn_dep) == 0, f"mountain tunnel approach must not be depressed, got {len(mtn_dep)}"
     assert (mtn_edges[0].flags & FLAG_BAKED_DECK) == 0 and mtn_edges[0].layer == 0
+    # 입구 표시: 산으로 들어가는 끝만 세움. 평지 지하도는 양 끝 모두 세우지 않음
+    mt = next(e for e in mtn_edges if e.flags & FLAG_TUNNEL)
+    ft = next(e for e in up_edges if e.flags & FLAG_TUNNEL)
+    assert not mt.bridge_struct & TUNNEL_PLAIN_U, "mountain portal must stay"
+    assert ft.bridge_struct == TUNNEL_PLAIN_U | TUNNEL_PLAIN_V, f"flat underpass must not get mountain portals: {ft.bridge_struct}"
 
     # 먼 거리용: 갈림길 아닌 마디는 한 줄로, 곧은 점은 없어지고, 골목과 터널은 빠져야 함
     P, M, S = CLASS_TO_ID["primary"], CLASS_TO_ID["minor"], CLASS_TO_ID["secondary"]

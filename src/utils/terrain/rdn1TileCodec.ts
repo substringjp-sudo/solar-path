@@ -10,6 +10,7 @@
  * - Edges:
  *   Header (12B): uNode(u16), vNode(u16), widthDm(u16), clsId(u8: low4=class, high4=bridgeStruct),
  *                 flags(u8), lanes(u8), layer(i8), ptCount(u16)
+ *                 터널 엣지의 high4 는 상판 종류가 아니라 산악 터널 입구를 세우지 않을 끝(bit0 = 시작, bit1 = 끝)
  *   Vertices v1 (10B): dLat(f32), dLon(f32), zDm(i16)
  *   Vertices v2/v3 (12B): dLat(f32), dLon(f32), zDm(i16), liftDm(u8, 0.1m), bankQ(i8, 0.25deg)
  * - Props (v3, hFlags & 4 일 때 후미에 포함):
@@ -110,6 +111,8 @@ export interface Rdn1Edge {
   cls: (typeof RDN1_CLASS_NAMES)[number];
   /** v3 전용: 교량 상부 구조 형식 (beam | arch | truss | cable-stayed | suspension). */
   bridgeStruct: Rdn1BridgeStruct;
+  /** 터널만: [시작, 끝] 이 산악 터널 입구가 아님(평지 지하도 · 터널끼리 이어지는 자리). 옛 타일은 모두 false. */
+  plainEnds?: [boolean, boolean];
   bridge: boolean;
   tunnel: boolean;
   ramp: boolean;
@@ -213,8 +216,9 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
       const widthM = dv.getUint16(off + 4, true) * 0.1;
       const rawCls = dv.getUint8(off + 6);
       const clsId = rawCls & 0x0f;
+      const inTunnel = (dv.getUint8(off + 7) & RDN1_FLAG_TUNNEL) !== 0;
       const bridgeStruct: Rdn1BridgeStruct =
-        version >= 3 ? (RDN1_BRIDGE_STRUCTS[(rawCls >> 4) & 0x0f] ?? 'beam') : 'beam';
+        version >= 3 && !inTunnel ? (RDN1_BRIDGE_STRUCTS[(rawCls >> 4) & 0x0f] ?? 'beam') : 'beam';
       const ef = dv.getUint8(off + 7);
       const lanes = dv.getUint8(off + 8);
       const layer = dv.getInt8(off + 9);
@@ -241,6 +245,7 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
         widthM,
         cls: RDN1_CLASS_NAMES[clsId] ?? 'minor',
         bridgeStruct,
+        plainEnds: inTunnel ? [(rawCls & 0x10) !== 0, (rawCls & 0x20) !== 0] : undefined,
         bridge: (ef & RDN1_FLAG_BRIDGE) !== 0,
         tunnel: (ef & RDN1_FLAG_TUNNEL) !== 0,
         ramp: (ef & RDN1_FLAG_RAMP) !== 0,

@@ -673,7 +673,7 @@ const deckPropsMap = new WeakMap<readonly BridgeDeck[], { propLines: RoadPropLin
 interface OpenEndpoint { pt: XZ; elevM?: number }
 
 function detectTunnelPortals(
-  tunnels: { pts: XZ[]; widthM: number }[],
+  tunnels: { pts: XZ[]; widthM: number; plainEnds?: [boolean, boolean] }[],
   openEndpoints: OpenEndpoint[],
 ): TunnelPortal[] {
   if (tunnels.length === 0 || openEndpoints.length === 0) return [];
@@ -696,10 +696,9 @@ function detectTunnelPortals(
       [tn.pts[0], tn.pts[1]],
       [tn.pts[tn.pts.length - 1], tn.pts[tn.pts.length - 2]],
     ];
-    for (const [end, inside] of ends) {
+    for (const [ei, [end, inside]] of ends.entries()) {
+      if (tn.plainEnds?.[ei]) continue;
       if (Math.hypot(end.x, end.z) > REACH_M) continue;
-      // 터널이 다른 터널로 이어지는 자리는 땅속이라 입구가 아님
-      if (tunnels.some((o) => o !== tn && o.pts.length > 1 && (dist(o.pts[0], end) < 1 || dist(o.pts[o.pts.length - 1], end) < 1))) continue;
       const cx = Math.floor(end.x / CELL) + 32768;
       const cz = Math.floor(end.z / CELL) + 32768;
       let bestD = Infinity;
@@ -767,6 +766,8 @@ interface UnifiedGraphEdge {
   lifts?: number[];
   banksRad?: number[];
   bridgeStruct?: Rdn1BridgeStruct;
+  /** 터널만: 산악 터널 입구를 세우지 않을 끝(굽기가 지형을 보고 정함) */
+  plainEnds?: [boolean, boolean];
   /** 타일 내 원본 노드 ID(레거시 RDN1 접속 램프 판별용). */
   uNodeKey?: string;
   vNodeKey?: string;
@@ -808,6 +809,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           lifts: e.lifts ?? undefined,
           banksRad: e.banksDeg?.map((deg) => (deg * Math.PI) / 180),
           bridgeStruct: e.bridgeStruct,
+          plainEnds: e.plainEnds,
         });
       }
       if (rdn.propLines) {
@@ -942,7 +944,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const yellow = isYellowCentre(lat, lon);
 
   // 2단계: 단일 통합 도로 그래프 풀이 (RDN1 + MVT 경계 접속 램프 승격 · 고도/폭 연속 매칭 · 통합 터널 포탈 탐지)
-  const tunnels: { pts: XZ[]; widthM: number }[] = [];
+  const tunnels: { pts: XZ[]; widthM: number; plainEnds?: [boolean, boolean] }[] = [];
   const openEndpoints: OpenEndpoint[] = [];
   const elevatedNodeKeys = new Set<string>();
   const elevEndGrid = new Map<number, XZ[]>();
@@ -995,7 +997,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
     const pts = e.pts;
     const p0 = pts[0], p1 = pts[pts.length - 1];
     if (e.tunnel) {
-      tunnels.push({ pts, widthM: e.widthM });
+      tunnels.push({ pts, widthM: e.widthM, plainEnds: e.plainEnds });
       continue;
     }
     if (e.bakedDeck && e.lifts && e.absElevM) {
