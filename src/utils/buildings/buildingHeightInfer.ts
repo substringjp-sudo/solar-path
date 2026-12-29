@@ -21,6 +21,11 @@ export const INFER_MAX_HEIGHT_M = 32;
 
 const LOW_ACCESSORY_CLASSES = new Set([
   'garage', 'garages', 'carport', 'shed', 'greenhouse', 'kiosk', 'hut', 'cabin', 'roof', 'bungalow',
+  'service', 'utility', 'toilets', 'substation', 'transformer_tower', 'storage', 'storage_tank', 'silo',
+  'outbuilding', 'container', 'guardhouse', 'gatehouse', 'booth', 'stand', 'shelter', 'canopy',
+  'pavilion', 'ruins', 'construction', 'entrance', 'subway_entrance', 'bridge', 'barn', 'stable',
+  'sty', 'cowshed', 'chicken_coop', 'farm_auxiliary', 'digester', 'hangar', 'boathouse',
+  'static_caravan', 'tree_house', 'annex', 'annexe',
 ]);
 
 const CLASS_ANCHOR_HEIGHT_M: Record<string, number> = {
@@ -103,22 +108,23 @@ export function inferLowRiseHeightM(opts: {
   const anchor = cls ? CLASS_ANCHOR_HEIGHT_M[cls] : undefined;
   let baseH = anchor != null ? anchor * 0.65 + areaH * 0.35 : areaH;
 
-  // 3) 주변 밀도 및 인근 태그 건물 중앙 높이 반영 (소형 단독 < 60m² 는 바늘처럼 솟지 않게 억제)
-  const smallDamp = area < 60 ? 0.25 : area < 120 ? 0.55 : 1.0;
-  baseH += density * 3.8 * smallDamp;
+  // 3) 주변 밀도 및 인근 태그 건물 중앙 높이 반영 (소형 부속시설·단독 건물이 주변 초고층에 끌려 솟지 않게 강하게 억제)
+  const smallDamp = area < 60 ? 0.12 : area < 120 ? 0.35 : area < 220 ? 0.65 : 1.0;
+  baseH += density * 2.4 * smallDamp;
 
   if (
     opts.neighborMedianH != null &&
     Number.isFinite(opts.neighborMedianH) &&
-    opts.neighborMedianH > 8
+    opts.neighborMedianH > 8 &&
+    area >= 60
   ) {
-    const ctxH = Math.min(INFER_MAX_HEIGHT_M, Math.max(7, opts.neighborMedianH * 0.85));
-    const blend = 0.42 * smallDamp * (0.4 + 0.6 * density);
+    const ctxH = Math.min(20, Math.max(6, opts.neighborMedianH * 0.72));
+    const blend = 0.28 * smallDamp * (0.4 + 0.6 * density);
     baseH = baseH * (1 - blend) + ctxH * blend;
   }
 
-  const maxForArea = area < 45 ? 8.5 : area < 90 ? 13.0 : INFER_MAX_HEIGHT_M;
-  return Math.max(4.0, Math.min(maxForArea, baseH + jitter * (area < 60 ? 0.6 : 1.0)));
+  const maxForArea = area < 45 ? 6.2 : area < 90 ? 9.5 : area < 180 ? 16.0 : INFER_MAX_HEIGHT_M;
+  return Math.max(4.0, Math.min(maxForArea, baseH + jitter * (area < 60 ? 0.4 : 0.8)));
 }
 
 function approxRingMetricsM(
@@ -219,11 +225,14 @@ export function applyLowRiseHeightInference(
     }
     // 3x3 (9 ha) 평균 밀도: ha당 14채 이상을 고밀도 1.0으로 정규화
     const density = Math.min(1, countSum / (9 * 14));
+    const bClass = (elements[i].tags?.building && elements[i].tags?.building !== 'yes')
+      ? elements[i].tags?.building
+      : elements[i].tags?.['building:part'];
     const inferred = inferLowRiseHeightM({
       areaM2: m.areaM2,
       neighborDensity: density,
       neighborMedianH: medianOf(taggedNeighbors),
-      bClass: elements[i].tags?.building,
+      bClass,
       seed: hash01(m.cx, m.cz),
     });
     const tags = elements[i].tags ?? (elements[i].tags = {});

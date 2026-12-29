@@ -3,7 +3,7 @@ import SunCalc from 'suncalc';
 import { type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
 import { makeDemSampler } from '../../utils/terrain/demSampler';
 import { type DemPatch } from '../../utils/terrain/demTiles';
-import { buildMergedBuildingGeometry, buildMergedBuildingGeometryNative, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import { BUILDING_RADIUS_M, buildMergedBuildingGeometry, buildMergedBuildingGeometryNative, type BuildingMeshData, type OsmBuildingElement } from '../../utils/buildings/buildingTiles';
 import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
 import type { FarPromoted } from '../../utils/buildings/farPromotedCache';
@@ -146,20 +146,48 @@ export function sceneHeightSampler(renderer: THREE.WebGLRenderer, patch: DemPatc
   return fn;
 }
 
+/** 정밀 근거리 건물 반경(minRadiusM) 안에 중심이 들어가는 원거리/승격 건물은 중복 렌더링 방지를 위해 제외합니다. */
+function filterElementsOutsideRadius(
+  elements: OsmBuildingElement[],
+  centerLat: number,
+  centerLon: number,
+  minRadiusM: number,
+): OsmBuildingElement[] {
+  if (minRadiusM <= 0 || elements.length === 0) return elements;
+  const mPerDegLat = 110574.0;
+  const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
+  const minR2 = minRadiusM * minRadiusM;
+  return elements.filter((el) => {
+    const g = el.geometry;
+    if (!g || g.length < 3) return false;
+    let sx = 0, sz = 0;
+    for (let i = 0; i < g.length; i++) {
+      sx += (g[i].lon - centerLon) * mPerDegLon;
+      sz += -(g[i].lat - centerLat) * mPerDegLat;
+    }
+    const cx = sx / g.length;
+    const cz = sz / g.length;
+    return cx * cx + cz * cz >= minR2;
+  });
+}
+
 /** 원거리 불빛 타일 중 랜드마크(farTiles)가 안 읽은 타일의 복잡한 건물을 3D 로 올린 메시(+쓴 타일 키). 캐시 경로에서는 farPromotedCache 가 이걸 되살립니다. */
-export function promotedFarMesh(farTiles: Map<string, FarTileData>, extra: Map<string, FarTileData>, lat: number, lng: number): FarPromoted | null {
+export function promotedFarMesh(farTiles: Map<string, FarTileData>, extra: Map<string, FarTileData>, lat: number, lng: number, minRadiusM = 0): FarPromoted | null {
   const keys: string[] = [], tiles: FarTileData[] = [];
   for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
-  const els = tiles.length > 0 ? picksToElements(tiles, 900) : [];
+  const rawEls = tiles.length > 0 ? picksToElements(tiles, 900) : [];
+  const els = filterElementsOutsideRadius(rawEls, lat, lng, minRadiusM);
   const mesh = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
   return mesh && mesh.vertexCount > 0 ? { mesh, keys } : null;
 }
 
 /** 가까운 건물 + 랜드마크(farTiles) + 승격 건물. 불빛 타일이 비었으면(디스크 캐시 경로) `cached` 승격 메시를 쓰고, 그 타일의 랜드마크는 빼서 두 번 그리지 않습니다. */
 export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<string, FarTileData>, lat: number, lng: number, extraFarLightTiles?: Map<string, FarTileData>, cached?: FarPromoted | null): BuildingMeshData | null {
-  const promoted = extraFarLightTiles && extraFarLightTiles.size > 0 ? promotedFarMesh(farTiles, extraFarLightTiles, lat, lng) : (cached ?? null);
+  const nearExcludeM = near ? (near.detailEndM ?? BUILDING_RADIUS_M) : 0;
+  const promoted = extraFarLightTiles && extraFarLightTiles.size > 0 ? promotedFarMesh(farTiles, extraFarLightTiles, lat, lng, nearExcludeM) : (cached ?? null);
   const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
-  const els = farTiles.size > 0 ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN) : [];
+  const rawEls = farTiles.size > 0 ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN) : [];
+  const els = filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM);
   const far = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
   return concatBuildingMeshData(concatBuildingMeshData(near, far), promoted?.mesh ?? null);
 }
@@ -170,11 +198,12 @@ export async function promotedFarMeshAsync(
   extra: Map<string, FarTileData>,
   lat: number,
   lng: number,
+  minRadiusM = 0,
 ): Promise<FarPromoted | null> {
   const keys: string[] = [], tiles: FarTileData[] = [];
   for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
   if (tiles.length === 0) return null;
-  const els = picksToElements(tiles, 900);
+  const els = filterElementsOutsideRadius(picksToElements(tiles, 900), lat, lng, minRadiusM);
   if (els.length === 0) return null;
   const mesh = (await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
     ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M);
@@ -190,13 +219,15 @@ export async function mergeBuildingsAsync(
   extraFarLightTiles?: Map<string, FarTileData>,
   cached?: FarPromoted | null,
 ): Promise<BuildingMeshData | null> {
+  const nearExcludeM = near ? (near.detailEndM ?? BUILDING_RADIUS_M) : 0;
   const promoted = extraFarLightTiles && extraFarLightTiles.size > 0
-    ? await promotedFarMeshAsync(farTiles, extraFarLightTiles, lat, lng)
+    ? await promotedFarMeshAsync(farTiles, extraFarLightTiles, lat, lng, nearExcludeM)
     : (cached ?? null);
   const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
-  const els = farTiles.size > 0
+  const rawEls = farTiles.size > 0
     ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN)
     : [];
+  const els = filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM);
   const far = els.length > 0
     ? ((await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
       ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M))

@@ -23,6 +23,7 @@ RAMP_GRADE = 0.09
 RAIL_GRADE = 0.04      # 철도 고가·교량 최대 경사
 CURVE_M = 20.0         # 교대 앞에서 경사를 서서히 주는 길이(종단 곡선)
 BEND_M = 45.0          # 이보다 짧은 물결은 펴짐
+ABUT_FROM_M, ABUT_TO_M, ABUT_STEP_M = 10.0, 45.0, 5.0   # 교대 높이를 재는 구간: 끝에서 도로 쪽으로
 GROUND_R_M = 40.0      # 고도 자료(표면 모델)에 섞인 다리 · 나무 · 건물을 거르려고 보는 반경
 K_VIADUCT, K_GROUND, K_CLEAR = 1 / 22.0 ** 2, 1 / 8.0 ** 2, 1 / 9.0 ** 2   # 받침의 세기 = 1 / (눌린 자국이 퍼지는 길이 m)²
 K_TWIN = 1 / 5.0 ** 2  # 나란한 왕복 다리 두 줄은 같은 높이
@@ -93,6 +94,47 @@ def solve_deck_profiles(
     pin = [i < n_nodes and pinned[i] and on_deck[i] for i in range(N)]
     # 땅: 상판 밑은 넓게(다리 자신이 자료에 섞임), 교대와 일반 도로는 좁게
     G: List[Optional[float]] = [ground(X[i], Y[i], GROUND_R_M if on_deck[i] and not pin[i] else 15.0) for i in range(N)]
+    # 교대 높이는 이어지는 땅 도로에서 잽니다. 교대는 강둑 · 절벽 끝에 있어서 둘레(ring)로 재면 물가의 낮은 값에 끌려 내려갑니다.
+    roads_at: Dict[int, List[List[int]]] = defaultdict(list)
+    for ei, ids in enumerate(edge_idx):
+        if ids is not None and not baked[ei]:
+            roads_at[ids[0]].append(ids)
+            roads_at[ids[-1]].append(ids[::-1])
+    raised = 0
+    for i in range(n_nodes):
+        if not pin[i] or not roads_at.get(i):
+            continue
+        obs: List[Tuple[float, float]] = []
+        todo, been = [(i, 0.0)], {i}
+        while todo:         # 짧은 토막이 이어져도 ABUT_TO_M 까지 따라감
+            nd, run0 = todo.pop()
+            for ids in roads_at.get(nd, ()):
+                run = run0
+                for a, b in zip(ids, ids[1:]):
+                    l = math.hypot(X[b] - X[a], Y[b] - Y[a])
+                    for q in range(int(ABUT_FROM_M // ABUT_STEP_M), int(ABUT_TO_M // ABUT_STEP_M) + 1):
+                        s = q * ABUT_STEP_M
+                        if run <= s < run + l:
+                            t = (s - run) / l
+                            v = ground(X[a] + (X[b] - X[a]) * t, Y[a] + (Y[b] - Y[a]) * t, 6.0)
+                            if v is not None:
+                                obs.append((s, v))
+                    run += l
+                    if run > ABUT_TO_M:
+                        break
+                if run <= ABUT_TO_M and ids[-1] not in been:
+                    been.add(ids[-1])
+                    todo.append((ids[-1], run))
+        if len(obs) < 3:
+            continue
+        # 도로의 기울기를 따라 끝까지 잇기: 짝마다의 기울기 가운데 값(솟은 칸 · 꺼진 칸에 안 끌림)
+        sl = sorted((v1 - v0) / (s1 - s0) for k, (s0, v0) in enumerate(obs) for s1, v1 in obs[k + 1:] if s1 != s0)
+        g = max(-GRADE, min(GRADE, sl[len(sl) // 2])) if sl else 0.0
+        z0 = sorted(v - g * s for s, v in obs)[len(obs) // 2]
+        if G[i] is None or abs(z0 - G[i]) > 1.0:
+            raised += 1
+        G[i] = z0
+    print(f"[deck] 교대 {sum(pin):,} 가운데 이어지는 도로에서 다시 잰 곳(1 m 넘게 바뀜) {raised:,}")
     known = [g for g in G if g is not None]
     if not known:
         return [None] * n_nodes, [None] * len(edges), [None] * len(edges), {}

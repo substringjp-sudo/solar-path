@@ -257,7 +257,8 @@ function finalizeClusterCells<T extends FarCandidate>(
     const distM = Math.hypot(ce, cs);
     const azDeg = azOf(ce, cs);
     const meanH = acc.sumH / acc.sumArea;
-    const heightM = Math.min(0.55 * meanH + 0.45 * acc.maxH, acc.maxH);
+    // 단일 고층 건물이 넓은 클러스터 셀 전체를 과도하게 끌어올리지 않도록 면적 가중 평균 중심으로 산정합니다.
+    const heightM = Math.min(0.85 * meanH + 0.15 * acc.maxH, meanH * 1.45, acc.maxH);
     const minHeightM = Math.max(0, acc.sumMinH / acc.sumArea);
     const halfWidthM = Math.min(spec.cellSizeM * 0.48, Math.sqrt(acc.sumArea) * 0.56);
 

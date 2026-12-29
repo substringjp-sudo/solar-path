@@ -12,7 +12,7 @@ import {
   type LayerState,
   type SkySettings,
 } from '../../engine';
-import type { BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
+import { BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
 import {
@@ -570,7 +570,8 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-      const promoted = await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng);
+      const nearExcludeM = nearBuildingDataRef.current ? (nearBuildingDataRef.current.detailEndM ?? BUILDING_RADIUS_M) : 0;
+      const promoted = await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearExcludeM);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (promoted) applyPromoted(promoted);
       const nightPatch = await nightPatchPromise;   // 병렬로 미리 시작한 밤 불빛 패치 수거

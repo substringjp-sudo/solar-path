@@ -14,7 +14,7 @@ import { customRoadsBounds, fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { decodeRdn1Tile, isRailClass } from '../terrain/rdn1TileCodec';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge, type RoadXZ } from './roadGraph';
 import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
-import { clipToTile, type BridgeMvtLoader } from './bridgeDecks';
+import { clipToTile, mvtRailClassAndWidth, type BridgeMvtLoader } from './bridgeDecks';
 
 /** 고리의 바깥 끝(m) */
 const RING_Z13_M = 3000, RING_Z11_M = 12000, RING_Z9_M = 30000;
@@ -64,8 +64,12 @@ async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (t
     if (!raw) { ok = false; return; }
     const { transportation } = mvt.decodeMvtTile(raw, new Set(['transportation'])), ext = transportation?.extent || 4096;
     for (const f of transportation?.features ?? []) {
-      const cls = String(f.props.class ?? '').toLowerCase(), widthM = mvt.roadWidthM[cls], layer = Number(f.props.layer ?? 0);
-      if (f.type !== 2 || !widthM || (ROAD_RANK[cls] ?? 0) < ring.minRank || String(f.props.brunnel ?? '') === 'tunnel' || layer < 0) continue;
+      if (f.type !== 2) continue;
+      const railInfo = mvtRailClassAndWidth(f.props);
+      const cls = railInfo ? railInfo.cls : String(f.props.class ?? '').toLowerCase();
+      const widthM = railInfo ? railInfo.widthM : mvt.roadWidthM[cls];
+      const layer = Number(f.props.layer ?? 0);
+      if (!widthM || (ROAD_RANK[cls] ?? 0) < ring.minRank || String(f.props.brunnel ?? '') === 'tunnel' || layer < 0) continue;
       for (const r of f.rings) for (const piece of clipToTile(r, ext)) {
         let pts: RoadXZ[] = [];
         const flush = () => { if (pts.length > 1) lines.push({ pts, widthM, cls }); pts = []; };

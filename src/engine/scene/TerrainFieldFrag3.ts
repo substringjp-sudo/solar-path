@@ -223,10 +223,10 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
   forestBaseCol *= mix(vec3(0.88, 0.96, 1.06), vec3(1.08, 1.04, 0.88), canopyCrownTop);
   vec3 forestSpring = vec3(0.030, 0.048, 0.020);
   vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), clamp(tn_noise(wGround / 140.0 + vec2(4.4, 13.2)) * 0.55 + canopyCrownTint * 0.45, 0.0, 1.0));
-  vec3 forestWinter = vec3(0.025, 0.031, 0.022);
+  vec3 forestWinter = vec3(0.029, 0.026, 0.022);
   vec3 forestSeasonCol = mix(forestBaseCol, forestSpring, springW * decidShare * 0.65);
   forestSeasonCol = mix(forestSeasonCol, forestAutumn, autumnW * decidShare * 0.85);
-  forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.55);
+  forestSeasonCol = mix(forestSeasonCol, forestWinter, winterW * decidShare * 0.82);
 
   vec3 grassSeasonCol = vec3(0.044, 0.072, 0.029);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.034, 0.066, 0.024), biomeTrop * 0.75);
@@ -234,7 +234,7 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
   grassSeasonCol = mix(grassSeasonCol, vec3(0.098, 0.084, 0.048), biomeArid * 0.75);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.052, 0.084, 0.032), springW * 0.65);
   grassSeasonCol = mix(grassSeasonCol, vec3(0.070, 0.068, 0.032), autumnW * 0.70);
-  grassSeasonCol = mix(grassSeasonCol, vec3(0.054, 0.062, 0.035), winterW * 0.70);
+  grassSeasonCol = mix(grassSeasonCol, vec3(0.066, 0.056, 0.034), winterW * 0.88);
 
   // 모래·암반 기준 색 (화산대 현무암/검은 모래, 사막 적황토 사구/사암 반영)
   vec3 sandBaseCol = vec3(0.165, 0.145, 0.110);

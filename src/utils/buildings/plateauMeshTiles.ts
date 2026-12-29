@@ -333,6 +333,84 @@ function hasOverlappingFootprint(
   return false;
 }
 
+/** LOD2 내부 중복 억제용: 교차 바운딩박스 내 7×7 격자 샘플링으로 오목 폴리곤까지 포함해 겹침 면적 비율(≥30%)을 검사합니다. */
+function polygonAreaXZ(ring: { x: number; z: number }[]): number {
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    a += ring[j].x * ring[i].z - ring[i].x * ring[j].z;
+  }
+  return Math.abs(a) * 0.5;
+}
+
+const LOD2_OVERLAP_RATIO = 0.3;
+const LOD2_OVERLAP_GRID = 7;
+
+function hasAreaOverlappingFootprint(
+  grid: FootprintGrid,
+  footprints: PlateauFootprintXZ[],
+  areas: number[],
+  seenStamp: Uint32Array,
+  stamp: number,
+  ring: { x: number; z: number }[],
+  area: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  if (area <= 1e-4) return false;
+  const x0 = Math.floor(minX / FP_GRID_CELL_M);
+  const x1 = Math.floor(maxX / FP_GRID_CELL_M);
+  const z0 = Math.floor(minZ / FP_GRID_CELL_M);
+  const z1 = Math.floor(maxZ / FP_GRID_CELL_M);
+  for (let gx = x0; gx <= x1; gx++) {
+    for (let gz = z0; gz <= z1; gz++) {
+      const list = grid.cells.get(fpCellKey(gx, gz));
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        if (seenStamp[f] === stamp) continue;
+        seenStamp[f] = stamp;
+        const fp = footprints[f];
+        const ix0 = Math.max(minX, fp.minX);
+        const ix1 = Math.min(maxX, fp.maxX);
+        const iz0 = Math.max(minZ, fp.minZ);
+        const iz1 = Math.min(maxZ, fp.maxZ);
+        if (ix1 <= ix0 || iz1 <= iz0) continue;
+
+        const minArea = Math.min(area, areas[f]);
+        if (minArea <= 1e-4) continue;
+        const boxArea = (ix1 - ix0) * (iz1 - iz0);
+        if (boxArea < minArea * LOD2_OVERLAP_RATIO) continue;
+
+        const total = LOD2_OVERLAP_GRID * LOD2_OVERLAP_GRID;
+        const cellArea = boxArea / total;
+        const needed = Math.ceil((minArea * LOD2_OVERLAP_RATIO) / cellArea);
+        if (needed > total) continue;
+
+        const dx = (ix1 - ix0) / LOD2_OVERLAP_GRID;
+        const dz = (iz1 - iz0) / LOD2_OVERLAP_GRID;
+        let both = 0;
+        let remaining = total;
+        for (let sx = 0; sx < LOD2_OVERLAP_GRID; sx++) {
+          const px = ix0 + (sx + 0.5) * dx;
+          for (let sz = 0; sz < LOD2_OVERLAP_GRID; sz++) {
+            const pz = iz0 + (sz + 0.5) * dz;
+            if (pointInRingXZ(px, pz, ring) && pointInRingXZ(px, pz, fp.ring)) {
+              both++;
+              if (both >= needed) return true;
+            }
+            remaining--;
+            if (both + remaining < needed) break;
+          }
+          if (both + remaining < needed) break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * 관측자 위치 기준 0~200m(LOD3) + 200m~1km(LOD2) 구간의 PLATEAU 3D 타일을 병렬 조회해
  * 단일 `BuildingMeshData`와 OSM 억제용 발자국 목록을 반환합니다.
@@ -391,224 +469,345 @@ export async function fetchPlateau3dOverlay(
 
   let lod3Count = 0;
   let lod2Count = 0;
+  let lod2DedupCount = 0;
 
-  const appendTileBuildings = (tiles: (DecodedP3d1Tile | null)[], maxR: number, isLod3: boolean) => {
-    const maxR2 = maxR * maxR;
-    for (const tile of tiles) {
-      if (!tile) continue;
-      const tileDx = (tile.tileLon - centerLon) * mPerDegLon;
-      const tileDz = -(tile.tileLat - centerLat) * mPerDegLat;
-      const scaleE = (tile.maxE - tile.minE) / 65535;
-      const scaleS = (tile.maxS - tile.minS) / 65535;
-      const scaleH = (tile.maxH - tile.minH) / 65535;
+  const emitBuilding = (
+    tile: DecodedP3d1Tile,
+    b: number,
+    tileDx: number,
+    tileDz: number,
+    scaleE: number,
+    scaleS: number,
+    scaleH: number,
+    gx: number,
+    gz: number,
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    ring: { x: number; z: number }[],
+    isLod3: boolean,
+  ) => {
+    const hash = tile.bldHash[b];
+    const v0 = tile.vertStart[b];
+    const v1 = tile.vertStart[b + 1];
+    const styleId = tile.styleAndFlags[b] & 3;
+    const bWinStart = winOut.length;
 
-      for (let b = 0; b < tile.buildingCount; b++) {
-        const hash = tile.bldHash[b];
-        if (seenHashes.has(hash)) continue;
+    // 건물 내부 각 수직 벽면 구간의 실제 상단 높이(vMax)를 추적해 저층부/단차 벽에서 최상단 창문이 잘리지 않게 행 수를 보정
+    interface WallTriSpan {
+      winIdx: number;
+      planeKey: number;
+      uMin: number;
+      uMax: number;
+      vMin: number;
+      vMax: number;
+      origRows: number;
+    }
+    const wallSpans: WallTriSpan[] = [];
 
-        const gx = tileDx + tile.cx[b];
-        const gz = tileDz + tile.cz[b];
-        const d2 = gx * gx + gz * gz;
-        if (d2 > maxR2) continue;
+    for (let v = v0; v < v1; v += 3) {
+      if (v + 2 >= v1) break;
+      let triUMin = Infinity, triUMax = -Infinity, triVMin = Infinity, triVMax = -Infinity;
+      let triHasWin = true;
+      let triNy = 0, triNx = 0, triNz = 0, triEx = 0, triSz = 0;
+      let triOrigRows = 0;
+      const triWinStart = winOut.length;
 
-        // 관측자 바로 내부(< 3m) 가림 방지
-        const fp0 = tile.fpStart[b];
-        const fp1 = tile.fpStart[b + 1];
-        if (fp1 - fp0 < 3) continue;
-        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-        const ring: { x: number; z: number }[] = [];
-        for (let k = fp0; k < fp1; k++) {
-          const rx = tileDx + tile.fpCoords[k * 2];
-          const rz = tileDz + tile.fpCoords[k * 2 + 1];
-          if (rx < minX) minX = rx;
-          if (rx > maxX) maxX = rx;
-          if (rz < minZ) minZ = rz;
-          if (rz > maxZ) maxZ = rz;
-          ring.push({ x: rx, z: rz });
+      for (let k = 0; k < 3; k++) {
+        const vi = v + k;
+        const p3 = vi * 3;
+        const ex = tileDx + tile.minE + tile.posQ[p3] * scaleE;
+        const hy = tile.minH + tile.posQ[p3 + 1] * scaleH;
+        const sz = tileDz + tile.minS + tile.posQ[p3 + 2] * scaleS;
+        posOut.push(ex, hy, sz);
+
+        let nx = tile.normQ[p3] / 127;
+        let ny = tile.normQ[p3 + 1] / 127;
+        let nz = tile.normQ[p3 + 2] / 127;
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 1e-4) {
+          nx /= nLen; ny /= nLen; nz /= nLen;
+        } else {
+          nx = 0; ny = 1; nz = 0;
         }
-        if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
-
-        // LOD2 패스에서 이미 LOD3로 배치된 건물과 발자국이 겹치는 경우도 중복 방지 (64m 공간 그리드)
-        if (!isLod3 && lod3Grid.cells.size > 0) {
-          lod3Stamp++;
-          if (hasOverlappingFootprint(lod3Grid, footprints, lod3SeenStamp, lod3Stamp, ring, gx, gz, minX, maxX, minZ, maxZ)) {
-            continue;
-          }
-        }
-
-        const v0 = tile.vertStart[b];
-        const v1 = tile.vertStart[b + 1];
-        if (v1 <= v0) continue;
-
-        const styleId = tile.styleAndFlags[b] & 3;
-        const bWinStart = winOut.length;
-
-        // 건물 내부 각 수직 벽면 구간의 실제 상단 높이(vMax)를 추적해 저층부/단차 벽에서 최상단 창문이 잘리지 않게 행 수를 보정
-        interface WallTriSpan {
-          winIdx: number;
-          planeKey: number;
-          uMin: number;
-          uMax: number;
-          vMin: number;
-          vMax: number;
-          origRows: number;
-        }
-        const wallSpans: WallTriSpan[] = [];
-
-        for (let v = v0; v < v1; v += 3) {
-          if (v + 2 >= v1) break;
-          let triUMin = Infinity, triUMax = -Infinity, triVMin = Infinity, triVMax = -Infinity;
-          let triHasWin = true;
-          let triNy = 0, triNx = 0, triNz = 0, triEx = 0, triSz = 0;
-          let triOrigRows = 0;
-          const triWinStart = winOut.length;
-
-          for (let k = 0; k < 3; k++) {
-            const vi = v + k;
-            const p3 = vi * 3;
-            const ex = tileDx + tile.minE + tile.posQ[p3] * scaleE;
-            const hy = tile.minH + tile.posQ[p3 + 1] * scaleH;
-            const sz = tileDz + tile.minS + tile.posQ[p3 + 2] * scaleS;
-            posOut.push(ex, hy, sz);
-
-            let nx = tile.normQ[p3] / 127;
-            let ny = tile.normQ[p3 + 1] / 127;
-            let nz = tile.normQ[p3 + 2] / 127;
-            const nLen = Math.hypot(nx, ny, nz);
-            if (nLen > 1e-4) {
-              nx /= nLen; ny /= nLen; nz /= nLen;
-            } else {
-              nx = 0; ny = 1; nz = 0;
-            }
-            normOut.push(nx, ny, nz);
-            gndOut.push(gx, gz);
-            if (k === 0) {
-              triNx = nx; triNy = ny; triNz = nz; triEx = ex; triSz = sz;
-            }
-
-            const w2 = vi * 2;
-            const rawU = tile.wallUV[w2];
-            const rawV = tile.wallUV[w2 + 1];
-            const cols = tile.wallGrid[w2];
-            const rows = tile.wallGrid[w2 + 1];
-            if (rawU < 0 || rawV < 0 || cols === 0 || rows === 0) {
-              winOut.push(-1, -1, 0, 0);
-              triHasWin = false;
-            } else {
-              const uM = rawU * 0.1;
-              const vM = rawV * 0.1;
-              winOut.push(uM, vM, cols, rows);
-              if (uM < triUMin) triUMin = uM;
-              if (uM > triUMax) triUMax = uM;
-              if (vM < triVMin) triVMin = vM;
-              if (vM > triVMax) triVMax = vM;
-              triOrigRows = rows;
-            }
-            styleOut.push(styleId);
-          }
-
-          if (triHasWin && Math.abs(triNy) <= 0.5 && triOrigRows > 0) {
-            const pDot = Math.round((triEx * triNx + triSz * triNz) * 2);
-            const planeKey = ((Math.round(triNx * 16) + 32) << 20) ^ ((Math.round(triNz * 16) + 32) << 12) ^ (pDot & 0xfff);
-            wallSpans.push({
-              winIdx: triWinStart,
-              planeKey,
-              uMin: triUMin,
-              uMax: triUMax,
-              vMin: triVMin,
-              vMax: triVMax,
-              origRows: triOrigRows,
-            });
-          }
+        normOut.push(nx, ny, nz);
+        gndOut.push(gx, gz);
+        if (k === 0) {
+          triNx = nx; triNy = ny; triNz = nz; triEx = ex; triSz = sz;
         }
 
-        // 같은 벽 평면(planeKey)끼리 묶고 가로(u) 4m 버킷으로 좁혀 수직 연결 상단(sectionTopV)을 빠르게 계산 (기존 O(T²) → 근사 O(T))
-        if (wallSpans.length > 0 && winOut.length > bWinStart) {
-          const byPlane = new Map<number, WallTriSpan[]>();
-          for (let s = 0; s < wallSpans.length; s++) {
-            const sp = wallSpans[s];
-            let list = byPlane.get(sp.planeKey);
-            if (!list) {
-              list = [];
-              byPlane.set(sp.planeKey, list);
-            }
-            list.push(sp);
-          }
-          const U_BIN_M = 4.0;
-          for (const bucket of byPlane.values()) {
-            if (bucket.length === 1) {
-              const cur = bucket[0];
-              const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, cur.vMax - 0.18) / WINDOW_CELL_M));
-              if (safeRows !== cur.origRows) {
-                const wi = cur.winIdx;
-                winOut[wi + 3] = safeRows;
-                winOut[wi + 7] = safeRows;
-                winOut[wi + 11] = safeRows;
-              }
-              continue;
-            }
-            const uBins = new Map<number, WallTriSpan[]>();
-            for (let s = 0; s < bucket.length; s++) {
-              const sp = bucket[s];
-              const b0 = Math.floor(sp.uMin / U_BIN_M);
-              const b1 = Math.floor(sp.uMax / U_BIN_M);
-              for (let bi = b0; bi <= b1; bi++) {
-                let bl = uBins.get(bi);
-                if (!bl) {
-                  bl = [];
-                  uBins.set(bi, bl);
-                }
-                bl.push(sp);
-              }
-            }
-            for (const bl of uBins.values()) {
-              bl.sort((a, b) => a.vMin - b.vMin);
-            }
-            for (let s = 0; s < bucket.length; s++) {
-              const cur = bucket[s];
-              let sectionTopV = cur.vMax;
-              const b0 = Math.floor(cur.uMin / U_BIN_M);
-              const b1 = Math.floor(cur.uMax / U_BIN_M);
-              for (let bi = b0; bi <= b1; bi++) {
-                const bl = uBins.get(bi);
-                if (!bl) continue;
-                for (let o = 0; o < bl.length; o++) {
-                  const oth = bl[o];
-                  if (oth.vMin > sectionTopV + 0.45) break;
-                  if (oth === cur) continue;
-                  if (oth.uMax > cur.uMin + 0.15 && oth.uMin < cur.uMax - 0.15 && oth.vMax > sectionTopV) {
-                    sectionTopV = oth.vMax;
-                  }
-                }
-              }
-              const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, sectionTopV - 0.18) / WINDOW_CELL_M));
-              if (safeRows !== cur.origRows) {
-                const wi = cur.winIdx;
-                winOut[wi + 3] = safeRows;
-                winOut[wi + 7] = safeRows;
-                winOut[wi + 11] = safeRows;
-              }
-            }
-          }
+        const w2 = vi * 2;
+        const rawU = tile.wallUV[w2];
+        const rawV = tile.wallUV[w2 + 1];
+        const cols = tile.wallGrid[w2];
+        const rows = tile.wallGrid[w2 + 1];
+        if (rawU < 0 || rawV < 0 || cols === 0 || rows === 0) {
+          winOut.push(-1, -1, 0, 0);
+          triHasWin = false;
+        } else {
+          const uM = rawU * 0.1;
+          const vM = rawV * 0.1;
+          winOut.push(uM, vM, cols, rows);
+          if (uM < triUMin) triUMin = uM;
+          if (uM > triUMax) triUMax = uM;
+          if (vM < triVMin) triVMin = vM;
+          if (vM > triVMax) triVMax = vM;
+          triOrigRows = rows;
         }
+        styleOut.push(styleId);
+      }
 
-        pickBuilder.add(gx, gz, tile.topH[b], tile.botH[b], ring);
-        const fpIdx = footprints.length;
-        const fpObj: PlateauFootprintXZ = { cx: gx, cz: gz, minX, maxX, minZ, maxZ, ring };
-        footprints.push(fpObj);
-        if (isLod3) insertFootprintGrid(lod3Grid, fpObj, fpIdx);
-        seenHashes.add(hash);
-        if (isLod3) lod3Count++;
-        else lod2Count++;
+      if (triHasWin && Math.abs(triNy) <= 0.5 && triOrigRows > 0) {
+        const pDot = Math.round((triEx * triNx + triSz * triNz) * 2);
+        const planeKey = ((Math.round(triNx * 16) + 32) << 20) ^ ((Math.round(triNz * 16) + 32) << 12) ^ (pDot & 0xfff);
+        wallSpans.push({
+          winIdx: triWinStart,
+          planeKey,
+          uMin: triUMin,
+          uMax: triUMax,
+          vMin: triVMin,
+          vMax: triVMax,
+          origRows: triOrigRows,
+        });
       }
     }
+
+    // 같은 벽 평면(planeKey)끼리 묶고 가로(u) 4m 버킷으로 좁혀 수직 연결 상단(sectionTopV)을 빠르게 계산 (기존 O(T²) → 근사 O(T))
+    if (wallSpans.length > 0 && winOut.length > bWinStart) {
+      const byPlane = new Map<number, WallTriSpan[]>();
+      for (let s = 0; s < wallSpans.length; s++) {
+        const sp = wallSpans[s];
+        let list = byPlane.get(sp.planeKey);
+        if (!list) {
+          list = [];
+          byPlane.set(sp.planeKey, list);
+        }
+        list.push(sp);
+      }
+      const U_BIN_M = 4.0;
+      for (const bucket of byPlane.values()) {
+        if (bucket.length === 1) {
+          const cur = bucket[0];
+          const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, cur.vMax - 0.18) / WINDOW_CELL_M));
+          if (safeRows !== cur.origRows) {
+            const wi = cur.winIdx;
+            winOut[wi + 3] = safeRows;
+            winOut[wi + 7] = safeRows;
+            winOut[wi + 11] = safeRows;
+          }
+          continue;
+        }
+        const uBins = new Map<number, WallTriSpan[]>();
+        for (let s = 0; s < bucket.length; s++) {
+          const sp = bucket[s];
+          const b0 = Math.floor(sp.uMin / U_BIN_M);
+          const b1 = Math.floor(sp.uMax / U_BIN_M);
+          for (let bi = b0; bi <= b1; bi++) {
+            let bl = uBins.get(bi);
+            if (!bl) {
+              bl = [];
+              uBins.set(bi, bl);
+            }
+            bl.push(sp);
+          }
+        }
+        for (const bl of uBins.values()) {
+          bl.sort((a, b) => a.vMin - b.vMin);
+        }
+        for (let s = 0; s < bucket.length; s++) {
+          const cur = bucket[s];
+          let sectionTopV = cur.vMax;
+          const b0 = Math.floor(cur.uMin / U_BIN_M);
+          const b1 = Math.floor(cur.uMax / U_BIN_M);
+          for (let bi = b0; bi <= b1; bi++) {
+            const bl = uBins.get(bi);
+            if (!bl) continue;
+            for (let o = 0; o < bl.length; o++) {
+              const oth = bl[o];
+              if (oth.vMin > sectionTopV + 0.45) break;
+              if (oth === cur) continue;
+              if (oth.uMax > cur.uMin + 0.15 && oth.uMin < cur.uMax - 0.15 && oth.vMax > sectionTopV) {
+                sectionTopV = oth.vMax;
+              }
+            }
+          }
+          const safeRows = Math.min(cur.origRows, Math.floor(Math.max(0, sectionTopV - 0.18) / WINDOW_CELL_M));
+          if (safeRows !== cur.origRows) {
+            const wi = cur.winIdx;
+            winOut[wi + 3] = safeRows;
+            winOut[wi + 7] = safeRows;
+            winOut[wi + 11] = safeRows;
+          }
+        }
+      }
+    }
+
+    pickBuilder.add(gx, gz, tile.topH[b], tile.botH[b], ring);
+    const fpIdx = footprints.length;
+    const fpObj: PlateauFootprintXZ = { cx: gx, cz: gz, minX, maxX, minZ, maxZ, ring };
+    footprints.push(fpObj);
+    if (isLod3) insertFootprintGrid(lod3Grid, fpObj, fpIdx);
+    seenHashes.add(hash);
+    if (isLod3) lod3Count++;
+    else lod2Count++;
   };
 
   // 1) 0 ~ 200m: LOD3 우선 배치
-  appendTileBuildings(lod3Raw, lod3MaxR, true);
+  const lod3MaxR2 = lod3MaxR * lod3MaxR;
+  for (const tile of lod3Raw) {
+    if (!tile) continue;
+    const tileDx = (tile.tileLon - centerLon) * mPerDegLon;
+    const tileDz = -(tile.tileLat - centerLat) * mPerDegLat;
+    const scaleE = (tile.maxE - tile.minE) / 65535;
+    const scaleS = (tile.maxS - tile.minS) / 65535;
+    const scaleH = (tile.maxH - tile.minH) / 65535;
+
+    for (let b = 0; b < tile.buildingCount; b++) {
+      const hash = tile.bldHash[b];
+      if (seenHashes.has(hash)) continue;
+      const gx = tileDx + tile.cx[b];
+      const gz = tileDz + tile.cz[b];
+      const d2 = gx * gx + gz * gz;
+      if (d2 > lod3MaxR2) continue;
+
+      const fp0 = tile.fpStart[b];
+      const fp1 = tile.fpStart[b + 1];
+      if (fp1 - fp0 < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      const ring: { x: number; z: number }[] = [];
+      for (let k = fp0; k < fp1; k++) {
+        const rx = tileDx + tile.fpCoords[k * 2];
+        const rz = tileDz + tile.fpCoords[k * 2 + 1];
+        if (rx < minX) minX = rx;
+        if (rx > maxX) maxX = rx;
+        if (rz < minZ) minZ = rz;
+        if (rz > maxZ) maxZ = rz;
+        ring.push({ x: rx, z: rz });
+      }
+      if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
+      if (tile.vertStart[b + 1] <= tile.vertStart[b]) continue;
+
+      emitBuilding(tile, b, tileDx, tileDz, scaleE, scaleS, scaleH, gx, gz, minX, maxX, minZ, maxZ, ring, true);
+    }
+  }
   lod3SeenStamp = new Uint32Array(footprints.length);
-  // 2) 0 ~ 1km: LOD3에 없는 건물 + 200m~1km 구간을 LOD2로 채움 (자동 폴백)
-  appendTileBuildings(lod2Raw, lod2MaxR, false);
+
+  // 2) 0 ~ 1.6km: LOD2 후보를 모은 뒤 높이(동률 시 정점 수) 내림차순으로 정렬해
+  //    발자국 겹침 면적 비율(≥30%) 기준으로 중복을 제거하면서 더 높고 정밀한 본 건물을 남깁니다.
+  interface Lod2Candidate {
+    tile: DecodedP3d1Tile;
+    b: number;
+    hash: number;
+    tileDx: number;
+    tileDz: number;
+    scaleE: number;
+    scaleS: number;
+    scaleH: number;
+    gx: number;
+    gz: number;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    ring: { x: number; z: number }[];
+    area: number;
+    topH: number;
+    vertCount: number;
+  }
+  const lod2Candidates: Lod2Candidate[] = [];
+  const lod2MaxR2 = lod2MaxR * lod2MaxR;
+  for (const tile of lod2Raw) {
+    if (!tile) continue;
+    const tileDx = (tile.tileLon - centerLon) * mPerDegLon;
+    const tileDz = -(tile.tileLat - centerLat) * mPerDegLat;
+    const scaleE = (tile.maxE - tile.minE) / 65535;
+    const scaleS = (tile.maxS - tile.minS) / 65535;
+    const scaleH = (tile.maxH - tile.minH) / 65535;
+
+    for (let b = 0; b < tile.buildingCount; b++) {
+      const hash = tile.bldHash[b];
+      if (seenHashes.has(hash)) continue;
+      const gx = tileDx + tile.cx[b];
+      const gz = tileDz + tile.cz[b];
+      const d2 = gx * gx + gz * gz;
+      if (d2 > lod2MaxR2) continue;
+
+      const fp0 = tile.fpStart[b];
+      const fp1 = tile.fpStart[b + 1];
+      if (fp1 - fp0 < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      const ring: { x: number; z: number }[] = [];
+      for (let k = fp0; k < fp1; k++) {
+        const rx = tileDx + tile.fpCoords[k * 2];
+        const rz = tileDz + tile.fpCoords[k * 2 + 1];
+        if (rx < minX) minX = rx;
+        if (rx > maxX) maxX = rx;
+        if (rz < minZ) minZ = rz;
+        if (rz > maxZ) maxZ = rz;
+        ring.push({ x: rx, z: rz });
+      }
+      if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
+
+      const v0 = tile.vertStart[b];
+      const v1 = tile.vertStart[b + 1];
+      if (v1 <= v0) continue;
+
+      // 이미 LOD3로 배치된 건물과 발자국이 겹치는 경우도 중복 방지 (64m 공간 그리드)
+      if (lod3Grid.cells.size > 0) {
+        lod3Stamp++;
+        if (hasOverlappingFootprint(lod3Grid, footprints, lod3SeenStamp, lod3Stamp, ring, gx, gz, minX, maxX, minZ, maxZ)) {
+          continue;
+        }
+      }
+
+      lod2Candidates.push({
+        tile,
+        b,
+        hash,
+        tileDx,
+        tileDz,
+        scaleE,
+        scaleS,
+        scaleH,
+        gx,
+        gz,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        ring,
+        area: polygonAreaXZ(ring),
+        topH: tile.topH[b],
+        vertCount: v1 - v0,
+      });
+    }
+  }
+
+  lod2Candidates.sort((a, b) => (b.topH - a.topH) || (b.vertCount - a.vertCount));
+  const lod2Grid = createFootprintGrid(0);
+  const lod2AcceptedFps: PlateauFootprintXZ[] = [];
+  const lod2AcceptedAreas: number[] = [];
+  const lod2SeenStamp = new Uint32Array(lod2Candidates.length);
+  let lod2Stamp = 0;
+
+  for (let i = 0; i < lod2Candidates.length; i++) {
+    const c = lod2Candidates[i];
+    if (seenHashes.has(c.hash)) continue;
+    if (lod2AcceptedFps.length > 0) {
+      lod2Stamp++;
+      if (hasAreaOverlappingFootprint(lod2Grid, lod2AcceptedFps, lod2AcceptedAreas, lod2SeenStamp, lod2Stamp, c.ring, c.area, c.minX, c.maxX, c.minZ, c.maxZ)) {
+        lod2DedupCount++;
+        continue;
+      }
+    }
+    const fpIdx = lod2AcceptedFps.length;
+    const fpObj: PlateauFootprintXZ = { cx: c.gx, cz: c.gz, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, ring: c.ring };
+    lod2AcceptedFps.push(fpObj);
+    lod2AcceptedAreas.push(c.area);
+    insertFootprintGrid(lod2Grid, fpObj, fpIdx);
+    emitBuilding(c.tile, c.b, c.tileDx, c.tileDz, c.scaleE, c.scaleS, c.scaleH, c.gx, c.gz, c.minX, c.maxX, c.minZ, c.maxZ, c.ring, false);
+  }
 
   const buildingCount = lod3Count + lod2Count;
   if (buildingCount === 0 || posOut.length === 0) return null;
@@ -616,7 +815,7 @@ export async function fetchPlateau3dOverlay(
     const tEnd = Date.now();
     console.log(
       `[plateau] manifest=${tManifest - t0}ms fetch+decode=${tFetch - tManifest}ms build=${tEnd - tFetch}ms ` +
-      `tiles=(${lod3Coords.length}+${lod2Coords.length}) bld=(${lod3Count}+${lod2Count}) verts=${posOut.length / 3}`,
+      `tiles=(${lod3Coords.length}+${lod2Coords.length}) bld=(${lod3Count}+${lod2Count}) lod2Dedup=${lod2DedupCount} verts=${posOut.length / 3}`,
     );
   }
 
@@ -724,6 +923,7 @@ export function mergePlateauIntoBuildingMesh(
     styles: concatF32(osmStyles, pStyles),
     buildingCount: osm.buildingCount + plateau.buildingCount,
     vertexCount: osm.vertexCount + plateau.vertexCount,
+    detailEndM: osm.detailEndM,
     partial: osm.partial,
     bridges: osm.bridges,
     tunnelPortals: osm.tunnelPortals,

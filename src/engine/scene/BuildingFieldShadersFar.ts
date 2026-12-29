@@ -8,10 +8,7 @@ import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL,
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
-const F_BLD_MIN = LOD.farCityBuildingDiscardM[0].toFixed(1);
 const F_BLD_MAX = LOD.farCityBuildingDiscardM[1].toFixed(1);
-const F_BLD_IN0 = LOD.farCityBuildingFadeInM[0].toFixed(1);
-const F_BLD_IN1 = LOD.farCityBuildingFadeInM[1].toFixed(1);
 const F_BLD_OUT0 = LOD.farCityBuildingFadeOutM[0].toFixed(1);
 const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
 
@@ -21,6 +18,7 @@ const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
 export const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + /* glsl */ `
 attribute float aSide;
 uniform float uWinGlow;
+uniform float uFarCityInnerM;
 varying float vSide;
 varying float vAxis;
 varying vec2 vBldPos;
@@ -28,7 +26,7 @@ varying float vLocalY;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (d < ${F_BLD_MIN} || d > ${F_BLD_MAX}) {
+  if (d < uFarCityInnerM || d > ${F_BLD_MAX}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -40,10 +38,10 @@ void main() {
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
   float halfWidthM = sil_halfWidthM(aSide);
   vAxis = sil_axis(aSide);
-  float pxDiam = clamp(3400.0 / max(d, ${F_BLD_MIN}), 2.0, 5.4);
+  float pxDiam = clamp(3400.0 / max(d, uFarCityInnerM), 2.0, 5.4);
   float minPxScale = smoothstep(0.0, 4.0, halfWidthM);
   float zoomInv = 1.0 / max(1.0, projectionMatrix[1][1] / 1.73205);
-  float halfRad = max(halfWidthM / max(d, ${F_BLD_MIN}), pxDiam * 0.00058 * minPxScale * zoomInv);
+  float halfRad = max(halfWidthM / max(d, uFarCityInnerM), pxDiam * 0.00058 * minPxScale * zoomInv);
   vec3 right = normalize(vec3(-p.z, 0.0, p.x) + vec3(0.0, 0.0, 1e-5));
   p += right * (sideSign * length(p) * halfRad);
   vDistM = d;
@@ -85,11 +83,13 @@ uniform float uSunAltDeg;
 uniform vec3 uSunRadiance;
 uniform vec3 uSurfaceIrr;
 uniform float uOvercast;
+uniform float uFarCityInnerM;
+uniform vec2 uFarCityFadeIn;
 ${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
-  if (vDistM < ${F_BLD_MIN} || abs(vSide) > 0.92) discard;
+  if (vDistM < uFarCityInnerM || abs(vSide) > 0.92) discard;
   float sideSample = vSide;
   if (uGroundGrain > 0.5) {
     float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -102,7 +102,7 @@ void main() {
     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  float fade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
+  float fade = smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
   float coreEdge = 1.0 - smoothstep(0.32, 0.74, abs(sideSample));
   float dKm = vDistM / 1000.0;
   float fogExcess = max(0.0, uBeta - 0.026);
@@ -183,6 +183,8 @@ uniform float uOvercast;
 uniform vec2  uCityDirXZ;
 uniform float uWinRate;
 uniform float uWinGlow;
+uniform float uFarCityInnerM;
+uniform vec2 uFarCityFadeIn;
 
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
@@ -191,7 +193,7 @@ ${SIL_FACE_GLSL}
 void main() {
   float dSideX = clamp(dFdx(vSide), -0.5, 0.5);
   float dSideY = clamp(dFdy(vSide), -0.5, 0.5);
-  if (vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_MAX} || abs(vSide) > 0.92) discard;
+  if (vDistM < uFarCityInnerM || vDistM > ${F_BLD_MAX} || abs(vSide) > 0.92) discard;
   float sideSample = vSide;
   if (uGroundGrain > 0.5) {
     float silR = mix(0.15, 0.35, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 4.5));
@@ -253,7 +255,7 @@ void main() {
       float fy = fract(vLocalY / 4.2);
       float floorMask = mix(smoothstep(0.14, 0.28, fy) * (1.0 - smoothstep(0.76, 0.90, fy)), 0.72, smoothstep(2200.0, 6500.0, vDistM));
       float wBright = 0.58 + 0.42 * fract(wHash * 37.3 + bTone * 13.1);
-      float farFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
+      float farFade = smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
       bldWinEmit = clamp(floorMask * wBright * uWinGlow * farFade, 0.0, 1.0);
     }
   }
@@ -286,6 +288,8 @@ uniform float uBeta;
 uniform float uFogExtKm;
 uniform float uAngstrom;
 uniform float uElevScale;
+uniform float uFarCityInnerM;
+uniform vec2 uFarCityFadeIn;
 
 float farSilHash13(vec3 p) {
   p = fract(p * 0.1031);
@@ -294,7 +298,7 @@ float farSilHash13(vec3 p) {
 }
 
 void main() {
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_MAX} || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM < uFarCityInnerM || vDistM > ${F_BLD_MAX} || vLocalY < 1.5 || abs(vSide) > 0.92) discard;
   if (bf_isBehindTerrain(vSlantM, true)) discard;
   float eyeFade = 1.0 - smoothstep(1400.0, 1800.0, uEyeHeightM);
   if (eyeFade <= 0.001) discard;
@@ -358,7 +362,7 @@ void main() {
   float farTone = mix(tone0, tone1, bandFr);
 
   vec3 winCol = lh_lightTint(farTone) * bandFill * (hz.Tdirect + hz.Tscatter * 0.34) * lh_toneLuminance(farTone);
-  float farFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
+  float farFade = smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
   float midMatch = mix(1.35, 1.05, smoothstep(1200.0, 6500.0, vDistM));
   float lum = uWinGlow * midMatch * 1.25 * eyeFade * farFade * lh_distFalloff(vDistM);
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(0.7) * 0.05, 0.95, 1.05) : 1.0;
@@ -382,13 +386,14 @@ uniform vec3  uSunRadiance;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uMoonRadiance;
 uniform float uOvercast;
+uniform float uFarCityInnerM;
 varying float vSide;
 varying float vShLen;
 varying float vShadowVis;
 void main() {
   vec2 g0 = vec2(position.x, position.z) - uBldEyeOffset;
   float d0 = max(length(g0), 0.1);
-  if (d0 < ${F_BLD_MIN} || d0 > ${F_BLD_OUT0}) {
+  if (d0 < uFarCityInnerM || d0 > ${F_BLD_OUT0}) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;
     return;
@@ -452,15 +457,17 @@ varying float vDistM;
 varying float vSide;
 varying float vShLen;
 varying float vShadowVis;
+uniform float uFarCityInnerM;
+uniform vec2 uFarCityFadeIn;
 
 layout(location = 1) out highp vec4 pc_fragColor1;
 layout(location = 2) out highp vec4 pc_fragColor2;
 
 void main() {
-  if (vDistM < ${F_BLD_MIN} || vDistM > ${F_BLD_OUT0} || vShadowVis <= 0.005) discard;
+  if (vDistM < uFarCityInnerM || vDistM > ${F_BLD_OUT0} || vShadowVis <= 0.005) discard;
   float edgeSoft = 1.0 - smoothstep(0.55, 1.0, abs(vSide));
   if (edgeSoft <= 0.005) discard;
-  float distFade = smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
+  float distFade = smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, vDistM) * (1.0 - smoothstep(18000.0, 25000.0, vDistM));
   float penumbraFade = exp(-vShLen / 190.0);
   float shadow = clamp(0.82 * vShadowVis * edgeSoft * distFade * penumbraFade, 0.0, 0.85);
   if (shadow <= 0.005) discard;
@@ -481,6 +488,7 @@ export const CITY_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('voi
 attribute vec2 aLightSeed;
 attribute float aAmp, aSize, aMid;
 uniform float uLampPx, uWinRate, uCityGlow, uCityPatchValid, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell;
+uniform vec2 uFarCityFadeIn;
 varying float vTone, vAmp, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
@@ -505,7 +513,7 @@ void main() {
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
   float nearIn = mix(smoothstep(48000.0, 56000.0, d),
-                     smoothstep(${F_BLD_IN0}, ${F_BLD_IN1}, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
+                     smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, d) * (1.0 - smoothstep(12000.0, 15500.0, d)), aMid);
   float patchActive = step(0.5, uCityPatchValid) * aMid * smoothstep(1400.0, 3200.0, d);
   if (uCityGlow <= 0.001 || aLightSeed.x >= keep || vis <= 0.002 || nearIn <= 0.002 || patchActive > 0.995) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -819,11 +827,14 @@ vec3 evalForestClumpAlbedo(float part, float u, float v, float ny, float seed, f
     leafAlb = mix(leafAlb, springCol, springW * (seed > 0.88 ? 0.58 : 0.45));
     vec3 autumnCol = seed < 0.55 ? vec3(0.092, 0.062, 0.017) : vec3(0.082, 0.036, 0.015);
     leafAlb = mix(leafAlb, autumnCol, autumnW * (0.45 + 0.55 * seed2));
-    // 겨울에도 침엽·상록이 섞인 짙은 올리브/갈녹을 유지해 지형(forestWinter)과 자연스럽게 융합
-    vec3 winterCol = mix(vec3(0.024, 0.034, 0.020), vec3(0.038, 0.036, 0.024), seed2);
-    leafAlb = mix(leafAlb, winterCol, winterW * 0.62);
+    // 겨울 휴면기: 회갈·마른 나뭇가지 톤으로 눌러 여름 녹색 잔류를 제거
+    vec3 winterCol = mix(vec3(0.030, 0.027, 0.022), vec3(0.042, 0.036, 0.028), seed2);
+    leafAlb = mix(leafAlb, winterCol, winterW * 0.88);
   } else if (part < 7.38) {
     leafAlb = mix(vec3(0.017, 0.034, 0.020), vec3(0.030, 0.050, 0.024), seed);
+    float tempW = clamp(tempFactor, 0.0, 1.0);
+    float winterW = (1.0 - smoothstep(0.04, 0.20, seasonPhase) * (1.0 - smoothstep(0.84, 0.98, seasonPhase))) * tempW;
+    leafAlb = mix(leafAlb, vec3(0.022, 0.029, 0.022), winterW * 0.35);
   } else if (part < 7.62) {
     leafAlb = mix(vec3(0.016, 0.044, 0.017), vec3(0.032, 0.066, 0.022), seed);
   } else {
@@ -1061,11 +1072,14 @@ void main() {
       // 가을: 은행 노랑 + 단풍 주황·적갈
       vec3 autumnCol = vPropSeed < 0.55 ? vec3(0.245, 0.165, 0.030) : vec3(0.210, 0.068, 0.026);
       leafAlb = mix(leafAlb, autumnCol, autumnW * (0.45 + 0.55 * fract(vPropSeed * 7.31)));
-      // 겨울: 채도 낮은 갈녹·겨울 잎
-      leafAlb = mix(leafAlb, vec3(0.072, 0.066, 0.048), winterW * 0.62);
+      // 겨울 휴면기: 채도 낮은 회갈색·마른 가지 톤
+      leafAlb = mix(leafAlb, vec3(0.062, 0.054, 0.044), winterW * 0.88);
     } else if (vPart < 3.38) {
-      // 상록 해송·침엽수: 연중 짙은 송록·전나무 톤
+      // 상록 해송·침엽수: 연중 짙은 송록·전나무 톤 (겨울 채도 미세 감쇠)
       leafAlb = mix(vec3(0.026, 0.068, 0.032), vec3(0.048, 0.096, 0.044), vPropSeed);
+      float tempW = clamp(uTemperateFactor, 0.0, 1.0);
+      float winterW = (1.0 - smoothstep(0.04, 0.20, uSeasonPhase) * (1.0 - smoothstep(0.84, 0.98, uSeasonPhase))) * tempW;
+      leafAlb = mix(leafAlb, vec3(0.034, 0.048, 0.034), winterW * 0.35);
     } else if (vPart < 3.62) {
       // 열대·아열대 야자수: 밝고 따뜻한 열대 잎 톤
       leafAlb = mix(vec3(0.064, 0.140, 0.036), vec3(0.112, 0.184, 0.048), vPropSeed);

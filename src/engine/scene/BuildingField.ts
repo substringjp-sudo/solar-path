@@ -21,6 +21,7 @@ import { appendDeckMesh, buildDeckHeightTexture, buildDeckMesh, createEmptyDeckH
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
+import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { FarBuildingLightData } from '../../utils/buildings/farBuildingsLoad';
 import type { CityLightPointData } from '../../utils/buildings/cityLightPoints';
@@ -77,7 +78,7 @@ export function computeNightWindowRate(localHour: number): number {
 export function computeNightWindowGlow(sunAltDeg: number, cityLightsEnabled: boolean = true, localNorm: number = 1): number {
   if (!cityLightsEnabled || !Number.isFinite(sunAltDeg)) return 0;
   const regionScale = 0.25 + 0.75 * Math.max(0, Math.min(1, localNorm));
-  return smooth01((6.0 - sunAltDeg) / 10.0) * regionScale;
+  return smooth01((1.5 - sunAltDeg) / 7.5) * regionScale;
 }
 
 
@@ -257,6 +258,8 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     uCityDirXZ: { value: new THREE.Vector2(0, -1) },
     uWinRate: { value: 0.46 },
     uWinGlow: { value: 0 },
+    uFarCityInnerM: { value: PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM[0] },
+    uFarCityFadeIn: { value: new THREE.Vector2(PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM[0], PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM[1]) },
     uCityGlow: { value: 0 },
     uLampGlow: { value: 0 },
     uLampPx: { value: 1 },
@@ -994,6 +997,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const decksBefore = rawBuildingData?.bridges;
       const portalsBefore = rawBuildingData?.tunnelPortals;
       rawBuildingData = data;
+      {
+        const endM = (data?.detailEndM != null && Number.isFinite(data.detailEndM))
+          ? Math.max(1000, Math.min(BUILDING_HEIGHT_HALF_M, data.detailEndM))
+          : PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM[1];
+        const fade0 = Math.max(900, endM - 250);
+        const fade1 = Math.max(1050, endM + 50);
+        uniforms.uFarCityInnerM.value = fade0;
+        (uniforms.uFarCityFadeIn.value as THREE.Vector2).set(fade0, fade1);
+      }
       if (data?.bridges !== decksBefore || data?.tunnelPortals !== portalsBefore) {
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);

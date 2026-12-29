@@ -430,12 +430,23 @@ ${DECK_MATERIAL_GLSL}
   float crossStipple = crossFade > 0.001 ? bf_crossWeave(rawWall, vDistM, seedVal) : 0.0;
 
   float wallY = max(0.0, rawWall.y + crossStipple * 0.35 * crossFade);
-  outGroundAo = 0.62 + 0.38 * smoothstep(0.0, 15.0, wallY);
+  float splashAo = 0.74 + 0.26 * smoothstep(0.0, 3.6, wallY);
+  outGroundAo = (0.64 + 0.36 * smoothstep(0.0, 15.0, wallY)) * splashAo;
   float wallHAll = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float topDistAll = max(0.0, wallHAll - max(0.0, vWallCoord.y));
   float parapetRim = (1.0 - smoothstep(0.0, 0.55, topDistAll)) * massFade;
   float corniceShadow = smoothstep(0.45, 0.78, topDistAll) * (1.0 - smoothstep(0.88, 1.75, topDistAll)) * massFade;
   float verticalLift = 0.74 + 0.30 * smoothstep(0.0, min(32.0, wallHAll), wallY);
+
+  // 구식 카메라 사진 질감을 위한 미세 풍화: 옥상 난간 빗물 흘림 자국 + 층간/패널 줄눈 + 저주파 얼룩
+  float dripNoise = bf_hash13(vec3(floor(rawWall.x * 0.55), floor(seedVal * 3.0), seedVal));
+  float dripNoise2 = bf_hash13(vec3(floor(rawWall.x * 1.35 + 11.7), floor(seedVal * 5.0), seedVal + 3.1));
+  float dripMask = mix(dripNoise, dripNoise2, 0.42);
+  float dripLen = mix(1.4, 7.5, dripMask);
+  float topDrip = (1.0 - smoothstep(0.0, dripLen, topDistAll)) * smoothstep(0.30, 0.90, dripMask) * massFade;
+  float floorBandY = fract(rawWall.y / ${WINDOW_CELL_M.toFixed(1)});
+  float slabSeam = (1.0 - smoothstep(0.0, 0.09, floorBandY)) * massFade * (1.0 - smoothstep(140.0, 420.0, vDistM));
+  float panelTone = (bf_hash13(vec3(floor(rawWall.x / 6.4), floor(rawWall.y / (${WINDOW_CELL_M.toFixed(1)} * 2.0)), seedVal + 7.3)) - 0.5) * 0.065 * massFade;
 
   if (vStyle < 0.5) {
     outMatAlb = mix(vec3(0.248, 0.238, 0.222), vec3(0.202, 0.208, 0.218), bWarm) * (0.92 + 0.16 * bTone);
@@ -450,7 +461,8 @@ ${DECK_MATERIAL_GLSL}
     outMatAlb = mix(outMatAlb, vec3(0.195, 0.198, 0.204), 0.55);
   }
 
-  outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade;
+  outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade + panelTone;
+  outMatAlb *= 1.0 - topDrip * 0.19 - slabSeam * 0.085;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
   if (bldSnow > 0.001) {
     float rimSnow = parapetRim * bldSnow * 0.55;

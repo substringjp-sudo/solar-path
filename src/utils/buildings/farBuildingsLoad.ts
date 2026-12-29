@@ -1051,7 +1051,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v15_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v16_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(
@@ -1111,6 +1111,7 @@ export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMe
     styles: cat(sa, sb),
     buildingCount: a.buildingCount + b.buildingCount,
     vertexCount: a.vertexCount + b.vertexCount,
+    ...((a.detailEndM ?? b.detailEndM) != null ? { detailEndM: a.detailEndM ?? b.detailEndM } : {}),
     ...(bridges ? { bridges } : {}),
     ...(tunnelPortals ? { tunnelPortals } : {}),
   };

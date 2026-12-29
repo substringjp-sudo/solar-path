@@ -464,10 +464,10 @@ void main() {
   forestCol *= mix(vec3(0.86, 0.95, 1.06), vec3(1.10, 1.05, 0.88), crownTop);
   vec3 forestSpring = vec3(0.030, 0.048, 0.020);
   vec3 forestAutumn = mix(vec3(0.064, 0.036, 0.015), vec3(0.078, 0.054, 0.016), crownTint);
-  vec3 forestWinter = vec3(0.025, 0.031, 0.022);
+  vec3 forestWinter = vec3(0.029, 0.026, 0.022);
   forestCol = mix(forestCol, forestSpring, springW * decidShare * 0.65);
   forestCol = mix(forestCol, forestAutumn, autumnW * decidShare * 0.85);
-  forestCol = mix(forestCol, forestWinter, winterW * decidShare * 0.55);
+  forestCol = mix(forestCol, forestWinter, winterW * decidShare * 0.82);
 
   float elevTint = clamp(vElevM / 650.0, 0.0, 1.0);
   vec3 outAlb = forestCol * (0.90 + 0.20 * crownTint) * layerAo * mix(1.04, 0.94, valleyMoist)

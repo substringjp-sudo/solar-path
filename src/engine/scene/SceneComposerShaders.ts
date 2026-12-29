@@ -280,6 +280,44 @@ void main() {
     }
   }
   if (uEncodeSrgb > 0.5) c = linearToSrgb(c);
+
+  // 구식 카메라 광학 패스 (지터 기반 할레이션 · 블랙 리프트 · 미세 채도 감쇠 · 하늘과 맞춘 센서 그레인)
+  {
+    float n0 = ditherNoise(gl_FragCoord.xy) - 0.5;
+    float n1 = ditherNoise(gl_FragCoord.xy + vec2(5.588238, 2.314159)) - 0.5;
+    vec2 invTex = 1.0 / max(uTexSize, vec2(1.0));
+    float rad = 2.4 + n0 * 0.9;
+    float ang = n1 * 1.5707963;
+    vec2 dA = vec2(cos(ang), sin(ang)) * invTex * rad;
+    vec2 dB = vec2(-dA.y, dA.x);
+    vec3 h0 = texture2D(uTex, clamp(suv + dA, 0.0, 1.0)).rgb;
+    vec3 h1 = texture2D(uTex, clamp(suv - dA, 0.0, 1.0)).rgb;
+    vec3 h2 = texture2D(uTex, clamp(suv + dB, 0.0, 1.0)).rgb;
+    vec3 h3 = texture2D(uTex, clamp(suv - dB, 0.0, 1.0)).rgb;
+    if (uEncodeSrgb > 0.5) {
+      h0 = linearToSrgb(h0);
+      h1 = linearToSrgb(h1);
+      h2 = linearToSrgb(h2);
+      h3 = linearToSrgb(h3);
+    }
+    vec3 hAvg = (h0 + h1 + h2 + h3) * 0.25;
+    float hPeak = max(hAvg.r, max(hAvg.g, hAvg.b));
+    float halMask = smoothstep(0.68, 0.96, hPeak);
+    c += hAvg * vec3(1.04, 0.94, 0.84) * (halMask * 0.065);
+
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(luma), c, 0.90);
+
+    // 암부를 과하게 회색으로 만들지 않는 미세 블랙 리프트(야간 순흑 영역은 최소 유지)
+    float liftW = smoothstep(0.01, 0.18, hPeak);
+    c = c * 0.985 + vec3(0.008, 0.009, 0.011) * liftW;
+
+    // 하늘/구름의 비주기 디더(ditherNoise)와 결을 맞춘 미세 센서 그레인
+    float grainEnv = (0.45 + 0.55 * (1.0 - smoothstep(0.55, 0.98, luma))) * smoothstep(0.005, 0.06, max(luma, hPeak * 0.25));
+    c += vec3(n0 * 0.018 + n1 * 0.004, n0 * 0.018, n0 * 0.018 - n1 * 0.004) * grainEnv;
+    c = clamp(c, 0.0, 1.0);
+  }
+
   if (didSurfaceDither) {
     float lumaGate = smoothstep(0.02, 0.14, max(c.r, max(c.g, c.b)));
     c = clamp(c + surfToneDither * lumaGate, 0.0, 1.0);

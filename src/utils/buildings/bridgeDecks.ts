@@ -74,6 +74,7 @@ const MIN_VIADUCT_LEN_M = 6;
 const MIN_ISOLATED_VIADUCT_LEN_M = 12;
 const MIN_VIADUCT_WIDTH_M = 6.0;
 const MIN_RAMP_WIDTH_M = 3.5;
+const MIN_RAIL_WIDTH_M = 3.0;
 const VIADUCT_CLEARANCE_M = 6.5;
 const VIADUCT_LAYER_STEP_M = 4.5;
 const EMBANKMENT_LIFT_M = 0.75;
@@ -91,6 +92,38 @@ const PORTAL_WING_W_M = 1.4;
 const PORTAL_DEPTH_M = 3.2;
 /** 도심 고가도로로 올릴 도로 등급(골목길·진입로 소교량 제외). */
 const VIADUCT_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+
+const MVT_RAIL_WIDTH_M: Record<string, number> = {
+  rail: 4.5,
+  subway: 4.4,
+  light_rail: 4.0,
+  monorail: 3.4,
+  tram: 3.4,
+};
+const MVT_RAIL_SKIP_SUBCLASS = new Set(['abandoned', 'disused', 'construction', 'miniature', 'razed', 'proposed']);
+const MVT_RAIL_YARD_SVC = new Set(['yard', 'siding', 'spur', 'crossover']);
+
+/** OpenMapTiles(OpenFreeMap) 및 커스텀 MVT의 transportation 철도 피처를 RDN1 철도 등급·폭으로 정규화합니다. */
+export function mvtRailClassAndWidth(props: Record<string, unknown>): { cls: string; widthM: number } | null {
+  const rawCls = String(props.class ?? '').toLowerCase();
+  const sub = String(props.subclass ?? '').toLowerCase();
+  let cls = '';
+  if (rawCls === 'rail') {
+    if (MVT_RAIL_SKIP_SUBCLASS.has(sub)) return null;
+    cls = sub in MVT_RAIL_WIDTH_M ? sub : 'rail';
+  } else if (rawCls === 'transit') {
+    if (sub in MVT_RAIL_WIDTH_M) cls = sub;
+    else if (sub === 'narrow_gauge') cls = 'rail';
+    else return null;
+  } else if (rawCls in MVT_RAIL_WIDTH_M) {
+    cls = rawCls;
+  } else {
+    return null;
+  }
+  const svc = String(props.service ?? '').toLowerCase();
+  const widthM = MVT_RAIL_YARD_SVC.has(svc) ? 3.8 : MVT_RAIL_WIDTH_M[cls];
+  return { cls, widthM };
+}
 /** 지상 구간도 3D 성토 상판으로 통일할 고속화도로 등급(올림픽대로 · 강변북로 · 고속도로 등). */
 const EXPRESSWAY_CLASSES = new Set(['motorway', 'trunk']);
 const WATERWAY_HALF_M: Record<string, number> = { river: 7, canal: 5.5, stream: 2.6, drain: 2.6, ditch: 2.6 };
@@ -266,6 +299,7 @@ export function stitchBridgeLines(lines: Chain[]): Chain[] {
               if (used[i]) continue;
               const cand = valid[i];
               if ((cand.elevated === true) !== (cur.elevated === true)) continue;
+              if (isRailClass(cand.cls ?? '') !== isRailClass(cur.cls ?? '')) continue;
               if (cur.elevated && (cand.layer ?? 1) !== (cur.layer ?? 1)) continue;
               if ((cand.isRamp === true) !== (isRamp === true)) continue;
               if (Math.abs(cand.widthM - widthM) > 2.5 && !(cand.isRamp && isRamp)) continue;
@@ -379,7 +413,7 @@ function connectedDeckLift(
   let bestLift: number | null = null;
   for (let idx = 0; idx < decks.length; idx++) {
     const o = decks[idx];
-    if (o === self) continue;
+    if (o === self || Boolean(o.isRail) !== Boolean(self.isRail)) continue;
     const tol = Math.max(self.widthM, o.widthM) * 0.5 + 10;
     const b = aabbs[idx];
     if (q.x < b.minX - tol || q.x > b.maxX + tol || q.z < b.minZ - tol || q.z > b.maxZ + tol) continue;
@@ -470,7 +504,10 @@ export function decksFromChains(
       }
       i = j;
     }
-    const fitsViaduct = (c.isRamp || !c.cls || VIADUCT_CLASSES.has(c.cls)) && (c.isRamp ? c.widthM >= MIN_RAMP_WIDTH_M : c.widthM >= MIN_VIADUCT_WIDTH_M);
+    const isRailChain = isRailClass(c.cls ?? '');
+    const fitsViaduct = isRailChain
+      ? c.widthM >= MIN_RAIL_WIDTH_M
+      : (c.isRamp || !c.cls || VIADUCT_CLASSES.has(c.cls)) && (c.isRamp ? c.widthM >= MIN_RAMP_WIDTH_M : c.widthM >= MIN_VIADUCT_WIDTH_M);
     if (spans.length > 0) {
       const covered: [number, number][] = [];
       const nPre = ext0.length;
@@ -480,7 +517,7 @@ export function decksFromChains(
         while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
         const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
         const loP = Math.max(0, i - r), hiP = Math.min(p.length - 1, j + r);
-        raw.push({ pts: p.slice(loP, hiP + 1), widthM: c.widthM, oneway: c.oneway, noSidewalk: c.noSidewalk });
+        raw.push({ pts: p.slice(loP, hiP + 1), widthM: c.widthM, oneway: c.oneway, cls: c.cls, noSidewalk: c.noSidewalk });
         covered.push([Math.max(0, loP - nPre), Math.min(core.length - 1, hiP - nPre)]);
       }
       // 물 위 다리 구간 바깥의 육지 접속 고가 구간도 버리지 않고 도심 고가 후보로 살립니다.
@@ -874,23 +911,26 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       for (const e of rdn.edges) {
         if (e.pts.length < 2) continue;
         const pts: XZ[] = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
+        const isRailEdge = isRailClass(e.cls);
         const isElevated = e.bridge || e.layer >= 1;
-        const fitsViaductWidth = (e.ramp || VIADUCT_CLASSES.has(e.cls)) && (e.ramp ? e.widthM >= MIN_RAMP_WIDTH_M : e.widthM >= MIN_VIADUCT_WIDTH_M);
+        const fitsViaductWidth = isRailEdge
+          ? e.widthM >= MIN_RAIL_WIDTH_M
+          : (e.ramp || VIADUCT_CLASSES.has(e.cls)) && (e.ramp ? e.widthM >= MIN_RAMP_WIDTH_M : e.widthM >= MIN_VIADUCT_WIDTH_M);
         const promote = !e.tunnel && (e.bridge ? (includeWater || fitsViaductWidth) : (isElevated && fitsViaductWidth));
         const absElevM = rdn.hasZ && e.pts.every((pt) => pt[2] !== null) ? e.pts.map((pt) => pt[2] as number) : undefined;
         graphEdges.push({
           source: 'rdn1',
           pts,
           widthM: e.widthM,
-          lanes: e.lanes > 0 ? e.lanes : laneCountFor(e.widthM),
-          oneway: e.oneway !== 0,
-          reversed: e.oneway === -1,
+          lanes: isRailEdge ? 0 : (e.lanes > 0 ? e.lanes : laneCountFor(e.widthM)),
+          oneway: !isRailEdge && e.oneway !== 0,
+          reversed: !isRailEdge && e.oneway === -1,
           cls: e.cls,
           layer: promote ? Math.max(1, e.layer) : e.layer,
           bridge: e.bridge,
           tunnel: e.tunnel,
-          ramp: e.ramp,
-          noSidewalk: e.noSidewalk,
+          ramp: !isRailEdge && e.ramp,
+          noSidewalk: isRailEdge || e.noSidewalk,
           bakedDeck: promote,
           absElevM,
           uNodeKey: e.uNode !== 0xffff ? `${tileKey}:${e.uNode}` : undefined,
@@ -901,21 +941,26 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
     }
     const ext = transportation?.extent || 4096;
     for (const f of transportation?.features ?? []) {
-      const cls = String(f.props.class ?? '').toLowerCase();
-      const rawW = mvt.roadWidthM[cls];
+      if (f.type !== 2) continue;
+      const railInfo = mvtRailClassAndWidth(f.props);
+      const isRailEdge = railInfo !== null;
+      const cls = railInfo ? railInfo.cls : String(f.props.class ?? '').toLowerCase();
+      const rawW = railInfo ? railInfo.widthM : mvt.roadWidthM[cls];
       const kind = String(f.props.brunnel ?? '');
-      if (f.type !== 2 || !rawW) continue;
-      const isRamp = f.props.ramp === 1 || f.props.ramp === '1' || f.props.ramp === true;
+      if (!rawW) continue;
+      const isRamp = !isRailEdge && (f.props.ramp === 1 || f.props.ramp === '1' || f.props.ramp === true);
       const w = isRamp ? Math.min(rawW, cls === 'motorway' ? 8.5 : cls === 'trunk' ? 8 : 7.5) : rawW;
       const rawLayer = Number(f.props.layer);
       const layer = Number.isFinite(rawLayer) ? rawLayer : 0;
       const isTunnel = kind === 'tunnel' || layer < 0;
       const isBridge = kind === 'bridge';
       const isElevated = isBridge || layer >= 1;
-      const fitsViaductWidth = (isRamp || VIADUCT_CLASSES.has(cls)) && (isRamp ? w >= MIN_RAMP_WIDTH_M : w >= MIN_VIADUCT_WIDTH_M);
+      const fitsViaductWidth = isRailEdge
+        ? w >= MIN_RAIL_WIDTH_M
+        : (isRamp || VIADUCT_CLASSES.has(cls)) && (isRamp ? w >= MIN_RAMP_WIDTH_M : w >= MIN_VIADUCT_WIDTH_M);
       const promote = !isTunnel && (isBridge ? (includeWater || fitsViaductWidth) : (isElevated && fitsViaductWidth));
-      const noSidewalk = EXPRESSWAY_CLASSES.has(cls) || isRamp;
-      const oneway = Math.abs(Number(f.props.oneway ?? 0)) === 1;
+      const noSidewalk = isRailEdge || EXPRESSWAY_CLASSES.has(cls) || isRamp;
+      const oneway = !isRailEdge && Math.abs(Number(f.props.oneway ?? 0)) === 1;
       for (const r of f.rings) {
         const pieces = clipToTile(r, ext);
         for (const piece of pieces) {
@@ -924,9 +969,9 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
             source: 'mvt',
             pts: piece.map((p) => local(p, ext)),
             widthM: w,
-            lanes: laneCountFor(w),
+            lanes: isRailEdge ? 0 : laneCountFor(w),
             oneway,
-            reversed: Number(f.props.oneway ?? 0) === -1,
+            reversed: !isRailEdge && Number(f.props.oneway ?? 0) === -1,
             cls,
             layer: promote ? Math.max(1, layer) : layer,
             bridge: isBridge,
