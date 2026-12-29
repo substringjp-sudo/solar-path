@@ -169,7 +169,18 @@ class ReactNativeXhrSource implements Source {
   }
 }
 
-export type GeoTileKind = 'mvt' | 'dem' | 'satellite' | 'landcover' | 'dem-rivers' | 'bldg3d-lod2' | 'bldg3d-lod3' | 'far-city';
+export type GeoTileKind =
+  | 'mvt'
+  | 'dem'
+  | 'satellite'
+  | 'landcover'
+  | 'dem-rivers'
+  | 'bldg3d-lod2'
+  | 'bldg3d-lod3'
+  | 'far-city'
+  | 'landmarks'
+  | 'signals'
+  | 'roads';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -276,7 +287,8 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
             (
               l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
-              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city'
+              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' ||
+              l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads'
             ) &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
@@ -515,6 +527,57 @@ export async function fetchCustomFarCityTile(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('far-city', z, x, y, signal);
+}
+
+let cachedLandmarksBytes: Uint8Array | null = null;
+let landmarksInFlight: Promise<Uint8Array | null> | null = null;
+
+/** 등록된 통합 초고층·볼륨 랜드마크 인덱스(LMI1, landmarks_v1.bin) 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomLandmarksBytes(signal?: AbortSignal): Promise<Uint8Array | null> {
+  if (cachedLandmarksBytes) return cachedLandmarksBytes;
+  if (signal?.aborted) return null;
+  if (landmarksInFlight) return landmarksInFlight;
+
+  landmarksInFlight = (async () => {
+    try {
+      const manifest = await loadManifest();
+      if (!manifest || signal?.aborted) return null;
+      const entry = manifest.layers.find((l) => l.kind === 'landmarks');
+      if (!entry) return null;
+      const res = await fetch(entry.url, { mode: 'cors', credentials: 'omit', signal });
+      if (!res.ok) return null;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength < 16) return null;
+      cachedLandmarksBytes = buf;
+      return buf;
+    } catch {
+      return null;
+    } finally {
+      landmarksInFlight = null;
+    }
+  })();
+
+  return landmarksInFlight;
+}
+
+/** 등록된 사전 베이킹 교차로 신호등 후보 노드(SIG1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomSignalsTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('signals', z, x, y, signal);
+}
+
+/** 등록된 사전 베이킹 위상 도로망(RDN1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 없거나 실패 시 `null`. */
+export async function fetchCustomRoadsTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('roads', z, x, y, signal);
 }
 
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */

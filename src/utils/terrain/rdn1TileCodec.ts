@@ -1,0 +1,190 @@
+/**
+ * rdn1TileCodec.ts — 사전 계산된 3D 위상 도로망(RDN1 v1/v2) 바이너리 타일 디코더.
+ *
+ * Python 빌더(`tools/geo/build-road-network-pmtiles.py`)가 생성한 `RDN1` v1/v2 규격을 해석합니다:
+ * - Header (32B, Little-Endian):
+ *   magic="RDN1"(4B), version(u8: 1|2), zoom(u8), flags(u16: bit0=hasZ, bit1=globalBaked),
+ *   tileLat(f64), tileLon(f64), edgeCount(u32), junctionCount(u32)
+ * - Junctions (junctionCount * 12B):
+ *   dLat(f32), dLon(f32), elevDm(i16, -32768=없음), degree(u16)
+ * - Edges:
+ *   Header (12B): uNode(u16), vNode(u16), widthDm(u16), clsId(u8), flags(u8), lanes(u8), layer(i8), ptCount(u16)
+ *   Vertices v1 (10B): dLat(f32), dLon(f32), zDm(i16)
+ *   Vertices v2 (12B): dLat(f32), dLon(f32), zDm(i16), liftDm(u8, 0.1m), bankQ(i8, 0.25deg)
+ */
+import { gunzipSync } from 'fflate';
+
+export const RDN1_HEADER_SIZE = 32;
+export const RDN1_JUNC_SIZE = 12;
+export const RDN1_EDGE_SIZE = 12;
+export const RDN1_VERT_V1_SIZE = 10;
+export const RDN1_VERT_V2_SIZE = 12;
+export const RDN1_NO_NODE = 0xffff;
+const NO_ELEV_DM = -32768;
+
+export const RDN1_HFLAG_HAS_Z = 1;
+export const RDN1_HFLAG_GLOBAL_BAKED = 2;
+
+export const RDN1_FLAG_BRIDGE = 1;
+export const RDN1_FLAG_TUNNEL = 2;
+export const RDN1_FLAG_RAMP = 4;
+export const RDN1_FLAG_NO_SIDEWALK = 8;
+export const RDN1_FLAG_ONEWAY = 16;
+export const RDN1_FLAG_REV_ONEWAY = 32;
+export const RDN1_FLAG_HAS_Z = 64;
+export const RDN1_FLAG_BAKED_DECK = 128;
+
+export const RDN1_CLASS_NAMES = [
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'minor',
+  'service',
+] as const;
+
+export interface Rdn1Junction {
+  lat: number;
+  lon: number;
+  elevM: number | null;
+  degree: number;
+}
+
+export interface Rdn1Edge {
+  uNode: number;
+  vNode: number;
+  widthM: number;
+  cls: (typeof RDN1_CLASS_NAMES)[number];
+  bridge: boolean;
+  tunnel: boolean;
+  ramp: boolean;
+  noSidewalk: boolean;
+  /** v2 글로벌 3D 솔버가 3D 상판(고가 본선 + 접속 합류 램프)으로 확정한 엣지 여부. */
+  bakedDeck: boolean;
+  oneway: -1 | 0 | 1;
+  lanes: number;
+  layer: number;
+  /** [lat, lon, zM | null] */
+  pts: [number, number, number | null][];
+  /** v2 전용: 정점별 지면 대비 띄움 높이(m). */
+  lifts?: number[];
+  /** v2 전용: 정점별 곡선부 편경사/뱅크각(deg). */
+  banksDeg?: number[];
+}
+
+export interface Rdn1TileData {
+  version: 1 | 2;
+  zoom: number;
+  hasZ: boolean;
+  globalBaked: boolean;
+  tileLat: number;
+  tileLon: number;
+  junctions: Rdn1Junction[];
+  edges: Rdn1Edge[];
+}
+
+export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
+  try {
+    const bytes =
+      rawBytes.length >= 2 && rawBytes[0] === 0x1f && rawBytes[1] === 0x8b
+        ? gunzipSync(rawBytes)
+        : rawBytes;
+    if (bytes.byteLength < RDN1_HEADER_SIZE) return null;
+    if (
+      bytes[0] !== 0x52 || // R
+      bytes[1] !== 0x44 || // D
+      bytes[2] !== 0x4e || // N
+      bytes[3] !== 0x31    // 1
+    ) {
+      return null;
+    }
+
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const version = dv.getUint8(4);
+    if (version !== 1 && version !== 2) return null;
+    const zoom = dv.getUint8(5);
+    const hFlags = dv.getUint16(6, true);
+    const tileLat = dv.getFloat64(8, true);
+    const tileLon = dv.getFloat64(16, true);
+    const edgeCount = dv.getUint32(24, true);
+    const juncCount = dv.getUint32(28, true);
+    const vertSize = version >= 2 ? RDN1_VERT_V2_SIZE : RDN1_VERT_V1_SIZE;
+
+    let off = RDN1_HEADER_SIZE;
+    if (off + juncCount * RDN1_JUNC_SIZE > bytes.byteLength) return null;
+    const junctions: Rdn1Junction[] = new Array(juncCount);
+    for (let i = 0; i < juncCount; i++) {
+      const dLat = dv.getFloat32(off, true);
+      const dLon = dv.getFloat32(off + 4, true);
+      const elDm = dv.getInt16(off + 8, true);
+      const degree = dv.getUint16(off + 10, true);
+      off += RDN1_JUNC_SIZE;
+      junctions[i] = {
+        lat: tileLat + dLat,
+        lon: tileLon + dLon,
+        elevM: elDm === NO_ELEV_DM ? null : elDm * 0.1,
+        degree,
+      };
+    }
+
+    const edges: Rdn1Edge[] = [];
+    for (let i = 0; i < edgeCount; i++) {
+      if (off + RDN1_EDGE_SIZE > bytes.byteLength) return null;
+      const uNode = dv.getUint16(off, true);
+      const vNode = dv.getUint16(off + 2, true);
+      const widthM = dv.getUint16(off + 4, true) * 0.1;
+      const clsId = dv.getUint8(off + 6);
+      const ef = dv.getUint8(off + 7);
+      const lanes = dv.getUint8(off + 8);
+      const layer = dv.getInt8(off + 9);
+      const ptCount = dv.getUint16(off + 10, true);
+      off += RDN1_EDGE_SIZE;
+      if (off + ptCount * vertSize > bytes.byteLength) return null;
+      const pts: [number, number, number | null][] = new Array(ptCount);
+      const lifts: number[] | undefined = version >= 2 ? new Array(ptCount) : undefined;
+      const banksDeg: number[] | undefined = version >= 2 ? new Array(ptCount) : undefined;
+      for (let k = 0; k < ptCount; k++) {
+        const dLat = dv.getFloat32(off, true);
+        const dLon = dv.getFloat32(off + 4, true);
+        const zDm = dv.getInt16(off + 8, true);
+        if (version >= 2) {
+          lifts![k] = dv.getUint8(off + 10) * 0.1;
+          banksDeg![k] = dv.getInt8(off + 11) * 0.25;
+        }
+        off += vertSize;
+        pts[k] = [tileLat + dLat, tileLon + dLon, zDm === NO_ELEV_DM ? null : zDm * 0.1];
+      }
+      edges.push({
+        uNode,
+        vNode,
+        widthM,
+        cls: RDN1_CLASS_NAMES[clsId] ?? 'minor',
+        bridge: (ef & RDN1_FLAG_BRIDGE) !== 0,
+        tunnel: (ef & RDN1_FLAG_TUNNEL) !== 0,
+        ramp: (ef & RDN1_FLAG_RAMP) !== 0,
+        noSidewalk: (ef & RDN1_FLAG_NO_SIDEWALK) !== 0,
+        bakedDeck: (ef & RDN1_FLAG_BAKED_DECK) !== 0,
+        oneway: (ef & RDN1_FLAG_REV_ONEWAY) !== 0 ? -1 : (ef & RDN1_FLAG_ONEWAY) !== 0 ? 1 : 0,
+        lanes,
+        layer,
+        pts,
+        lifts,
+        banksDeg,
+      });
+    }
+
+    return {
+      version: version as 1 | 2,
+      zoom,
+      hasZ: (hFlags & RDN1_HFLAG_HAS_Z) !== 0,
+      globalBaked: (hFlags & RDN1_HFLAG_GLOBAL_BAKED) !== 0,
+      tileLat,
+      tileLon,
+      junctions,
+      edges,
+    };
+  } catch {
+    return null;
+  }
+}

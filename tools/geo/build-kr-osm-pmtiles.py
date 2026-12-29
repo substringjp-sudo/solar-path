@@ -356,10 +356,37 @@ def classify_osm_feature(
     hw = str(tags.get("highway") or tags.get("ROAD_RANK") or "").strip().lower()
     if is_line and hw in ROAD_CLASS_MAP:
         props: Dict[str, Any] = {"class": ROAD_CLASS_MAP[hw]}
-        if str(tags.get("bridge") or "").lower() in ("yes", "true", "1", "viaduct"):
+        if hw.endswith("_link"):
+            props["ramp"] = 1
+        br_val = str(tags.get("bridge") or "").strip().lower()
+        tn_val = str(tags.get("tunnel") or "").strip().lower()
+        cv_val = str(tags.get("covered") or "").strip().lower()
+        if br_val in ("yes", "true", "1", "viaduct", "cantilever", "trestle"):
             props["brunnel"] = "bridge"
-        elif str(tags.get("tunnel") or "").lower() in ("yes", "true", "1", "building_passage"):
+        elif tn_val in ("yes", "true", "1", "building_passage", "avalanche_protector") or cv_val in ("yes", "true", "1"):
             props["brunnel"] = "tunnel"
+        layer_raw = str(tags.get("layer") or "").strip().split(";")[0]
+        if layer_raw:
+            try:
+                layer_num = int(round(float(layer_raw)))
+                if layer_num != 0:
+                    props["layer"] = max(-5, min(5, layer_num))
+            except ValueError:
+                pass
+        oneway_raw = str(tags.get("oneway") or "").strip().lower()
+        if oneway_raw in ("yes", "true", "1"):
+            props["oneway"] = 1
+        elif oneway_raw == "-1":
+            props["oneway"] = -1
+        lanes_raw = parse_float(str(tags.get("lanes") or "").split(";")[0])
+        if lanes_raw is not None and 1 <= lanes_raw <= 16:
+            props["lanes"] = int(round(lanes_raw))
+        width_raw = parse_float(str(tags.get("width") or "").split(";")[0])
+        if width_raw is not None and 2.0 <= width_raw <= 60.0:
+            props["width"] = round(width_raw, 1)
+        surface_raw = str(tags.get("surface") or "").strip().lower()
+        if surface_raw:
+            props["surface"] = surface_raw
         if tags.get("name"):
             props["name"] = str(tags["name"])
         return "transportation", props

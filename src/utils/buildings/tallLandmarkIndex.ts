@@ -13,6 +13,7 @@ import {
   lonLatToEastSouth,
   visibleAngleDeg,
 } from './farBuildings';
+import { fetchCustomLandmarksBytes } from '../geo/geoTileRouter';
 import type { TileCoord } from './mvtTiles';
 
 const RAD = Math.PI / 180;
@@ -136,6 +137,70 @@ function latLonToTileCoord(lat: number, lon: number, z = 14): TileCoord {
   return { z, x, y };
 }
 
+const LMI1_HEADER_SIZE = 16;
+const LMI1_REC_SIZE = 12;
+
+let regionalLandmarks: ReadonlyArray<readonly [number, number, number]> | null = null;
+let regionalLandmarksPromise: Promise<void> | null = null;
+let regionalLandmarksAttempted = false;
+
+/**
+ * LMI1 v1 바이너리(`landmarks_v1.bin`)를 `[lat, lon, maxHeightM][]` 배열로 디코드합니다.
+ */
+export function decodeLmi1Index(rawBytes: Uint8Array): Array<readonly [number, number, number]> | null {
+  try {
+    if (rawBytes.byteLength < LMI1_HEADER_SIZE) return null;
+    if (
+      rawBytes[0] !== 0x4c || // L
+      rawBytes[1] !== 0x4d || // M
+      rawBytes[2] !== 0x49 || // I
+      rawBytes[3] !== 0x31    // 1
+    ) {
+      return null;
+    }
+    const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    const version = dv.getUint16(4, true);
+    if (version !== 1) return null;
+    const count = dv.getUint32(8, true);
+    if (rawBytes.byteLength < LMI1_HEADER_SIZE + count * LMI1_REC_SIZE) return null;
+
+    const out: Array<readonly [number, number, number]> = new Array(count);
+    let off = LMI1_HEADER_SIZE;
+    for (let i = 0; i < count; i++) {
+      const lat = dv.getFloat32(off, true);
+      const lon = dv.getFloat32(off + 4, true);
+      const heightM = dv.getUint16(off + 8, true) * 0.1;
+      out[i] = [lat, lon, heightM];
+      off += LMI1_REC_SIZE;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * R2 `manifest.json`의 `landmarks`(LMI1) 인덱스를 한 번 비동기로 받아 메모리에 적재합니다.
+ * 실패하거나 미설정이어도 하드코딩된 `TALL_LANDMARKS`가 그대로 동작합니다.
+ */
+export function loadRegionalLandmarks(): Promise<void> {
+  if (regionalLandmarks || regionalLandmarksAttempted) return regionalLandmarksPromise ?? Promise.resolve();
+  regionalLandmarksAttempted = true;
+  regionalLandmarksPromise = (async () => {
+    try {
+      const bytes = await fetchCustomLandmarksBytes();
+      if (!bytes) return;
+      const decoded = decodeLmi1Index(bytes);
+      if (decoded && decoded.length > 0) {
+        regionalLandmarks = decoded;
+      }
+    } catch {
+      /* 하드코딩 TALL_LANDMARKS 로 폴백 */
+    }
+  })();
+  return regionalLandmarksPromise;
+}
+
 /**
  * 관측점 반경(innerM..outerM) 안에서 지평선 위로 실제로 솟아 보이는 초고층 랜드마크가 속한 z=14 타일만 골라냅니다.
  * 보통 도심 기준 1~8장만 반환하므로 초기 로딩 직후 0.5~1초 내에 원거리 초고층 스카이라인을 띄울 수 있습니다.
@@ -147,6 +212,11 @@ export function planTallLandmarkTiles(
   lon0: number,
   opts: { innerM?: number; outerM?: number; minVisibleDeg?: number; maxTiles?: number; z?: number } = {},
 ): TileCoord[] {
+  // 아직 권역 LMI1 인덱스를 받지 않았으면 백그라운드로 1회 적재 시작 (이번 호출은 즉시 TALL_LANDMARKS 사용)
+  if (!regionalLandmarks && !regionalLandmarksAttempted) {
+    void loadRegionalLandmarks();
+  }
+
   const innerM = opts.innerM ?? FAR_INNER_M;
   const outerM = opts.outerM ?? FAR_OUTER_M;
   const minVis = opts.minVisibleDeg ?? FAR_MIN_VISIBLE_DEG;
@@ -158,24 +228,28 @@ export function planTallLandmarkTiles(
   const dLon = outerM / Math.max(10000, 111320 * Math.cos(lat0 * RAD)) + 0.05;
 
   const byTile = new Map<string, { tc: TileCoord; bestVis: number; distM: number }>();
-  for (let i = 0; i < TALL_LANDMARKS.length; i++) {
-    const [lat, lon, heightM] = TALL_LANDMARKS[i];
-    if (Math.abs(lat - lat0) > dLat || Math.abs(lon - lon0) > dLon) continue;
-    const [e, s] = lonLatToEastSouth(lat0, lon0, lat, lon);
-    const d = Math.hypot(e, s);
-    if (d < innerM || d > outerM) continue;
-    const g = sample(e, s);
-    if (g == null) continue;
-    const az = normAz(Math.atan2(e, -s) / RAD);
-    const vis = visibleAngleDeg(profile, az, d, g, heightM);
-    if (vis < minVis) continue;
-    const tc = latLonToTileCoord(lat, lon, z);
-    const key = `${tc.z}/${tc.x}/${tc.y}`;
-    const prev = byTile.get(key);
-    if (!prev || vis > prev.bestVis) {
-      byTile.set(key, { tc, bestVis: vis, distM: d });
+  const scan = (list: ReadonlyArray<readonly [number, number, number]>) => {
+    for (let i = 0; i < list.length; i++) {
+      const [lat, lon, heightM] = list[i];
+      if (Math.abs(lat - lat0) > dLat || Math.abs(lon - lon0) > dLon) continue;
+      const [e, s] = lonLatToEastSouth(lat0, lon0, lat, lon);
+      const d = Math.hypot(e, s);
+      if (d < innerM || d > outerM) continue;
+      const g = sample(e, s);
+      if (g == null) continue;
+      const az = normAz(Math.atan2(e, -s) / RAD);
+      const vis = visibleAngleDeg(profile, az, d, g, heightM);
+      if (vis < minVis) continue;
+      const tc = latLonToTileCoord(lat, lon, z);
+      const key = `${tc.z}/${tc.x}/${tc.y}`;
+      const prev = byTile.get(key);
+      if (!prev || vis > prev.bestVis) {
+        byTile.set(key, { tc, bestVis: vis, distM: d });
+      }
     }
-  }
+  };
+  scan(TALL_LANDMARKS);
+  if (regionalLandmarks) scan(regionalLandmarks);
 
   return Array.from(byTile.values())
     .sort((a, b) => b.bestVis - a.bestVis || a.distM - b.distM)
