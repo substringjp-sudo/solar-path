@@ -39,7 +39,7 @@ interface Span {
 interface Stat { n: number; sum: number; max: number; list: number[]; slowFrames: number; frames: number; }
 
 const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
-const DEV_PANEL = typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_DEV_PANEL === '1';
+const DEV_PANEL = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEV_PANEL === '1';
 const PERF_ALLOWED = IS_DEV || DEV_PANEL;
 let enabled = PERF_ALLOWED;
 let seq = 0;
