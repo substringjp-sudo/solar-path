@@ -31,9 +31,11 @@ fn vsRoad(@location(0) v: vec4<f32>, @location(1) a: vec4<f32>) -> RoadVsOut {
   var g = v.xy;
   var cover = 1.0;
   var code = a.w;
-  if (a.w >= ${f(ROAD_CODE.FAR)}) {
+  let railBit = select(0.0, ${f(ROAD_CODE.RAIL)}, code >= ${f(ROAD_CODE.RAIL)});
+  let baseCode = code - railBit;
+  if (baseCode >= ${f(ROAD_CODE.FAR)}) {
     // 먼 리본: 정점이 가운데 줄에 겹쳐 있어 옆으로 벌립니다. 화소보다 가늘면 화소만큼 넓히고 그 몫만큼 옅게.
-    let fade = floor(a.w / 64.0) - ${f(ROAD_CODE.FAR / 64)};
+    let fade = floor(baseCode / 64.0) - ${f(ROAD_CODE.FAR / 64)};
     let side = vec2<f32>(cos(a.y), sin(a.y));
     let dc = max(length(g), 1.0);
     let rad = dot(side, g / dc);
@@ -42,7 +44,7 @@ fn vsRoad(@location(0) v: vec4<f32>, @location(1) a: vec4<f32>) -> RoadVsOut {
     let widen = clamp(0.0014 * dc * world.camUp.w / (max(1.0, abs(a.x)) * seen), 1.0, 16.0);
     g += side * a.x * widen;
     cover = clamp(fade / 63.0, 0.0, 1.0) / widen;
-    code = a.w - 64.0 * fade;
+    code = baseCode - 64.0 * fade + railBit;
   }
   var elev = v.z;
   if (v.z < ${f(ROAD_DRAPE_T)}) { elev = sampleDemElevM(g) + v.z - (${f(ROAD_DRAPE_BASE)}); }
@@ -135,10 +137,23 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
 
   let isTop = (in.code & ${ROAD_CODE.TOP}u) != 0u;
-  let part = rsCover(in.code, in.roadAttr, fw.x);
-  let asphaltW = part.x;
+  let isRail = (in.code & ${ROAD_CODE.RAIL}u) != 0u;
+  let part = rsCover(in.code & (${ROAD_CODE.RAIL - 1}u), in.roadAttr, fw.x);
+  let asphaltW = select(part.x, 0.0, isRail);
   var albedo = (vec3<f32>(0.048, 0.050, 0.054) * part.x + vec3<f32>(0.21, 0.212, 0.208) * part.y + vec3<f32>(0.29, 0.295, 0.302) * part.z) * paveGrain;
-  let markFade = 1.0 - smoothstep(600.0, 1000.0, distM);
+  if (isRail) {
+    let bCell = floor(vec2<f32>(in.roadAttr.x * 5.0, in.roadAttr.y * 5.0));
+    let bNoise = fract(sin(dot(bCell, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    let ballast = mix(vec3<f32>(0.11, 0.105, 0.098), vec3<f32>(0.16, 0.15, 0.14), bNoise) * paveGrain;
+    let tieOn = smoothstep(0.45, 0.55, 1.0 - abs(fract(in.roadAttr.y / 0.65) - 0.5) * 2.0 / 0.34);
+    let trackOff = select(abs(in.roadAttr.x), abs(abs(in.roadAttr.x) - 1.9), in.roadAttr.z >= 2.8);
+    let tieMask = tieOn * (1.0 - smoothstep(1.05, 1.25, trackOff)) * (1.0 - smoothstep(180.0, 320.0, distM));
+    let railCol = mix(ballast, vec3<f32>(0.085, 0.068, 0.055), tieMask * 0.85);
+    let railLine = 1.0 - smoothstep(0.06, 0.11 + fw.x * 0.5, abs(trackOff - 0.7175));
+    let railFade = 1.0 - smoothstep(260.0, 480.0, distM);
+    albedo = mix(railCol, vec3<f32>(0.36, 0.37, 0.39), railLine * railFade);
+  }
+  let markFade = select(1.0 - smoothstep(600.0, 1000.0, distM), 0.0, isRail);
   if (markFade > 0.0) {
     let marks = rsMarks(in.code, in.roadAttr, fw) * markFade;
     let paintGrain = 0.90 + 0.18 * valueNoise2(in.groundXZ * 0.85);

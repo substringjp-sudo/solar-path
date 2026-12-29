@@ -826,8 +826,9 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let cloudShadow = light.cloudT;
 
   let urban = sampleUrbanMask(in.groundXZ);
-  let pave = samplePaveMask(in.groundXZ);
+  var pave = samplePaveMask(in.groundXZ);
   if (pave.g > 0.90) { discard; }
+  pave.g *= 1.0 - smoothstep(0.80, 0.815, pave.g);   // 0.80 ~ 0.90 은 지하차도 구멍까지의 거리(roadMask.ts) — 포장이 아님
   let lc = sampleSurfaceLandcover(in.groundXZ);
 
   let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));

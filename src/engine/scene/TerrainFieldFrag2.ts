@@ -94,6 +94,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   vec2 pvN = paveRaw(vGround);
   bool onRoad = vIsRoad > 0.002;   // 도로 메시(roadSurfaceMesh.ts) — 0 ~ 1 은 화소에서 차지하는 몫
   if (pvN.g > 0.90 && !onRoad) discard;
+  pvN.g *= 1.0 - smoothstep(0.80, 0.815, pvN.g);   // 0.80 ~ 0.90 은 지하차도 구멍까지의 거리(roadMask.ts) — 포장이 아님
   // 강변·제방 경사면(물 인접 + 11~24% 이상 경사)과 일반 급경사(24~52%)에는 uPaveTex 아스팔트/인도 투영을 차단합니다.
   float bankWaterProx = smoothstep(0.02, 0.35, max(0.0, mvtWaterHere));
   float paveSlopeLo = mix(0.24, 0.11, bankWaterProx);

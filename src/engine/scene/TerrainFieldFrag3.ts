@@ -484,10 +484,22 @@ ${NATURE_LIT_GLSL}  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11))
   vec3 asphaltLit = vec3(0.017, 0.019, 0.024) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
   outLitAlb = mix(mix(mix(outLitAlb, concreteLit, paveC), roadEdgeLit, roadEdgeLine), asphaltLit, paveA);
-  // 차선 · 정지선 · 횡단보도(정점 자료에서 계산)
-  vec3 roadMk = onRoad ? rs_marks(roadFw) : vec3(0.0, 0.0, 100.0);
+  // 차선 · 정지선 · 횡단보도(정점 자료에서 계산) · 철도(자갈 도상/침목/복선 레일)
+  bool onRail = onRoad && rs_isRail();
+  vec3 roadMk = (onRoad && !onRail) ? rs_marks(roadFw) : vec3(0.0, 0.0, 100.0);
   roadMk.xy *= vIsRoad * (1.0 - smoothstep(600.0, 1000.0, vDistM));
 ${NEAR_GROUND_LIT_GLSL}  outLitAlb = mix(mix(outLitAlb, vec3(0.40, 0.40, 0.39), roadMk.x), vec3(0.40, 0.25, 0.045), roadMk.y);
+  if (onRail) {
+    float rNoise = fract(sin(dot(floor(vec2(vRoadAttr.x * 5.0, vRoadAttr.y * 5.0)), vec2(127.1, 311.7))) * 43758.5453);
+    vec3 rBallast = mix(vec3(0.11, 0.105, 0.098), vec3(0.16, 0.15, 0.14), rNoise) * paveGrain;
+    float rTieOn = smoothstep(0.45, 0.55, 1.0 - abs(fract(vRoadAttr.y / 0.65) - 0.5) * 2.0 / 0.34);
+    float rTrackOff = vRoadAttr.z >= 2.8 ? abs(abs(vRoadAttr.x) - 1.9) : abs(vRoadAttr.x);
+    float rTieMask = rTieOn * (1.0 - smoothstep(1.05, 1.25, rTrackOff)) * (1.0 - smoothstep(180.0, 320.0, vDistM));
+    vec3 rCol = mix(rBallast, vec3(0.085, 0.068, 0.055), rTieMask * 0.85);
+    float rLine = 1.0 - smoothstep(0.06, 0.11 + roadFw.x * 0.5, abs(rTrackOff - 0.7175));
+    float rFade = 1.0 - smoothstep(260.0, 480.0, vDistM);
+    outLitAlb = mix(rCol, vec3(0.36, 0.37, 0.39), rLine * rFade);
+  }
   if (snowMask > 0.001) {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);

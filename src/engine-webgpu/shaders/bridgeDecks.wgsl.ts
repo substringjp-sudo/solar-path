@@ -174,7 +174,9 @@ fn vsMain(in: DeckVsIn) -> DeckVsOut {
   var h: f32;
   if (in.deckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     h = in.deckT - ${DECK_ABS_T_BASE.toFixed(1)};
-    if (in.deckEnd.z > 0.5) {
+    if (in.deckEnd.z < -0.5) {
+      h = sampleDemElevM(in.deckAB.xy) + in.deckEnd.x;   // 지하차도: 지금 땅에서 깊이만큼 아래
+    } else if (in.deckEnd.z > 0.5) {
       h = mix(sampleDemElevM(in.deckAB.xy) + in.deckEnd.x, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, in.deckEnd.x));
       h = max(h, sampleDemElevM(in.position.xz) + 0.05 - ${DECK_LIFT_M.toFixed(2)});
     }
@@ -222,8 +224,24 @@ fn deckTopAlbedo(wallCoord: vec4<f32>, distM: f32, dkPx: f32, dkPy: f32) -> vec3
   let dkOneway = (onewayVal - 2.0 * floor(onewayVal / 2.0)) > 0.5;
   let yellowVal = floor(dkCode / 64.0);
   let dkYellow = (yellowVal - 2.0 * floor(yellowVal / 2.0)) > 0.5;
+  let railVal = floor(dkCode / 512.0);
+  let dkRail = (railVal - 2.0 * floor(railVal / 2.0)) > 0.5;
   let rimVal = floor(dkCode / select(256.0, 128.0, dkX < 0.0));
   let dkRim = 1.0 - (rimVal - 2.0 * floor(rimVal / 2.0));   // 다른 차도로 열린 쪽엔 갓길 선이 없음
+
+  if (dkRail) {
+    // 자갈 도상 + 침목(0.65m 간격) + 복선 강철 레일(표준궤 1.435m)
+    let bCell = floor(vec2<f32>(dkX * 5.0, wallCoord.y * 5.0));
+    let bNoise = fract(sin(dot(bCell, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    let ballast = mix(vec3<f32>(0.11, 0.105, 0.098), vec3<f32>(0.16, 0.15, 0.14), bNoise);
+    let tieOn = smoothstep(0.45, 0.55, 1.0 - abs(fract(wallCoord.y / 0.65) - 0.5) * 2.0 / 0.34);
+    let trackOff = select(abs(dkX), abs(abs(dkX) - 1.9), dkHalf >= 2.8);
+    let tieMask = tieOn * (1.0 - smoothstep(1.05, 1.25, trackOff)) * (1.0 - smoothstep(180.0, 320.0, distM));
+    let railCol = mix(ballast, vec3<f32>(0.085, 0.068, 0.055), tieMask * 0.85);
+    let railLine = 1.0 - smoothstep(0.06, 0.11 + dkPx * 0.5, abs(trackOff - 0.7175));
+    let railFade = 1.0 - smoothstep(260.0, 480.0, distM);
+    return mix(railCol, vec3<f32>(0.36, 0.37, 0.39), railLine * railFade);
+  }
 
   let dkWalk = select(smoothstep(dkHalf - 0.5 * dkPx, dkHalf + 0.5 * dkPx, dkA), 0.0, dkJoin);
   let dkEdge = select(clamp((0.45 + dkPx * 0.5 - abs(dkA - dkHalf - 0.2)) / dkPx, 0.0, 1.0), 0.0, dkJoin);
@@ -269,7 +287,7 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
   } else if (in.wallCoord.z < -2.5) {
     albedo = vec3<f32>(0.18, 0.24, 0.29);
   } else if (in.wallCoord.z < -1.5) {
-    albedo = vec3<f32>(0.012, 0.012, 0.015);
+    albedo = mix(vec3<f32>(0.004), vec3<f32>(0.15, 0.148, 0.142), clamp(in.wallCoord.w, 0.0, 1.0));   // 터널 안: w = 남은 빛
   } else if (isRoadTop) {
     albedo = deckTopAlbedo(in.wallCoord, in.distM, dkPx, dkPy);
   } else if (n.y < -0.5) {

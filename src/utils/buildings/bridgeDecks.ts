@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { splitAtCrossings, type GroundRoadEdge } from './roadGraph';
 import {
   decodeRdn1Tile,
+  isRailClass,
   type Rdn1BridgeStruct,
   type Rdn1PropLineKind,
   type Rdn1PropPointKind,
@@ -49,6 +50,14 @@ const MESH_STEP_M = 10;
 /** 띄움이 이보다 작은 상판은 구운 고도에서 실제 땅으로 서서히 옮겨 감(m). */
 export const DECK_LAND_M = 4;
 export const DECK_LIFT_M = 0.15;
+/** 지하차도 바닥의 깊이(m). 깊이를 싣지 않은 옛 타일에서 씁니다. */
+const UNDERPASS_DEPTH_M = 4.8;
+/** 지하차도 진입로의 깊이(m). 새 타일은 lifts 에 싣고, 옛 타일은 한쪽 끝에서 다른 끝까지 내려가는 것으로 봅니다. */
+export function underpassDepths(lifts: readonly number[], along: readonly number[], elevM: readonly (number | null)[]): number[] {
+  if (lifts.some((v) => v > 0)) return [...lifts];
+  const n = along.length, len = Math.max(1e-3, along[n - 1]), first = (elevM[0] ?? 0) < (elevM[n - 1] ?? 0);
+  return along.map((s) => { const u = first ? 1 - s / len : s / len; return UNDERPASS_DEPTH_M * u * u * (3 - 2 * u); });
+}
 export const DECK_STYLE = 4;
 /** RDN1 3D 절대 고도(m ASL)를 aDeckT 에 인코딩하는 오프셋과 임계값 (aDeckT >= 5000 → absElevM = aDeckT - 10000). */
 export const DECK_ABS_T_BASE = 10000;
@@ -148,10 +157,14 @@ export interface BridgeDeck {
   bridgeStruct?: Rdn1BridgeStruct;
   /** 평지 지하차도 진입부(지면 아래로 침하하는 U자형 박스컷). */
   depressed?: boolean;
+  /** 'depressed' 전용: 각 중심선 정점이 땅에서 내려간 깊이(m). */
+  depthsM?: number[];
   /** 도로 위상 층수 (음수 = 지하/침하, 0 = 지상/램프, 양수 = 고가). */
   layer?: number;
   /** 진출입 램프 여부. */
   isRamp?: boolean;
+  /** 철도(rail/subway/light_rail/monorail/tram) 상판 여부. */
+  isRail?: boolean;
 }
 interface Chain { pts: XZ[]; elevM?: number[]; widthM: number; oneway?: boolean; cls?: string; layer?: number; isRamp?: boolean; elevated?: boolean; noSidewalk?: boolean }
 
@@ -515,6 +528,7 @@ export function decksFromChains(
       t: pts.map((q) => Math.min(1, Math.max(0, ((q.x - a.x) * ux + (q.z - a.z) * uz) / L))),
       kind: 'water',
       noSidewalk: d.noSidewalk,
+      isRail: isRailClass(d.cls ?? ''),
     });
   }
   // 도심 고가도로 및 지상 고속화도로 성토 상판 생성: 성토 본선 → 고가 본선 → 램프 순으로 3회 수렴시켜 접합부 단차를 없앱니다.
@@ -556,6 +570,7 @@ export function decksFromChains(
       lifts: new Array(pts.length).fill(baseLift),
       absElevM: resampled.elevM,
       noSidewalk: c.noSidewalk,
+      isRail: isRailClass(c.cls ?? ''),
     };
     const dir0 = unitDir(pts[0], pts[1]);
     const dir1 = unitDir(pts[pts.length - 2], pts[pts.length - 1]);
@@ -1065,8 +1080,9 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       yellow,
       landM: 0,
       kind: 'viaduct',
-      lifts,
+      lifts: isDepressed ? lifts.map(() => 0) : lifts,
       absElevM,
+      depthsM: isDepressed ? underpassDepths(lifts, along, absElevM) : undefined,
       banksRad: e.banksRad,
       noSidewalk: e.noSidewalk,
       hasPiers,
@@ -1075,6 +1091,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       depressed: isDepressed,
       layer: e.layer,
       isRamp: e.ramp,
+      isRail: isRailClass(e.cls),
     });
   }
 
@@ -1245,6 +1262,7 @@ float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     float h = (aDeckT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
+    if (aDeckEnd.z < -0.5) return bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
     if (aDeckEnd.z > 0.5) {
       h = mix(bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, aDeckEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);
@@ -1315,7 +1333,7 @@ export const DECK_MATERIAL_GLSL = /* glsl */ `
       return;
     }
     if (vWallCoord.z < -1.5) {
-      outMatAlb = vec3(0.012, 0.012, 0.015);
+      outMatAlb = mix(vec3(0.004), vec3(0.15, 0.148, 0.142), clamp(vWallCoord.w, 0.0, 1.0));   // 터널 안: w = 남은 빛
       return;
     }
     outMatAlb = vec3(0.15, 0.148, 0.142);
@@ -1324,8 +1342,22 @@ export const DECK_MATERIAL_GLSL = /* glsl */ `
       float dkLanes = mod(dkCode, 8.0);
       bool dkJoin = mod(floor(dkCode / (dkX < 0.0 ? 8.0 : 16.0)), 2.0) > 0.5;
       bool dkOneway = mod(floor(dkCode / 32.0), 2.0) > 0.5, dkYellow = mod(floor(dkCode / 64.0), 2.0) > 0.5;
+      bool dkRail = mod(floor(dkCode / 512.0), 2.0) > 0.5;
       float dkRim = 1.0 - mod(floor(dkCode / (dkX < 0.0 ? 128.0 : 256.0)), 2.0);   // 다른 차도로 열린 쪽엔 갓길 선이 없음
       float dkPx = max(fwidth(vWallCoord.x), 0.02), dkPy = max(fwidth(vWallCoord.y), 0.02);
+      if (dkRail) {
+        // 자갈 도상 + 침목(0.65m 간격) + 복선 강철 레일(표준궤 1.435m)
+        float bNoise = fract(sin(dot(floor(vec2(dkX * 5.0, vWallCoord.y * 5.0)), vec2(127.1, 311.7))) * 43758.5453);
+        vec3 ballast = mix(vec3(0.11, 0.105, 0.098), vec3(0.16, 0.15, 0.14), bNoise);
+        float tieOn = smoothstep(0.45, 0.55, 1.0 - abs(fract(vWallCoord.y / 0.65) - 0.5) * 2.0 / 0.34);
+        float trackOff = dkHalf >= 2.8 ? abs(abs(dkX) - 1.9) : abs(dkX);
+        float tieMask = tieOn * (1.0 - smoothstep(1.05, 1.25, trackOff)) * (1.0 - smoothstep(180.0, 320.0, vDistM));
+        vec3 railCol = mix(ballast, vec3(0.085, 0.068, 0.055), tieMask * 0.85);
+        float railLine = 1.0 - smoothstep(0.06, 0.11 + dkPx * 0.5, abs(abs(trackOff - 0.7175)));
+        float railFade = 1.0 - smoothstep(260.0, 480.0, vDistM);
+        outMatAlb = mix(railCol, vec3(0.36, 0.37, 0.39), railLine * railFade);
+        return;
+      }
       float dkWalk = dkJoin ? 0.0 : smoothstep(dkHalf - 0.5 * dkPx, dkHalf + 0.5 * dkPx, dkA);
       float dkEdge = dkJoin ? 0.0 : clamp((0.45 + dkPx * 0.5 - abs(dkA - dkHalf - 0.2)) / dkPx, 0.0, 1.0);
       outMatAlb = mix(vec3(0.046, 0.047, 0.050), vec3(0.110, 0.108, 0.104), dkWalk);

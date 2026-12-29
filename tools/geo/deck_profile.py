@@ -17,8 +17,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 CLEAR_M = 6.0          # 아래 길 노면 → 윗길 노면 (차 높이 4.5 + 상판 두께 1.4)
 VIADUCT_M = 6.5        # 뭍 위 고가의 보통 높이
+EMBANKMENT_M = 2.8     # 성토(둑) 위 철도의 보통 높이
 GRADE = 0.07           # 교대에서 오르는 경사
 RAMP_GRADE = 0.09
+RAIL_GRADE = 0.04      # 철도 고가·교량 최대 경사
 CURVE_M = 20.0         # 교대 앞에서 경사를 서서히 주는 길이(종단 곡선)
 BEND_M = 45.0          # 이보다 짧은 물결은 펴짐
 GROUND_R_M = 40.0      # 고도 자료(표면 모델)에 섞인 다리 · 나무 · 건물을 거르려고 보는 반경
@@ -72,14 +74,21 @@ def solve_deck_profiles(
     N = len(X)
     on_deck = [False] * N
     on_core = [False] * N
+    on_emb = [False] * N
     grade = [GRADE] * N
     for ei, ids in enumerate(edge_idx):
         if ids is None or not baked[ei]:
             continue
+        is_rail = edges[ei].cls_id >= 7
+        is_emb = bool(getattr(edges[ei], "embankment", False))
         for i in ids:
             on_deck[i] = True
             on_core[i] = on_core[i] or core[ei]
-            if edges[ei].flags & flag_ramp:
+            if is_emb:
+                on_emb[i] = True
+            if is_rail:
+                grade[i] = min(grade[i], RAIL_GRADE)
+            elif edges[ei].flags & flag_ramp:
                 grade[i] = RAMP_GRADE
     pin = [i < n_nodes and pinned[i] and on_deck[i] for i in range(N)]
     # 땅: 상판 밑은 넓게(다리 자신이 자료에 섞임), 교대와 일반 도로는 좁게
@@ -197,7 +206,7 @@ def solve_deck_profiles(
                 t = max(0.0, min(1.0, ((X[i] - X[a]) * ex + (Y[i] - Y[a]) * ey) / l2))
                 d = math.hypot(X[i] - X[a] - ex * t, Y[i] - Y[a] - ey * t)
                 if (
-                    core[ej] and o.layer == e.layer and not ((e.flags | o.flags) & flag_ramp)
+                    core[ej] and o.layer == e.layer and (o.cls_id >= 7) == (e.cls_id >= 7) and not ((e.flags | o.flags) & flag_ramp)
                     and 2.0 < d < (e.width_m + o.width_m) * 0.5 + TWIN_GAP_M and 0.0 < t < 1.0
                     and abs(hx * ex + hy * ey) > 0.97 * hl * math.sqrt(l2) and (mate is None or d < mate[0])
                 ):
@@ -252,8 +261,9 @@ def solve_deck_profiles(
         K0 = (Af.T @ Af).tocsc()
         capa = np.array(cap)
         gnd = z.copy()
-        # 고가는 땅 + VIADUCT, 램프는 땅. 교대 가까이는 오를 수 있는 데까지만.
-        soft = np.where(np.array(on_core), np.minimum(gnd + VIADUCT_M, np.maximum(capa, gnd)), gnd)
+        # 고가는 땅 + VIADUCT, 성토 철도는 땅 + EMBANKMENT, 램프는 땅. 교대 가까이는 오를 수 있는 데까지만.
+        target_lift = np.where(np.array(on_emb), EMBANKMENT_M, VIADUCT_M)
+        soft = np.where(np.array(on_core), np.minimum(gnd + target_lift, np.maximum(capa, gnd)), gnd)
         ksoft = np.where(np.array(on_core), K_VIADUCT, K_GROUND) * span
         z = np.where(is_free, np.maximum(soft, gnd), gnd)
         # 여유고는 윗길과 아랫길을 잇는 용수철: 모자라면 윗길은 오르고 아래 상판은 내려옵니다(일반 도로는 못 움직임).

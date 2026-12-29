@@ -28,16 +28,18 @@ export const roadVertMain = (eyeM: string): string => /* glsl */ `
     vRoadAttr = aRoadAttr;
     vIsRoad = 1.0;
     g -= uUrbanEyeOffset;
-    if (aRoadAttr.w >= ${f(ROAD_CODE.FAR)}) {
+    float rRailBit = aRoadAttr.w >= ${f(ROAD_CODE.RAIL)} ? ${f(ROAD_CODE.RAIL)} : 0.0;
+    float rBaseCode = aRoadAttr.w - rRailBit;
+    if (rBaseCode >= ${f(ROAD_CODE.FAR)}) {
       // 먼 리본: 정점이 가운데 줄에 겹쳐 있어 옆으로 벌립니다. 화소보다 가늘면 화소만큼 넓히고 그 몫만큼 옅게.
-      float fade = floor(aRoadAttr.w / 64.0) - ${f(ROAD_CODE.FAR / 64)};
+      float fade = floor(rBaseCode / 64.0) - ${f(ROAD_CODE.FAR / 64)};
       vec2 side = vec2(cos(aRoadAttr.y), sin(aRoadAttr.y));
       float dc = max(length(g), 1.0), rad = dot(side, g / dc), up = clamp(${eyeM} / dc, 0.004, 1.0);
       float seen = sqrt(max(0.0, 1.0 - rad * rad) + rad * rad * up * up);
       float widen = clamp(0.0014 * dc / (projectionMatrix[1][1] * max(1.0, abs(aRoadAttr.x)) * seen), 1.0, 16.0);
       g += side * aRoadAttr.x * widen;
       vIsRoad = clamp(fade / 63.0, 0.0, 1.0) / widen;
-      vRoadAttr.w = aRoadAttr.w - 64.0 * fade;
+      vRoadAttr.w = rBaseCode - 64.0 * fade + rRailBit;
     }
   }
   float d = max(length(g), 0.001);
@@ -69,7 +71,11 @@ float rs_span(float x, float lo, float hi, float fw) { return rs_line(x, 0.5 * (
 float rs_dash(float x, float on, float per, float fw) {
   return mix(rs_line(mod(x, per), 0.5 * on, on, fw), on / per, smoothstep(0.5 * per, per, fw));
 }
-float rs_code() { return floor(vRoadAttr.w + 0.5); }
+float rs_code() {
+  float c = floor(vRoadAttr.w + 0.5);
+  return c >= ${f(ROAD_CODE.RAIL)} ? c - ${f(ROAD_CODE.RAIL)} : c;
+}
+bool rs_isRail() { return floor(vRoadAttr.w + 0.5) >= ${f(ROAD_CODE.RAIL)}; }
 /** x = 아스팔트, y = 보도 · 콘크리트, z = 연석(셋의 합 1). px = 가로 화소 발자국(m). */
 vec3 rs_cover(float px) {
   float c = rs_code();

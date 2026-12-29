@@ -6,6 +6,7 @@
  * 2. 차선 · 정지선 · 횡단보도는 정점에 실은 자료(가로 자리, 교차로까지 거리, 차로 수, 일방통행)로 셰이더가 그립니다 — 칠한 그림은 없습니다.
  */
 import { buildRoadGraph, type GroundRoadEdge, type RoadChain, type RoadGraph, type RoadXZ } from './roadGraph';
+import { isRailClass } from '../terrain/rdn1TileCodec';
 
 /**
  * 정점 한 개(8 float):
@@ -19,7 +20,7 @@ export const ROAD_DRAPE_BASE = -10000;
 /** 코드 비트. 차로 수는 LANES × n (0 ~ 7). */
 export const ROAD_CODE = {
   TOP: 1, WALK: 2, JUNCTION: 4, LANES: 8, ONEWAY: 64, YELLOW: 128,
-  APPROACH_POS: 256, APPROACH_NEG: 512, CROSS: 1024, STOP: 2048, OPEN_POS: 4096, OPEN_NEG: 8192, FAR: 16384,
+  APPROACH_POS: 256, APPROACH_NEG: 512, CROSS: 1024, STOP: 2048, OPEN_POS: 4096, OPEN_NEG: 8192, FAR: 16384, RAIL: 32768,
 } as const;
 /** 도로 밑 땅을 노면보다 낮추는 깊이(m) — 땅 메시가 노면을 뚫지 않을 만큼 */
 const CUT_M = 0.2;
@@ -388,7 +389,10 @@ export function* buildNearRoadMesh(input: RoadSurfaceInput, w: RoadMeshWriter): 
       const a = clamp((r.s - s0) / 12, 0, 1), b = clamp((s1 - r.s) / 12, 0, 1);
       return r.half + (endHalf[0] - c.half) * (1 - a) + (endHalf[1] - c.half) * (1 - b);
     };
-    const base0 = ROAD_CODE.TOP + ROAD_CODE.LANES * Math.min(7, c.lanes) + (c.oneway ? ROAD_CODE.ONEWAY : 0) + (input.yellow ? ROAD_CODE.YELLOW : 0);
+    const isRail = isRailClass(c.cls);
+    const base0 = isRail
+      ? ROAD_CODE.TOP + ROAD_CODE.RAIL
+      : ROAD_CODE.TOP + ROAD_CODE.LANES * Math.min(7, c.lanes) + (c.oneway ? ROAD_CODE.ONEWAY : 0) + (input.yellow ? ROAD_CODE.YELLOW : 0);
     const far1 = (m1?.stop || m1?.cross) ?? false, far0 = (m0?.stop || m0?.cross) ?? false;
     const midS = far0 && far1 ? (s0 + s1) / 2 : far0 ? s1 + 1 : s0 - 1;
     /** 지난 칸의 끝 정점(같은 코드면 이어 씀) */

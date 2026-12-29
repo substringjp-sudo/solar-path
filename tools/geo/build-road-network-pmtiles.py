@@ -121,9 +121,15 @@ CLASS_TO_ID = {
     "tertiary": 4,
     "minor": 5,
     "service": 6,
+    "rail": 7,
+    "subway": 8,
+    "light_rail": 9,
+    "monorail": 10,
+    "tram": 11,
 }
 ID_TO_CLASS = {v: k for k, v in CLASS_TO_ID.items()}
-VIADUCT_CLASS_IDS = {0, 1, 2, 3, 4}  # motorway..tertiary
+RAIL_CLASS_IDS = {7, 8, 9, 10, 11}
+VIADUCT_CLASS_IDS = {0, 1, 2, 3, 4, 7, 8, 9, 10, 11}  # motorway..tertiary + railways
 
 ROAD_WIDTH_M = {
     "motorway": 24.0,
@@ -133,6 +139,11 @@ ROAD_WIDTH_M = {
     "tertiary": 10.0,
     "minor": 7.0,
     "service": 5.0,
+    "rail": 4.5,
+    "subway": 4.4,
+    "light_rail": 4.0,
+    "monorail": 3.4,
+    "tram": 3.4,
 }
 
 ROAD_MAX_GRADE = {
@@ -143,6 +154,11 @@ ROAD_MAX_GRADE = {
     4: 0.14,  # tertiary
     5: 0.18,  # minor
     6: 0.22,  # service
+    7: 0.035, # rail
+    8: 0.04,  # subway
+    9: 0.05,  # light_rail
+    10: 0.06, # monorail
+    11: 0.06, # tram
 }
 
 HW_CLASS_MAP = {
@@ -162,6 +178,15 @@ HW_CLASS_MAP = {
     "road": "minor",
 }
 
+RAIL_CLASS_MAP = {
+    "rail": "rail",
+    "subway": "subway",
+    "light_rail": "light_rail",
+    "monorail": "monorail",
+    "tram": "tram",
+    "narrow_gauge": "rail",
+}
+
 BRIDGE_STRUCT_TO_ID = {
     "beam": 0,
     "arch": 1,
@@ -178,6 +203,7 @@ PROP_LINE_NOISE_TUNNEL = 2
 PROP_LINE_RETAINING_WALL = 3
 PROP_LINE_GUARD_RAIL = 4
 PROP_LINE_JERSEY_BARRIER = 5
+PROP_LINE_PLATFORM = 6
 
 PROP_PT_TOLL_BOOTH = 1
 PROP_PT_GANTRY = 2
@@ -185,6 +211,7 @@ PROP_PT_GANTRY = 2
 LAYER_STEP_M = 7.0
 MIN_VIADUCT_WIDTH_M = 6.0
 MIN_RAMP_WIDTH_M = 3.5
+MIN_RAIL_WIDTH_M = 3.0
 DECK_RESAMPLE_M = 12.0
 MAX_BANK_DEG = 5.5
 
@@ -213,6 +240,8 @@ class RoadEdge:
     banks_deg: Optional[List[float]] = None
     # RDN1 v3: 0=beam, 1=arch, 2=truss, 3=cable-stayed, 4=suspension
     bridge_struct: int = 0
+    # In-memory only: OSM embankment=yes on rail (low raised earth deck)
+    embankment: bool = False
 
 
 @dataclass
@@ -670,9 +699,12 @@ def _is_core_elevated_deck(width_m: float, cls_id: int, flags: int, layer: int) 
         return False
     is_bridge = (flags & FLAG_BRIDGE) != 0
     is_ramp = (flags & FLAG_RAMP) != 0
+    is_rail = cls_id in RAIL_CLASS_IDS
     is_elev = is_bridge or layer >= 1
     if not is_elev:
         return False
+    if is_rail:
+        return is_bridge or width_m >= MIN_RAIL_WIDTH_M
     fits_width = (is_ramp or cls_id in VIADUCT_CLASS_IDS) and (
         width_m >= MIN_RAMP_WIDTH_M if is_ramp else width_m >= MIN_VIADUCT_WIDTH_M
     )
@@ -711,22 +743,25 @@ def _solve_global_3d_network(
     m_lon = 111320.0 * max(0.1, math.cos(math.radians(ref_lat)))
     bucket_deg = 0.000018  # ~2m
 
-    # 0) T/Y 분기점 분할: 다른 비터널 엣지의 끝점이 중간 정점(2.5m 이내)에 닿으면 분할해 위상 단절 방지
-    end_buckets: Dict[Tuple[int, int], List[Tuple[float, float]]] = defaultdict(list)
+    # 0) T/Y 분기점 분할: 다른 비터널 엣지의 끝점이 중간 정점(2.5m 이내)에 닿으면 분할해 위상 단절 방지 (철도·도로 분리)
+    end_buckets: Dict[Tuple[int, int, bool], List[Tuple[float, float]]] = defaultdict(list)
     for item in raw_edges:
-        flags_0, pts_0 = item[2], item[5]
+        cls_0, flags_0, pts_0 = item[1], item[2], item[5]
         if (flags_0 & FLAG_TUNNEL) != 0 or len(pts_0) < 2:
             continue
+        is_rail_0 = cls_0 in RAIL_CLASS_IDS
         for ep in (pts_0[0], pts_0[-1]):
-            end_buckets[(int(round(ep[0] / bucket_deg)), int(round(ep[1] / bucket_deg)))].append((ep[0], ep[1]))
+            end_buckets[(int(round(ep[0] / bucket_deg)), int(round(ep[1] / bucket_deg)), is_rail_0)].append((ep[0], ep[1]))
 
     split_raw_edges: List[Tuple] = []
     for item in raw_edges:
         width_m, cls_id, flags, lanes, layer, pts = item[:6]
         bstruct = int(item[6]) if len(item) >= 7 else 0
+        is_emb = bool(item[7]) if len(item) >= 8 else False
         if (flags & FLAG_TUNNEL) != 0 or len(pts) < 3:
-            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct))
+            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb))
             continue
+        is_rail_e = cls_id in RAIL_CLASS_IDS
         cut_idxs: List[int] = [0]
         for k in range(1, len(pts) - 1):
             lat_k, lon_k = pts[k][0], pts[k][1]
@@ -735,7 +770,7 @@ def _solve_global_3d_network(
             hit = False
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
-                    cand_list = end_buckets.get((bx + dx, by + dy))
+                    cand_list = end_buckets.get((bx + dx, by + dy, is_rail_e))
                     if not cand_list:
                         continue
                     for clat, clon in cand_list:
@@ -750,41 +785,42 @@ def _solve_global_3d_network(
                 cut_idxs.append(k)
         cut_idxs.append(len(pts) - 1)
         if len(cut_idxs) == 2:
-            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct))
+            split_raw_edges.append((width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb))
         else:
             for ci in range(len(cut_idxs) - 1):
                 sub = pts[cut_idxs[ci] : cut_idxs[ci + 1] + 1]
                 if len(sub) >= 2:
-                    split_raw_edges.append((width_m, cls_id, flags, lanes, layer, sub, bstruct))
+                    split_raw_edges.append((width_m, cls_id, flags, lanes, layer, sub, bstruct, is_emb))
 
-    # 1) 공간+layer 기반 초기 노드 생성 (u_idx, v_idx는 전역 int, 65535 제한 없음)
-    key_to_nid: Dict[Tuple[int, int, int], int] = {}
+    # 1) 공간+layer+철도여부 기반 초기 노드 생성 (철도와 도로 노드는 병합하지 않음)
+    key_to_nid: Dict[Tuple[int, int, int, bool], int] = {}
     juncs: List[RoadJunction] = []
-    # 같은 2m 평면 버킷에 속하는 노드 목록 (고가 시·종점 접속 램프 매칭용)
-    pos_to_nids: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    # 같은 2m 평면 버킷에 속하는 노드 목록 (고가 시·종점 접속 램프 매칭용, 철도·도로 분리)
+    pos_to_nids: Dict[Tuple[int, int, bool], List[int]] = defaultdict(list)
 
-    def get_node(lat: float, lon: float, layer_key: int) -> int:
+    def get_node(lat: float, lon: float, layer_key: int, is_rail: bool) -> int:
         bx = int(round(lat / bucket_deg))
         by = int(round(lon / bucket_deg))
-        k = (bx, by, layer_key)
+        k = (bx, by, layer_key, is_rail)
         nid = key_to_nid.get(k)
         if nid is None:
             nid = len(juncs)
             key_to_nid[k] = nid
             juncs.append(RoadJunction(lat=lat, lon=lon, degree=0))
-            pos_to_nids[(bx, by)].append(nid)
+            pos_to_nids[(bx, by, is_rail)].append(nid)
         return nid
 
     edges: List[RoadEdge] = []
     core_elev: List[bool] = []
     for item in split_raw_edges:
-        width_m, cls_id, flags, lanes, layer, pts, bstruct = item
+        width_m, cls_id, flags, lanes, layer, pts, bstruct, is_emb = item
         if len(pts) < 2:
             continue
-        is_core = _is_core_elevated_deck(width_m, cls_id, flags, layer)
-        eff_layer = max(1, min(3, layer)) if is_core else (0 if (flags & FLAG_TUNNEL) == 0 else -1)
-        un = get_node(pts[0][0], pts[0][1], eff_layer)
-        vn = get_node(pts[-1][0], pts[-1][1], eff_layer)
+        is_core = _is_core_elevated_deck(width_m, cls_id, flags, layer) or (is_emb and (flags & FLAG_TUNNEL) == 0)
+        is_rail = cls_id in RAIL_CLASS_IDS
+        eff_layer = max(1, min(3, layer)) if (is_core and not is_emb) else (0 if (flags & FLAG_TUNNEL) == 0 else -1)
+        un = get_node(pts[0][0], pts[0][1], eff_layer, is_rail)
+        vn = get_node(pts[-1][0], pts[-1][1], eff_layer, is_rail)
         edges.append(RoadEdge(
             u_node=un,
             v_node=vn,
@@ -795,6 +831,7 @@ def _solve_global_3d_network(
             layer=layer,
             pts=pts,
             bridge_struct=bstruct,
+            embankment=is_emb,
         ))
         core_elev.append(is_core)
 
@@ -840,16 +877,16 @@ def _solve_global_3d_network(
             all_dirs_cache[n] = d
         return d
 
-    for (bx, by), nids in pos_to_nids.items():
+    for (bx, by, is_rail_b), nids in pos_to_nids.items():
         elev_here = [n for n in nids if is_elev_nid[n]]
         if not elev_here:
             continue
-        # 3x3 인접 버킷의 후보 노드 수집 (2.5m 이내)
+        # 3x3 인접 버킷의 후보 노드 수집 (2.5m 이내, 같은 철도/도로 도메인 내)
         cand_elev: List[int] = []
         cand_gnd: List[int] = []
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                nb_nids = pos_to_nids.get((bx + dx, by + dy))
+                nb_nids = pos_to_nids.get((bx + dx, by + dy, is_rail_b))
                 if not nb_nids:
                     continue
                 for cn in nb_nids:
@@ -1045,14 +1082,16 @@ def _solve_global_3d_network(
 
     # 6c) 평지 지하차도(flat-ground underpass) vs 산악 터널 분류 및 진입부 침하(depressed) 승격
     UNDERPASS_DEPTH_M = 4.8
-    UNDERPASS_RAMP_LEN_M = 45.0
+    UNDERPASS_RAMP_LEN_M = 90.0   # 가장 가파른 곳이 8 % (= 1.5 · 깊이 / 길이). 갈림길까지가 더 짧으면 거기까지
     UNDERPASS_MIN_LEN_M = 14.0
+    UNDERPASS_INNER_M = 60.0      # 입구가 교차로에 붙어 땅 위에서 내려갈 자리가 없으면 터널 쪽에서 내려가는 길이
     UNDERPASS_RESAMPLE_M = 6.0
     UNDERPASS_MOUNTAIN_RISE_M = 4.5
 
     gnd_end_buckets: Dict[Tuple[int, int], List[Tuple[int, bool]]] = defaultdict(list)
     for ei, e in enumerate(edges):
-        if baked_deck[ei] or (e.flags & FLAG_TUNNEL) != 0 or e.width_m < 5.5 or len(e.pts) < 2:
+        min_w = MIN_RAIL_WIDTH_M if e.cls_id in RAIL_CLASS_IDS else 5.5
+        if baked_deck[ei] or (e.flags & FLAG_TUNNEL) != 0 or e.width_m < min_w or len(e.pts) < 2:
             continue
         p0, p1 = e.pts[0], e.pts[-1]
         gnd_end_buckets[(int(round(p0[0] / bucket_deg)), int(round(p0[1] / bucket_deg)))].append((ei, True))
@@ -1076,42 +1115,20 @@ def _solve_global_3d_network(
             acc += seg
         return (ordered[-1][0], ordered[-1][1])
 
-    def _split_pts_at_dist(
-        pts_seq: Sequence[Tuple[float, float, Optional[float]]],
-        from_start: bool,
-        cut_d: float,
-    ) -> Tuple[List[Tuple[float, float, Optional[float]]], List[Tuple[float, float, Optional[float]]], Tuple[float, float]]:
-        ordered = list(pts_seq) if from_start else list(reversed(pts_seq))
-        inner: List[Tuple[float, float, Optional[float]]] = [ordered[0]]
-        outer: List[Tuple[float, float, Optional[float]]] = []
-        split_ll = (ordered[-1][0], ordered[-1][1])
-        acc = 0.0
-        did_split = False
-        for kk in range(1, len(ordered)):
-            a, b = ordered[kk - 1], ordered[kk]
-            seg = math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
-            if not did_split and seg > 1e-3 and acc + seg >= cut_d:
-                frac = (cut_d - acc) / seg
-                slat = a[0] + (b[0] - a[0]) * frac
-                slon = a[1] + (b[1] - a[1]) * frac
-                split_ll = (slat, slon)
-                sp = (slat, slon, None)
-                inner.append(sp)
-                outer.append(sp)
-                outer.append(b)
-                did_split = True
-            elif not did_split:
-                inner.append(b)
-            else:
-                outer.append(b)
-            acc += seg
-        if not from_start:
-            inner.reverse()
-            outer.reverse()
-        return inner, outer, split_ll
+    node_arms: Dict[int, List[Tuple[int, bool]]] = defaultdict(list)
+    for ei, e in enumerate(edges):
+        node_arms[e.u_node].append((ei, True))
+        node_arms[e.v_node].append((ei, False))
 
-    promoted_underpass: set[int] = set()
-    new_outer_edges: List[RoadEdge] = []
+    def _can_sink(ei: int) -> bool:
+        e = edges[ei]
+        min_w = MIN_RAIL_WIDTH_M if e.cls_id in RAIL_CLASS_IDS else 5.5
+        return not baked_deck[ei] and not e.flags & (FLAG_TUNNEL | FLAG_BRIDGE) and e.width_m >= min_w and len(e.pts) >= 2
+
+    # 엣지 → [(입구에 가까운 끝이 시작점인가, 그 끝까지 이미 내려온 거리, 진입로 전체 길이, 입구 노드, 입구 땅 높이)]
+    sink: Dict[int, List[Tuple[bool, float, float]]] = defaultdict(list)
+    started: set[Tuple[int, bool]] = set()
+    inner_n = 0
     n_orig_edges = len(edges)
     for t_ei in range(n_orig_edges):
         t_e = edges[t_ei]
@@ -1148,12 +1165,13 @@ def _solve_global_3d_network(
             bx = int(round(tn_pt[0] / bucket_deg))
             by = int(round(tn_pt[1] / bucket_deg))
             matched_ground: List[Tuple[int, bool]] = []
+            t_is_rail = t_e.cls_id in RAIL_CLASS_IDS
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     for g_ei, g_at_start in gnd_end_buckets.get((bx + dx, by + dy), ()):
-                        if g_ei in promoted_underpass:
-                            continue
                         g_e = edges[g_ei]
+                        if (g_e.cls_id in RAIL_CLASS_IDS) != t_is_rail:
+                            continue
                         gp = g_e.pts[0] if g_at_start else g_e.pts[-1]
                         if math.hypot((gp[0] - tn_pt[0]) * m_lat, (gp[1] - tn_pt[1]) * m_lon) > 3.5:
                             continue
@@ -1166,83 +1184,132 @@ def _solve_global_3d_network(
             if not matched_ground:
                 continue
 
+            # 입구 점이 곧 교차로면(가로지르는 땅 도로가 같은 점에 있음) 그 자리는 땅 높이여야 함 → 터널 쪽에서 내려감
+            hit = {g for g, _ in matched_ground}
+            cross = any(i != t_ei and i not in hit and not edges[i].flags & FLAG_TUNNEL and edges[i].width_m >= 5.5 for i, _ in node_arms[tn_nid])
+            room = _edge_length_m(t_e.pts, m_lat, m_lon)
+            if cross:
+                inner = min(UNDERPASS_INNER_M, 0.45 * room)
+                if inner < UNDERPASS_MIN_LEN_M:
+                    continue
+                q = t_e.pts if t_at_start else t_e.pts[::-1]
+                cut = _sample_along_pts(q, True, inner)
+                near, far, run = [q[0]], [(cut[0], cut[1], None)], 0.0
+                for a, b in zip(q, q[1:]):
+                    run += math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
+                    if run < inner - 0.5:
+                        near.append(b)
+                    elif run > inner + 0.5 or b is q[-1]:
+                        far.append(b)
+                near.append((cut[0], cut[1], None))
+                nid = len(juncs)
+                juncs.append(RoadJunction(lat=cut[0], lon=cut[1], elev_m=dem_portal - UNDERPASS_DEPTH_M, degree=2))
+                t_e.pts = far if t_at_start else far[::-1]
+                if t_at_start:
+                    t_e.u_node = nid
+                else:
+                    t_e.v_node = nid
+                t_e.lifts, t_e.banks_deg = [0.0] * len(t_e.pts), [0.0] * len(t_e.pts)
+                edges.append(RoadEdge(
+                    u_node=tn_nid if t_at_start else nid, v_node=nid if t_at_start else tn_nid, width_m=t_e.width_m, cls_id=t_e.cls_id,
+                    flags=t_e.flags & ~FLAG_TUNNEL, lanes=t_e.lanes, layer=0, pts=near if t_at_start else near[::-1], bridge_struct=0,
+                ))
+                sink[len(edges) - 1].append((not t_at_start, 0.0, inner))
+                inner_n += 1
+                continue
+
             for g_ei, g_at_start in matched_ground:
-                if g_ei in promoted_underpass:
+                if (g_ei, g_at_start) in started or not _can_sink(g_ei):
                     continue
-                g_e = edges[g_ei]
-                g_len = _edge_length_m(g_e.pts, m_lat, m_lon)
-                if g_len < UNDERPASS_MIN_LEN_M:
+                # 입구에서 땅 위로: 갈림길을 만나기 전까지 이어지는 길을 모두 진입로로 씀
+                chain, run, ei, st = [], 0.0, g_ei, g_at_start
+                while True:
+                    chain.append((ei, st, run))
+                    run += _edge_length_m(edges[ei].pts, m_lat, m_lon)
+                    nxt = [x for x in node_arms[edges[ei].v_node if st else edges[ei].u_node] if x[0] != ei]
+                    if run >= UNDERPASS_RAMP_LEN_M or len(nxt) != 1 or not _can_sink(nxt[0][0]) or any(nxt[0][0] == c[0] for c in chain):
+                        break
+                    ei, st = nxt[0]
+                if run < UNDERPASS_MIN_LEN_M:
                     continue
-                promoted_underpass.add(g_ei)
+                started.add((g_ei, g_at_start))
+                ramp = min(run, UNDERPASS_RAMP_LEN_M)
+                for ei, st, d0 in chain:
+                    sink[ei].append((st, d0, ramp))
+                juncs[tn_nid].elev_m = dem_portal - UNDERPASS_DEPTH_M
+                juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = dem_portal - UNDERPASS_DEPTH_M
 
-                # 진입부가 45m보다 길면 포탈에서 45m 지점에서 분할해 바깥쪽은 지상 도로로 보존
-                if g_len > UNDERPASS_RAMP_LEN_M + 2.0:
-                    inner_pts, outer_pts, split_ll = _split_pts_at_dist(g_e.pts, g_at_start, UNDERPASS_RAMP_LEN_M)
-                    if len(inner_pts) >= 2 and len(outer_pts) >= 2:
-                        sp_dem = dem_sampler.sample(split_ll[0], split_ll[1])
-                        if sp_dem is None or not math.isfinite(sp_dem):
-                            sp_dem = dem_portal
-                        sp_nid = len(juncs)
-                        juncs.append(RoadJunction(lat=split_ll[0], lon=split_ll[1], elev_m=sp_dem, degree=2))
-                        outer_out: List[Tuple[float, float, Optional[float]]] = []
-                        for olat, olon, old_oz in outer_pts:
-                            oz = old_oz if old_oz is not None else dem_sampler.sample(olat, olon)
-                            outer_out.append((olat, olon, oz if (oz is not None and math.isfinite(oz)) else sp_dem))
-                        if g_at_start:
-                            outer_u, outer_v = sp_nid, g_e.v_node
-                            g_e.v_node = sp_nid
-                        else:
-                            outer_u, outer_v = g_e.u_node, sp_nid
-                            g_e.u_node = sp_nid
-                        new_outer_edges.append(RoadEdge(
-                            u_node=outer_u,
-                            v_node=outer_v,
-                            width_m=g_e.width_m,
-                            cls_id=g_e.cls_id,
-                            flags=g_e.flags,
-                            lanes=g_e.lanes,
-                            layer=g_e.layer,
-                            pts=outer_out,
-                            lifts=[0.0] * len(outer_out),
-                            banks_deg=[0.0] * len(outer_out),
-                            bridge_struct=0,
-                        ))
-                        g_e.pts = inner_pts
+    print(f"[deck] 지하차도 진입로 {len(started):,}, 교차로에 붙어 터널 쪽에서 내려가는 곳 {inner_n:,}")
+    new_edges: List[RoadEdge] = []
+    for ei, src in sink.items():
+        e = edges[ei]
+        L = _edge_length_m(e.pts, m_lat, m_lon)
+        # 내려가는 구간(시작점부터 잰 거리)과 그대로 땅 위인 구간으로 나눔
+        spans = sorted((0.0, min(L, r - d0)) if st else (max(0.0, L - (r - d0)), L) for st, d0, r in src)
+        cuts, low = [], []
+        for a, b in spans:
+            if b - a < 2.0:
+                continue
+            if low and a <= low[-1][1] + 6.0:
+                low[-1][1] = max(low[-1][1], b)
+            else:
+                low.append([a, b])
+        if not low:
+            continue
+        if low[0][0] < 6.0:
+            low[0][0] = 0.0
+        if low[-1][1] > L - 6.0:
+            low[-1][1] = L
+        at = 0.0
+        for a, b in low:
+            if a > at:
+                cuts.append((at, a, False))
+            cuts.append((a, b, True))
+            at = b
+        if at < L:
+            cuts.append((at, L, False))
 
-                # 지하차도 진입 램프 6m 간격 리샘플링 + smoothstep 0m → -4.8m 침하
-                rpts = _resample_pts_ll(g_e.pts, UNDERPASS_RESAMPLE_M, m_lat, m_lon)
-                rn = len(rpts)
-                rcum = [0.0] * rn
-                for kk in range(1, rn):
-                    rcum[kk] = rcum[kk - 1] + math.hypot(
-                        (rpts[kk][0] - rpts[kk - 1][0]) * m_lat,
-                        (rpts[kk][1] - rpts[kk - 1][1]) * m_lon,
-                    )
-                rtot = rcum[-1] if rcum[-1] > 1e-3 else 1.0
-                dep_pts: List[Tuple[float, float, Optional[float]]] = []
-                for kk, (plat, plon, _oz) in enumerate(rpts):
-                    # t=0: 지상 끝, t=1: 터널 포탈 끝
-                    t_ramp = (1.0 - rcum[kk] / rtot) if g_at_start else (rcum[kk] / rtot)
-                    t_ramp = max(0.0, min(1.0, t_ramp))
-                    st = t_ramp * t_ramp * (3.0 - 2.0 * t_ramp)
-                    gz = dem_sampler.sample(plat, plon)
-                    if gz is None or not math.isfinite(gz):
-                        gz = dem_portal
-                    dep_pts.append((plat, plon, gz - UNDERPASS_DEPTH_M * st))
+        def depth_at(s_m: float) -> float:
+            best = 0.0
+            for st, d0, r in src:
+                t = max(0.0, min(1.0, 1.0 - (d0 + (s_m if st else L - s_m)) / r))
+                best = max(best, t * t * (3.0 - 2.0 * t))
+            return UNDERPASS_DEPTH_M * best
 
-                g_e.pts = dep_pts
-                g_e.lifts = [0.0] * rn
-                g_e.banks_deg = [0.0] * rn
-                g_e.flags = (g_e.flags | FLAG_BAKED_DECK | FLAG_NO_SIDEWALK) & ~(FLAG_TUNNEL | FLAG_BRIDGE)
-                g_e.layer = -1
-
-                submerged_z = dem_portal - UNDERPASS_DEPTH_M
-                juncs[tn_nid].elev_m = submerged_z
-                g_portal_nid = g_e.u_node if g_at_start else g_e.v_node
-                juncs[g_portal_nid].elev_m = submerged_z
-
-    if new_outer_edges:
-        edges.extend(new_outer_edges)
+        cum = [0.0]
+        for p, q in zip(e.pts, e.pts[1:]):
+            cum.append(cum[-1] + math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon))
+        parts, left = [], e.u_node
+        for z, (a, b, sunk) in enumerate(cuts):
+            inner = [(e.pts[k][0], e.pts[k][1]) for k in range(len(cum)) if a + 0.5 < cum[k] < b - 0.5]
+            pa = (e.pts[0][0], e.pts[0][1]) if a <= 0 else _sample_along_pts(e.pts, True, a)
+            pb = (e.pts[-1][0], e.pts[-1][1]) if b >= L else _sample_along_pts(e.pts, True, b)
+            pts: List[Tuple[float, float, Optional[float]]] = [(la, lo, None) for la, lo in [pa, *inner, pb]]
+            deep = [0.0] * len(pts)
+            if sunk:
+                pts = _resample_pts_ll(pts, UNDERPASS_RESAMPLE_M, m_lat, m_lon)
+                run, deep = a, [depth_at(a)]
+                for p, q in zip(pts, pts[1:]):
+                    run += math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon)
+                    deep.append(depth_at(min(b, run)))
+            out_pts = []
+            for (la, lo, _z), d in zip(pts, deep):
+                gz = dem_sampler.sample(la, lo)
+                out_pts.append((la, lo, (gz if gz is not None and math.isfinite(gz) else 0.0) - d))
+            right = e.v_node
+            if z < len(cuts) - 1:
+                right = len(juncs)
+                juncs.append(RoadJunction(lat=pb[0], lon=pb[1], elev_m=out_pts[-1][2], degree=2))
+            # 지하차도의 lifts 는 땅에서 내려간 깊이(m). 화면에서는 그때 그려지는 땅에서 이만큼 아래에 놓음
+            parts.append(RoadEdge(
+                u_node=left, v_node=right, width_m=e.width_m, cls_id=e.cls_id,
+                flags=(e.flags | FLAG_BAKED_DECK | FLAG_NO_SIDEWALK) if sunk else e.flags,
+                lanes=e.lanes, layer=-1 if sunk else e.layer, pts=out_pts, lifts=deep, banks_deg=[0.0] * len(out_pts), bridge_struct=0,
+            ))
+            left = right
+        edges[ei] = parts[0]
+        new_edges += parts[1:]
+    edges.extend(new_edges)
 
     return juncs, edges
 
@@ -1541,9 +1608,11 @@ def _overview_network(
     터널은 땅 위에 없으므로 뺍니다. 상판의 절대 고도와 띄움은 남은 점에 그대로 실립니다.
     """
     max_cls = CLASS_TO_ID[lowest_cls]
+    # 먼 거리 개요에도 주요 철도(z11: 일반철도+지하철, z9: 일반철도) 포함
+    rail_keep = (7, 8) if max_cls >= CLASS_TO_ID["tertiary"] else (7,)
     sel = [
         e for e in edges
-        if e.cls_id <= max_cls and len(e.pts) >= 2 and not (e.flags & FLAG_TUNNEL) and (keep_ramps or not (e.flags & FLAG_RAMP))
+        if (e.cls_id <= max_cls or e.cls_id in rail_keep) and len(e.pts) >= 2 and not (e.flags & FLAG_TUNNEL) and (keep_ramps or not (e.flags & FLAG_RAMP))
     ]
     if not sel:
         return [], []
@@ -1686,14 +1755,15 @@ def _extract_from_mvt(
             if cls == "service" or cls not in CLASS_TO_ID:
                 continue
             cls_id = CLASS_TO_ID[cls]
+            is_rail = cls_id in RAIL_CLASS_IDS
             br = str(props.get("brunnel") or "")
-            is_ramp = props.get("ramp") in (1, "1", True)
+            is_ramp = (not is_rail) and props.get("ramp") in (1, "1", True)
             raw_w = _parse_float(props.get("width")) or ROAD_WIDTH_M.get(cls, 7.0)
             if is_ramp:
                 raw_w = min(raw_w, 8.5 if cls == "motorway" else 8.0 if cls == "trunk" else 7.5)
-            lanes = int(round(_parse_float(props.get("lanes")) or 0))
+            lanes = 0 if is_rail else int(round(_parse_float(props.get("lanes")) or 0))
             layer = max(-5, min(5, int(round(_parse_float(props.get("layer")) or 0))))
-            oneway_v = _parse_float(props.get("oneway")) or 0
+            oneway_v = 0 if is_rail else (_parse_float(props.get("oneway")) or 0)
             flags = 0
             if br == "bridge" and layer >= 0:
                 flags |= FLAG_BRIDGE
@@ -1701,7 +1771,7 @@ def _extract_from_mvt(
                 flags |= FLAG_TUNNEL
             if is_ramp:
                 flags |= FLAG_RAMP
-            if cls in ("motorway", "trunk") or is_ramp:
+            if is_rail or cls in ("motorway", "trunk") or is_ramp:
                 flags |= FLAG_NO_SIDEWALK
             if oneway_v == 1:
                 flags |= FLAG_ONEWAY
@@ -1767,6 +1837,7 @@ def _extract_from_pbf(
         subprocess.run([
             osmium, "tags-filter", "--overwrite", str(src),
             "w/highway",
+            "w/railway=rail,subway,light_rail,monorail,tram,narrow_gauge,platform",
             "w/wall=noise_barrier",
             "w/barrier=noise_barrier,retaining_wall,guard_rail,jersey_barrier,toll_booth",
             "w/noise_barrier",
@@ -1834,6 +1905,33 @@ def _extract_from_pbf(
                     if hw not in HW_CLASS_MAP:
                         continue
 
+                # 1b) 철도 승강장(railway=platform): 지상·고가 승강장만 추출 (지하 승강장 제외)
+                rw_early = str(tags.get("railway") or "").strip().lower()
+                if rw_early == "platform":
+                    loc_p = str(tags.get("location") or "").strip().lower()
+                    layer_p = int(round(_parse_float(tags.get("layer")) or 0))
+                    if tn in ("yes", "true", "1") or loc_p == "underground" or layer_p < 0:
+                        continue
+                    h_plat = max(0.5, min(2.0, _parse_float(tags.get("height")) or 1.1))
+                    if gtype == "LineString":
+                        coords_p = geom.get("coordinates") or []
+                        p_pts = [(float(c[1]), float(c[0]), None) for c in coords_p if len(c) >= 2]
+                        if len(p_pts) >= 2:
+                            raw_prop_lines.append(PropLine(kind=PROP_LINE_PLATFORM, height_m=h_plat, pts=p_pts))
+                    elif gtype == "Polygon":
+                        rings = geom.get("coordinates") or []
+                        if rings and len(rings[0]) >= 4:
+                            p_pts = [(float(c[1]), float(c[0]), None) for c in rings[0] if len(c) >= 2]
+                            if len(p_pts) >= 4:
+                                raw_prop_lines.append(PropLine(kind=PROP_LINE_PLATFORM, height_m=h_plat, pts=p_pts))
+                    elif gtype == "MultiPolygon":
+                        for poly in (geom.get("coordinates") or []):
+                            if poly and len(poly[0]) >= 4:
+                                p_pts = [(float(c[1]), float(c[0]), None) for c in poly[0] if len(c) >= 2]
+                                if len(p_pts) >= 4:
+                                    raw_prop_lines.append(PropLine(kind=PROP_LINE_PLATFORM, height_m=h_plat, pts=p_pts))
+                    continue
+
                 if gtype != "LineString":
                     continue
                 coords = geom.get("coordinates") or []
@@ -1889,6 +1987,45 @@ def _extract_from_pbf(
                         raw_prop_lines.append(PropLine(kind=PROP_LINE_NOISE_TUNNEL, height_m=h_val, pts=pts))
                     continue
 
+                # 2b) 철도 본선/도시철도/경전철/모노레일/트램
+                rw = str(tags.get("railway") or "").strip().lower()
+                if rw in RAIL_CLASS_MAP and str(tags.get("area") or "").lower() != "yes":
+                    if str(tags.get("disused") or "").lower() == "yes" or str(tags.get("abandoned") or "").lower() == "yes":
+                        continue
+                    rcls = RAIL_CLASS_MAP[rw]
+                    rcls_id = CLASS_TO_ID[rcls]
+                    br = str(tags.get("bridge") or "").strip().lower()
+                    cv = str(tags.get("covered") or "").strip().lower()
+                    loc = str(tags.get("location") or "").strip().lower()
+                    layer = max(-5, min(5, int(round(_parse_float(tags.get("layer")) or 0))))
+                    rflags = FLAG_NO_SIDEWALK
+                    if br in ("yes", "true", "1", "viaduct", "cantilever", "trestle") and layer >= 0:
+                        rflags |= FLAG_BRIDGE
+                    elif (
+                        tn in ("yes", "true", "1", "building_passage", "avalanche_protector")
+                        or cv in ("yes", "true", "1")
+                        or loc == "underground"
+                        or layer < 0
+                    ):
+                        rflags |= FLAG_TUNNEL
+                    tracks = int(round(_parse_float(tags.get("tracks")) or 1))
+                    svc = str(tags.get("service") or "").strip().lower()
+                    raw_w = _parse_float(tags.get("width"))
+                    if raw_w is None:
+                        if tracks >= 2:
+                            raw_w = min(18.0, tracks * 3.8)
+                        elif svc in ("yard", "siding", "spur", "crossover"):
+                            raw_w = 3.8
+                        else:
+                            raw_w = ROAD_WIDTH_M.get(rcls, 4.4)
+                    emb_flag = str(tags.get("embankment") or "").strip().lower() == "yes"
+                    is_emb_rail = emb_flag and (rflags & (FLAG_TUNNEL | FLAG_BRIDGE)) == 0 and layer == 0
+                    bstruct = _parse_bridge_struct(tags.get("bridge:structure")) if ((rflags & FLAG_BRIDGE) or layer >= 1) else 0
+                    lat_sum += pts[0][0]
+                    lat_cnt += 1
+                    raw_edges.append((raw_w, rcls_id, rflags, 0, layer, pts, bstruct, is_emb_rail))
+                    continue
+
                 # 3) 독립 선형 구조물 (방음벽 · 방음터널 · 옹벽 · 가드레일 · 중앙분리대)
                 pl_kind = 0
                 h_default = 3.0
@@ -1918,7 +2055,9 @@ def _extract_from_pbf(
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
     depressed_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0)
     bstruct_cnt = sum(1 for e in edges if e.bridge_struct != 0)
-    print(f"[rdn1] 글로벌 풀이 완료: 교차점={len(juncs):,}, 3D 상판={baked_cnt:,} (램프={ramp_baked_cnt:,}, 지하차도 진입부={depressed_cnt:,}, 특수교량={bstruct_cnt:,})")
+    rail_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS)
+    rail_baked_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS and (e.flags & FLAG_BAKED_DECK) != 0)
+    print(f"[rdn1] 글로벌 풀이 완료: 교차점={len(juncs):,}, 3D 상판={baked_cnt:,} (램프={ramp_baked_cnt:,}, 지하차도 진입부={depressed_cnt:,}, 특수교량={bstruct_cnt:,}) | 철도={rail_cnt:,} (3D 철도상판={rail_baked_cnt:,})")
     baked_plines, baked_ppts = _bake_road_props(edges, raw_prop_lines, raw_prop_points, dem_sampler, ref_lat)
     print(f"[rdn1] 도로 부속 구조물 베이크 완료: 선형={len(baked_plines):,}, 점형={len(baked_ppts):,}")
     has_z = dem_sampler is not None and any(j.elev_m is not None for j in juncs)
@@ -1984,10 +2123,10 @@ def run_self_test() -> int:
         assert p.exists() and p.stat().st_size > 127
         print(f"[self-test] RDN1 v3 tile raw={dec['raw_bytes']}B gz={dec['gz_bytes']}B pmtiles={p.stat().st_size}B")
 
-    # 평지 지하차도 테스트: 평탄 지형(20m)에서 지상 도로(80m) → 터널(80m) 직결 시 포탈 앞 45m만 depressed(layer=-1) 승격
+    # 평지 지하차도 테스트: 평탄 지형(20m)에서 지상 도로(160m) → 터널(80m) 직결 시 포탈 앞 90m만 depressed(layer=-1) 승격
     up_raw = [
         (12.0, CLASS_TO_ID["primary"], FLAG_ONEWAY, 3, 0,
-         [(37.5200, 126.9700, None), (37.5200, 126.9709, None)], 0),
+         [(37.5200, 126.9691, None), (37.5200, 126.9709, None)], 0),
         (12.0, CLASS_TO_ID["primary"], FLAG_TUNNEL | FLAG_ONEWAY, 3, -1,
          [(37.5200, 126.9709, None), (37.5200, 126.9718, None)], 0),
     ]
@@ -2019,6 +2158,29 @@ def run_self_test() -> int:
     assert len(oe) == 3 and all(len(e.pts) == 2 for e in oe), f"overview merge: {[(e.cls_id, len(e.pts)) for e in oe]}"
     assert abs(oe[0].pts[0][1] - 126.97) < 1e-9 and abs(oe[0].pts[-1][1] - 126.972) < 1e-9
     assert max(j.degree for j in oj) == 3
+
+    # 철도 테스트: 트러스 철교(layer=1) + 지상 철도 + 평지 지하철 터널 포탈 + 직교 하부 도로 (노드 분리 및 클리어런스 확인)
+    rail_raw = [
+        (4.5, CLASS_TO_ID["rail"], FLAG_BRIDGE | FLAG_NO_SIDEWALK, 0, 1,
+         [(37.5200, 126.9700, None), (37.5200, 126.9718, None)], 2),
+        (4.5, CLASS_TO_ID["rail"], FLAG_NO_SIDEWALK, 0, 0,
+         [(37.5200, 126.9718, None), (37.5200, 126.9736, None)], 0),
+        (4.5, CLASS_TO_ID["rail"], FLAG_TUNNEL | FLAG_NO_SIDEWALK, 0, -1,
+         [(37.5200, 126.9736, None), (37.5200, 126.9746, None)], 0),
+        # 철교 아래를 지나는 도로 (교차해도 노드 병합되면 안 됨)
+        (16.0, CLASS_TO_ID["primary"], 0, 4, 0,
+         [(37.5190, 126.9709, None), (37.5210, 126.9709, None)], 0),
+    ]
+    _rj, rail_edges = _solve_global_3d_network(rail_raw, _FlatDem(), 37.52)  # type: ignore[arg-type]
+    r_br = [e for e in rail_edges if e.cls_id == CLASS_TO_ID["rail"] and (e.flags & FLAG_BRIDGE) != 0]
+    r_dep = [e for e in rail_edges if e.cls_id == CLASS_TO_ID["rail"] and (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0]
+    r_road = [e for e in rail_edges if e.cls_id == CLASS_TO_ID["primary"]]
+    assert len(r_br) == 1 and (r_br[0].flags & FLAG_BAKED_DECK) != 0 and r_br[0].bridge_struct == 2
+    assert len(r_dep) == 1, f"expected 1 depressed rail tunnel approach, got {len(r_dep)}"
+    assert len(r_road) == 1 and (r_road[0].flags & FLAG_BAKED_DECK) == 0
+    rail_nodes = {n for e in rail_edges if e.cls_id in RAIL_CLASS_IDS for n in (e.u_node, e.v_node)}
+    road_nodes = {n for e in rail_edges if e.cls_id not in RAIL_CLASS_IDS for n in (e.u_node, e.v_node)}
+    assert rail_nodes.isdisjoint(road_nodes), "rail and road nodes must stay disjoint"
 
     print("[self-test] ALL CHECKS PASSED")
     return 0

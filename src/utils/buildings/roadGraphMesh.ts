@@ -30,7 +30,8 @@ const PORTAL_OPEN_H_M = 5.4;
 const PORTAL_HEAD_EXTRA_H_M = 1.6;
 const PORTAL_WING_W_M = 1.4;
 const PORTAL_DEPTH_M = 3.2;
-const UNDERPASS_DEPTH_M = 4.8;
+/** 터널 입구에서 안쪽으로 보이는 깊이 */
+const UNDERPASS_INSIDE_M = 18;
 const UNDERPASS_CURB_H_M = 0.85;
 const UNDERPASS_WALL_W_M = 0.55;
 
@@ -108,14 +109,13 @@ export function buildRoadGraphDeckMesh(
     if (rawDeck.depressed || (rawDeck.layer ?? 0) < 0) {
       const pts = rawDeck.pts;
       const n = pts.length;
-      const absArr = rawDeck.absElevM;
-      if (!absArr || absArr.length !== n) continue;
+      const depths = rawDeck.depthsM;
+      if (!depths || depths.length !== n) continue;
       const along = [0];
       for (let k = 1; k < n; k++) along.push(along[k - 1] + dist(pts[k - 1], pts[k]));
       const len = along[n - 1];
       if (len < 1.0) continue;
 
-      const startIsPortal = absArr[0] < absArr[n - 1];
       const hw = rawDeck.widthM * 0.5;
       const side = pts.map((_, k) => {
         const p = pts[Math.max(0, k - 1)], q = pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
@@ -123,30 +123,21 @@ export function buildRoadGraphDeckMesh(
       });
       const code = rawDeck.lanes + 8 + 16 + (rawDeck.oneway ? 32 : 0) + (rawDeck.yellow ? 64 : 0);
 
-      const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, absElevM: number) => {
+      const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, depthM: number) => {
         pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(center.x, center.z); wall.push(...w4);
         ab.push(center.x, center.z, center.x, center.z);
-        tt.push(DECK_ABS_T_BASE + absElevM);
-        en.push(0, 0, -1.0); // 침하 구간: 지면 클램프 비활성화
+        tt.push(DECK_ABS_T_BASE);
+        en.push(-depthM, 0, -1.0); // 지금 그려지는 땅에서 depthM 아래(DECK_ELEV_GLSL)
       };
 
-      const depthAt = (kk: number): number => {
-        const u = startIsPortal ? 1 - along[kk] / len : along[kk] / len;
-        const uc = clamp(u, 0, 1);
-        return UNDERPASS_DEPTH_M * uc * uc * (3 - 2 * uc);
-      };
-      const wallTopAt = (kk: number): number => {
-        const u = startIsPortal ? 1 - along[kk] / len : along[kk] / len;
-        const dM = depthAt(kk);
-        return dM + UNDERPASS_CURB_H_M * smoothstep(0.05, 0.25, u);
-      };
+      const wallTopAt = (kk: number): number => depths[kk] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[kk]);
 
       for (let k = 1; k < n; k++) {
         const quadU = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
           for (const i of [0, 1, 2, 0, 2, 3]) {
             const [kk, wOff, y] = c[i];
             const p = pts[kk], m = side[kk];
-            putU(p.x + m.x * wOff, y, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], hw, code] : plain, p, absArr[kk]);
+            putU(p.x + m.x * wOff, y, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], hw, code] : plain, p, depths[kk]);
           }
         };
         const m = side[k];
@@ -167,18 +158,20 @@ export function buildRoadGraphDeckMesh(
         }
       }
 
-      // 침하 끝단 암흑 터널 포탈 (지하차도 진입구 상인방 + 암흑 개구부)
-      const pIdx = startIsPortal ? 0 : n - 1;
-      const nIdx = startIsPortal ? 1 : n - 2;
-      const pEnd = pts[pIdx], pNext = pts[nIdx];
+      // 터널 입구(상인방 + 안쪽 벽 · 천장 · 바닥): 다 내려간 끝이고, 이어지는 다른 진입로가 없을 때
+      const deepest = Math.max(...depths);
+      for (const pIdx of [0, n - 1]) {
+      if (depths[pIdx] < Math.max(3.5, deepest - 0.1)) continue;
+      const pEnd = pts[pIdx], pNext = pts[pIdx === 0 ? 1 : n - 2];
+      if (decks.some((o, oi) => oi !== di && o.depressed && (dist(o.pts[0], pEnd) < 1.5 || dist(o.pts[o.pts.length - 1], pEnd) < 1.5))) continue;
       const pl = dist(pEnd, pNext) || 1;
       const fx = (pNext.x - pEnd.x) / pl, fz = (pNext.z - pEnd.z) / pl; // 지상 쪽(진입구 바깥)
       const rx = fz, rz = -fx;
-      const pAbs = absArr[pIdx];
+      const pDepth = depths[pIdx];
       const ow = hw + UNDERPASS_WALL_W_M + 0.35;
       const hOpen = 4.4;
-      const hTop = UNDERPASS_DEPTH_M + UNDERPASS_CURB_H_M;
-      const quadSP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[]) => {
+      const hTop = pDepth + UNDERPASS_CURB_H_M;
+      const quadSP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[] | ((f: number) => number[])) => {
         const toW = (v: [number, number, number]): [number, number, number] => [
           pEnd.x + rx * v[0] + fx * v[2], v[1], pEnd.z + rz * v[0] + fz * v[2],
         ];
@@ -189,15 +182,27 @@ export function buildRoadGraphDeckMesh(
         const ord = dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
         for (const i of ord) {
           const wp = toW(c[i]);
-          putU(wp[0], wp[1], wp[2], nx, ny, nz, w4, pEnd, pAbs);
+          putU(wp[0], wp[1], wp[2], nx, ny, nz, typeof w4 === 'function' ? w4(c[i][2]) : w4,
+            c[i][2] < -2.5 ? { x: pEnd.x + fx * c[i][2], z: pEnd.z + fz * c[i][2] } : pEnd, pDepth);   // 안쪽은 그 위의 땅을 따라감
         }
       };
       // 상인방(앞면 · 윗면 · 뒷면)
       quadSP([[-ow, hOpen, 0.25], [ow, hOpen, 0.25], [ow, hTop, 0.25], [-ow, hTop, 0.25]], fx, 0, fz, plain);
       quadSP([[-ow, hTop, 0.25], [ow, hTop, 0.25], [ow, hTop, -2.5], [-ow, hTop, -2.5]], 0, 1, 0, plain);
       quadSP([[ow, hOpen, -2.5], [-ow, hOpen, -2.5], [-ow, hTop, -2.5], [ow, hTop, -2.5]], -fx, 0, -fz, plain);
-      // 암흑 터널 개구부
-      quadSP([[-hw, 0, 0.10], [hw, 0, 0.10], [hw, hOpen, 0.10], [-hw, hOpen, 0.10]], fx, 0, fz, darkOpening);
+      // 안쪽: 들어갈수록 어두워짐
+      const D = -UNDERPASS_INSIDE_M;
+      const inside = (bright: number) => (f: number) => [-1, -1, -2, bright * Math.max(0, 1 - f / D) ** 2];
+      const hIn = hOpen - 1;   // 상인방 뒤 천장은 위 땅과 겹치지 않게 낮춤
+      for (const [f0, f1] of [[0, -2.5], [-2.5, D * 0.5], [D * 0.5, D]]) {
+        const h = f0 < 0 ? hIn : hOpen;
+        quadSP([[-hw, 0, f0], [hw, 0, f0], [hw, 0, f1], [-hw, 0, f1]], 0, 1, 0, inside(0.30));
+        quadSP([[-hw, 0, f0], [-hw, h, f0], [-hw, h, f1], [-hw, 0, f1]], rx, 0, rz, inside(0.60));
+        quadSP([[hw, 0, f0], [hw, h, f0], [hw, h, f1], [hw, 0, f1]], -rx, 0, -rz, inside(0.60));
+        quadSP([[-hw, h, f0], [hw, h, f0], [hw, h, f1], [-hw, h, f1]], 0, -1, 0, inside(0.45));
+      }
+      quadSP([[-hw, 0, D], [hw, 0, D], [hw, hIn, D], [-hw, hIn, D]], fx, 0, fz, darkOpening);
+      }
       continue;
     }
 
@@ -213,7 +218,8 @@ export function buildRoadGraphDeckMesh(
       + ((half[0].joined || rawDeck.noSidewalk) ? 8 : 0)
       + ((half[1].joined || rawDeck.noSidewalk) ? 16 : 0)
       + (rawDeck.oneway ? 32 : 0)
-      + (rawDeck.yellow ? 64 : 0);
+      + (rawDeck.yellow ? 64 : 0)
+      + (rawDeck.isRail ? 512 : 0);
     // 다른 차도로 열린 쪽: 보도 · 갓길 선이 없음
     const codeAt = (k: number) => code
       + (open[0][k] ? 128 + (code & 8 ? 0 : 8) : 0)
@@ -271,7 +277,7 @@ export function buildRoadGraphDeckMesh(
       const sl = Math.hypot(side[k].x, side[k].z) || 1, m = { x: side[k].x / sl, z: side[k].z / sl };
       const low = !isViaduct && Math.min(along[k - 1], len - along[k]) < ABUT_M
         ? -FOOT_M
-        : (isViaduct && segLift < 2.2 ? -EMBANKMENT_SKIRT_M : -thick);
+        : (isViaduct && segLift < (rawDeck.isRail ? 3.6 : 2.2) ? -EMBANKMENT_SKIRT_M : -thick);
       // 윗면은 가운데에서 갈라 두 쪽으로 — 한쪽만 본선에 맞춰 굽는 자리가 비틀리지 않게
       quadW([[k - 1, wM0, 0], [k - 1, 0, 0], [k, 0, 0], [k, wM1, 0]], 0, 1, 0, true);
       quadW([[k - 1, 0, 0], [k - 1, wP0, 0], [k, wP1, 0], [k, 0, 0]], 0, 1, 0, true);
@@ -295,6 +301,40 @@ export function buildRoadGraphDeckMesh(
           quadW([[k - 1, wM0, ph0], [k - 1, i0, ph0], [k, i1, ph1], [k, wM1, ph1]], 0, 1, 0);
           quadW([[k - 1, i0, ph0], [k - 1, i0, 0], [k, i1, 0], [k, i1, ph1]], m.x, 0, m.z);
         }
+      }
+    }
+
+    // 고가 철도 상판 전철주(catenary pole): 40m 간격 양측 강재 기둥 + 상부 가로 빔
+    if (isViaduct && rawDeck.isRail && len >= 30) {
+      const steelPole = [-1, -1, -4, 0];
+      const poleH = 6.2, beamH = 5.6, pw = 0.22;
+      for (let s = 20; s < len - 10; s += 40) {
+        let kk = 1;
+        while (kk < n - 1 && along[kk] < s) kk++;
+        if (buried[kk]) continue;
+        const p = pts[kk], sl = Math.hypot(side[kk].x, side[kk].z) || 1;
+        const mx = side[kk].x / sl, mz = side[kk].z / sl;
+        const tx = -mz, tz = mx;
+        const wL = -half[0].w[kk] + 0.35, wR = half[1].w[kk] - 0.35;
+        const liftV = lifts?.[kk], absV = absElevM?.[kk];
+        const emitBox = (u0: number, u1: number, y0: number, y1: number, f0: number, f1: number) => {
+          const v = (u: number, y: number, ff: number): [number, number, number] => [
+            p.x + mx * u + tx * ff, y, p.z + mz * u + tz * ff,
+          ];
+          const fQuad = (c: [number, number, number][], nx: number, ny: number, nz: number) => {
+            for (const idx of [0, 1, 2, 0, 2, 3]) {
+              put(c[idx][0], c[idx][1], c[idx][2], nx, ny, nz, steelPole, tArr[kk], along[kk], p, liftV, absV);
+            }
+          };
+          fQuad([v(u0, y0, f1), v(u1, y0, f1), v(u1, y1, f1), v(u0, y1, f1)], tx, 0, tz);
+          fQuad([v(u1, y0, f0), v(u0, y0, f0), v(u0, y1, f0), v(u1, y1, f0)], -tx, 0, -tz);
+          fQuad([v(u1, y0, f1), v(u1, y0, f0), v(u1, y1, f0), v(u1, y1, f1)], mx, 0, mz);
+          fQuad([v(u0, y0, f0), v(u0, y0, f1), v(u0, y1, f1), v(u0, y1, f0)], -mx, 0, -mz);
+          fQuad([v(u0, y1, f1), v(u1, y1, f1), v(u1, y1, f0), v(u0, y1, f0)], 0, 1, 0);
+        };
+        emitBox(wL - pw, wL + pw, 0, poleH, -pw, pw);
+        emitBox(wR - pw, wR + pw, 0, poleH, -pw, pw);
+        emitBox(wL, wR, beamH - 0.16, beamH + 0.16, -0.14, 0.14);
       }
     }
 
@@ -572,6 +612,92 @@ export function buildRoadGraphDeckMesh(
       const nPts = pl.pts.length;
       if (nPts < 2) continue;
       const h = pl.heightM;
+      if (pl.kind === 'platform') {
+        const isClosed = nPts >= 4 && dist(pl.pts[0], pl.pts[nPts - 1]) < 0.8;
+        if (isClosed) {
+          const ring = pl.pts.slice(0, nPts - 1);
+          const rz = pl.absElevM.slice(0, nPts - 1);
+          const m = ring.length;
+          // 부호가 있는 면적(XZ 평면)으로 시계/반시계 통일
+          let area2 = 0;
+          for (let i = 0; i < m; i++) {
+            const a = ring[i], b = ring[(i + 1) % m];
+            area2 += a.x * b.z - b.x * a.z;
+          }
+          const ptsCCW = area2 >= 0 ? ring : [...ring].reverse();
+          const zCCW = area2 >= 0 ? rz : [...rz].reverse();
+          // 측면 콘크리트 벽(-0.8m ~ h)
+          for (let i = 0; i < m; i++) {
+            const j = (i + 1) % m;
+            const a = ptsCCW[i], b = ptsCCW[j];
+            const sl = dist(a, b);
+            if (sl < 0.2) continue;
+            const wnx = (b.z - a.z) / sl, wnz = -(b.x - a.x) / sl;
+            const za = zCCW[i] ?? null, zb = zCCW[j] ?? null;
+            const sideV: [XZ, number | null, number][] = [[a, za, -0.8], [b, zb, -0.8], [b, zb, h], [a, za, h]];
+            for (const idx of [0, 1, 2, 0, 2, 3]) {
+              const [pt, zm, yy] = sideV[idx];
+              putProp(pt.x, yy, pt.z, wnx, 0, wnz, plain, pt.x, pt.z, zm);
+            }
+          }
+          // 윗면 승강장 슬래브: 간단한 이어클리핑(최대 160정점, 초과 시 중심 팬)
+          if (m >= 3 && m <= 160) {
+            const rem = ptsCCW.map((_, idx) => idx);
+            const cross2 = (o: XZ, a: XZ, b: XZ) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+            const inTri = (p: XZ, a: XZ, b: XZ, c: XZ) =>
+              cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0;
+            let guard = m * m;
+            while (rem.length > 2 && guard-- > 0) {
+              let clipped = false;
+              for (let i = 0; i < rem.length; i++) {
+                const i0 = rem[(i + rem.length - 1) % rem.length];
+                const i1 = rem[i];
+                const i2 = rem[(i + 1) % rem.length];
+                const a = ptsCCW[i0], b = ptsCCW[i1], c = ptsCCW[i2];
+                if (cross2(a, b, c) <= 1e-4) continue;
+                let anyIn = false;
+                for (let k = 0; k < rem.length; k++) {
+                  const ik = rem[k];
+                  if (ik === i0 || ik === i1 || ik === i2) continue;
+                  if (inTri(ptsCCW[ik], a, b, c)) { anyIn = true; break; }
+                }
+                if (anyIn) continue;
+                for (const idx of [i0, i2, i1]) {
+                  const pt = ptsCCW[idx];
+                  putProp(pt.x, h, pt.z, 0, 1, 0, plain, pt.x, pt.z, zCCW[idx] ?? null);
+                }
+                rem.splice(i, 1);
+                clipped = true;
+                break;
+              }
+              if (!clipped) break;
+            }
+          } else if (m >= 3) {
+            let cx = 0, cz = 0, zs = 0, zc = 0;
+            for (let i = 0; i < m; i++) { cx += ptsCCW[i].x; cz += ptsCCW[i].z; if (zCCW[i] !== null) { zs += zCCW[i]!; zc++; } }
+            cx /= m; cz /= m;
+            const czm = zc > 0 ? zs / zc : null;
+            for (let i = 0; i < m; i++) {
+              const j = (i + 1) % m;
+              putProp(cx, h, cz, 0, 1, 0, plain, cx, cz, czm);
+              putProp(ptsCCW[j].x, h, ptsCCW[j].z, 0, 1, 0, plain, ptsCCW[j].x, ptsCCW[j].z, zCCW[j] ?? null);
+              putProp(ptsCCW[i].x, h, ptsCCW[i].z, 0, 1, 0, plain, ptsCCW[i].x, ptsCCW[i].z, zCCW[i] ?? null);
+            }
+          }
+        } else {
+          // 선형 승강장(LineString): 폭 3.2m 콘크리트 덱
+          const halfPlat = 1.6;
+          for (let k = 1; k < nPts; k++) {
+            const p0 = pl.pts[k - 1], p1 = pl.pts[k];
+            const l = dist(p0, p1);
+            if (l < 0.3) continue;
+            const nx = -(p1.z - p0.z) / l, nz = (p1.x - p0.x) / l;
+            const z0 = pl.absElevM[k - 1] ?? null, z1 = pl.absElevM[k] ?? null;
+            addWallBand(p0, p1, z0, z1, nx, nz, halfPlat, -0.8, h, plain);
+          }
+        }
+        continue;
+      }
       for (let k = 1; k < nPts; k++) {
         const p0 = pl.pts[k - 1], p1 = pl.pts[k];
         const l = dist(p0, p1);

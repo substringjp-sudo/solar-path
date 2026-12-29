@@ -19,6 +19,9 @@ LANE_M = 3.25
 AUX_M = 70.0         # 가속 · 감속 차로가 본선으로 좁혀지는 길이
 REACH_M = 320.0      # 가지를 따라가며 자리를 맞추는 거리
 STEP_M = 8.0
+WEAVE_M = 250.0       # 합류와 다음 분기가 이보다 가까우면 옆 차로를 끝까지 이음
+DRIVE_SIDE = 1        # 오른쪽 통행 1, 왼쪽 통행(일본 · 영국) -1
+Arm = Tuple[int, bool]
 SPLIT_DOT = -0.9     # 두 길이 이보다 나란히 갈라질 때만 차로를 나눠 가짐
 
 
@@ -46,13 +49,15 @@ def _dir(pts, start: bool, ml: float, mo: float, reach: float = 15.0) -> Tuple[f
 def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
     ml, mo = 110574.0, 111320.0 * math.cos(math.radians(ref_lat))
     # 다른 길의 끝점이 지나는 자리에서 나눔. 거꾸로 적힌 일방통행은 진행 방향으로 돌림.
-    ends = {_key(p) for it in raw if not it[2] & TUNNEL for p in (it[5][0], it[5][-1])}
+    road_ends = {_key(p) for it in raw if it[1] < 7 and not it[2] & TUNNEL for p in (it[5][0], it[5][-1])}
+    rail_ends = {_key(p) for it in raw if it[1] >= 7 and not it[2] & TUNNEL for p in (it[5][0], it[5][-1])}
     E: List[list] = []
     for it in raw:
         w, c, f, n, ly, pts = it[:6]
         bs = it[6] if len(it) > 6 else 0
         if f & REV:
             pts, f = list(pts)[::-1], (f & ~REV) | ONEWAY
+        ends = rail_ends if c >= 7 else road_ends
         cut = [0] + [k for k in range(1, len(pts) - 1) if not f & TUNNEL and _key(pts[k]) in ends] + [len(pts) - 1]
         for a, b in zip(cut, cut[1:]):
             E.append([w, c, f, n, ly, list(pts[a:b + 1]), bs])
@@ -227,149 +232,266 @@ class _Line:
 
 
 def align(edges: list, ref_lat: float) -> None:
-    """높이까지 풀린 엣지의 평면 자리를 옮깁니다(제자리에서 고침)."""
+    """높이까지 풀린 엣지의 평면 자리를 옮깁니다(제자리에서 고침).
+
+    갈래는 모두 갈림점에서 멀어지는 쪽으로 봅니다((엣지, 시작이 갈림점인가)). 갈래 수에 상관없이 왼쪽부터 세워 차로 자리를 나눠 줍니다."""
     ml, mo = 110574.0, 111320.0 * math.cos(math.radians(ref_lat))
-    use = [i for i, e in enumerate(edges) if e.cls_id <= MAJOR and e.flags & ONEWAY and not e.flags & TUNNEL and e.layer >= 0 and len(e.pts) > 1]
-    inn, out, arms = defaultdict(list), defaultdict(list), defaultdict(list)
-    for i in use:
-        out[edges[i].u_node].append(i)
-        inn[edges[i].v_node].append(i)
+    pit = lambda e: bool(e.flags & BAKED) and e.layer < 0
+    one = lambda i: bool(edges[i].flags & ONEWAY)
+    lanes_of = lambda i: edges[i].lanes or max(1, round((edges[i].width_m - 1) / LANE_M))
+    major = {i for i, e in enumerate(edges) if e.cls_id <= MAJOR and not e.flags & TUNNEL and (e.layer >= 0 or pit(e)) and len(e.pts) > 1}
+    inn, out, two, arms = (defaultdict(list) for _ in range(4))
     for i, e in enumerate(edges):
         arms[e.u_node].append((i, True))
         arms[e.v_node].append((i, False))
+        if i in major:
+            if one(i):
+                out[e.u_node].append((i, True))
+                inn[e.v_node].append((i, False))
+            else:
+                two[e.u_node].append((i, True))
+                two[e.v_node].append((i, False))
+    end = lambda i, st: edges[i].v_node if st else edges[i].u_node
 
-    def follow(i: int, fwd: bool, reach: float) -> List[int]:
-        """i 에서 같은 길로 이어지는 엣지들(달리는 쪽 또는 거스르는 쪽)."""
-        path, run, seen = [i], 0.0, {i}
+    def follow(a: Arm, reach: float) -> List[Arm]:
+        """갈림점에서 멀어지며 같은 길로 이어지는 엣지들."""
+        path, run, seen = [a], 0.0, {a[0]}
         while True:
-            e = edges[path[-1]]
-            run += _len(e.pts, ml, mo)
-            n = e.v_node if fwd else e.u_node
-            nxt, back = (out[n], inn[n]) if fwd else (inn[n], out[n])
-            if run >= reach or len(nxt) != 1 or len(back) != 1 or nxt[0] in seen:
+            i, st = path[-1]
+            run += _len(edges[i].pts, ml, mo)
+            n = end(i, st)
+            if one(i):
+                nxt, ok = (out if st else inn)[n], len(out[n]) == 1 and len(inn[n]) == 1
+            else:
+                nxt = [x for x in two[n] if x[0] != i]
+                ok = len(two[n]) == 2 and len(nxt) == 1
+            if run >= reach or not ok or nxt[0][0] in seen:
                 return path
             path.append(nxt[0])
-            seen.add(nxt[0])
+            seen.add(nxt[0][0])
 
-    def xy(i: int, fwd: bool):
-        q = [((p[1] - lon0) * mo, (p[0] - lat0) * ml) for p in edges[i].pts]
-        return q if fwd else q[::-1]
+    order = lambda i, st: range(len(edges[i].pts)) if st else range(len(edges[i].pts) - 1, -1, -1)
+    head = lambda a, reach=15.0: _dir(edges[a[0]].pts, a[1], ml, mo, reach)
+    dot = lambda p, q: p[0] * q[0] + p[1] * q[1]
+    size = lambda a: (lanes_of(a[0]), edges[a[0]].width_m, not edges[a[0]].flags & RAMP)
 
-    jobs = []
-    for n in set(inn) & set(out):
-        a, b = inn[n], out[n]
-        if (len(a), len(b)) not in ((1, 2), (2, 1)):
-            continue
-        fork = len(a) == 1
-        t, br = (a[0], b) if fork else (b[0], a)
-        d0 = _dir(edges[t].pts, not fork, ml, mo)
-        if any(d0[0] * d[0] + d0[1] * d[1] > -0.6 for d in (_dir(edges[x].pts, fork, ml, mo) for x in br)):
-            continue
-        jobs.append((n, fork, t, br))
+    # ── 1) 갈림 찾기: (노드, 본선, 갈래들, 본선 차로 수, 본선 반폭, 옆붙임만 허용)
+    jobs: List[tuple] = []
+    for n in set(inn) | set(out):
+        A, B, T = inn[n], out[n], two[n]
+        if not T and A and B and len(A) + len(B) >= 3:
+            p, q = max(((a, b) for a in A for b in B), key=lambda t: (dot(head(t[0]), head(t[1])) < -0.6, min(size(t[0]), size(t[1])), -dot(head(t[0]), head(t[1]))))
+            if dot(head(p), head(q)) > -0.6:
+                continue
+            A2 = [a for a in A if a == p or dot(head(a), head(q)) < -0.6]
+            B2 = [b for b in B if b == q or dot(head(b), head(p)) < -0.6]
+            if any(not edges[x[0]].flags & RAMP for x in A + B if x not in A2 and x not in B2):
+                continue   # 평면 교차로
+            for t, opp, br in ((p, A2, B2), (q, B2, A2)):
+                if len(br) < 2:
+                    continue
+                m = max(br, key=size)
+                rest = [x for x in br if x != m]
+                if len(opp) == 1 or (abs(lanes_of(t[0]) - lanes_of(m[0])) <= 1 and all(lanes_of(x[0]) <= 2 and lanes_of(x[0]) < lanes_of(m[0]) for x in rest)):
+                    jobs.append((n, t, br, lanes_of(t[0]), edges[t[0]].width_m * 0.5, False))
+                else:   # 여럿이 모였다가 여럿으로 갈라짐: 맞은편을 한 덩이 본선으로 봄
+                    jobs.append((n, t, br, sum(lanes_of(x[0]) for x in opp), sum(edges[x[0]].width_m for x in opp) * 0.5, False))
+        elif len(T) == 1 and len(A) == 1 and len(B) == 1:
+            if all(dot(head(T[0]), head(x)) < -0.6 for x in (A[0], B[0])):
+                jobs.append((n, T[0], [A[0], B[0]], lanes_of(T[0][0]), edges[T[0][0]].width_m * 0.5, False))
+        elif len(T) == 2 and dot(head(T[0]), head(T[1])) < -0.6:
+            for r in A + B:
+                if not edges[r[0]].flags & RAMP:
+                    continue
+                t, m = sorted(T, key=lambda x: dot(head(x), head(r)))
+                if dot(head(t), head(r)) < -0.6:
+                    jobs.append((n, t, [m, r], lanes_of(t[0]), edges[t[0]].width_m * 0.5, True))
 
-    def spread(n: int) -> float:
-        q = [edges[i].pts[0 if st else -1] for i, st in arms[n] if not edges[i].flags & TUNNEL]
-        return max((math.hypot((p[1] - q[0][1]) * mo, (p[0] - q[0][0]) * ml) for p in q), default=0.0)
-
-    before = {n: spread(n) for n in arms if len(arms[n]) > 1}
-    move: Dict[Tuple[int, int], List[float]] = {}
+    # ── 2) 갈래마다 제자리와의 차이. 다른 갈림에서 밀려온 몫과 섞이지 않게 갈림별로 적어 둠
     dense = set()
 
     def densify(i: int) -> None:
         if i not in dense:
             dense.add(i)
-            _densify(edges[i], ml, mo)
+            _densify(edges[i], ml, mo, 5.0 if edges[i].flags & RAMP else STEP_M)
 
-    plans, split_n, side_n = [], 0, 0
-    for n, fork, t, br in jobs:
+    for n, t, br, *_ in jobs:
         for x in (t, *br):
-            for y in follow(x, fork, REACH_M) if x != t else follow(t, fork is False, REACH_M):
-                densify(y)
-    for n, fork, t, br in jobs:
-        lat0, lon0 = edges[t].pts[-1 if fork else 0][:2]
-        paths = [follow(x, fork, REACH_M) for x in br]
-        lines = [_Line([p for x in q for p in xy(x, fork)]) for q in paths]
-        far = min(80.0, lines[0].len, lines[1].len)
-        # 가지를 노드에서 멀어지는 쪽으로 볼 때 오른쪽(+)에 있는 것
-        s01 = lines[0].side(lines[1].at(far)[:2])
-        if abs(s01) < 0.5:
+            for i, _ in follow(x, REACH_M):
+                densify(i)
+    jobn = {j[0] for j in jobs}
+    plans: List[tuple] = []   # (갈림, 엣지, 점, 동, 북)
+    aux: List[dict] = []
+    split_n = side_n = 0
+    many = defaultdict(int)
+    for n, t, br, tl, HT, only_side in jobs:
+        i0, s0 = t
+        lat0, lon0 = edges[i0].pts[0 if s0 else -1][:2]
+        flat = lambda p: ((p[1] - lon0) * mo, (p[0] - lat0) * ml)
+        paths = [follow(x, REACH_M) for x in br]
+        lines = [_Line([flat(edges[i].pts[k]) for i, st in q for k in order(i, st)]) for q in paths]
+        if any(len(l.p) < 2 for l in lines):
             continue
-        L, R = (0, 1) if s01 > 0 else (1, 0)
-        H = [edges[x].width_m * 0.5 for x in br]
-        td = _dir(edges[t].pts, not fork, ml, mo, 12.0)
-        td = (-td[0], -td[1])   # 노드에서 가지 쪽으로 이어 간 본선 방향
-        lanes, tl = [edges[x].lanes or max(1, round((edges[x].width_m - 1) / LANE_M)) for x in br], edges[t].lanes or max(1, round((edges[t].width_m - 1) / LANE_M))
-        big = 0 if (lanes[0], H[0]) > (lanes[1], H[1]) else 1
-        side = tl - lanes[big] <= 1 and lanes[1 - big] <= 2 and lanes[big] > lanes[1 - big]
-        if not side and any(td[0] * d[0] + td[1] * d[1] < -SPLIT_DOT for d in (_dir(edges[x].pts, fork, ml, mo, 40.0) for x in br)):
+        td = head(t, 12.0)
+        td = (-td[0], -td[1])   # 본선을 갈림점 너머로 이어 간 방향
+        N = len(br)
+        big = 0 if only_side else max(range(N), key=lambda b: size(br[b]))
+        at = [0.0 if b == big else lines[big].side(lines[b].at(min(80.0, lines[b].len, lines[big].len))[:2]) for b in range(N)]
+        if any(abs(at[b]) < 0.5 for b in range(N) if b != big):
             continue
-        need = H[0] + H[1]
-        HT = edges[t].width_m * 0.5
-        for b in (0, 1):
+        rank = sorted(range(N), key=lambda b: at[b])
+        H = [edges[x[0]].width_m * 0.5 for x in br]
+        L = [lanes_of(x[0]) for x in br]
+        side = only_side or (tl - L[big] <= 1 and all(L[b] <= 2 and L[b] < L[big] for b in range(N) if b != big))
+        if only_side and (at[1] > 0) != ((br[1][1]) == (DRIVE_SIDE > 0)):
+            continue   # 맞은편 차로를 가로지르는 좌회전 길
+        if not side and any(dot(td, head(x, 40.0)) < -SPLIT_DOT for x in br):
+            continue
+        slot = [0.0] * N
+        if side:
+            k0 = rank.index(big)
+            for sg, seq in ((1.0, rank[k0 + 1:]), (-1.0, rank[:k0][::-1])):
+                x = H[big]
+                for b in seq:
+                    slot[b] = sg * (x + H[b])
+                    x += 2 * H[b]
+        else:
+            x, free = -HT, (2 * HT - 2 * sum(H)) / (N - 1)
+            for b in rank:
+                slot[b] = x + H[b]
+                x += 2 * H[b] + free
+        for r, b in enumerate(rank):
             if side and b == big:
                 continue
-            sg = 1.0 if b == R else -1.0
-            off = need if side else HT - H[b]
-            run, k0 = 0.0, None
-            for ei in paths[b]:
-                pts = xy(ei, fork)
-                m = len(pts)
-                for k, p in enumerate(pts):
-                    if k0 is not None:
-                        run += math.dist(k0, p)
-                    k0 = p
-                    gap = max(0.0, sg * lines[1 - b].side(p)) if run > 0.5 else 0.0
-                    w = max(0.0, 1.0 - gap / need) * min(1.0, max(0.0, (REACH_M - run) / 60.0))
+            ln = lines[b]
+            nb = [(rank[r + d], float(-d)) for d in (-1, 1) if 0 <= r + d < N]   # 이웃과 내가 있는 쪽
+
+            def tight(p) -> float:
+                return max(1.0 - max(0.0, sg * lines[o].side(p)) / (H[b] + H[o]) for o, sg in nb)
+
+            tail = end(*paths[b][-1])
+            curve = None
+            if side:
+                S = 0.0
+                while S < ln.len and tight(ln.at(max(S, 0.5))[:2]) > 0 and S < 160.0:
+                    S += 6.0
+                S = min(max(1.15 * S, 40.0), ln.len * (0.5 if tail in jobn else 0.95))
+                x1, y1, tx1, ty1 = ln.at(S)
+                r1 = max(0.0, tight((x1, y1))) if S < ln.len * 0.9 else 0.0
+                p0 = (ln.p[0][0] + slot[b] * td[1], ln.p[0][1] - slot[b] * td[0])
+                p1 = (x1 + r1 * slot[b] * ty1, y1 - r1 * slot[b] * tx1)
+                curve = (S, p0, td, p1, (tx1, ty1), math.dist(p0, p1), r1)
+            run, prev = 0.0, None
+            for i, st in paths[b]:
+                for k in order(i, st):
+                    p = flat(edges[i].pts[k])
+                    if prev is not None:
+                        run += math.dist(prev, p)
+                    prev = p
+                    if curve:
+                        S, p0, t0, p1, t1, c, r1 = curve
+                        if run <= S:
+                            u = run / S if S > 0 else 1.0
+                            h1, h2 = u * u * (3 - 2 * u), u * (1 - u) * (1 - u)
+                            h3 = u * u * (u - 1)
+                            q = [p0[z] * (1 - h1) + p1[z] * h1 + c * (h2 * t0[z] + h3 * t1[z]) for z in (0, 1)]
+                            plans.append((n, i, k, q[0] - p[0], q[1] - p[1]))
+                        elif r1 > 0:
+                            w = min(r1, max(0.0, tight(p))) * max(0.0, 1.0 - (run - S) / 80.0)
+                            if w > 0:
+                                _, _, tx, ty = ln.at(min(run, ln.len))
+                                plans.append((n, i, k, slot[b] * w * ty, -slot[b] * w * tx))
+                        continue
+                    w = min(1.0, tight(p) if run > 0.5 else 1.0) * min(1.0, max(0.0, (REACH_M - run) / 60.0))
                     if w <= 0:
                         continue
-                    _, _, tx, ty = lines[b].at(min(max(run, 0.3), lines[b].len))
+                    _, _, tx, ty = ln.at(min(max(run, 0.3), ln.len))
                     f = min(1.0, run / 40.0)
                     tx, ty = td[0] + (tx - td[0]) * f, td[1] + (ty - td[1]) * f
                     l = math.hypot(tx, ty) or 1.0
-                    tx, ty = tx / l, ty / l
-                    plans.append((ei, k if fork else m - 1 - k, sg * off * w * ty, -sg * off * w * tx))
-        split_n, side_n = split_n + (not side), side_n + side
-        if side:
-            _merge_lane(edges, br[1 - big], follow(t, not fork, AUX_M + 20.0), fork, 1.0 if 1 - big == R else -1.0, need, HT - H[1 - big], ml, mo, plans)
-    for ei, k, dx, dy in plans:
-        v = move.setdefault((ei, k), [0.0, 0.0])
-        v[0] += dx
-        v[1] += dy
-    # 갈림이 아닌 이음매: 만나는 길의 끝을 모두 가장 많이 옮긴 자리로 맞춤(모자란 만큼을 30 m 에 걸쳐 풂)
-    forkn = {j[0] for j in jobs}
+                    plans.append((n, i, k, slot[b] * w * ty / l, -slot[b] * w * tx / l))
+            if side:
+                sg = math.copysign(1.0, slot[b])
+                aux.append(dict(n=n, ramp=br[b], trunk=follow(t, WEAVE_M), sg=sg, off0=abs(slot[b]), off1=max(0.0, HT - H[b]),
+                                hand=sg if br[b][1] else -sg))
+        split_n, side_n = split_n + (not side), side_n + (side and N - 1)
+        if N > 2:
+            many[N] += 1
+
+    # ── 3) 이음매: 만나는 길의 끝을 모두 가장 많이 옮긴 자리로(갈림 자신의 몫은 빼고 봄)
+    move: Dict[Tuple[int, int], List[float]] = {}
+    own: Dict[Tuple[int, int, int], List[float]] = {}
+    for n, i, k, dx, dy in plans:
+        for d, key in ((move, (i, k)), (own, (n, i, k))):
+            v = d.setdefault(key, [0.0, 0.0])
+            v[0] += dx
+            v[1] += dy
     last = lambda i, st: 0 if st else len(edges[i].pts) - 1
-    nodes = {n for i in {ei for ei, _ in move} for n in (edges[i].u_node, edges[i].v_node)} - forkn
-    fix = []
-    for n in nodes:
-        own = [move.get((i, last(i, st)), [0.0, 0.0]) for i, st in arms[n]]
-        goal = max(own, key=lambda v: v[0] ** 2 + v[1] ** 2)
-        for (i, st), v in zip(arms[n], own):
-            if math.dist(v, goal) > 0.02:
-                fix.append((i, st, goal[0] - v[0], goal[1] - v[1]))
-    for i in {f[0] for f in fix} - dense:
-        for k0 in (0, len(edges[i].pts) - 1):   # 점이 늘어나므로 끝점에 적힌 옮김도 옮겨 적음
-            assert (i, k0) not in move
-        densify(i)
-    for i, st, dx, dy in fix:
-        q, run = edges[i].pts, 0.0
-        L = min(30.0, 0.95 * _len(q, ml, mo)) or 1.0
-        idx = range(len(q)) if st else range(len(q) - 1, -1, -1)
-        prev = None
-        for m in idx:
-            if prev is not None:
-                run += math.hypot((q[m][1] - q[prev][1]) * mo, (q[m][0] - q[prev][0]) * ml)
-            prev = m
-            w = 1.0 - run / L
-            if w <= 0:
-                break
-            v = move.setdefault((i, m), [0.0, 0.0])
-            v[0] += dx * w
-            v[1] += dy * w
-    ext = _EXT
-    for (i, k), v in move.items():
-        p = edges[i].pts[k]
-        edges[i].pts[k] = (p[0] + v[1] / ml, p[1] + v[0] / mo, *p[2:])
-    for i, start, pts, lifts in ext:
+
+    def spread(n: int) -> float:
+        q = [edges[i].pts[0 if st else -1] for i, st in arms[n] if not edges[i].flags & TUNNEL]
+        return max((math.hypot((p[1] - q[0][1]) * mo, (p[0] - q[0][0]) * ml) for p in q), default=0.0)
+
+    def settle(move, own, hold=()) -> None:
+        nodes = {m for i in {i for i, _ in move} for m in (edges[i].u_node, edges[i].v_node)}
+        fix = []
+        for n in nodes:
+            got = []
+            for i, st in arms[n]:
+                k = last(i, st)
+                v, o = move.get((i, k), (0.0, 0.0)), own.get((n, i, k), (0.0, 0.0))
+                got.append((v[0] - o[0], v[1] - o[1]))
+            goal = (0.0, 0.0) if n in hold else max(got, key=lambda v: v[0] ** 2 + v[1] ** 2)
+            fix += [(i, st, goal[0] - v[0], goal[1] - v[1]) for (i, st), v in zip(arms[n], got) if math.dist(v, goal) > 0.02]
+        for i in {f[0] for f in fix} - dense:
+            densify(i)
+        for i, st, dx, dy in fix:
+            q, run, prev = edges[i].pts, 0.0, None
+            R = min(max(30.0, 8.0 * math.hypot(dx, dy)), 0.95 * _len(q, ml, mo)) or 1.0
+            for m in order(i, st):
+                if prev is not None:
+                    run += math.hypot((q[m][1] - q[prev][1]) * mo, (q[m][0] - q[prev][0]) * ml)
+                prev = m
+                if run >= R:
+                    break
+                u = 1.0 - run / R
+                u = u * u * (3 - 2 * u)
+                v = move.setdefault((i, m), [0.0, 0.0])
+                v[0] += dx * u
+                v[1] += dy * u
+
+    def apply(move) -> None:
+        for (i, k), v in move.items():
+            p = edges[i].pts[k]
+            edges[i].pts[k] = (p[0] + v[1] / ml, p[1] + v[0] / mo, *p[2:])
+
+    before = {n: spread(n) for n in arms if len(arms[n]) > 1}
+    settle(move, own)
+    apply(move)
+
+    # ── 4) 지하차도 진입로 옆을 스치는 땅 도로를 구멍 밖으로 비킴
+    away = _clear_pits(edges, arms, pit, densify, ml, mo)
+    if away:
+        hold = {n for n, a in arms.items() if any(pit(edges[i]) for i, _ in a)}
+        settle(away, {}, hold)
+        apply(away)
+
+    # ── 5) 옆 램프의 가속 · 감속 차로. 합류 바로 뒤에 같은 쪽 분기가 오면 한 차로로 끝까지 이음
+    ext, weave = [], 0
+    leave = {(a["n"], a["hand"]): a for a in aux if a["ramp"][1]}
+    done = set()
+    for a in aux:
+        if a["ramp"][1]:
+            continue
+        b = leave.get((end(*a["trunk"][-1]), a["hand"]))
+        if b and id(b) not in done and end(*b["trunk"][-1]) == a["n"] and _len_path(edges, a["trunk"], ml, mo) <= WEAVE_M:
+            if _merge_lane(edges, a, ml, mo, ext, b["off0"]):
+                done |= {id(a), id(b)}
+                weave += 1
+    for a in aux:
+        if id(a) not in done:
+            _merge_lane(edges, a, ml, mo, ext, None)
+    for (i, start), pts, lifts in ext:
         e = edges[i]
         e.pts = pts[::-1] + e.pts if start else e.pts + pts
         if e.lifts is not None:
@@ -377,69 +499,163 @@ def align(edges: list, ref_lat: float) -> None:
         if e.banks_deg is not None:
             z = [0.0] * len(pts)
             e.banks_deg = z + e.banks_deg if start else e.banks_deg + z
-    ext.clear()
+    bent = sum(_fair(edges[i], ml, mo) for i in dense)
     for i in dense:
         if not edges[i].flags & BAKED:
             _thin(edges[i], ml, mo)
     # 점검: 갈림이 아닌 이음매는 옮긴 뒤에도 맞닿아 있어야 함
-    shifted = {j[0] for j in jobs}
-    apart = sorted(((spread(n) - d, n) for n, d in before.items() if n not in shifted and spread(n) > d + 0.3), reverse=True)
+    apart = sorted(((spread(n) - d, n) for n, d in before.items() if n not in jobn and spread(n) > d + 0.3), reverse=True)
     print(f"[lanes] 옮긴 뒤 벌어진 이음매: {len(apart):,}{f' (최대 {apart[0][0]:.1f} m)' if apart else ''}")
-    print(f"[lanes] 자리 맞춤: 나뉘는 갈림 {split_n:,}, 옆으로 붙는 램프 {side_n:,}, 옮긴 점 {len(move):,}")
+    print(f"[lanes] 자리 맞춤: 나뉘는 갈림 {split_n:,}, 옆으로 붙는 램프 {side_n:,}, 세 갈래 이상 {sum(many.values()):,}, 합류 뒤 바로 분기 {weave:,}, 구멍에서 비킨 점 {len(away):,}, 편 꺾임 {bent:,}, 옮긴 점 {len(move):,}")
 
 
-_EXT: list = []
+def _len_path(edges, path, ml, mo) -> float:
+    return sum(_len(edges[i].pts, ml, mo) for i, _ in path)
 
 
-def _merge_lane(edges, ramp: int, trunk: List[int], fork: bool, sg: float, off0: float, off1: float, ml: float, mo: float, plans) -> None:
-    """램프를 본선 옆 차로로 AUX_M 만큼 더 이어 붙임(점점 본선 안으로)."""
-    r = edges[ramp]
-    pts, lifts, run, prev = [], [], 0.0, None
-    # fork 면 갈라지기 앞(거슬러), 합류면 뒤(달리는 쪽)
-    for ei in trunk:
-        e = edges[ei]
-        if (e.flags ^ r.flags) & BAKED:
+def _clear_pits(edges, arms, pit, densify, ml: float, mo: float) -> Dict[Tuple[int, int], List[float]]:
+    """깊이가 1 m 를 넘는 진입로와 나란한 땅 도로가 겹치면 모자란 만큼 바깥으로."""
+    C = 30.0
+    grid = defaultdict(list)
+    for j, e in enumerate(edges):
+        if not pit(e) or not e.lifts or e.cls_id >= 7:
+            continue
+        for k in range(1, len(e.pts)):
+            if max(e.lifts[k - 1], e.lifts[k]) < 1.0:
+                continue
+            a, b = e.pts[k - 1], e.pts[k]
+            s = (a[1] * mo, a[0] * ml, b[1] * mo, b[0] * ml, e.width_m, min(1.0, max(e.lifts[k - 1], e.lifts[k]) / 2.0))
+            for cx in range(int(min(s[0], s[2]) // C) - 1, int(max(s[0], s[2]) // C) + 2):
+                for cy in range(int(min(s[1], s[3]) // C) - 1, int(max(s[1], s[3]) // C) + 2):
+                    grid[cx, cy].append(s)
+    move: Dict[Tuple[int, int], List[float]] = {}
+    for i, e in enumerate(edges):
+        if e.cls_id >= 7 or e.flags & (TUNNEL | BAKED) or e.layer < 0 or len(e.pts) < 2:
+            continue
+        if not any((int(p[1] * mo // C), int(p[0] * ml // C)) in grid for p in e.pts) and _len(e.pts, ml, mo) < C:
+            continue
+
+        def push(k):
+            p, a, b = e.pts[k], e.pts[max(0, k - 1)], e.pts[min(len(e.pts) - 1, k + 1)]
+            x, y = p[1] * mo, p[0] * ml
+            tx, ty = (b[1] - a[1]) * mo, (b[0] - a[0]) * ml
+            l = math.hypot(tx, ty) or 1.0
+            best = (0.0, 0.0, 0.0)
+            for ax, ay, bx, by, w, f in grid.get((int(x // C), int(y // C)), ()):
+                ex, ey = bx - ax, by - ay
+                m = math.hypot(ex, ey)
+                if m < 0.1 or abs(ex * tx + ey * ty) < 0.85 * m * l:
+                    continue
+                u = ((x - ax) * ex + (y - ay) * ey) / (m * m)
+                if u < -0.05 or u > 1.05:
+                    continue
+                d = ((x - ax) * ey - (y - ay) * ex) / m   # 오른쪽 +
+                need = (w + e.width_m) * 0.5 + 0.7 - abs(d)
+                if 0.2 < need < 9.0 and need * f > best[0]:
+                    sg = math.copysign(1.0, d)
+                    best = (need * f, sg * ey / m, -sg * ex / m)
+            return best
+
+        # 성긴 점에서도 놓치지 않도록 먼저 구간을 훑어봄
+        near = any((int((a[1] + (b[1] - a[1]) * f) * mo // C), int((a[0] + (b[0] - a[0]) * f) * ml // C)) in grid
+                   for a, b in zip(e.pts, e.pts[1:]) for f in [q / max(1, math.ceil(math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml) / C)) for q in range(math.ceil(math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml) / C) + 1)])
+        if not near:
+            continue
+        densify(i)
+        got = [push(k) for k in range(len(e.pts))]
+        if not any(g[0] for g in got):
+            continue
+        s = [0.0]
+        for a, b in zip(e.pts, e.pts[1:]):
+            s.append(s[-1] + math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml))
+        hits = [(s[k], g) for k, g in enumerate(got) if g[0]]
+        for k in range(len(e.pts)):
+            v = max(((g[0] * max(0.0, 1.0 - abs(s[k] - q) / max(25.0, 8.0 * g[0])), g) for q, g in hits), key=lambda t: t[0])
+            if v[0] > 0.02:
+                move[i, k] = [v[0] * v[1][1], v[0] * v[1][2]]
+    return move
+
+
+def _fair(e, ml: float, mo: float) -> int:
+    """남은 꺾임(35도 넘음)을 둘레 점과 함께 폄. 끝점은 그대로."""
+    if not e.flags & (RAMP | ONEWAY) or len(e.pts) < 4:
+        return 0
+    n, hit = len(e.pts), 0
+    x, y = [p[1] * mo for p in e.pts], [p[0] * ml for p in e.pts]
+    for _ in range(12):
+        bad = set()
+        for k in range(1, n - 1):
+            ax, ay, bx, by = x[k] - x[k - 1], y[k] - y[k - 1], x[k + 1] - x[k], y[k + 1] - y[k]
+            la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+            if min(la, lb) < 0.05 or (ax * bx + ay * by) / (la * lb) < 0.82:
+                bad |= {j for j in range(max(1, k - 2), min(n - 1, k + 3))}
+        if not bad:
             break
-        q = list(range(len(e.pts)))
-        if fork:
-            q.reverse()
-        for a, k in enumerate(q):
+        hit = 1
+        nx, ny = x[:], y[:]
+        for k in bad:
+            nx[k], ny[k] = 0.25 * x[k - 1] + 0.5 * x[k] + 0.25 * x[k + 1], 0.25 * y[k - 1] + 0.5 * y[k] + 0.25 * y[k + 1]
+        x, y = nx, ny
+    if hit:
+        e.pts = [(y[k] / ml, x[k] / mo, *p[2:]) if 0 < k < n - 1 else p for k, p in enumerate(e.pts)]
+    return hit
+
+
+def _merge_lane(edges, a: dict, ml: float, mo: float, ext: list, full) -> bool:
+    """램프를 본선 옆 차로로 더 이어 붙임. full 이 있으면 다음 분기까지 나란히, 없으면 점점 본선 안으로."""
+    r = edges[a["ramp"][0]]
+    same = [x for x in a["trunk"]]
+    for z, (i, _) in enumerate(same):
+        e = edges[i]
+        if (e.flags ^ r.flags) & BAKED or (e.layer < 0) != (r.layer < 0):
+            same = same[:z]
+            break
+    if not same or (full is not None and len(same) < len(a["trunk"])):
+        return False
+    total = _len_path(edges, same, ml, mo)
+    reach = total if full is not None else min(AUX_M, total)
+    if reach < 4.0:
+        return False
+    pts, lifts, run, prev = [], [], 0.0, None
+    for z, (i, st) in enumerate(same):
+        e = edges[i]
+        q = list(range(len(e.pts))) if st else list(range(len(e.pts) - 1, -1, -1))
+        for c, k in enumerate(q):
             p = e.pts[k]
             if prev is not None:
                 run += math.hypot((p[1] - prev[1]) * mo, (p[0] - prev[0]) * ml)
             prev = p
-            if a == 0 and ei == trunk[0]:
+            if c == 0:
                 continue
-            if a == 0:
-                continue
-            o = e.pts[q[a - 1]]
+            o = e.pts[q[c - 1]]
             tx, ty = (p[1] - o[1]) * mo, (p[0] - o[0]) * ml
             l = math.hypot(tx, ty)
             if l < 0.05:
                 continue
-            f = min(1.0, run / AUX_M)
+            f = min(1.0, run / reach)
             f = f * f * (3 - 2 * f)
-            d = sg * (off0 + (off1 - off0) * f)
-            # sg 는 노드에서 가지 쪽으로 볼 때의 오른쪽 — 본선으로는 등지고 가므로 뒤집힘
+            d = a["sg"] * (a["off0"] + ((a["off1"] if full is None else full) - a["off0"]) * f)
+            # sg 는 갈림점에서 램프 쪽으로 볼 때의 오른쪽 — 본선으로는 등지고 가므로 뒤집힘
             pts.append((p[0] + d * tx / l / ml, p[1] - d * ty / l / mo, *p[2:]))
             lifts.append(e.lifts[k] if e.lifts else 0.0)
-            if run >= AUX_M:
+            if run >= reach:
                 break
-        if run >= AUX_M:
+        if run >= reach:
             break
     if pts:
-        _EXT.append((ramp, fork, pts, lifts))
+        ext.append((a["ramp"], pts, lifts))
+    return bool(pts)
 
 
 def _len(pts, ml: float, mo: float) -> float:
     return sum(math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml) for a, b in zip(pts, pts[1:]))
 
 
-def _densify(e, ml: float, mo: float) -> None:
+def _densify(e, ml: float, mo: float, step: float = STEP_M) -> None:
     pts, li, ba = [e.pts[0]], [e.lifts[0]] if e.lifts else None, [e.banks_deg[0]] if e.banks_deg else None
     for k in range(1, len(e.pts)):
         a, b = e.pts[k - 1], e.pts[k]
-        m = max(1, math.ceil(math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml) / STEP_M - 0.2))
+        m = max(1, math.ceil(math.hypot((b[1] - a[1]) * mo, (b[0] - a[0]) * ml) / step - 0.2))
         for i in range(1, m + 1):
             f = i / m
             z = a[2] + (b[2] - a[2]) * f if a[2] is not None and b[2] is not None else b[2]

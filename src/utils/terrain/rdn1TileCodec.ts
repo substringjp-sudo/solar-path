@@ -55,7 +55,19 @@ export const RDN1_CLASS_NAMES = [
   'tertiary',
   'minor',
   'service',
+  'rail',
+  'subway',
+  'light_rail',
+  'monorail',
+  'tram',
 ] as const;
+
+export type Rdn1ClassName = (typeof RDN1_CLASS_NAMES)[number];
+
+const RAIL_CLASS_SET = new Set<string>(['rail', 'subway', 'light_rail', 'monorail', 'tram']);
+export function isRailClass(cls: string): boolean {
+  return RAIL_CLASS_SET.has(cls);
+}
 
 export const RDN1_BRIDGE_STRUCTS = [
   'beam',
@@ -73,6 +85,7 @@ export const RDN1_PROP_LINE_KINDS = [
   'retaining_wall',
   'guard_rail',
   'jersey_barrier',
+  'platform',
 ] as const;
 export type Rdn1PropLineKind = (typeof RDN1_PROP_LINE_KINDS)[number];
 

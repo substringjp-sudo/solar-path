@@ -11,7 +11,7 @@
  * 화소보다 가는 길은 넓히지 않고 "화소에서 차지하는 몫"으로 땅색과 섞어(셰이더) 멀수록 저절로 옅어집니다.
  */
 import { customRoadsBounds, fetchCustomRoadsTile } from '../geo/geoTileRouter';
-import { decodeRdn1Tile } from '../terrain/rdn1TileCodec';
+import { decodeRdn1Tile, isRailClass } from '../terrain/rdn1TileCodec';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge, type RoadXZ } from './roadGraph';
 import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
 import { clipToTile, type BridgeMvtLoader } from './bridgeDecks';
@@ -164,7 +164,7 @@ function ribbon(w: RoadMeshWriter, l: FarRoadLine, walkM: number): void {
     });
   };
   if (walkM > 0) pass(half + walkM, 0, ROAD_CODE.WALK);
-  pass(half, 1 + rank, 0);
+  pass(half, 1 + rank, isRailClass(l.cls) ? ROAD_CODE.RAIL : 0);
 }
 
 /** 화면에서 티 나지 않는 점을 솎음(더글러스-포이커) */

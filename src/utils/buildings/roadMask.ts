@@ -1,7 +1,7 @@
 /**
  * roadMask.ts — 도로망 그래프에서 나온 CPU 쪽 지도. 화면에 칠하지 않고 나무 · 숲 · 신호등 자리 고르기와 불빛 지도 손질에만 씁니다.
  */
-import type { BridgeSet, BridgeMvtLoader } from './bridgeDecks';
+import { DECK_LIFT_M, underpassDepths, type BridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { decodeRdn1Tile } from '../terrain/rdn1TileCodec';
 
@@ -60,24 +60,44 @@ function clearLampsUnderDecks(lamp: Uint8Array, mask: MaskLike, set: BridgeSet):
   }
 }
 
-/** 땅속으로 내려가는 지하차도 어귀: 그 자리의 땅을 뚫음(G = 255). */
+/** 구멍 경계의 값(셰이더의 pave.g > 0.90)과 구멍이 노면 밖으로 나가는 폭(옹벽 두께 안) */
+const HOLE_EDGE = 229.5, HOLE_MARGIN_M = 0.3;
+
+/**
+ * 땅속으로 내려가는 지하차도 어귀: 그 자리의 땅을 뚫음(G 가 HOLE_EDGE 넘으면 구멍).
+ * 칸이 3 m 라 안팎만 적으면 경계가 뭉개지므로 경계까지의 거리를 적어, 보간된 값이 노면 가장자리에서 정확히 HOLE_EDGE 가 되게 합니다.
+ */
 async function cutUnderpasses(pave: PaveMap, lat: number, lon: number, mvt: BridgeMvtLoader): Promise<void> {
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  await Promise.all(mvt.tileListForRadius(lat, lon, pave.halfM + 100, 13).map(async (tc) => {
+  const { size, halfM } = pave, cell = (2 * halfM) / size, hole = new Map<number, number>();
+  await Promise.all(mvt.tileListForRadius(lat, lon, halfM + 100, 13).map(async (tc) => {
     const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? decodeRdn1Tile(raw) : null;
     for (const e of rdn?.edges ?? []) {
       if (e.tunnel || !e.bakedDeck || e.layer >= 0 || e.pts.length < 2) continue;
-      const m = e.pts.length, portalFirst = (e.pts[0][2] ?? 0) < (e.pts[m - 1][2] ?? 0), at = (k: number) => [(e.pts[k][1] - lon) * mLon, -(e.pts[k][0] - lat) * mLat] as const;
-      for (let k = 1; k < m; k++) {
-        const f = (k - 0.5) / (m - 1);
-        if ((portalFirst ? 1 - f : f) < 0.12) continue;
-        eachCell(pave.size, pave.halfM, ...at(k - 1), ...at(k), e.widthM * 0.5 + 0.5, (o) => {
-          pave.data[2 * o] = 0; pave.data[2 * o + 1] = 255;
-          if (pave.lamp) pave.lamp[o] = 0;
+      const p = e.pts.map((q) => [(q[1] - lon) * mLon, -(q[0] - lat) * mLat] as const), along = [0];
+      for (let k = 1; k < p.length; k++) along.push(along[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]));
+      const depth = underpassDepths(e.lifts ?? [], along, e.pts.map((q) => q[2]));
+      const sunk = (k: number) => k >= 1 && k < p.length && Math.max(depth[k - 1], depth[k]) >= DECK_LIFT_M;   // 이보다 얕으면 바닥이 아직 땅 위에 있음
+      for (let k = 1; k < p.length; k++) {
+        const [ax, az] = p[k - 1], l = along[k] - along[k - 1];
+        if (!sunk(k) || l < 0.05) continue;
+        const ux = (p[k][0] - ax) / l, uz = (p[k][1] - az) / l;
+        eachCell(size, halfM, ...p[k - 1], ...p[k], e.widthM * 0.5 + 2 * cell, (o) => {
+          const x = ((o % size) + 0.5) * cell - halfM - ax, z = (Math.floor(o / size) + 0.5) * cell - halfM - az;
+          const s = x * ux + z * uz, over = Math.max(-s, s - l), lat0 = Math.abs(x * uz - z * ux);
+          // 이어지는 마디 쪽은 둥글게, 구멍이 끝나는 쪽은 반듯하게
+          const open = over > 0 && sunk(s < 0 ? k - 1 : k + 1);
+          const out = open ? Math.hypot(lat0, over) - e.widthM * 0.5 : Math.max(lat0 - e.widthM * 0.5, over);
+          const v = Math.min(255, HOLE_EDGE + ((HOLE_MARGIN_M - out) * 24) / cell);
+          if (v > 204 && v > (hole.get(o) ?? 0)) hole.set(o, v);
         });
       }
     }
   }));
+  for (const [o, v] of hole) {
+    pave.data[2 * o] = 0; pave.data[2 * o + 1] = Math.round(v);
+    if (v > HOLE_EDGE && pave.lamp) pave.lamp[o] = 0;
+  }
 }
 
 /** 도시 지도에 도로망 그래프에서 나온 것(차도 지도 · 지하차도 구멍 · 상판 밑 불빛)을 더합니다. */

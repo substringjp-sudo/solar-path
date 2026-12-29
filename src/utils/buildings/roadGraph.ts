@@ -23,12 +23,17 @@ export interface GroundRoadEdge {
   snapM: number;
 }
 
-/** 등급 순위: 클수록 큰 길(겹치면 위에 그림) */
-export const ROAD_RANK: Record<string, number> = { service: 0, minor: 1, tertiary: 2, secondary: 3, primary: 4, trunk: 5, motorway: 6 };
+import { isRailClass } from '../terrain/rdn1TileCodec';
 
-/** 도로 옆 보도 폭(m). 진입로(service)와 자동차 전용 도로에는 없음. */
+/** 등급 순위: 클수록 큰 길(겹치면 위에 그림) */
+export const ROAD_RANK: Record<string, number> = {
+  service: 0, minor: 1, tertiary: 2, secondary: 3, primary: 4, trunk: 5, motorway: 6,
+  tram: 2, monorail: 2, light_rail: 3, subway: 3, rail: 4,
+};
+
+/** 도로 옆 보도 폭(m). 진입로(service)·자동차 전용 도로·철도에는 없음. */
 export function sidewalkOf(e: { cls: string; noSidewalk: boolean }): number {
-  return e.noSidewalk || e.cls === 'service' ? 0 : ROAD_SIDEWALK_M;
+  return e.noSidewalk || e.cls === 'service' || isRailClass(e.cls) ? 0 : ROAD_SIDEWALK_M;
 }
 
 export interface RoadArm { chain: number; start: boolean; /** 노드에서 나가는 단위 방향 */ dx: number; dz: number }
@@ -80,7 +85,7 @@ export function splitAtCrossings(edges: readonly GroundRoadEdge[]): GroundRoadEd
   for (const bucket of grid.values()) {
     for (let a = 0; a < bucket.length; a++) for (let b = a + 1; b < bucket.length; b++) {
       const [e1, k1] = seg[bucket[a]], [e2, k2] = seg[bucket[b]];
-      if (e1 === e2) continue;
+      if (e1 === e2 || isRailClass(edges[e1].cls) !== isRailClass(edges[e2].cls)) continue;
       const pair = Math.min(bucket[a], bucket[b]) * seg.length + Math.max(bucket[a], bucket[b]);
       if (seen.has(pair)) continue;
       seen.add(pair);
@@ -135,17 +140,21 @@ export function buildRoadGraph(edges: readonly GroundRoadEdge[]): RoadGraph {
   // 1) 끝점 → 노드
   const CELL = 4;
   const pos: RoadXZ[] = [];
+  const posRail: boolean[] = [];
   const grid = new Map<number, number[]>();
-  const nodeAt = (p: RoadXZ, tol: number): number => {
+  const nodeAt = (p: RoadXZ, tol: number, isRail: boolean): number => {
     let best = -1, bd = tol;
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       for (const k of grid.get(cellOf(p.x + i * CELL, p.z + j * CELL, CELL)) ?? []) {
+        if (posRail[k] !== isRail) continue;
         const d = len2(pos[k], p);
         if (d <= bd) { bd = d; best = k; }
       }
     }
     if (best >= 0) return best;
-    const id = pos.push({ x: p.x, z: p.z }) - 1, key = cellOf(p.x, p.z, CELL), c = grid.get(key);
+    const id = pos.push({ x: p.x, z: p.z }) - 1;
+    posRail.push(isRail);
+    const key = cellOf(p.x, p.z, CELL), c = grid.get(key);
     if (c) c.push(id); else grid.set(key, [id]);
     return id;
   };
@@ -153,7 +162,8 @@ export function buildRoadGraph(edges: readonly GroundRoadEdge[]): RoadGraph {
   const dup = new Set<string>();
   for (const e of edges) {
     if (e.pts.length < 2) continue;
-    const u = nodeAt(e.pts[0], e.snapM), v = nodeAt(e.pts[e.pts.length - 1], e.snapM);
+    const isRail = isRailClass(e.cls);
+    const u = nodeAt(e.pts[0], e.snapM, isRail), v = nodeAt(e.pts[e.pts.length - 1], e.snapM, isRail);
     let l = 0;
     for (let k = 1; k < e.pts.length; k++) l += len2(e.pts[k - 1], e.pts[k]);
     if (l < 0.5 || (u === v && l < 8)) continue;
