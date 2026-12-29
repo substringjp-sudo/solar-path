@@ -523,6 +523,8 @@ export function useSky3D4(c: C4) {
       if (controller.signal.aborted) return;
       if (!isSilentPartialRetry) setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
       const tBld = perfStart('Location', `fetchNearbyBuildings(${key})`);
+      let pendingBridges: { bridges: any[]; tunnelPortals?: any[] } | null = null;
+      let nearReady = false;
       fetchNearbyBuildings(bldLat, bldLng, {
         radiusM: BUILDING_RADIUS_M,
         signal: controller.signal,
@@ -533,14 +535,36 @@ export function useSky3D4(c: C4) {
             setVolumetricStatus({ buildingBaking: { done: p.done, total: p.total } });
           }
         },
+        onBridgesReady: ({ bridges, tunnelPortals }) => {
+          if (controller.signal.aborted || !buildingFieldRef.current) return;
+          if (!nearReady) {
+            pendingBridges = { bridges, tunnelPortals };
+            return;
+          }
+          if (!nearBuildingDataRef.current) return;
+          if ((!bridges || bridges.length === 0) && (!tunnelPortals || tunnelPortals.length === 0)) return;
+          const updated = { ...nearBuildingDataRef.current, bridges, tunnelPortals };
+          nearBuildingDataRef.current = updated;
+          const merged = mergeBuildings(updated, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
+          mergedBuildingRef.current = merged;
+          buildingFieldRef.current.setBuildings(merged);
+          demSerialRef.current += 1;
+          sceneDirtyRef.current = true;
+          requestRender(4);
+        },
       })
         .then((meshData) => {
           if (controller.signal.aborted || !buildingFieldRef.current) return;
-          perfEnd(tBld, meshData ? `${meshData.buildingCount} blds, ${meshData.vertexCount} verts` : '0 blds');
+          nearReady = true;
+          const withBridges = meshData && pendingBridges
+            ? { ...meshData, bridges: pendingBridges.bridges, tunnelPortals: pendingBridges.tunnelPortals }
+            : meshData;
+          pendingBridges = null;
+          perfEnd(tBld, withBridges ? `${withBridges.buildingCount} blds, ${withBridges.vertexCount} verts` : '0 blds');
           buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
           setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
-          const isPartial = Boolean(meshData?.partial);
+          const isPartial = Boolean(withBridges?.partial);
           if (isPartial && buildingRetryCountRef.current < 3) {
             bldPartialRetryRef.current = true;
             const n = buildingRetryCountRef.current;
@@ -562,8 +586,8 @@ export function useSky3D4(c: C4) {
           // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
           clearFarLightsIfStale(c, key);
-          nearBuildingDataRef.current = meshData;
-          const merged = mergeBuildings(meshData, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
+          nearBuildingDataRef.current = withBridges;
+          const merged = mergeBuildings(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
           mergedBuildingRef.current = merged;
           buildingFieldRef.current.setBuildings(merged);
           buildingFieldRef.current.setVisible(true);
@@ -573,7 +597,7 @@ export function useSky3D4(c: C4) {
           demSerialRef.current += 1;
           volSettleRef.current = Math.max(volSettleRef.current, 18);
           if (__DEV__) {
-            console.log('[Buildings] 주변 건물 로드:', meshData ? `${meshData.buildingCount}채 / ${meshData.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);
+            console.log('[Buildings] 주변 건물 로드:', withBridges ? `${withBridges.buildingCount}채 / ${withBridges.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);
           }
           sceneDirtyRef.current = true;
           requestRender(10);

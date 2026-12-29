@@ -4,7 +4,7 @@
  * 높이 · 표면 판별 · 야간 빛웅덩이 식은 WebGL2 엔진(src/utils/buildings/bridgeDecks.ts)과 맞추고,
  * 도로/인도/연석 색은 terrainSea.wgsl.ts 와 맞춥니다.
  */
-import { DECK_LAMPS_MAX, DECK_LIFT_M } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_LAMPS_MAX, DECK_LIFT_M } from '../../utils/buildings/bridgeDecks';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 export const BRIDGE_DECKS_WGSL = /* wgsl */ `
@@ -36,7 +36,9 @@ struct DeckVsOut {
 @vertex
 fn vsMain(in: DeckVsIn) -> DeckVsOut {
   var h: f32;
-  if (in.deckT >= 2.5) {
+  if (in.deckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
+    h = in.deckT - ${DECK_ABS_T_BASE.toFixed(1)};
+  } else if (in.deckT >= 2.5) {
     h = sampleDemElevM(in.deckAB.xy) + (in.deckT - 3.0);
   } else {
     h = mix(sampleDemElevM(in.deckAB.xy), sampleDemElevM(in.deckAB.zw), in.deckT - 1.0);
@@ -44,7 +46,7 @@ fn vsMain(in: DeckVsIn) -> DeckVsOut {
       h = mix(h, sampleDemElevM(in.deckEnd.xy), in.deckEnd.z);
     }
   }
-  let deckY = max(h, sampleDemElevM(in.position.xz)) + ${DECK_LIFT_M.toFixed(2)} + in.position.y - earthCurvatureDrop(in.position.xz);
+  let deckY = h + ${DECK_LIFT_M.toFixed(2)} + in.position.y - earthCurvatureDrop(in.position.xz);
   let worldPos = vec3<f32>(in.position.x, deckY, in.position.z);
   let clip = projectWorld(worldPos);
   let d = clip.w;

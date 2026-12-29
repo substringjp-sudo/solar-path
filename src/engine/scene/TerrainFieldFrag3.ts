@@ -484,6 +484,28 @@ ${NATURE_LIT_GLSL}  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11))
   vec3 asphaltLit = vec3(0.017, 0.019, 0.024) * paveGrain;
   vec3 outLitAlb = mix(natLitAlb, urbLitAlb, urbanMask);
   outLitAlb = mix(mix(mix(outLitAlb, concreteLit, paveC), roadEdgeLit, roadEdgeLine), asphaltLit, paveA);
+  // 입체 도로 리본 차선(0~420m, bridgeDecks.ts DECK_MATERIAL_GLSL 과 같은 규격)
+  if (vIsRoad > 0.5 && vRoadAttr.w > 0.5 && vDistM < 420.0) {
+    float rlFlags = floor(vRoadAttr.w + 0.5);
+    float rlLanes = floor(rlFlags / 8.0);
+    if (rlLanes > 1.5) {
+      float rlHalf = vRoadAttr.z, rlX = vRoadAttr.x, rlA = abs(rlX);
+      float rlPx = max(fwidth(vRoadAttr.x), 0.02), rlPy = max(fwidth(vRoadAttr.y), 0.02);
+      float rlFade = 1.0 - smoothstep(320.0, 420.0, vDistM);
+      float rlLaneW = (2.0 * rlHalf - 1.0) / rlLanes;
+      float rlK = abs(fract(rlA / rlLaneW + 0.5) - 0.5) * rlLaneW;
+      float rlIn = step(0.5 * rlLaneW, rlHalf - 0.5 - rlA) * step(0.5 * rlLaneW, rlA);
+      float rlDash = mix(step(fract(vRoadAttr.y / 8.0), 0.375), 0.375, smoothstep(4.0, 8.0, rlPy));
+      float rlEdgeW = clamp((0.075 + 0.5 * rlPx - abs(rlA - rlHalf + 0.45)) / rlPx, 0.0, 1.0) * min(1.0, 0.15 / rlPx);
+      float rlDivW = clamp((0.075 + 0.5 * rlPx - abs(rlK)) / rlPx, 0.0, 1.0) * min(1.0, 0.15 / rlPx) * rlIn * rlDash;
+      float rlWhite = max(rlEdgeW, rlDivW);
+      float rlCtr = rlLanes > 3.5
+        ? clamp((0.07 + 0.5 * rlPx - abs(rlA - 0.17)) / rlPx, 0.0, 1.0) * min(1.0, 0.14 / rlPx)
+        : clamp((0.075 + 0.5 * rlPx - abs(rlX)) / rlPx, 0.0, 1.0) * min(1.0, 0.15 / rlPx);
+      outLitAlb = mix(outLitAlb, vec3(0.40, 0.40, 0.39), rlWhite * rlFade * step(rlA, rlHalf));
+      outLitAlb = mix(outLitAlb, vec3(0.40, 0.25, 0.045), rlCtr * rlFade * step(rlA, rlHalf));
+    }
+  }
 ${NEAR_GROUND_LIT_GLSL}  if (snowMask > 0.001) {
     vec3 snowLit = vec3(0.46, 0.50, 0.57) * snowDrift * (0.94 + 0.12 * (convex - 0.5));
     outLitAlb = mix(outLitAlb, snowLit, snowMask);

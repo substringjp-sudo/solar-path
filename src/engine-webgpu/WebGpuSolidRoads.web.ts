@@ -36,9 +36,15 @@ export class WebGpuSolidRoads {
       vertex: {
         module,
         entryPoint: 'vsSolidRoad',
-        buffers: [{ arrayStride: SOLID_ROAD_FLOATS * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        buffers: [{
+          arrayStride: SOLID_ROAD_FLOATS * 4,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x4' },
+            { shaderLocation: 1, offset: 16, format: 'float32x4' },
+          ],
+        }],
       },
-      fragment: { module, entryPoint: 'fsMain', targets: [{ format: this.format }] },
+      fragment: { module, entryPoint: 'fsSolidRoad', targets: [{ format: this.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });

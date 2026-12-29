@@ -92,12 +92,15 @@ export const FIELD_FRAG_2 = /* glsl */ `
   // 쌍선형 보간된 선형 SDF 에 화면 미분(fwidth / pixG) 폭만큼만 안티에일리어싱을 걸어
   // 3.125 m 텍셀 격자의 물결(Scalloping) 없이 대각선 도로 경계를 칼날처럼 곧은 직선으로 복원합니다.
   vec2 pvN = paveRaw(vGround);
-  float paveSlopeW = (1.0 - smoothstep(2.5, 4.0, slope)) * (1.0 - ((uDemValid > 0.5 && isSeaZone) ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0));
+  // 강변·제방 경사면(물 인접 + 11~24% 이상 경사)과 일반 급경사(24~52%)에는 uPaveTex 아스팔트/인도 투영을 차단합니다.
+  float bankWaterProx = smoothstep(0.02, 0.35, max(0.0, mvtWaterHere));
+  float paveSlopeLo = mix(0.24, 0.11, bankWaterProx);
+  float paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
+  float paveSlopeW = (1.0 - smoothstep(paveSlopeLo, paveSlopeHi, slope)) * (1.0 - ((uDemValid > 0.5 && isSeaZone) ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0));
   // SDF 1단위 = 2 * PAVE_SDF_HALF_PX(2.75) * 3.125m ≈ 17.19m. 고도 시점에서도 도로 경계가 뭉개지지 않게 AA 폭을 조임.
   float pvAa = clamp(pixG * 0.055, 0.008, 0.075);
   float paveC = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.r) * paveSlopeW;
   float paveA = smoothstep(0.5 - pvAa, 0.5 + pvAa, pvN.g) * paveSlopeW;
-  float paveAny = max(paveC, paveA);
   // 차도 경계(pvN.g = 0.5) 바깥쪽 양옆(~1.5m)에 밝은 회색 경계선(연석/갓길 한 줄)을 그립니다.
 #ifdef NEAR_DETAIL
   float roadEdgeSpan = max(0.0145, pvAa * 1.1);   // 연석 25 cm
@@ -108,6 +111,27 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float roadEdgeLine = paveSlopeW
     * (1.0 - paveA)
     * smoothstep(0.5 - roadEdgeSpan - pvAa, 0.5 - roadEdgeSpan + pvAa, pvN.g);
+  // 입체 도로 리본(solidRoads.ts): 리본 자체 좌표(vRoadAttr)로 콘크리트 테두리(3.5m, 고속도로·자동차전용도로 제외) · 연석 · 아스팔트를 매끄럽게 그립니다.
+  // 교차로에서 다른 차도가 가로지르는 곳은 uPaveTex 의 아스팔트(paveA)가 우선해 보도가 교차로를 막지 않습니다.
+  if (vIsRoad > 0.5) {
+    float rFlags = floor(vRoadAttr.w + 0.5);
+    bool rIsTop = mod(rFlags, 2.0) > 0.5;
+    if (!rIsTop) {
+      paveC = 1.0; paveA = 0.0; roadEdgeLine = 0.0;
+    } else {
+      bool rNoWalk = mod(floor(rFlags / 2.0), 2.0) > 0.5;
+      float rHalf = vRoadAttr.z, rA = abs(vRoadAttr.x);
+      float rAa = clamp(fwidth(vRoadAttr.x) * 0.6, 0.04, 0.35);
+      float rAsph = 1.0 - smoothstep(rHalf - rAa, rHalf + rAa, rA);
+      float rWalk = rNoWalk ? 0.0 : (1.0 - rAsph);
+      float rEdge = rNoWalk ? 0.0 : rWalk * (1.0 - smoothstep(rHalf + 0.35 - rAa, rHalf + 0.35 + rAa, rA));
+      float crossAsph = paveA;
+      paveA = max(rAsph, crossAsph);
+      paveC = rWalk * (1.0 - crossAsph);
+      roadEdgeLine = rEdge * (1.0 - crossAsph);
+    }
+  }
+  float paveAny = max(paveC, paveA);
   float paveN = paveAny;
   // 도심 고도 자료(SRTM 계열)에는 건물 높이가 섞여 평지가 기울어 나오지만 도로·인도 노면은 수평에 가깝습니다.
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.95 * paveAny));

@@ -211,15 +211,17 @@ static inline int classifyNaturalLandcoverCode(std::string_view cls) {
   return -1;
 }
 
-static inline double roadWidthM(std::string_view cls, bool& isLit) {
+static inline double roadWidthM(std::string_view cls, bool& isLit, bool& isCement, bool& noSidewalk) {
   isLit = false;
-  if (iequalsAscii(cls, "motorway")) { isLit = true; return 24.0; }
-  if (iequalsAscii(cls, "trunk")) { isLit = true; return 20.0; }
+  isCement = false;
+  noSidewalk = false;
+  if (iequalsAscii(cls, "motorway")) { isLit = true; noSidewalk = true; return 24.0; }
+  if (iequalsAscii(cls, "trunk")) { isLit = true; noSidewalk = true; return 20.0; }
   if (iequalsAscii(cls, "primary")) { isLit = true; return 16.0; }
   if (iequalsAscii(cls, "secondary")) { isLit = true; return 12.0; }
   if (iequalsAscii(cls, "tertiary")) return 10.0;
   if (iequalsAscii(cls, "minor")) return 7.0;
-  if (iequalsAscii(cls, "service")) return 5.0;
+  if (iequalsAscii(cls, "service")) { isCement = true; noSidewalk = true; return 5.0; }
   return 0.0;
 }
 
@@ -502,9 +504,12 @@ static inline void extractUrbanCommandsFromPbfTile(
         op = 2;
       } else if (kind == UrbanLayerKind::Transportation) {
         bool lit = false;
-        double w = roadWidthM(cls, lit);
+        bool isCement = false;
+        bool noSidewalk = false;
+        double w = roadWidthM(cls, lit, isCement, noSidewalk);
         if (w <= 0.0 || brunnel == "tunnel") continue;
-        op = 5; p0 = (float)w; p1 = lit ? 1.0f : 0.0f;
+        int rFlags = (lit ? 1 : 0) | (isCement ? 2 : 0) | (noSidewalk ? 4 : 0);
+        op = 5; p0 = (float)w; p1 = (float)rFlags;
       } else if (kind == UrbanLayerKind::Water) {
         op = 3;
       } else if (kind == UrbanLayerKind::Waterway) {

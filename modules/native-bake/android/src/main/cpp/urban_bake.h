@@ -493,15 +493,27 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     int n = (int)cmdMeta[c * 4 + 3];
     if (n < 2 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
     double w = (double)cmdMeta[c * 4 + 1];
-    bool lit = cmdMeta[c * 4 + 2] > 0.5f;
+    int rFlags = (int)std::llround(cmdMeta[c * 4 + 2]);
+    bool lit = (rFlags & 1) != 0;
+    bool isCement = (rFlags & 2) != 0;
+    bool noSidewalk = (rFlags & 4) != 0;
     const float* pts = cmdCoords + cmdOff[c];
     double carry = LAMP_SPACING_M_CPP * 0.5;
     for (int i = 1; i < n; i++) {
       double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
       double bx = pts[i * 2], bz = pts[i * 2 + 1];
-      stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP, 255);
-      stampSegmentCpp(pave.data(), pSize, pHalf, 1, ax, az, bx, bz, w * 0.5, 255);
-      stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP + 10.0, 255);
+      if (isCement) {
+        // 골목(service): 아스팔트·3.5m 보도 없이 시멘트(ch 0)로만 칠합니다.
+        stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5, 255);
+        stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + 10.0, 255);
+      } else {
+        double walkPad = noSidewalk ? 0.0 : ROAD_SIDEWALK_M_CPP;
+        if (!noSidewalk) {
+          stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP, 255);
+        }
+        stampSegmentCpp(pave.data(), pSize, pHalf, 1, ax, az, bx, bz, w * 0.5, 255);
+        stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + walkPad + 10.0, 255);
+      }
       if (!lit) continue;
       double dx = bx - ax, dz = bz - az;
       double len = std::hypot(dx, dz);

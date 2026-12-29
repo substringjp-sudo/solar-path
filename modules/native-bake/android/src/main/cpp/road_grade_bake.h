@@ -182,7 +182,7 @@ static bool gradeRoadsPass(
   // 1) 중심선을 점으로. 격자 밖에서 끊음.
   std::vector<double> X, Y, HW, G;
   std::vector<int> line, seg;   // seg: 이어진 점 쌍(i, i+1)의 앞 점
-  std::vector<uint8_t> bridge;
+  std::vector<uint8_t> bridge, noSidewalk;
   struct Bend { int after; double x, y, s; };   // 점 after 에서 s(m) 간 자리의 꺾임 — 노면 줄이 모퉁이를 가로지르지 않게
   std::vector<Bend> bends;
   std::vector<double> arc;                       // 다음 점까지의 길이
@@ -190,7 +190,9 @@ static bool gradeRoadsPass(
   for (size_t o = 0; o + 4 <= roadFloats;) {
     const int m = (int)roads[o];
     const double hw = roads[o + 1] * 0.5, g = roads[o + 2];
-    const uint8_t br = roads[o + 3] > 0.5f;
+    const int rFlags = (int)std::llround(roads[o + 3]);
+    const uint8_t br = (rFlags & 1) != 0;
+    const uint8_t noWalk = (rFlags & 2) != 0;
     const float* p = roads + o + 4;
     if (m < 0 || o + 4 + (size_t)m * 2 > roadFloats) break;
     o += 4 + (size_t)m * 2;
@@ -201,7 +203,7 @@ static bool gradeRoadsPass(
       const double x = e * px + obsCol, y = s * px + obsRow;
       if (!(x > 1 && y > 1 && x < n - 1 && y < n - 1)) { prev = -1; lineId++; return; }
       const int i = (int)X.size();
-      X.push_back(x); Y.push_back(y); HW.push_back(hw); G.push_back(g); arc.push_back(STEP_M); line.push_back(lineId); bridge.push_back(br);
+      X.push_back(x); Y.push_back(y); HW.push_back(hw); G.push_back(g); arc.push_back(STEP_M); line.push_back(lineId); bridge.push_back(br); noSidewalk.push_back(noWalk);
       if (prev >= 0) seg.push_back(prev);
       prev = i;
     };
@@ -399,7 +401,7 @@ static bool gradeRoadsPass(
     for (int i = 0; i < N; i++) {
       while (b < bends.size() && bends[b].after < i) b++;
       if (!drawn[i] && !(i > 0 && drawn[i - 1])) continue;
-      const float w = (float)(HW[i] + solid->walkM);
+      const float w = (float)(HW[i] + (noSidewalk[i] ? 0.0 : solid->walkM));
       auto put = [&](double e, double s, double h, float hw) { for (double q : { e, s, h, (double)hw }) solid->pts.push_back((float)q); };
       put((X[i] - obsCol) * texelM, (Y[i] - obsRow) * texelM, z[i], drawn[i] ? w : -w);
       if (drawn[i]) for (; b < bends.size() && bends[b].after == i; b++) put(bends[b].x, bends[b].y, z[i] + (z[i + 1] - z[i]) * std::min(1.0, bends[b].s / arc[i]), w);

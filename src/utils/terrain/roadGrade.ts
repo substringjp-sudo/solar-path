@@ -17,15 +17,18 @@ export interface RoadLine {
   maxGrade: number;
   /** 다리 구간 — 물 위에서는 땅을 메우지 않음 */
   bridge?: boolean;
+  /** 고속도로·자동차전용도로·램프 — 3.5 m 보도 테두리를 붙이지 않음 */
+  noSidewalk?: boolean;
 }
 
-/** C++ 로 넘기는 꼴: 도로마다 [점 수, 폭, 기울기 한계, 다리] + 점들. head 는 맨 앞에 붙는 요청 기록(입체 도로 시험판). */
+/** C++ 로 넘기는 꼴: 도로마다 [점 수, 폭, 기울기 한계, 플래그(1=다리, 2=보도없음)] + 점들. head 는 맨 앞에 붙는 요청 기록(입체 도로 시험판). */
 export function packRoads(roads: readonly RoadLine[], head: readonly number[] = []): Float32Array {
   const out = new Float32Array(roads.reduce((s, r) => s + 4 + r.pts.length, head.length));
   out.set(head);
   let o = head.length;
   for (const r of roads) {
-    out[o] = r.pts.length / 2; out[o + 1] = r.widthM; out[o + 2] = r.maxGrade; out[o + 3] = r.bridge ? 1 : 0;
+    const flags = (r.bridge ? 1 : 0) | (r.noSidewalk ? 2 : 0);
+    out[o] = r.pts.length / 2; out[o + 1] = r.widthM; out[o + 2] = r.maxGrade; out[o + 3] = flags;
     out.set(r.pts, o + 4);
     o += 4 + r.pts.length;
   }

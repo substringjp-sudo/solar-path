@@ -21,9 +21,11 @@
  *  - 7.75: 중·원거리 지중해·건조 숲 군락 크로스카드
  */
 import { computeBiomeProfile } from '../../engine/terrain/biomeProfile';
+import { fetchCustomSignalsTile } from '../geo/geoTileRouter';
 import { deckAt, type BridgeDeck, type BridgeMvtLoader } from './bridgeDecks';
 import type { UrbanMaskResult } from './mvtTiles';
 import { isLeftDrive } from './roadLampAlign';
+import { decodeSig1Tile } from './sig1TileCodec';
 
 export const TREE_SPECIES_COUNT = 5;
 export const FOREST_CLUMP_SPECIES_COUNT = 4;
@@ -1360,9 +1362,29 @@ export async function loadTrafficSignals(
     return { dx: dx / len, dz: dz / len };
   };
 
+  const prebakedJunctions: { x: number; z: number; d2: number; w: number; arms: { dx: number; dz: number; w: number }[] }[] = [];
+  const maxR2Init = maxRadiusM * maxRadiusM;
+
   await Promise.all(
     tiles.map(async (tc) => {
       try {
+        // 1순위: 사전 베이킹된 SIG1 타일이 있으면 protobuf 디코딩·walkDir 탐색 없이 교차점 노드를 바로 적재
+        const sigRaw = await fetchCustomSignalsTile(tc.z, tc.x, tc.y, signal);
+        if (sigRaw && !signal?.aborted) {
+          const decoded = decodeSig1Tile(sigRaw);
+          if (decoded) {
+            for (const jn of decoded.junctions) {
+              const x = (jn.lon - lon) * mPerDegLon;
+              const z = -(jn.lat - lat) * mPerDegLat;
+              const d2 = x * x + z * z;
+              if (d2 < 64 || d2 > maxR2Init) continue;
+              prebakedJunctions.push({ x, z, d2, w: jn.maxWidthM, arms: jn.arms });
+            }
+            return;
+          }
+        }
+
+        // 2순위 폴백: SIG1 미커버 권역 또는 디코드 실패 시 기존 z=13 MVT transportation 탐색
         const raw = await loader.fetchMvtTileRaw(tc);
         if (!raw || signal?.aborted) return;
         const layers = loader.decodeMvtTile(raw, SIGNAL_LAYERS);
@@ -1484,8 +1506,10 @@ export async function loadTrafficSignals(
     return false;
   };
 
-  // 3지 이상 교차점만 추려 가까운 순서대로 정렬
-  const junctions: { x: number; z: number; d2: number; w: number; arms: { dx: number; dz: number; w: number }[] }[] = [];
+  // 3지 이상 교차점만 추려 가까운 순서대로 정렬 (SIG1 사전 베이킹 노드 + MVT 폴백 노드 병합)
+  const junctions: { x: number; z: number; d2: number; w: number; arms: { dx: number; dz: number; w: number }[] }[] = [
+    ...prebakedJunctions,
+  ];
   const maxR2 = maxRadiusM * maxRadiusM;
   for (const info of nodes.values()) {
     if (info.arms.length < 3) continue;

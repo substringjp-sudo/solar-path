@@ -152,24 +152,27 @@ function sampleDemPatchElevAtObserver(patch: DemPatch | null | undefined): numbe
   return h0 + (h1 - h0) * fy;
 }
 
-/** 땅 격자 뒤에 입체 도로(시험판)를 붙인 기하. 격자 정점의 aRoad 는 0. */
+/** 땅 격자 뒤에 입체 도로(시험판)를 붙인 기하. 격자 정점의 aRoad · aRoadAttr 은 0. */
 function withSolidRoads(base: THREE.BufferGeometry, pts: Float32Array | undefined): THREE.BufferGeometry {
   const road = buildSolidRoadMesh(pts);
   const pos0 = base.getAttribute('position').array as Float32Array, idx0 = base.getIndex()!.array as Uint32Array;
   const n0 = pos0.length / 3, n1 = road ? road.vertices.length / SOLID_ROAD_FLOATS : 0;
-  const pos = new Float32Array((n0 + n1) * 3), aRoad = new Float32Array((n0 + n1) * 2), idx = new Uint32Array(idx0.length + (road?.indices.length ?? 0));
+  const pos = new Float32Array((n0 + n1) * 3), aRoad = new Float32Array((n0 + n1) * 2), aRoadAttr = new Float32Array((n0 + n1) * 4), idx = new Uint32Array(idx0.length + (road?.indices.length ?? 0));
   pos.set(pos0); idx.set(idx0);
   if (road) {
     for (let i = 0; i < n1; i++) {
-      const o = i * SOLID_ROAD_FLOATS, p = (n0 + i) * 3, a = (n0 + i) * 2;
+      const o = i * SOLID_ROAD_FLOATS, p = (n0 + i) * 3, a = (n0 + i) * 2, r4 = (n0 + i) * 4;
       pos[p] = road.vertices[o]; pos[p + 2] = road.vertices[o + 1];
       aRoad[a] = road.vertices[o + 2]; aRoad[a + 1] = road.vertices[o + 3];
+      aRoadAttr[r4] = road.vertices[o + 4]; aRoadAttr[r4 + 1] = road.vertices[o + 5];
+      aRoadAttr[r4 + 2] = road.vertices[o + 6]; aRoadAttr[r4 + 3] = road.vertices[o + 7];
     }
     for (let i = 0; i < road.indices.length; i++) idx[idx0.length + i] = road.indices[i] + n0;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aRoad', new THREE.BufferAttribute(aRoad, 2));
+  g.setAttribute('aRoadAttr', new THREE.BufferAttribute(aRoadAttr, 4));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.boundingSphere = base.boundingSphere;
   return g;

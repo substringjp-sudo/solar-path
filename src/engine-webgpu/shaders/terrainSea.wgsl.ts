@@ -898,12 +898,16 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let urbanCol = vec3<f32>(0.155, 0.158, 0.162) * (0.90 + 0.20 * valueNoise2(in.groundXZ * 0.04));
     albedo = mix(albedo, urbanCol, urbanMask * 0.80);
 
-    // 2) 근거리 포장(시멘트 인도 + 아스팔트 도로 SDF, 0.5 등고선에서 대각선 직선 복원)
+    // 2) 근거리 포장(시멘트 인도 + 아스팔트 도로 SDF, 0.5 등고선에서 대각선 직선 복원; 강변·제방 경사 투영 차단)
+    let bankWaterProx = smoothstep(0.02, 0.35, waterBroad);
+    let paveSlopeLo = mix(0.24, 0.11, bankWaterProx);
+    let paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
+    let paveFlatW = 1.0 - smoothstep(paveSlopeLo, paveSlopeHi, tanSlope);
     let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
-    let concreteW = smoothstep(0.44, 0.56, pave.r) * flatW;
-    let asphaltW = smoothstep(0.46, 0.54, pave.g) * flatW;
+    let concreteW = smoothstep(0.44, 0.56, pave.r) * paveFlatW;
+    let asphaltW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
     // 연석/도로 가장자리 밝은 테두리 (SDF 0.38 ~ 0.49 구간)
-    let curbW = smoothstep(0.37, 0.44, pave.g) * (1.0 - smoothstep(0.47, 0.52, pave.g)) * flatW;
+    let curbW = smoothstep(0.37, 0.44, pave.g) * (1.0 - smoothstep(0.47, 0.52, pave.g)) * paveFlatW;
 
     let concreteCol = vec3<f32>(0.21, 0.212, 0.208) * paveGrain;
     let curbCol = vec3<f32>(0.29, 0.295, 0.302) * paveGrain;
