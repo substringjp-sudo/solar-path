@@ -4,8 +4,20 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
+
+static jbyteArray safeNewByteArray(JNIEnv* env, const void* data, size_t size) {
+  if (!data || size == 0 || size > (size_t)std::numeric_limits<jsize>::max()) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)size);
+  if (!arr || env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  env->SetByteArrayRegion(arr, 0, (jsize)size, reinterpret_cast<const jbyte*>(data));
+  return arr;
+}
 #include "parallel.h"
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -285,9 +297,8 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBuildings(
 
   auto packed = bake::buildMergedBuildingsPacked(elemCount, cLat, cLon, maxR, metaAligned.data(), coordAligned.data(), nCoordD, cancel);
   if (packed.empty() || cancel.isCancelled()) return nullptr;
-  jbyteArray arr = env->NewByteArray((jsize)packed.size());
-  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
-  return arr;
+  if (packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  return safeNewByteArray(env, packed.data(), packed.size());
 }
 
 // 512x512 건물 높이장 텍스처 스캔라인 래스터화 (제로-박싱 ByteArray 입력 → RGBA8 size*size*4).

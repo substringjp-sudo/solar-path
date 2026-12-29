@@ -97,7 +97,7 @@ function metaText(m?: Meta): string {
 function emit(line: string): void {
   lines.push(line);
   if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
-  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+  if (PERF_ALLOWED) {
     // eslint-disable-next-line no-console
     console.log(line);
   }

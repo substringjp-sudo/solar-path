@@ -1892,6 +1892,44 @@ export async function fetchNearbyBuildings(
   return mesh ? { ...mesh, bridges: bridges.decks, tunnelPortals: bridges.portals } : null;
 }
 
+const MOBILE_MAX_BUILDINGS = 12_000;
+
+/** 모바일 256MB Java 힙 OOM 방지: 근거리(<=650m) 건물은 우선 보존하고, 원거리는 각고도(높이/거리) 순으로 상한 내 선별. */
+function capMobileBuildingElements(
+  elements: OsmBuildingElement[],
+  centerLat: number,
+  centerLon: number,
+): OsmBuildingElement[] {
+  if (IS_WEB || elements.length <= MOBILE_MAX_BUILDINGS) return elements;
+  const mPerDegLat = 110574;
+  const mPerDegLon = 111320 * Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+  const near: OsmBuildingElement[] = [];
+  const farScored: { el: OsmBuildingElement; score: number }[] = [];
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    const g = el.geometry;
+    if (!g || g.length < 3) continue;
+    const p0 = g[0];
+    const dx = (p0.lon - centerLon) * mPerDegLon;
+    const dz = -(p0.lat - centerLat) * mPerDegLat;
+    const d = Math.hypot(dx, dz);
+    if (d <= 650) {
+      near.push(el);
+    } else {
+      const h = estimateBuildingHeightM(el.tags);
+      farScored.push({ el, score: h / Math.max(d, 100) });
+    }
+  }
+  if (near.length >= MOBILE_MAX_BUILDINGS) return near.slice(0, MOBILE_MAX_BUILDINGS);
+  farScored.sort((a, b) => b.score - a.score);
+  const keepFar = MOBILE_MAX_BUILDINGS - near.length;
+  const out = near.slice();
+  for (let i = 0; i < keepFar && i < farScored.length; i++) {
+    out.push(farScored[i].el);
+  }
+  return out;
+}
+
 async function fetchBuildingMesh(
   lat: number,
   lon: number,
@@ -1991,7 +2029,9 @@ async function fetchBuildingMesh(
       elements = suppressOverlappingOsmElements(elements, plateauOverlay.footprints, lat, lon);
     }
 
-    const pBuild = perfBegin('건물:전체메시빌드', { els: elements.length, radiusM: Math.round(radiusM) });
+    const rawElsCount = elements.length;
+    elements = capMobileBuildingElements(elements, lat, lon);
+    const pBuild = perfBegin('건물:전체메시빌드', { els: elements.length, rawEls: rawElsCount, radiusM: Math.round(radiusM) });
     const osmNat = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
     const osmData = osmNat ?? buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
     perfEnd(pBuild, { native: Boolean(osmNat), blds: osmData?.buildingCount ?? 0, verts: osmData?.vertexCount ?? 0 });
