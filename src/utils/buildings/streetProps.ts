@@ -54,6 +54,8 @@ export interface TreeExtractOptions {
   lat?: number;
   lon?: number;
   maxRadiusM?: number;
+  /** urbanMask 좌표 → 건물(decks) 좌표 보정 오프셋 (m) */
+  deckOffset?: { dx: number; dz: number };
 }
 
 type Vec3 = readonly [number, number, number];
@@ -775,21 +777,25 @@ export function extractStreetTreesBySpecies(
   const empty: (StreetPropInstances | null)[] = Array.from({ length: TREE_SPECIES_COUNT }, () => null);
   if (!mask) return empty;
 
-  const maxRadiusM = opts.maxRadiusM ?? 420;
+  const maxRadiusM = opts.maxRadiusM ?? 240;
   const lat = Number.isFinite(opts.lat) ? opts.lat! : 37.5665;
   const lon = Number.isFinite(opts.lon) ? opts.lon! : 126.978;
+  const deckDx = opts.deckOffset?.dx ?? 0;
+  const deckDz = opts.deckOffset?.dz ?? 0;
   const biome = computeBiomeProfile(lat, lon);
 
   const maxR2 = maxRadiusM * maxRadiusM;
   const road = mask.roadMask;
+  const bldMask = mask.bld;
   const waterHi = mask.waterHi;
   const lc = mask.landcover;
   const lcSize = mask.size;
   const lcHalfM = mask.halfM;
 
-  // 근거리 건물 발자국 AABB 선계산 (마진 1.2m) + 24m 공간 해시
+  // 근거리 건물 발자국 AABB 선계산 (수관 반경 2.8m 마진) + 24m 공간 해시
   const bldBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; ring: Float32Array }[] = [];
   const BLD_CELL = 24;
+  const TREE_CLEAR_R = 2.8;
   const bldGrid = new Map<number, number[]>();
   const bldKey = (cx: number, cz: number) => cx * 65536 + cz;
   if (mask.footprints) {
@@ -806,7 +812,7 @@ export function extractStreetTreesBySpecies(
         if (z > maxZ) maxZ = z;
       }
       if (maxX < -lim || minX > lim || maxZ < -lim || minZ > lim) continue;
-      const b = { minX: minX - 1.2, maxX: maxX + 1.2, minZ: minZ - 1.2, maxZ: maxZ + 1.2, ring: r };
+      const b = { minX: minX - TREE_CLEAR_R, maxX: maxX + TREE_CLEAR_R, minZ: minZ - TREE_CLEAR_R, maxZ: maxZ + TREE_CLEAR_R, ring: r };
       const idx = bldBoxes.length;
       bldBoxes.push(b);
       const x0 = Math.floor(b.minX / BLD_CELL) + 32768;
@@ -855,26 +861,49 @@ export function extractStreetTreesBySpecies(
     return false;
   };
 
+  const sampleGrid = (grid: { data: Uint8Array; size: number; halfM: number } | undefined, x: number, z: number): number => {
+    if (!grid || grid.size <= 0) return 0;
+    const u = ((x + grid.halfM) / (2 * grid.halfM)) * grid.size;
+    const v = ((z + grid.halfM) / (2 * grid.halfM)) * grid.size;
+    const c = Math.floor(u), r = Math.floor(v);
+    if (c < 0 || c >= grid.size || r < 0 || r >= grid.size) return 0;
+    return grid.data[r * grid.size + c];
+  };
+
   const isClear = (x: number, z: number): boolean => {
     const r2 = x * x + z * z;
     if (r2 < 36 || r2 > maxR2) return false;
-    if (sampleWaterHi(x, z) > 60) return false;
+    // 중심 + 2.8m 4방향 반경 검사로 수관이 물·차도·건물 외벽에 파고들지 않도록 차단
+    if (
+      sampleWaterHi(x, z) > 60 ||
+      sampleWaterHi(x + TREE_CLEAR_R, z) > 100 || sampleWaterHi(x - TREE_CLEAR_R, z) > 100 ||
+      sampleWaterHi(x, z + TREE_CLEAR_R) > 100 || sampleWaterHi(x, z - TREE_CLEAR_R) > 100
+    ) return false;
     if (road && road.size > 0) {
-      const u = ((x + road.halfM) / (2 * road.halfM)) * road.size;
-      const v = ((z + road.halfM) / (2 * road.halfM)) * road.size;
-      const c = Math.floor(u), r = Math.floor(v);
-      if (c >= 0 && c < road.size && r >= 0 && r < road.size) {
-        const asphalt = road.data[(r * road.size + c)];
-        if (asphalt > 120) return false;
-      }
+      if (
+        sampleGrid(road, x, z) > 110 ||
+        sampleGrid(road, x + TREE_CLEAR_R, z) > 140 || sampleGrid(road, x - TREE_CLEAR_R, z) > 140 ||
+        sampleGrid(road, x, z + TREE_CLEAR_R) > 140 || sampleGrid(road, x, z - TREE_CLEAR_R) > 140
+      ) return false;
     }
-    if (decks && decks.length > 0 && deckAt(decks, x, z, 3.5)) return false;
+    if (bldMask && bldMask.size > 0) {
+      if (
+        sampleGrid(bldMask, x, z) > 45 ||
+        sampleGrid(bldMask, x + TREE_CLEAR_R, z) > 75 || sampleGrid(bldMask, x - TREE_CLEAR_R, z) > 75 ||
+        sampleGrid(bldMask, x, z + TREE_CLEAR_R) > 75 || sampleGrid(bldMask, x, z - TREE_CLEAR_R) > 75
+      ) return false;
+    }
+    if (decks && decks.length > 0 && deckAt(decks, x + deckDx, z + deckDz, 6.5)) return false;
     const bucket = bldGrid.get(bldKey(Math.floor(x / BLD_CELL) + 32768, Math.floor(z / BLD_CELL) + 32768));
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
         const b = bldBoxes[bucket[i]];
         if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
-          if (pointInFlatRing(x, z, b.ring)) return false;
+          if (
+            pointInFlatRing(x, z, b.ring) ||
+            pointInFlatRing(x + TREE_CLEAR_R, z, b.ring) || pointInFlatRing(x - TREE_CLEAR_R, z, b.ring) ||
+            pointInFlatRing(x, z + TREE_CLEAR_R, b.ring) || pointInFlatRing(x, z - TREE_CLEAR_R, b.ring)
+          ) return false;
         }
       }
     }
@@ -904,7 +933,8 @@ export function extractStreetTreesBySpecies(
     return false;
   };
 
-  const MAX_TREES = 1700;
+  const MAX_TREES = 1200;
+  const STREET_TREE_CAP = 400;
   const SPATIAL_CELL = 9.0;
   const placedCoords: number[] = [];
   const spatialGrid = new Map<number, number[]>();
@@ -975,11 +1005,11 @@ export function extractStreetTreesBySpecies(
     return true;
   };
 
-  // 1) 보도 가로수 — 가로등 사이(도로 접선 방향 ±11.5m, 보도 안쪽으로 0.9m)
+  // 1) 보도 가로수 — 가로등 사이(도로 접선 방향 ±11.5m, 보도 안쪽으로 0.9m), 최대 400그루로 제한해 공원·숲 예산 보장
   if (mask.lamps && mask.lampDirs && mask.lamps.length >= 2) {
     const lamps = mask.lamps;
     const dirs = mask.lampDirs;
-    for (let i = 0; i + 1 < lamps.length; i += 2) {
+    for (let i = 0; i + 1 < lamps.length && totalPlaced < STREET_TREE_CAP; i += 2) {
       const lx = lamps[i], lz = lamps[i + 1];
       if (lx * lx + lz * lz > (maxRadiusM + 20) * (maxRadiusM + 20)) continue;
       let fx = dirs[i] ?? 1, fz = dirs[i + 1] ?? 0;
@@ -987,6 +1017,7 @@ export function extractStreetTreesBySpecies(
       if (fl > 1e-3) { fx /= fl; fz /= fl; } else { fx = 1; fz = 0; }
       const tx = -fz, tz = fx;
       for (const sgn of [1, -1]) {
+        if (totalPlaced >= STREET_TREE_CAP) break;
         const px = lx - fx * 0.9 + tx * 11.5 * sgn;
         const pz = lz - fz * 0.9 + tz * 11.5 * sgn;
         tryPlace(px, pz, 0.78, 1.16, 'street', 9.0);
@@ -995,15 +1026,14 @@ export function extractStreetTreesBySpecies(
   }
 
   if (lc && lcSize > 0 && lc.length >= lcSize * lcSize * 4) {
-    // 2) 카메라 바로 주변(6~68 m) 숲속 고밀도 근접 링 — 산속에 카메라를 놓았을 때
-    //    상층 교목(70%, 1.28~2.05×) + 하층 아교목(30%, 0.68~1.05×)이 둘러싸는 숲속 몰입감 확보
+    // 2) 카메라 바로 주변(6~68 m) 숲·공원 근접 링 — 최대 340그루
     const innerMaxR = Math.min(68, maxRadiusM);
     const innerMaxR2 = innerMaxR * innerMaxR;
-    const innerStep = 6;
+    const innerCap = Math.min(MAX_TREES, totalPlaced + 340);
+    const innerStep = 6.5;
     const innerLim = Math.floor(innerMaxR / innerStep) * innerStep;
-    for (let gz = -innerLim; gz <= innerLim; gz += innerStep) {
-      for (let gx = -innerLim; gx <= innerLim; gx += innerStep) {
-        if (totalPlaced >= 680) break;
+    for (let gz = -innerLim; gz <= innerLim && totalPlaced < innerCap; gz += innerStep) {
+      for (let gx = -innerLim; gx <= innerLim && totalPlaced < innerCap; gx += innerStep) {
         const jx = (hash2(gx * 0.83 + 1.7, gz * 1.29 - 3.3) - 0.5) * 4.4;
         const jz = (hash2(gx * 1.17 - 4.9, gz * 0.71 + 2.1) - 0.5) * 4.4;
         const x = gx + jx;
@@ -1017,63 +1047,37 @@ export function extractStreetTreesBySpecies(
         const o = (r * lcSize + c) * 4;
         const forest = lc[o];
         const grass = lc[o + 1];
-        if (forest < 105 && grass < 115) continue;
-        const isForest = forest >= 105;
-        const prob = isForest ? 0.90 : 0.46;
+        if (forest < 80 && grass < 90) continue;
+        const isForest = forest >= 80;
+        const prob = isForest ? 0.90 : 0.65;
         if (hash2(gx * 2.31 + 5.7, gz * 1.63 - 8.1) > prob) continue;
         if (isForest) {
           const isUnderstory = hash2(gx * 1.49 - 2.3, gz * 2.07 + 4.1) < 0.30;
           if (isUnderstory) {
-            tryPlace(x, z, 0.68, 1.05, 'forest', 5.0);
+            tryPlace(x, z, 0.68, 1.05, 'forest', 5.2);
           } else {
-            tryPlace(x, z, 1.28, 2.05, 'forest', 5.0);
+            tryPlace(x, z, 1.28, 2.05, 'forest', 5.2);
           }
         } else {
-          tryPlace(x, z, 0.85, 1.32, 'park', 7.5);
+          tryPlace(x, z, 0.85, 1.32, 'park', 7.2);
         }
       }
-      if (totalPlaced >= 680) break;
     }
 
-    // 3) 건물·도로 인접 숲 경계(Forest Edge, 68~420 m) 대형 수목 우선 배치 (11~19m급으로 건물 옆 숲 깊이감 확보)
-    const edgeStep = 10;
-    const edgeLim = Math.floor(maxRadiusM / edgeStep) * edgeStep;
-    for (let gz = -edgeLim; gz <= edgeLim; gz += edgeStep) {
-      for (let gx = -edgeLim; gx <= edgeLim; gx += edgeStep) {
-        if (totalPlaced >= MAX_TREES - 380) break;
-        const jx = (hash2(gx * 0.89 + 4.3, gz * 1.13 - 2.7) - 0.5) * 7.5;
-        const jz = (hash2(gx * 1.27 - 6.1, gz * 0.79 + 3.4) - 0.5) * 7.5;
-        const x = gx + jx;
-        const z = gz + jz;
-        const d2 = x * x + z * z;
-        if (d2 < innerMaxR2 || d2 > maxR2) continue;
-        const u = ((x + lcHalfM) / (2 * lcHalfM)) * lcSize;
-        const v = ((z + lcHalfM) / (2 * lcHalfM)) * lcSize;
-        const c = Math.floor(u), r = Math.floor(v);
-        if (c < 0 || c >= lcSize || r < 0 || r >= lcSize) continue;
-        const forest = lc[(r * lcSize + c) * 4];
-        if (forest < 105) continue;
-        if (!isNearBuildingOrRoad(x, z)) continue;
-        if (hash2(gx * 1.91 + 11.3, gz * 2.23 - 4.7) > 0.90) continue;
-        tryPlace(x, z, 1.40, 2.12, 'forest', 8.5);
-      }
-      if (totalPlaced >= MAX_TREES - 380) break;
-    }
-
-    // 4) 동심원 링 순서(68~185 m → 185~420 m)로 공원·녹지·일반 숲 채우기
-    //    북쪽 가장자리에서 MAX_TREES를 먼저 소진해 카메라 주변이 비는 현상을 원천 차단
-    const outerRings: { minR: number; maxR: number; step: number; spacing: number }[] = [
-      { minR: innerMaxR, maxR: Math.min(185, maxRadiusM), step: 10, spacing: 8.5 },
-      { minR: 185, maxR: maxRadiusM, step: 15, spacing: 9.5 },
+    // 3) 동심원 링(68~150m → 150~240m)으로 근거리 공원·녹지·숲 가장자리를 전방위 균등 채우기 (240m 밖 넓은 숲은 forestClump가 전담)
+    const outerRings: { minR: number; maxR: number; step: number; spacing: number; budget: number }[] = [
+      { minR: innerMaxR, maxR: Math.min(150, maxRadiusM), step: 10, spacing: 8.5, budget: 320 },
+      { minR: 150, maxR: maxRadiusM, step: 13, spacing: 9.5, budget: 240 },
     ];
     for (const ring of outerRings) {
       if (ring.maxR <= ring.minR || totalPlaced >= MAX_TREES) continue;
+      const ringCap = Math.min(MAX_TREES, totalPlaced + ring.budget);
       const minR2 = ring.minR * ring.minR;
       const ringMaxR2 = ring.maxR * ring.maxR;
       const lim = Math.floor(ring.maxR / ring.step) * ring.step;
+      const candidates: { x: number; z: number; isForest: boolean; edge: boolean; ord: number }[] = [];
       for (let gz = -lim; gz <= lim; gz += ring.step) {
         for (let gx = -lim; gx <= lim; gx += ring.step) {
-          if (totalPlaced >= MAX_TREES) break;
           const jx = (hash2(gx * 0.73, gz * 1.19) - 0.5) * ring.step * 0.72;
           const jz = (hash2(gx * 1.41 + 9.2, gz * 0.67 - 5.1) - 0.5) * ring.step * 0.72;
           const x = gx + jx;
@@ -1087,17 +1091,25 @@ export function extractStreetTreesBySpecies(
           const o = (r * lcSize + c) * 4;
           const forest = lc[o];
           const grass = lc[o + 1];
-          if (forest < 105 && grass < 115) continue;
-          const isForest = forest >= 105;
-          const prob = isForest ? 0.80 : 0.44;
+          if (forest < 80 && grass < 90) continue;
+          const isForest = forest >= 80;
+          const prob = isForest ? 0.88 : 0.64;
           if (hash2(gx * 2.13 + 3.1, gz * 1.77 + 7.9) > prob) continue;
-          if (isForest) {
-            tryPlace(x, z, 1.18, 1.78, 'forest', ring.spacing);
-          } else {
-            tryPlace(x, z, 0.85, 1.32, 'park', ring.spacing);
-          }
+          const edge = isForest && isNearBuildingOrRoad(x, z);
+          candidates.push({ x, z, isForest, edge, ord: hash2(gx * 3.17 - 1.3, gz * 2.71 + 4.9) });
         }
-        if (totalPlaced >= MAX_TREES) break;
+      }
+      // 북→남 편향 제거: 해시 순서로 전방위 균등 배치(숲 경계 대형 수목 우선)
+      candidates.sort((a, b) => (a.edge !== b.edge ? (a.edge ? -1 : 1) : a.ord - b.ord));
+      for (let i = 0; i < candidates.length && totalPlaced < ringCap; i++) {
+        const it = candidates[i];
+        if (it.edge) {
+          tryPlace(it.x, it.z, 1.38, 2.08, 'forest', ring.spacing);
+        } else if (it.isForest) {
+          tryPlace(it.x, it.z, 1.18, 1.78, 'forest', ring.spacing);
+        } else {
+          tryPlace(it.x, it.z, 0.85, 1.32, 'park', ring.spacing);
+        }
       }
     }
   }
@@ -1127,6 +1139,8 @@ export function extractForestClumps(
 
   const lat = Number.isFinite(opts.lat) ? opts.lat! : 37.5665;
   const lon = Number.isFinite(opts.lon) ? opts.lon! : 126.978;
+  const deckDx = opts.deckOffset?.dx ?? 0;
+  const deckDz = opts.deckOffset?.dz ?? 0;
   const biome = computeBiomeProfile(lat, lon);
   const absLat = Math.abs(lat);
   const isEastAsia = lat >= 24 && lat <= 46 && lon >= 105 && lon <= 150;
@@ -1162,73 +1176,106 @@ export function extractForestClumps(
     return rnd < (nearCoast ? 0.58 : 0.48) ? 1 : 0;
   };
 
-  const isForestClear = (x: number, z: number): boolean => {
+  const sampleClumpGrid = (grid: { data: Uint8Array; size: number; halfM: number } | undefined, x: number, z: number): number => {
+    if (!grid || grid.size <= 0) return 0;
+    const u = ((x + grid.halfM) / (2 * grid.halfM)) * grid.size;
+    const v = ((z + grid.halfM) / (2 * grid.halfM)) * grid.size;
+    const c = Math.floor(u), r = Math.floor(v);
+    if (c < 0 || c >= grid.size || r < 0 || r >= grid.size) return 0;
+    return grid.data[r * grid.size + c];
+  };
+
+  const sampleWaterAt = (x: number, z: number): number => {
+    if (!water || water.length < lcSize * lcSize) return 0;
+    const u = ((x + lcHalfM) / (2 * lcHalfM)) * lcSize;
+    const v = ((z + lcHalfM) / (2 * lcHalfM)) * lcSize;
+    const c = Math.floor(u), r = Math.floor(v);
+    if (c < 0 || c >= lcSize || r < 0 || r >= lcSize) return 0;
+    return water[r * lcSize + c];
+  };
+
+  const isForestClear = (x: number, z: number, clearR: number): boolean => {
     const u = ((x + lcHalfM) / (2 * lcHalfM)) * lcSize;
     const v = ((z + lcHalfM) / (2 * lcHalfM)) * lcSize;
     const c = Math.floor(u), r = Math.floor(v);
     if (c < 0 || c >= lcSize || r < 0 || r >= lcSize) return false;
-    if (lc[(r * lcSize + c) * 4] < 105) return false;
-    if (water && water.length >= lcSize * lcSize && water[r * lcSize + c] > 50) return false;
+    const o = (r * lcSize + c) * 4;
+    const forest = lc[o];
+    const grass = lc[o + 1];
+    // 산림(forest>=75) 및 넓은 비도시 공원 녹지(grass>=135)까지 포함
+    if (forest < 75 && grass < 135) return false;
+    // 중심 + 반경 4방향 검사로 넓은 군락 오브젝트가 물·건물·도로·고가도로를 덮지 않게 차단
+    if (
+      sampleWaterAt(x, z) > 50 ||
+      sampleWaterAt(x + clearR, z) > 85 || sampleWaterAt(x - clearR, z) > 85 ||
+      sampleWaterAt(x, z + clearR) > 85 || sampleWaterAt(x, z - clearR) > 85
+    ) return false;
     if (bld && bld.size > 0) {
-      const bu = ((x + bld.halfM) / (2 * bld.halfM)) * bld.size;
-      const bv = ((z + bld.halfM) / (2 * bld.halfM)) * bld.size;
-      const bc = Math.floor(bu), br = Math.floor(bv);
-      if (bc >= 0 && bc < bld.size && br >= 0 && br < bld.size) {
-        if (bld.data[br * bld.size + bc] > 40) return false;
-      }
+      if (
+        sampleClumpGrid(bld, x, z) > 35 ||
+        sampleClumpGrid(bld, x + clearR, z) > 55 || sampleClumpGrid(bld, x - clearR, z) > 55 ||
+        sampleClumpGrid(bld, x, z + clearR) > 55 || sampleClumpGrid(bld, x, z - clearR) > 55
+      ) return false;
     }
     if (road && road.size > 0 && Math.abs(x) < road.halfM && Math.abs(z) < road.halfM) {
-      const pu = ((x + road.halfM) / (2 * road.halfM)) * road.size;
-      const pv = ((z + road.halfM) / (2 * road.halfM)) * road.size;
-      const pc = Math.floor(pu), pr = Math.floor(pv);
-      if (pc >= 0 && pc < road.size && pr >= 0 && pr < road.size) {
-        if (road.data[(pr * road.size + pc)] > 90) return false;
-      }
+      if (
+        sampleClumpGrid(road, x, z) > 85 ||
+        sampleClumpGrid(road, x + clearR, z) > 120 || sampleClumpGrid(road, x - clearR, z) > 120 ||
+        sampleClumpGrid(road, x, z + clearR) > 120 || sampleClumpGrid(road, x, z - clearR) > 120
+      ) return false;
     }
-    if (decks && decks.length > 0 && deckAt(decks, x, z, 6.0)) return false;
+    if (decks && decks.length > 0 && deckAt(decks, x + deckDx, z + deckDz, 13.0)) return false;
     return true;
   };
 
-  const MAX_CLUMPS = 7500;
+  // 총 상한 7500 → 5000(-33%)로 절감하되, 큰 군락 스케일·넓은 간격·링별 공정 예산으로 산·대형 공원을 전방위 균등 채움
+  const MAX_CLUMPS = 5000;
   const xzBuckets: number[][] = Array.from({ length: FOREST_CLUMP_SPECIES_COUNT }, () => []);
   const dirBuckets: number[][] = Array.from({ length: FOREST_CLUMP_SPECIES_COUNT }, () => []);
   let total = 0;
 
-  const rings: { minR: number; maxR: number; step: number; minScale: number; maxScale: number }[] = [
-    { minR: 145, maxR: 900, step: 19, minScale: 0.95, maxScale: 1.45 },
-    { minR: 900, maxR: 2100, step: 30, minScale: 1.25, maxScale: 1.85 },
-    { minR: 2100, maxR: Math.min(3400, lcHalfM - 30), step: 48, minScale: 1.65, maxScale: 2.30 },
+  const rings: { minR: number; maxR: number; step: number; minScale: number; maxScale: number; clearR: number; budget: number }[] = [
+    { minR: 110, maxR: 850, step: 26, minScale: 1.22, maxScale: 1.72, clearR: 10, budget: 2000 },
+    { minR: 850, maxR: 2100, step: 42, minScale: 1.65, maxScale: 2.35, clearR: 14, budget: 1700 },
+    { minR: 2100, maxR: Math.min(3400, lcHalfM - 30), step: 64, minScale: 2.20, maxScale: 3.00, clearR: 18, budget: 1300 },
   ];
 
   for (const ring of rings) {
     if (ring.maxR <= ring.minR || total >= MAX_CLUMPS) continue;
+    const ringCap = Math.min(MAX_CLUMPS, total + ring.budget);
     const minR2 = ring.minR * ring.minR;
     const maxR2 = ring.maxR * ring.maxR;
     const lim = Math.floor(ring.maxR / ring.step) * ring.step;
+    const cands: { x: number; z: number; ord: number }[] = [];
     for (let gz = -lim; gz <= lim; gz += ring.step) {
       for (let gx = -lim; gx <= lim; gx += ring.step) {
-        if (total >= MAX_CLUMPS) break;
         const jx = (hash2(gx * 0.61 + 2.3, gz * 0.97 - 5.1) - 0.5) * ring.step * 0.72;
         const jz = (hash2(gx * 1.13 - 3.7, gz * 0.53 + 8.9) - 0.5) * ring.step * 0.72;
         const x = gx + jx;
         const z = gz + jz;
         const d2 = x * x + z * z;
         if (d2 < minR2 || d2 > maxR2) continue;
-        if (!isForestClear(x, z)) continue;
-
-        const h1 = hash2(x * 0.77 + 1.9, z * 0.83 - 3.1);
-        const h2 = hash2(x * 1.23 - 7.4, z * 0.67 + 5.2);
-        const h3 = hash2(x * 0.43 + 9.1, z * 1.31 - 2.8);
-        const standRnd = standNoise2D(x / 130.0, z / 130.0) * 0.74 + h3 * 0.26;
-        const species = pickClumpSpecies(standRnd, isNearCoastClump(x, z));
-        const biomeHeightMul = computeBiomeTreeHeightMul(biome, 'clump');
-        const scale = (ring.minScale + (ring.maxScale - ring.minScale) * h1) * biomeHeightMul;
-        const ang = h2 * Math.PI * 2;
-        xzBuckets[species].push(x, z);
-        dirBuckets[species].push(Math.cos(ang) * scale, Math.sin(ang) * scale);
-        total++;
+        if (!isForestClear(x, z, ring.clearR)) continue;
+        cands.push({ x, z, ord: hash2(gx * 2.41 - 3.1, gz * 1.87 + 6.7) });
       }
-      if (total >= MAX_CLUMPS) break;
+    }
+    // 북→남 편향 제거: 해시 순서로 전방위 균등 배치
+    if (cands.length > ringCap - total) {
+      cands.sort((a, b) => a.ord - b.ord);
+    }
+    const biomeHeightMul = computeBiomeTreeHeightMul(biome, 'clump');
+    for (let i = 0; i < cands.length && total < ringCap; i++) {
+      const { x, z } = cands[i];
+      const h1 = hash2(x * 0.77 + 1.9, z * 0.83 - 3.1);
+      const h2 = hash2(x * 1.23 - 7.4, z * 0.67 + 5.2);
+      const h3 = hash2(x * 0.43 + 9.1, z * 1.31 - 2.8);
+      const standRnd = standNoise2D(x / 130.0, z / 130.0) * 0.74 + h3 * 0.26;
+      const species = pickClumpSpecies(standRnd, isNearCoastClump(x, z));
+      const scale = (ring.minScale + (ring.maxScale - ring.minScale) * h1) * biomeHeightMul;
+      const ang = h2 * Math.PI * 2;
+      xzBuckets[species].push(x, z);
+      dirBuckets[species].push(Math.cos(ang) * scale, Math.sin(ang) * scale);
+      total++;
     }
   }
 

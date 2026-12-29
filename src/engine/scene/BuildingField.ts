@@ -976,8 +976,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (lat != null && lon != null) {
         computeRoofRegionWeights(lat, lon, uniforms.uRoofRegion.value as THREE.Vector4);
       }
-      rawTreePropsBySpecies = mask ? extractStreetTreesBySpecies(mask, decksNow(), { maxRadiusM: 420, lat, lon }) : null;
-      rawForestClumpsBySpecies = mask ? extractForestClumps(mask, decksNow(), { lat, lon }) : null;
+      const deckOffset = { dx: deckLampDx, dz: deckLampDz };
+      rawTreePropsBySpecies = mask ? extractStreetTreesBySpecies(mask, decksNow(), { maxRadiusM: 240, lat, lon, deckOffset }) : null;
+      rawForestClumpsBySpecies = mask ? extractForestClumps(mask, decksNow(), { lat, lon, deckOffset }) : null;
       rawSignalProps = mask?.signals ?? null;
       const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearStreetProps(curOff?.x ?? 0, curOff?.y ?? 0, true);
@@ -996,8 +997,9 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);
         if (rawUrbanMask) {
-          rawTreePropsBySpecies = extractStreetTreesBySpecies(rawUrbanMask, data?.bridges, { maxRadiusM: 420, lat: rawUrbanLat, lon: rawUrbanLon });
-          rawForestClumpsBySpecies = extractForestClumps(rawUrbanMask, data?.bridges, { lat: rawUrbanLat, lon: rawUrbanLon });
+          const deckOffset = { dx: deckLampDx, dz: deckLampDz };
+          rawTreePropsBySpecies = extractStreetTreesBySpecies(rawUrbanMask, data?.bridges, { maxRadiusM: 240, lat: rawUrbanLat, lon: rawUrbanLon, deckOffset });
+          rawForestClumpsBySpecies = extractForestClumps(rawUrbanMask, data?.bridges, { lat: rawUrbanLat, lon: rawUrbanLon, deckOffset });
           const uOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
           rebuildNearStreetProps(uOff?.x ?? 0, uOff?.y ?? 0, true);
         }
