@@ -83,6 +83,7 @@ varying vec2  vBuildPos;
 varying vec4  vWallCoord;
 varying vec3  vWallPlane;
 varying float vStyle;
+varying float vWallMode;
 varying vec2  vGroundRel;
 varying float vLocalH;
 varying vec2  vWeatherUv;
@@ -172,7 +173,8 @@ void main() {
   } else {
     vWallPlane = vec3(0.0);
   }
-  vStyle = aStyle;
+  vStyle = floor(aStyle + 0.001);
+  vWallMode = max(0.0, aStyle - vStyle);
   vGroundRel = g;
   vLocalH = position.y;
   vWeatherUv = dem_uv(gCenter);

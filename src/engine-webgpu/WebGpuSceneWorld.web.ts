@@ -44,8 +44,9 @@ const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
 // BuildingExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (bldHeightMeta + roofRegion)
 const BLD_SHADOW_UNIFORM_FLOATS = 8;
 const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
+import { BUILDING_HEIGHT_HALF_M } from '../utils/buildings/buildingTiles';
 const BLD_HEIGHT_SIZE = 512;
-const BLD_HEIGHT_HALF_M = 1200;
+const BLD_HEIGHT_HALF_M = BUILDING_HEIGHT_HALF_M;
 const NATURE_ATLAS_HEIGHT = NATURE_SIZE * NATURE_LEVELS.length;
 
 const _f32 = new Float32Array(1);

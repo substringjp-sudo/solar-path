@@ -587,7 +587,8 @@ export const ROAD_WIDTH_M: Record<string, number> = {
 };
 /** 건물 둘레 시멘트 마당 폭(m) — 도로 인도 바깥으로 둥근 혹처럼 튀어나오지 않도록 건물 바로 둘레(3.5m)로 제한 */
 export const PAVE_BUILDING_APRON_M = 3.5;
-export const PAVE_HALF_M = 1600;
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+export const PAVE_HALF_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 export const PAVE_SIZE = 1024;
 /**
  * 포장·도로 경계 SDF(Signed Distance Field) 반폭(텍셀).
@@ -718,7 +719,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v9_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v10_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {
@@ -856,7 +857,9 @@ async function buildUrbanMask(
           const w = ROAD_WIDTH_M[cls];
           if (!w || String(f.props.brunnel ?? '') === 'tunnel') continue;
           const lit = LAMP_ROAD_CLASSES.has(cls) ? 1 : 0;
-          for (const line of f.rings) pushCmd(5, w, lit, tc, tr.extent, line);
+          const isCement = cls === 'service' ? 2 : 0;
+          const noSidewalk = (cls === 'motorway' || cls === 'trunk' || Number(f.props.ramp) === 1) ? 4 : 0;
+          for (const line of f.rings) pushCmd(5, w, lit | isCement | noSidewalk, tc, tr.extent, line);
         }
       }
       const wt = layers.water;

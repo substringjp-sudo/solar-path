@@ -42,6 +42,7 @@ varying vec2  vBuildPos;
 varying vec4  vWallCoord;
 varying vec3  vWallPlane;
 varying float vStyle;
+varying float vWallMode;
 varying vec2  vGroundRel;
 varying float vLocalH;
 varying vec2  vWeatherUv;
@@ -386,6 +387,9 @@ ${DECK_MATERIAL_GLSL}
   } else {
     outMatAlb = vec3(0.135, 0.140, 0.150) * (0.92 + 0.16 * bTone);
   }
+  if (vWallMode >= 0.30) {
+    outMatAlb = mix(outMatAlb, vec3(0.195, 0.198, 0.204), 0.55);
+  }
 
   outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
@@ -427,7 +431,8 @@ void main() {
   if (uWinGlow <= 0.001 || uWinRate <= 0.0 || vDistM > 30500.0 || eyeWinFade <= 0.001) discard;
   if (bf_isBehindTerrain(vSlantM, true)) discard;
   if (wallXY.x < 0.0 || wallXY.y < 0.0 || abs(vNormalW.y) > 0.5) discard;
-  float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
+  float faceRateMul = vWallMode >= 0.30 ? 0.35 : (vWallMode > 0.12 ? 1.25 : 1.0);
+  float styleRate = (vStyle > 2.5 ? uWinRate * 0.15 : uWinRate) * faceRateMul;
   float totalWin = vWallCoord.z * vWallCoord.w;
   float rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
   // 저녁~초야간에는 소형 3D 벽면도 원거리 불빛과 마찬가지로 최소 점등 확률을 보장하고, 심야에는 자연 소등을 유지합니다.
@@ -466,9 +471,12 @@ void main() {
       float farPad = clamp(smoothstep(600.0, 2600.0, vDistM) * 0.06 + fwMax * 0.10, 0.0, 0.10);
       float aaX = clamp(max(vDistM * 0.00055, cellFw.x * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
       float aaY = clamp(max(vDistM * 0.00055, cellFw.y * 0.60) + hazeAmt * 0.26, 0.02, 0.44);
-      float bWinW = mix(0.12, 0.28, bf_hash13(vec3(bSeed, 61.3)));
-      float bWinY0 = mix(0.20, 0.34, bf_hash13(vec3(bSeed, 67.1)));
-      float bWinY1 = mix(0.74, 0.86, bf_hash13(vec3(bSeed, 71.9)));
+      float bWinWBase = mix(0.12, 0.28, bf_hash13(vec3(bSeed, 61.3)));
+      float bWinY0Base = mix(0.20, 0.34, bf_hash13(vec3(bSeed, 67.1)));
+      float bWinY1Base = mix(0.74, 0.86, bf_hash13(vec3(bSeed, 71.9)));
+      float bWinW = vWallMode >= 0.30 ? max(bWinWBase, 0.30) : (vWallMode > 0.12 ? min(bWinWBase, 0.08) : bWinWBase);
+      float bWinY0 = vWallMode >= 0.30 ? max(bWinY0Base, 0.36) : (vWallMode > 0.12 ? min(bWinY0Base, 0.14) : bWinY0Base);
+      float bWinY1 = vWallMode >= 0.30 ? min(bWinY1Base, 0.70) : (vWallMode > 0.12 ? max(bWinY1Base, 0.90) : bWinY1Base);
       float xLo = bWinW - farPad, xHi = (1.0 - bWinW) + farPad, yLo = bWinY0 - farPad, yHi = bWinY1 + farPad;
       float wx = smoothstep(xLo - aaX, xLo + aaX, uF) * (1.0 - smoothstep(xHi - aaX, xHi + aaX, uF));
       float wy = smoothstep(yLo - aaY, yLo + aaY, vF) * (1.0 - smoothstep(yHi - aaY, yHi + aaY, vF));
@@ -682,7 +690,8 @@ void main() {
   vec2 litWallXY = bf_exactWallXY();
   vec2 litRawFw = clamp(fwidth(vWallCoord.xy), vec2(0.0), vec2(64.0));
   if (uWinGlow > 0.001 && uWinRate > 0.0 && eyeWinFade > 0.001 && abs(n.y) <= 0.5 && litWallXY.x >= 0.0 && litWallXY.y >= 0.0 && vDistM <= 30500.0) {
-    float styleRate = vStyle > 2.5 ? uWinRate * 0.15 : uWinRate;
+    float faceRateMul = vWallMode >= 0.30 ? 0.35 : (vWallMode > 0.12 ? 1.25 : 1.0);
+  float styleRate = (vStyle > 2.5 ? uWinRate * 0.15 : uWinRate) * faceRateMul;
     float totalWin = vWallCoord.z * vWallCoord.w, rawQuota = totalWin * clamp(styleRate, 0.0, 1.0);
     float litQuota = mix(floor(rawQuota), max(rawQuota, min(totalWin, 1.0) * step(0.15, styleRate)), smoothstep(0.02, 0.08, styleRate));
     if (litQuota >= 0.05) {

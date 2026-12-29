@@ -20,9 +20,10 @@ import { fetchCustomBldg3dTile, hasCustomBldg3dAt } from '../geo/geoTileRouter';
 import { tileListForRadius } from './mvtTiles';
 import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 
 export const PLATEAU_LOD3_RADIUS_M = 200;
-export const PLATEAU_LOD2_RADIUS_M = 1000;
+export const PLATEAU_LOD2_RADIUS_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 const PLATEAU_LOD3_ZOOM = 16;
 const PLATEAU_LOD2_ZOOM = 15;
 

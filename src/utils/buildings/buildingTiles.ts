@@ -25,6 +25,7 @@ import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nat
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
 import {
   fetchPlateau3dOverlay,
@@ -35,7 +36,7 @@ import {
 
 const IS_WEB = isBrowserRuntime();
 
-export const BUILDING_RADIUS_M = IS_WEB ? 1600 : 1000;
+export const BUILDING_RADIUS_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 const OVERPASS_URLS = getOverpassUrls();
 const CACHE_MAX = 12;
 const WALL_SUBDIV_M = 18;
@@ -546,6 +547,120 @@ function isStarShapedCCW(pts: { x: number; z: number }[], cx: number, cz: number
   return true;
 }
 
+interface MajorRoadSeg { ax: number; az: number; bx: number; bz: number }
+const MAJOR_ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary']);
+const WALL_MODE_ROAD = 0.2;
+const WALL_MODE_OCCLUDED = 0.4;
+
+function buildWallExposureEvaluator(
+  elements: OsmBuildingElement[],
+  majorRoads: MajorRoadSeg[] | undefined,
+  mPerDegLat: number,
+  mPerDegLon: number,
+  centerLat: number,
+  centerLon: number,
+) {
+  const B_CELL = 32;
+  const bGrid = new Map<number, number[]>();
+  const boxes: { minX: number; maxX: number; minZ: number; maxZ: number; topH: number }[] = [];
+  const hashKey = (ix: number, iz: number) => ix * 73856093 ^ iz * 19349663;
+
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    if (!el.geometry || el.geometry.length < 3) {
+      boxes.push({ minX: 1, maxX: 0, minZ: 1, maxZ: 0, topH: 0 });
+      continue;
+    }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const pt of el.geometry) {
+      const x = (pt.lon - centerLon) * mPerDegLon;
+      const z = -(pt.lat - centerLat) * mPerDegLat;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const topH = estimateBuildingHeightM(el.tags);
+    boxes.push({ minX, maxX, minZ, maxZ, topH });
+    const x0 = Math.floor(minX / B_CELL), x1 = Math.floor(maxX / B_CELL);
+    const z0 = Math.floor(minZ / B_CELL), z1 = Math.floor(maxZ / B_CELL);
+    for (let ix = x0; ix <= x1; ix++) {
+      for (let iz = z0; iz <= z1; iz++) {
+        const k = hashKey(ix, iz);
+        const arr = bGrid.get(k);
+        if (arr) arr.push(i); else bGrid.set(k, [i]);
+      }
+    }
+  }
+
+  const R_CELL = 40;
+  const rGrid = new Map<number, MajorRoadSeg[]>();
+  if (majorRoads && majorRoads.length > 0) {
+    for (const s of majorRoads) {
+      const x0 = Math.floor(Math.min(s.ax, s.bx) / R_CELL);
+      const x1 = Math.floor(Math.max(s.ax, s.bx) / R_CELL);
+      const z0 = Math.floor(Math.min(s.az, s.bz) / R_CELL);
+      const z1 = Math.floor(Math.max(s.az, s.bz) / R_CELL);
+      for (let ix = x0; ix <= x1; ix++) {
+        for (let iz = z0; iz <= z1; iz++) {
+          const k = hashKey(ix, iz);
+          const arr = rGrid.get(k);
+          if (arr) arr.push(s); else rGrid.set(k, [s]);
+        }
+      }
+    }
+  }
+
+  const rayAngles = [-0.698, -0.349, 0, 0.349, 0.698];
+  const rayDists = [10, 20, 30];
+
+  return (mx: number, mz: number, nx: number, nz: number, eaveH: number, selfIdx: number): number => {
+    if (rGrid.size > 0) {
+      const rx0 = Math.floor((mx - 35) / R_CELL), rx1 = Math.floor((mx + 35) / R_CELL);
+      const rz0 = Math.floor((mz - 35) / R_CELL), rz1 = Math.floor((mz + 35) / R_CELL);
+      for (let ix = rx0; ix <= rx1; ix++) {
+        for (let iz = rz0; iz <= rz1; iz++) {
+          const segs = rGrid.get(hashKey(ix, iz));
+          if (!segs) continue;
+          for (const s of segs) {
+            const dx = s.bx - s.ax, dz = s.bz - s.az;
+            const len2 = dx * dx + dz * dz;
+            const t = len2 > 1e-4 ? Math.max(0, Math.min(1, ((mx - s.ax) * dx + (mz - s.az) * dz) / len2)) : 0;
+            const vx = s.ax + dx * t - mx, vz = s.az + dz * t - mz;
+            const d2 = vx * vx + vz * vz;
+            if (d2 <= 35 * 35 && d2 > 1e-4) {
+              const invD = 1 / Math.sqrt(d2);
+              if (nx * vx * invD + nz * vz * invD > 0.3) return WALL_MODE_ROAD;
+            }
+          }
+        }
+      }
+    }
+    const minBlockH = Math.min(eaveH * 0.85, 18);
+    let blocked = 0;
+    for (const ang of rayAngles) {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const dx = nx * ca - nz * sa;
+      const dz = nx * sa + nz * ca;
+      let hit = false;
+      for (const dist of rayDists) {
+        const px = mx + dx * dist, pz = mz + dz * dist;
+        const cand = bGrid.get(hashKey(Math.floor(px / B_CELL), Math.floor(pz / B_CELL)));
+        if (!cand) continue;
+        for (const bi of cand) {
+          if (bi === selfIdx) continue;
+          const b = boxes[bi];
+          if (b.topH >= minBlockH && px >= b.minX && px <= b.maxX && pz >= b.minZ && pz <= b.maxZ) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+      }
+      if (hit) blocked++;
+    }
+    return blocked / rayAngles.length >= 0.30 ? WALL_MODE_OCCLUDED : 0;
+  };
+}
+
 /**
  * OSM 건물 목록을 단일 병합 버퍼(`BuildingMeshData`)로 변환합니다.
  */
@@ -554,6 +669,7 @@ export function buildMergedBuildingGeometry(
   centerLat: number,
   centerLon: number,
   maxRadiusM = BUILDING_RADIUS_M,
+  majorRoads?: MajorRoadSeg[],
 ): BuildingMeshData | null {
   const mPerDegLat = 110574.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
@@ -566,6 +682,7 @@ export function buildMergedBuildingGeometry(
   const winOut: number[] = [];
   const styleOut: number[] = [];
   const pickBuilder = createPickIndexBuilder();
+  const evalWallExposure = buildWallExposureEvaluator(elements, majorRoads, mPerDegLat, mPerDegLon, centerLat, centerLon);
   let buildingCount = 0;
 
   const pushTri = (
@@ -610,7 +727,8 @@ export function buildMergedBuildingGeometry(
     }
   };
 
-  for (const el of elements) {
+  for (let elIdx = 0; elIdx < elements.length; elIdx++) {
+    const el = elements[elIdx];
     const geom = el.geometry;
     if (!geom || geom.length < 3) continue;
 
@@ -1088,6 +1206,7 @@ export function buildMergedBuildingGeometry(
       const eLen = Math.hypot(ex, ez);
       if (eLen < 0.2) continue;
       const nx = ez / eLen, nz = -ex / eLen;
+      const faceStyle = styleId + evalWallExposure((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, nx, nz, eaveH, elIdx);
       const u0 = uAcc;
       const u1 = uAcc + eLen;
       uAcc = u1;
@@ -1101,22 +1220,22 @@ export function buildMergedBuildingGeometry(
           const mx = a.x + ex * t, mz = a.z + ez * t;
           const um = u0 + eLen * t;
           const vTopA = hA - winBaseH, vTopM = peakH - winBaseH, vTopB = hB - winBaseH;
-          pushTri(a.x, baseH, a.z, a.x, hA, a.z, mx, peakH, mz, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, um, vTopM, winCols, winRows, styleId);
-          pushTri(a.x, baseH, a.z, mx, peakH, mz, mx, baseH, mz, nx, 0, nz, cx, cz, u0, vBot, um, vTopM, um, vBot, winCols, winRows, styleId);
-          pushTri(mx, baseH, mz, mx, peakH, mz, b.x, hB, b.z, nx, 0, nz, cx, cz, um, vBot, um, vTopM, u1, vTopB, winCols, winRows, styleId);
-          pushTri(mx, baseH, mz, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, um, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+          pushTri(a.x, baseH, a.z, a.x, hA, a.z, mx, peakH, mz, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, um, vTopM, winCols, winRows, faceStyle);
+          pushTri(a.x, baseH, a.z, mx, peakH, mz, mx, baseH, mz, nx, 0, nz, cx, cz, u0, vBot, um, vTopM, um, vBot, winCols, winRows, faceStyle);
+          pushTri(mx, baseH, mz, mx, peakH, mz, b.x, hB, b.z, nx, 0, nz, cx, cz, um, vBot, um, vTopM, u1, vTopB, winCols, winRows, faceStyle);
+          pushTri(mx, baseH, mz, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, um, vBot, u1, vTopB, u1, vBot, winCols, winRows, faceStyle);
         } else {
           const vTopA = hA - winBaseH, vTopB = hB - winBaseH;
-          pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
-          pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+          pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, faceStyle);
+          pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, faceStyle);
         }
       } else {
         const hA = skillionHeightAt ? skillionHeightAt(a.x, a.z) : eaveH;
         const hB = skillionHeightAt ? skillionHeightAt(b.x, b.z) : eaveH;
         const vTopA = hA - winBaseH;
         const vTopB = hB - winBaseH;
-        pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, styleId);
-        pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, styleId);
+        pushTri(a.x, baseH, a.z, a.x, hA, a.z, b.x, hB, b.z, nx, 0, nz, cx, cz, u0, vBot, u0, vTopA, u1, vTopB, winCols, winRows, faceStyle);
+        pushTri(a.x, baseH, a.z, b.x, hB, b.z, b.x, baseH, b.z, nx, 0, nz, cx, cz, u0, vBot, u1, vTopB, u1, vBot, winCols, winRows, faceStyle);
       }
     }
 
@@ -1171,7 +1290,7 @@ export function buildMergedBuildingGeometry(
   };
 }
 
-export const BUILDING_HEIGHT_HALF_M = IS_WEB ? 1600 : 1200;
+export const BUILDING_HEIGHT_HALF_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 export const BUILDING_HEIGHT_TEX_SIZE = IS_WEB ? 1024 : 512;
 
 export function createEmptyBuildingHeightTexture(): THREE.DataTexture {
@@ -1323,7 +1442,7 @@ function cacheKey(lat: number, lon: number, radiusM: number): string {
   return `${lat.toFixed(3)}|${lon.toFixed(3)}|${Math.round(radiusM)}`;
 }
 
-const BUILDING_MVT_LAYERS = new Set(['building']);
+const BUILDING_MVT_LAYERS = new Set(['building', 'transportation']);
 
 function ringCenterTile(ring: { x: number; y: number }[]): { cx: number; cy: number } {
   let sx = 0;
@@ -1348,7 +1467,7 @@ async function fetchBuildingsFromMvt(
   signal: AbortSignal,
   onProgress?: (p: BuildingFetchProgress) => void,
   forceRefresh = false,
-): Promise<{ elements: OsmBuildingElement[]; partial: boolean }> {
+): Promise<{ elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[]; partial: boolean }> {
   const tiles = tileListForRadius(lat, lon, radiusM, 14);
   let done = 0;
   onProgress?.({ done, total: tiles.length });
@@ -1357,7 +1476,7 @@ async function fetchBuildingsFromMvt(
       try {
         const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
         const layers = decodeMvtTile(raw, BUILDING_MVT_LAYERS);
-        return { tc, bld: layers.building ?? null };
+        return { tc, bld: layers.building ?? null, tr: layers.transportation ?? null };
       } catch {
         return null;
       } finally {
@@ -1370,9 +1489,31 @@ async function fetchBuildingsFromMvt(
   if (okTiles.length === 0) throw new Error('MVT building tiles unavailable');
 
   const elements: OsmBuildingElement[] = [];
+  const majorRoads: MajorRoadSeg[] = [];
+  const mPerDegLatR = 110574.0;
+  const mPerDegLonR = 111320.0 * Math.cos((lat * Math.PI) / 180);
   let lastYield = Date.now();
-  for (const { tc, bld } of okTiles) {
+  for (const { tc, bld, tr } of okTiles) {
     if (signal.aborted) throw new Error('aborted');
+    if (tr) {
+      for (const f of tr.features) {
+        if (f.type !== 2) continue;
+        const cls = typeof f.props.class === 'string' ? f.props.class : '';
+        if (!MAJOR_ROAD_CLASSES.has(cls)) continue;
+        for (const r of f.rings) {
+          for (let i = 0; i < r.length - 1; i++) {
+            const p0 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i].x, r[i].y, tr.extent);
+            const p1 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i + 1].x, r[i + 1].y, tr.extent);
+            majorRoads.push({
+              ax: (p0.lon - lon) * mPerDegLonR,
+              az: -(p0.lat - lat) * mPerDegLatR,
+              bx: (p1.lon - lon) * mPerDegLonR,
+              bz: -(p1.lat - lat) * mPerDegLatR,
+            });
+          }
+        }
+      }
+    }
     if (!bld) continue;
     let featIdx = 0;
     for (const f of bld.features) {
@@ -1426,7 +1567,7 @@ async function fetchBuildingsFromMvt(
     }
   }
   applyLowRiseHeightInference(elements, lat, lon);
-  return { elements, partial: okTiles.length < tiles.length };
+  return { elements, majorRoads, partial: okTiles.length < tiles.length };
 }
 
 function pointInRingLatLon(lat: number, lon: number, ring: OsmBuildingPoint[]): boolean {
@@ -1634,8 +1775,25 @@ async function buildMergedBuildingGeometryNative(
 export async function fetchNearbyBuildings(
   lat: number,
   lon: number,
-  opts: { radiusM?: number; signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void } = {},
+  opts: {
+    radiusM?: number;
+    signal?: AbortSignal;
+    forceRefresh?: boolean;
+    onProgress?: (p: BuildingFetchProgress) => void;
+    /** 지정 시 다리/고가(loadBridgeSet) 완료를 기다리지 않고 건물 메시를 먼저 반환한 뒤, 준비되면 콜백으로 전달합니다. */
+    onBridgesReady?: (b: { bridges: BridgeDeck[]; tunnelPortals?: TunnelPortal[] }) => void;
+  } = {},
 ): Promise<BuildingMeshData | null> {
+  if (opts.onBridgesReady) {
+    const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader);
+    const mesh = await fetchBuildingMesh(lat, lon, opts);
+    if (!mesh) return null;
+    void bridgePromise.then((b) => {
+      if (opts.signal?.aborted) return;
+      opts.onBridgesReady?.({ bridges: b.decks, tunnelPortals: b.portals });
+    });
+    return mesh;
+  }
   const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon, mvtBridgeLoader)]);
   return mesh ? { ...mesh, bridges: bridges.decks, tunnelPortals: bridges.portals } : null;
 }
@@ -1681,6 +1839,7 @@ async function fetchBuildingMesh(
     ).catch(() => null);
 
     let elements: OsmBuildingElement[];
+    let majorRoads: MajorRoadSeg[] = [];
     let partialMvt = false;
     const mvtCtl = new AbortController();
     const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 14_000 : 8_000);
@@ -1689,6 +1848,7 @@ async function fetchBuildingMesh(
     try {
       const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh);
       elements = mvtRes.elements;
+      majorRoads = mvtRes.majorRoads;
       partialMvt = mvtRes.partial;
     } catch (mvtErr) {
       if (ctl.signal.aborted) throw mvtErr;
@@ -1705,8 +1865,7 @@ async function fetchBuildingMesh(
     }
 
     const osmData =
-      (await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM)) ??
-      buildMergedBuildingGeometry(elements, lat, lon, radiusM);
+      buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
     const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
     if (!partialMvt) {
       buildingCache.set(key, data);

@@ -288,7 +288,11 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let seedVal = bSeed.x * 1.31 + bSeed.y * 2.17;
 
   let isRoof = in.wallCoord.x < -0.5;
-  let st = i32(in.style + 0.5);
+  let baseStyle = floor(in.style + 0.001);
+  let wallMode = max(0.0, in.style - baseStyle);
+  let isRoadFace = !isRoof && wallMode > 0.12 && wallMode < 0.30;
+  let isOccludedFace = !isRoof && wallMode >= 0.30;
+  let st = i32(baseStyle + 0.5);
 
   // 건축 양식별 기본 외벽 알베도
   var wallCol: vec3<f32>;
@@ -309,6 +313,12 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     // 아파트·주거
     wallCol = mix(vec3<f32>(0.31, 0.30, 0.28), vec3<f32>(0.40, 0.38, 0.35), h0);
     glassReflect = 0.54;
+  }
+  if (isRoadFace) {
+    glassReflect = max(glassReflect, 0.84);
+  } else if (isOccludedFace) {
+    wallCol = mix(wallCol, vec3<f32>(0.24, 0.242, 0.248), 0.55);
+    glassReflect = min(glassReflect, 0.22);
   }
 
   var albedo = wallCol;
@@ -497,9 +507,12 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
         }
 
         if (rowIdx < rows) {
-          // 건물별 창문 자리(xLo, xHi, yLo, yHi)
-          let padX = select(mix(0.11, 0.24, h1), mix(0.03, 0.09, h1), st == 1);
-          let padY = select(mix(0.16, 0.28, h2), mix(0.07, 0.15, h2), st == 1);
+          // 건물별 창문 자리(xLo, xHi, yLo, yHi) — 큰 길가 전면은 유리창 확대, 가림 벽면은 작은 창문·콘크리트 면적 확대
+          let useCurtain = (st == 1) || isRoadFace;
+          let padXBase = select(mix(0.11, 0.24, h1), mix(0.03, 0.09, h1), useCurtain);
+          let padYBase = select(mix(0.16, 0.28, h2), mix(0.07, 0.15, h2), useCurtain);
+          let padX = select(padXBase, max(padXBase, 0.28), isOccludedFace);
+          let padY = select(padYBase, max(padYBase, 0.30), isOccludedFace);
           let rect = vec4<f32>(padX, 1.0 - padX, padY, 1.0 - padY * 0.72);
 
           // 벽 좌표계 시선으로 창틀 움푹 들어간 깊이(Reveal) 계산
@@ -551,7 +564,8 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
             let floorNorm = rowIdx / max(rows, 1.0);
             let floorBias = mix(0.85, 1.15, select(1.0 - floorNorm, floorNorm, h3 > 0.5));
-            let bRate = clamp(world.building.x * mix(0.55, 1.45, h1) * floorBias, 0.0, 0.95);
+            let faceRateMul = select(select(1.0, 1.25, isRoadFace), 0.35, isOccludedFace);
+            let bRate = clamp(world.building.x * faceRateMul * mix(0.55, 1.45, h1) * floorBias, 0.0, 0.95);
             let isLit = step(1.0 - bRate, combinedRnd);
 
             let glow = world.building.y;
