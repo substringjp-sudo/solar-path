@@ -11,6 +11,7 @@ import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
 import { AMB_TILE_GLSL } from './terrainAmbient';
 import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
+import { ROAD_FRAG_GLSL } from './roadSurfaceGlsl';
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
@@ -119,7 +120,6 @@ uniform float uUrbanHalfM;
 uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 uniform float uLandcoverValid;
 uniform vec2  uUrbanEyeOffset;
-uniform float uSolidRoadCutM;   // 입체 도로가 놓인 반지름(m). 0 이면 도로를 예전처럼 땅에 칠함
 uniform vec2  uNoiseEyeOffset;
 ${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform sampler2D uPaveTex;
@@ -127,6 +127,7 @@ uniform float uPaveValid;
 uniform float uPaveHalfM;
 // 포장 지도(R 시멘트, G 아스팔트, B 고해상도 물)를 읽습니다. 범위 밖과 가장자리는 0 으로 줄입니다.
 ${NEAR_GROUND_READ_GLSL}
+${ROAD_FRAG_GLSL}
 vec2 paveRaw(vec2 g) {
   // (켜짐 값 없이 읽습니다. 지도가 없을 때 묶인 빈 텍스처는 0 입니다.)
   vec2 pUv = (g + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
@@ -201,8 +202,6 @@ varying vec2  vGround;
 varying vec3  vViewDir;
 varying float vSlantM;
 varying float vSeaDeep;
-varying float vIsRoad;
-varying vec4  vRoadAttr;
 ${TERRAIN_DIST_GLSL}
 #ifdef TERRAIN_LIT_OUT
 // 지형 빛 판은 출력이 셋입니다(MRT×3) — 0: sqrt(알베도) · 해 몫, 1: 하늘빛 몫 · 젖음 · 구름 투과 (LIT2_ENCODE_GLSL), 2: 지형 거리(terrainDistEncode).

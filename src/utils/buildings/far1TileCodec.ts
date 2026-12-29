@@ -3,7 +3,7 @@
  *
  * `tools/geo/build-far1-pmtiles.py`와 바이트 규격이 1:1로 일치합니다.
  * - 기존 z=14 MVT protobuf 수십~백여 장을 폰에서 디코딩·클러스터링하는 대신,
- *   z=12/13 격자 단위로 압축된 `FAR1` 바이너리를 바로 `FarBuildingCandidate[]` + `roadLamps` + `roadSegs`로 복원합니다.
+ *   z=12/13 격자 단위로 압축된 `FAR1` 바이너리를 바로 `FarBuildingCandidate[]` + `roadLamps`로 복원합니다.
  */
 import { gunzipSync } from 'fflate';
 import type { FarBuildingCandidate } from './farBuildingsLoad';
@@ -25,7 +25,6 @@ export interface DecodedFar1Tile {
   tileLon: number;
   candidates: FarBuildingCandidate[];
   roadLamps?: Float32Array;
-  roadSegs?: Float32Array;
   rawBytes: number;
 }
 
@@ -103,26 +102,12 @@ export function decodeFar1Tile(input: Uint8Array): DecodedFar1Tile | null {
     }
   }
 
-  let roadSegs: Float32Array | undefined;
-  if (roadSegCount > 0) {
-    roadSegs = new Float32Array(roadSegCount * 5);
-    for (let i = 0; i < roadSegCount; i++) {
-      roadSegs[i * 5] = tileLat + dv.getFloat32(off, true);
-      roadSegs[i * 5 + 1] = tileLon + dv.getFloat32(off + 4, true);
-      roadSegs[i * 5 + 2] = tileLat + dv.getFloat32(off + 8, true);
-      roadSegs[i * 5 + 3] = tileLon + dv.getFloat32(off + 12, true);
-      roadSegs[i * 5 + 4] = dv.getFloat32(off + 16, true);
-      off += 20;
-    }
-  }
-
   return {
     zoom,
     tileLat,
     tileLon,
     candidates,
     roadLamps,
-    roadSegs,
     rawBytes: raw.byteLength,
   };
 }

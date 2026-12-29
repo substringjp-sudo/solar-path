@@ -580,6 +580,12 @@ export async function fetchCustomRoadsTile(
   return fetchFromArchive('roads', z, x, y, signal);
 }
 
+/** 그 줌의 자체 도로망이 덮는 범위들. 성긴 줌에서는 타일 하나가 범위 밖까지 걸치므로, 밖은 공개 지도로 채웁니다. */
+export async function customRoadsBounds(z: number): Promise<[number, number, number, number][]> {
+  const manifest = await loadManifest();
+  return (manifest?.layers ?? []).filter((l) => l.kind === 'roads' && z >= l.minZoom && z <= l.maxZoom).map((l) => l.bbox);
+}
+
 /** Terrarium 타일 URL(`.../{z}/{x}/{y}.png`)에서 `(z, x, y)`를 추출합니다. */
 export function parseZxyFromTileUrl(url: string): { z: number; x: number; y: number } | null {
   const m = url.match(/\/(\d+)\/(\d+)\/(\d+)\.(?:png|webp|pbf)(?:\?.*)?$/i);

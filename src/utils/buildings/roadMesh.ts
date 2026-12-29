@@ -1,0 +1,95 @@
+/** roadMesh.ts — 두 엔진이 함께 쓰는 도로 메시 한 벌. 가까운 고리는 노면 높이가 풀리면 다시 만들고, 먼 고리는 한 번만 만듭니다. */
+import { loadBridgeSet, type BridgeMvtLoader, type BridgeSet } from './bridgeDecks';
+import { buildFarRoadMesh, loadFarRoads, type FarRoadSet } from './farRoads';
+import { isLeftDrive, isYellowCentre } from './roadLampAlign';
+import { buildNearRoadMesh, ROAD_NEAR_M, RoadMeshWriter, type RoadMesh } from './roadSurfaceMesh';
+
+export interface RoadScene {
+  /** 자료를 받은 자리(메시 좌표의 원점) */
+  lat: number;
+  lon: number;
+  ground: BridgeSet['groundEdges'];
+  decks: BridgeSet['decks'];
+  far: FarRoadSet | null;
+  /** 가까운 그래프를 빠짐없이 받음(아니면 다음 부름에 다시 받음) */
+  complete: boolean;
+}
+
+/** 가까운 그래프부터 돌려주고, 먼 고리를 받으면 onFar 로 한 번 더 알립니다. */
+export async function loadRoadScene(lat: number, lon: number, mvt: BridgeMvtLoader, onFar?: (s: RoadScene) => void): Promise<RoadScene> {
+  const farJob = loadFarRoads(lat, lon, mvt);
+  const set = await loadBridgeSet(lat, lon, mvt);
+  const scene: RoadScene = { lat, lon, ground: set.groundEdges, decks: set.decks, far: null, complete: set.complete };
+  if (!onFar) return { ...scene, far: await farJob };
+  void farJob.then((far) => { if (far.z11.length + far.z9.length > 0) onFar({ ...scene, far }); });
+  return scene;
+}
+
+function* build(s: RoadScene, heights: Float32Array | null | undefined, w: RoadMeshWriter): Generator<void> {
+  yield* buildNearRoadMesh({
+    edges: s.ground,
+    heights,
+    yellow: isYellowCentre(s.lat, s.lon),
+    leftDrive: isLeftDrive(s.lat, s.lon),
+    decks: s.decks.filter((d) => d.pts.some((p) => Math.hypot(p.x, p.z) < ROAD_NEAR_M)).map((d) => ({ pts: d.pts, halfM: d.widthM * 0.5, lifts: d.lifts })),
+  }, w);
+  yield* buildFarRoadMesh(s.ground, s.far, w);
+}
+
+/** 한 번에 굽기(점검 도구용). */
+export function buildRoadMesh(s: RoadScene, heights?: Float32Array | null): RoadMesh | null {
+  const w = new RoadMeshWriter();
+  for (const _ of build(s, heights, w)) void _;
+  return w.mesh();
+}
+
+/** 화면이 멈추지 않게 조각내 굽습니다. 그새 더 새로운 요청이 오면(stale) null. */
+export async function buildRoadMeshAsync(s: RoadScene, heights: Float32Array | null | undefined, stale: () => boolean, sliceMs = 6): Promise<RoadMesh | null> {
+  const w = new RoadMeshWriter(), it = build(s, heights, w);
+  for (;;) {
+    const t = Date.now();
+    for (;;) {
+      if (it.next().done) return stale() ? null : w.mesh();
+      if (Date.now() - t >= sliceMs) break;
+    }
+    await new Promise((r) => { setTimeout(r, 0); });
+    if (stale()) return null;
+  }
+}
+
+/** 장면 하나의 도로를 맡습니다: 자리 · 노면 높이가 바뀔 때마다 update, 메시가 되면 emit. 두 엔진이 함께 씁니다. */
+export class RoadMeshLoader {
+  private scene: RoadScene | null = null;
+  private key = '';
+  private heights: Float32Array | null = null;
+  private load = 0;
+  private bake = 0;
+
+  constructor(private readonly mvt: BridgeMvtLoader, private readonly emit: (mesh: RoadMesh | null) => void) {}
+
+  /** @param heights 이 자리를 원점으로 푼 노면 줄(`BuildingCover.roads` 로 다듬은 결과). 없으면 땅에 붙여 놓습니다. */
+  update(lat: number, lon: number, heights?: Float32Array | null): void {
+    const key = `${lat},${lon}`, h = heights ?? null, moved = key !== this.key;
+    if (!moved && h === this.heights && (this.scene?.complete ?? true)) return;
+    this.key = key;
+    this.heights = h;
+    if (!moved && this.scene?.complete) { void this.rebuild(); return; }
+    if (!moved && !this.scene) return;   // 받는 중 — 끝나면 지금 높이로 만듦
+    if (moved) { this.scene = null; this.bake++; this.emit(null); }   // 옛 자리 메시는 원점이 달라 어긋남
+    const id = ++this.load, take = (s: RoadScene) => { if (id === this.load) { this.scene = s; void this.rebuild(); } };
+    void loadRoadScene(lat, lon, this.mvt, take).then((s) => { if (!this.scene?.far) take(s); }).catch(() => { if (id === this.load) this.key = ''; });
+  }
+
+  private async rebuild(): Promise<void> {
+    const id = ++this.bake, scene = this.scene;
+    if (!scene) return;
+    const stale = () => id !== this.bake || scene !== this.scene, mesh = await buildRoadMeshAsync(scene, this.heights, stale);
+    if (!stale()) this.emit(mesh);
+  }
+
+  dispose(): void {
+    this.load++; this.bake++;
+    this.scene = null;
+    this.key = '';
+  }
+}

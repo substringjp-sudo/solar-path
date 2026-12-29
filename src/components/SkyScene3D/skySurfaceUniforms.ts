@@ -28,7 +28,6 @@ import {
   readFarLightDiskCache,
   writeFarLightDiskCache,
   type FarBuildingLightData,
-  type FarRoadMeshData,
   type FarTileData,
 } from '../../utils/buildings/farBuildingsLoad';
 import {
@@ -94,7 +93,7 @@ export interface SkySurfaceUniformsContext {
   getCachedCityField: (lat: number, lon: number) => { field: CityLightField; dir: { x: number; z: number } } | null;
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
-  applyFarBuildingLights: (lat: number, lng: number, opts?: { skipSynthetic?: boolean }) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }>;
+  applyFarBuildingLights: (lat: number, lng: number, opts?: { skipSynthetic?: boolean }) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }>;
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -457,14 +456,13 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng), readFarPromotedCache(cLat, cLng)]);
         perfEnd(pCacheRead);
         if (ctl.signal.aborted || !buildingFieldRef.current) return;
-        if (cached && (cached.lights || cached.lamps || cached.roads)) {
+        if (cached && (cached.lights || cached.lamps)) {
           perfSpan('원거리불빛:캐시반영', () => {
             farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
             farLightLocKeyRef.current = lightLocKey;
             publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
             buildingFieldRef.current!.setFarBuildingLights(cached.lights);
             buildingFieldRef.current!.setFarLamps(cached.lamps);
-            buildingFieldRef.current!.setFarRoads(cached.roads);
             applyCityLights(cLat, cLng);
             applyEye();
           });
@@ -591,7 +589,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         void (async () => {
           const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
           try {
-            await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.roads, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
+            await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
           } finally {
             perfEnd(pCacheWrite);
           }
@@ -631,7 +629,6 @@ export function clearFarLightsIfStale(
       c.farLightTilesRef.current = new Map();
       c.buildingFieldRef.current?.setFarBuildingLights(null);
       c.buildingFieldRef.current?.setFarLamps(null);
-      c.buildingFieldRef.current?.setFarRoads(null);
     }
     c.farLightCachedDataRef.current = null;
     c.farLightLocKeyRef.current = '';

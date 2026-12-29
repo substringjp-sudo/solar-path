@@ -93,9 +93,6 @@ export const PIPELINE_THRESHOLDS = {
     farCityBuildingDiscardM: [3800, 30500] as readonly [number, number],
     farCityBuildingFadeInM: [3800, 4100] as readonly [number, number],
     farCityBuildingFadeOutM: [26000, 30500] as readonly [number, number],
-    farCityRoadDiscardM: [3800, 30500] as readonly [number, number],
-    farCityRoadFadeInM: [3800, 4200] as readonly [number, number],
-    farCityRoadFadeOutM: [26000, 30500] as readonly [number, number],
     farStartM: 30500,
   },
 } as const;

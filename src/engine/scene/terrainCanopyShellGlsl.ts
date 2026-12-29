@@ -252,7 +252,7 @@ void main() {
     urbanMask = clamp(max(uS.r, uS.b * 0.92) * uEdge, 0.0, 1.0);
     if (uMvtWaterValid > 0.5) waterMask = max(waterMask, uS.g * uEdge);
   }
-  float paveAny = 0.0;
+  float paveAny = inUrban ? smoothstep(0.42, 0.50, texture2D(uUrbanTex, uUv).a) : 0.0;
   if (uPaveValid > 0.5) {
     vec2 pUv = (vGround + uUrbanEyeOffset + uPaveHalfM) / max(1.0, 2.0 * uPaveHalfM);
     if (pUv.x > 0.01 && pUv.x < 0.99 && pUv.y > 0.01 && pUv.y < 0.99) {
@@ -261,7 +261,7 @@ void main() {
       pUv = ND_PAVE_V(pUv);
 #endif
       vec3 pS = texture2D(uPaveTex, pUv).rgb;
-      paveAny = max(smoothstep(0.32, 0.50, pS.r), smoothstep(0.32, 0.50, pS.g)) * pEdge;
+      paveAny = max(paveAny, max(smoothstep(0.32, 0.50, pS.r), smoothstep(0.32, 0.50, pS.g)) * pEdge);
       waterMask = max(waterMask, smoothstep(0.35, 0.55, pS.b) * pEdge);
     }
   }

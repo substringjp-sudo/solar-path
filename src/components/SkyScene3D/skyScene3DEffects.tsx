@@ -19,7 +19,8 @@ import { createTerrainClipmapManager, createDemService, publishBuildingPatch, ty
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
-import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
+import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { buildNearGround } from '../../utils/buildings/nearGround';
 import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
@@ -40,6 +41,18 @@ import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
   const { sceneRef, sim, location, bandCenterRef, terrainBandsRef, waterMaskHandleRef, waterTexRef, groundRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
+  /** 도로 메시: 자리와 다듬은 노면 높이가 바뀔 때마다 부름(`roadMesh.ts`) */
+  const roadsRef = useRef<RoadMeshLoader | null>(null);
+  const syncRoads = useCallback((lat: number, lng: number) => {
+    roadsRef.current ??= new RoadMeshLoader(mvtBridgeLoader, (road) => {
+      terrainFieldRef.current?.setRoads(road);
+      sceneDirtyRef.current = true;
+      requestRender(6);
+    });
+    const patch = demPatchRef.current, cover = bldCoverRef.current;
+    const solved = patch && cover && patch.flattenedBy === cover.cover && cover.lat === lat && cover.lng === lng;
+    roadsRef.current.update(lat, lng, solved ? patch.solidRoads : null);
+  }, [terrainFieldRef, demPatchRef, bldCoverRef, sceneDirtyRef, requestRender]);
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene || !sim?.terrain?.bandAngles) return;
@@ -214,6 +227,7 @@ export function useSky3D4(c: C4) {
         await flattenDemForBuildingsAsync(renderer, patch, bldCoverRef.current.cover, () => demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer);
         if (demCtl.signal.aborted || demWantKeyRef.current !== key || rendererRef.current !== renderer) return;
         moveObserver(patch, lat, lng);
+        syncRoads(bldCoverRef.current.lat, bldCoverRef.current.lng);
       }
       // 한 격자가 셋을 다 받습니다 — 촘촘한 것, 발밑용(촘촘한 것), 성긴 것.
       // ⚠ 발밑 고도는 **촘촘한** 패치로 짚습니다. 성긴 것으로 읽으면 같은
@@ -420,6 +434,7 @@ export function useSky3D4(c: C4) {
             if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
           terrainFieldRef.current.setUrbanMask(mask);
+          syncRoads(maskLat, maskLng);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
           buildingFieldRef.current?.setStreetProps(mask, maskLat, maskLng);
           seaPlaneRef.current?.setWaterMask?.(
@@ -445,6 +460,7 @@ export function useSky3D4(c: C4) {
                 demService.publish(patch, maskPatch);
                 demSerialRef.current += 1;
               }
+              syncRoads(maskLat, maskLng);
               applyEye();
             }
           }
@@ -698,6 +714,7 @@ export function useSky3D4(c: C4) {
       if (terrainFieldRef.current) {
         terrainFieldRef.current.dispose();
         terrainFieldRef.current = null;
+        roadsRef.current?.dispose();
       }
       farHorizonAbortRef.current?.abort();
       farHorizonAbortRef.current = null;

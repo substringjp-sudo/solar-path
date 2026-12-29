@@ -5,9 +5,7 @@
 import {
   buildFarBuildingLights,
   buildFarRoadLamps,
-  buildFarRoadMeshData,
   type FarBuildingLightData,
-  type FarRoadMeshData,
   type FarTileData,
 } from './farBuildingsLoad';
 import { buildSyntheticFarCityBlocks, type SyntheticFarCityOpts } from './farCitySynth';
@@ -25,14 +23,13 @@ export async function buildFarLightsAndLampsAsync(
     maxLamps?: number;
     synthetic?: SyntheticFarCityOpts;
   } = {},
-): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; roads: FarRoadMeshData | null; raw?: Uint8Array }> {
+): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> {
   const tileArr = Array.isArray(tiles) ? tiles : Array.from(tiles);
   let hasAny = false;
   for (let i = 0; i < tileArr.length; i++) {
     if (
       tileArr[i].picks.length > 0 ||
-      (tileArr[i].roadLamps && tileArr[i].roadLamps!.length >= 2) ||
-      (tileArr[i].roadSegs && tileArr[i].roadSegs!.length >= 5)
+      (tileArr[i].roadLamps && tileArr[i].roadLamps!.length >= 2)
     ) {
       hasAny = true;
       break;
@@ -42,12 +39,11 @@ export async function buildFarLightsAndLampsAsync(
     ? buildSyntheticFarCityBlocks(tileArr, lat0, lon0, opts.synthetic)
     : undefined;
   if (!hasAny && (!syntheticBlocks || syntheticBlocks.length === 0)) {
-    return { lights: null, lamps: null, roads: null };
+    return { lights: null, lamps: null };
   }
 
   return {
     lights: buildFarBuildingLights(tileArr, lat0, lon0, { ...opts, syntheticBlocks }),
     lamps: hasAny ? buildFarRoadLamps(tileArr, lat0, lon0, opts) : null,
-    roads: hasAny ? buildFarRoadMeshData(tileArr, lat0, lon0) : null,
   };
 }

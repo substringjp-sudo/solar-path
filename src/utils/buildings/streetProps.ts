@@ -781,7 +781,7 @@ export function extractStreetTreesBySpecies(
   const biome = computeBiomeProfile(lat, lon);
 
   const maxR2 = maxRadiusM * maxRadiusM;
-  const pave = mask.pave;
+  const road = mask.roadMask;
   const waterHi = mask.waterHi;
   const lc = mask.landcover;
   const lcSize = mask.size;
@@ -859,12 +859,12 @@ export function extractStreetTreesBySpecies(
     const r2 = x * x + z * z;
     if (r2 < 36 || r2 > maxR2) return false;
     if (sampleWaterHi(x, z) > 60) return false;
-    if (pave && pave.size > 0) {
-      const u = ((x + pave.halfM) / (2 * pave.halfM)) * pave.size;
-      const v = ((z + pave.halfM) / (2 * pave.halfM)) * pave.size;
+    if (road && road.size > 0) {
+      const u = ((x + road.halfM) / (2 * road.halfM)) * road.size;
+      const v = ((z + road.halfM) / (2 * road.halfM)) * road.size;
       const c = Math.floor(u), r = Math.floor(v);
-      if (c >= 0 && c < pave.size && r >= 0 && r < pave.size) {
-        const asphalt = pave.data[(r * pave.size + c) * 2 + 1];
+      if (c >= 0 && c < road.size && r >= 0 && r < road.size) {
+        const asphalt = road.data[(r * road.size + c)];
         if (asphalt > 120) return false;
       }
     }
@@ -889,13 +889,13 @@ export function extractStreetTreesBySpecies(
         if (bldGrid.has(bldKey(cx0 + dx, cz0 + dz))) return true;
       }
     }
-    if (pave && pave.size > 0) {
+    if (road && road.size > 0) {
       const checkRoad = (px: number, pz: number) => {
-        const u = ((px + pave.halfM) / (2 * pave.halfM)) * pave.size;
-        const v = ((pz + pave.halfM) / (2 * pave.halfM)) * pave.size;
+        const u = ((px + road.halfM) / (2 * road.halfM)) * road.size;
+        const v = ((pz + road.halfM) / (2 * road.halfM)) * road.size;
         const c = Math.floor(u), r = Math.floor(v);
-        if (c < 0 || c >= pave.size || r < 0 || r >= pave.size) return false;
-        return pave.data[(r * pave.size + c) * 2 + 1] > 110;
+        if (c < 0 || c >= road.size || r < 0 || r >= road.size) return false;
+        return road.data[(r * road.size + c)] > 110;
       };
       if (checkRoad(x + 22, z) || checkRoad(x - 22, z) || checkRoad(x, z + 22) || checkRoad(x, z - 22)) {
         return true;
@@ -1139,7 +1139,7 @@ export function extractForestClumps(
 
   const water = mask.water;
   const bld = mask.bld;
-  const pave = mask.pave;
+  const road = mask.roadMask;
 
   const isNearCoastClump = (x: number, z: number): boolean => {
     const checkW = (px: number, pz: number): boolean => {
@@ -1177,12 +1177,12 @@ export function extractForestClumps(
         if (bld.data[br * bld.size + bc] > 40) return false;
       }
     }
-    if (pave && pave.size > 0 && Math.abs(x) < pave.halfM && Math.abs(z) < pave.halfM) {
-      const pu = ((x + pave.halfM) / (2 * pave.halfM)) * pave.size;
-      const pv = ((z + pave.halfM) / (2 * pave.halfM)) * pave.size;
+    if (road && road.size > 0 && Math.abs(x) < road.halfM && Math.abs(z) < road.halfM) {
+      const pu = ((x + road.halfM) / (2 * road.halfM)) * road.size;
+      const pv = ((z + road.halfM) / (2 * road.halfM)) * road.size;
       const pc = Math.floor(pu), pr = Math.floor(pv);
-      if (pc >= 0 && pc < pave.size && pr >= 0 && pr < pave.size) {
-        if (pave.data[(pr * pave.size + pc) * 2 + 1] > 90) return false;
+      if (pc >= 0 && pc < road.size && pr >= 0 && pr < road.size) {
+        if (road.data[(pr * road.size + pc)] > 90) return false;
       }
     }
     if (decks && decks.length > 0 && deckAt(decks, x, z, 6.0)) return false;
@@ -1264,7 +1264,7 @@ const SIGNAL_LAYERS = new Set(['transportation']);
 
 /**
  * 이미 캐시된 z=13 MVT transportation 타일에서 3지 이상 간선도로 평면 교차점을 탐지해
- * 실제 그려진 도로(`mask.pave`) 연석·횡단보도 바깥 보도 위에 신호등을 정렬·배치합니다.
+ * 실제 그려진 도로(`mask.roadMask`) 연석·횡단보도 바깥 보도 위에 신호등을 정렬·배치합니다.
  * 캔틸레버 암(+X)은 보도에서 차로 안쪽으로 정확히 수직 돌출하도록 맞춥니다.
  */
 export async function loadTrafficSignals(
@@ -1430,22 +1430,22 @@ export async function loadTrafficSignals(
 
   if (signal?.aborted) return null;
 
-  // 실제 그려진 아스팔트 SDF(pave: 128 = 연석 경계, >128 = 차도 안, <128 = 보도 밖), 수면, 건물 발자국 검증기
-  const pave = mask?.pave;
+  // 실제 그려진 아스팔트 SDF(roadMask: 128 = 연석 경계, >128 = 차도 안, <128 = 보도 밖), 수면, 건물 발자국 검증기
+  const road = mask?.roadMask;
   const waterHi = mask?.waterHi;
 
   const sampleAsphalt = (x: number, z: number): number => {
-    if (!pave || pave.size <= 0) return -1;
-    const fx = ((x + pave.halfM) / (2 * pave.halfM)) * pave.size - 0.5;
-    const fz = ((z + pave.halfM) / (2 * pave.halfM)) * pave.size - 0.5;
+    if (!road || road.size <= 0) return -1;
+    const fx = ((x + road.halfM) / (2 * road.halfM)) * road.size - 0.5;
+    const fz = ((z + road.halfM) / (2 * road.halfM)) * road.size - 0.5;
     const x0 = Math.floor(fx), z0 = Math.floor(fz);
-    if (x0 < 0 || z0 < 0 || x0 + 1 >= pave.size || z0 + 1 >= pave.size) return -1;
+    if (x0 < 0 || z0 < 0 || x0 + 1 >= road.size || z0 + 1 >= road.size) return -1;
     const tx = fx - x0, tz = fz - z0;
-    const s = pave.size;
-    const a00 = pave.data[(z0 * s + x0) * 2 + 1];
-    const a10 = pave.data[(z0 * s + x0 + 1) * 2 + 1];
-    const a01 = pave.data[((z0 + 1) * s + x0) * 2 + 1];
-    const a11 = pave.data[((z0 + 1) * s + x0 + 1) * 2 + 1];
+    const s = road.size;
+    const a00 = road.data[(z0 * s + x0)];
+    const a10 = road.data[(z0 * s + x0 + 1)];
+    const a01 = road.data[((z0 + 1) * s + x0)];
+    const a11 = road.data[((z0 + 1) * s + x0 + 1)];
     return (a00 * (1 - tx) + a10 * tx) * (1 - tz) + (a01 * (1 - tx) + a11 * tx) * tz;
   };
 
@@ -1600,7 +1600,7 @@ export async function loadTrafficSignals(
             }
             if (poleDup) continue;
 
-            if (pave && pave.size > 0) {
+            if (road && road.size > 0) {
               const poleAsph = sampleAsphalt(px, pz);
               // 기둥은 반드시 아스팔트(128) 바깥 보도(<=120) 위에 서야 함
               if (poleAsph < 0 || poleAsph > 120) continue;
@@ -1628,7 +1628,7 @@ export async function loadTrafficSignals(
               break;
             }
           }
-          if (!pave && bestCand) break;
+          if (!road && bestCand) break;
         }
         // 주 통행 방향 쪽에서 깔끔한 연석 자리를 찾았으면 반대편 탐색 생략
         if (bestCand && bestCand.score < 3.0) break;

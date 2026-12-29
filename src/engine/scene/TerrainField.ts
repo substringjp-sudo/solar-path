@@ -45,8 +45,7 @@ import { CLOUD_SHADOW_HALF_M, createOpenSkyShadowTexture } from '../../utils/wea
 import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms, natureOn, nearDetailDefines, nearDetailOn, terrainDefines } from './terrainLook';
 import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
-import { roads3dOn } from '../../utils/terrain/roadTrial';
-import { buildSolidRoadMesh, SOLID_ROAD_FLOATS, SOLID_ROAD_PAINT_CUT_M } from '../../utils/terrain/solidRoads';
+import { ROAD_FLOATS, type RoadMesh } from '../../utils/buildings/roadSurfaceMesh';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
@@ -152,16 +151,15 @@ function sampleDemPatchElevAtObserver(patch: DemPatch | null | undefined): numbe
   return h0 + (h1 - h0) * fy;
 }
 
-/** 땅 격자 뒤에 입체 도로(시험판)를 붙인 기하. 격자 정점의 aRoad · aRoadAttr 은 0. */
-function withSolidRoads(base: THREE.BufferGeometry, pts: Float32Array | undefined): THREE.BufferGeometry {
-  const road = buildSolidRoadMesh(pts);
+/** 땅 격자 뒤에 도로 메시를 붙인 기하. 격자 정점의 aRoad · aRoadAttr 은 0. */
+function withRoads(base: THREE.BufferGeometry, road: RoadMesh | null): THREE.BufferGeometry {
   const pos0 = base.getAttribute('position').array as Float32Array, idx0 = base.getIndex()!.array as Uint32Array;
-  const n0 = pos0.length / 3, n1 = road ? road.vertices.length / SOLID_ROAD_FLOATS : 0;
+  const n0 = pos0.length / 3, n1 = road ? road.vertices.length / ROAD_FLOATS : 0;
   const pos = new Float32Array((n0 + n1) * 3), aRoad = new Float32Array((n0 + n1) * 2), aRoadAttr = new Float32Array((n0 + n1) * 4), idx = new Uint32Array(idx0.length + (road?.indices.length ?? 0));
   pos.set(pos0); idx.set(idx0);
   if (road) {
     for (let i = 0; i < n1; i++) {
-      const o = i * SOLID_ROAD_FLOATS, p = (n0 + i) * 3, a = (n0 + i) * 2, r4 = (n0 + i) * 4;
+      const o = i * ROAD_FLOATS, p = (n0 + i) * 3, a = (n0 + i) * 2, r4 = (n0 + i) * 4;
       pos[p] = road.vertices[o]; pos[p + 2] = road.vertices[o + 1];
       aRoad[a] = road.vertices[o + 2]; aRoad[a + 1] = road.vertices[o + 3];
       aRoadAttr[r4] = road.vertices[o + 4]; aRoadAttr[r4 + 1] = road.vertices[o + 5];
@@ -179,6 +177,8 @@ function withSolidRoads(base: THREE.BufferGeometry, pts: Float32Array | undefine
 }
 
 export interface TerrainFieldHandle {
+  /** 도로 메시(`roadMesh.ts`) — 도시 지도와 같은 자리가 원점. */
+  setRoads: (road: RoadMesh | null) => void;
   mesh: THREE.Mesh;
   /** §117 지형 거리 판의 쌍둥이 메시(`LAYER_TERRAIN_DIST`). 씬에 넣으면 합성기가 거리 판에 그립니다. */
   distMesh: THREE.Mesh;
@@ -386,7 +386,6 @@ export function createTerrainField(opts: {
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
       uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
-      uSolidRoadCutM: { value: 0 },
       uBldHeightTex: { value: emptyUrbanTex },
       uBldHeightValid: { value: 0 },
       uBldHeightHalfM: { value: 1200 },
@@ -478,9 +477,7 @@ export function createTerrainField(opts: {
   lampMaterial.depthWrite = false;
   lampMaterial.depthTest = true;
   lampMaterial.depthFunc = THREE.LessEqualDepth;
-  lampMaterial.polygonOffset = !roads3dOn();   // 입체 도로에서는 깊이 여유가 밑의 땅까지 겹쳐 밝히므로 끔(자리는 invariant)
-  lampMaterial.polygonOffsetFactor = -1;
-  lampMaterial.polygonOffsetUnits = -1;
+  // 깊이 여유(polygonOffset)는 도로 밑의 땅까지 겹쳐 밝히므로 두지 않습니다(자리는 invariant)
   const lampMesh = new THREE.Mesh(mesh.geometry, lampMaterial);
   lampMesh.name = 'terrainFieldLamps';
   lampMesh.frustumCulled = false;
@@ -543,20 +540,17 @@ export function createTerrainField(opts: {
   };
   syncEyeGround();
 
-  // 입체 도로 시험판: 도로 줄이 바뀔 때만 기하를 다시 묶음(네 메시가 같은 기하를 씀)
+  // 도로 메시가 바뀔 때만 기하를 다시 묶음(네 메시가 같은 기하를 씀)
   const gridGeo = mesh.geometry;
-  let roadPts: Float32Array | undefined;
-  const syncSolidRoads = (pts: Float32Array | undefined) => {
-    if (!roads3dOn() || (pts === roadPts && mesh.geometry !== gridGeo)) return;
-    roadPts = pts;
-    const old = mesh.geometry, next = withSolidRoads(gridGeo, pts);
+  const setRoads = (road: RoadMesh | null) => {
+    const old = mesh.geometry, next = withRoads(gridGeo, road);
     for (const m of [mesh, distMesh, litMesh, lampMesh]) m.geometry = next;
-    material.uniforms.uSolidRoadCutM.value = next !== gridGeo ? SOLID_ROAD_PAINT_CUT_M : 0;
     if (old !== gridGeo) old.dispose();
   };
-  syncSolidRoads(opts.patch?.solidRoads);
+  setRoads(null);
 
   return {
+    setRoads,
     mesh,
     distMesh,
     litMesh,
@@ -594,7 +588,6 @@ export function createTerrainField(opts: {
     },
     setPatch: (patch, eyePatch, farPatch) => {
       baker.markPatchDirty();
-      syncSolidRoads(patch?.solidRoads);
       const dp = (material.userData.demPatches ??= {}) as Record<string, DemPatch | null | undefined>;
       dp.dem = patch;
       if (eyePatch !== undefined) dp.demEye = eyePatch;
@@ -709,7 +702,7 @@ export function createTerrainField(opts: {
         rgba[o] = v;
         rgba[o + 1] = wData ? wData[i] : 0;
         rgba[o + 2] = bldSurround[i];
-        rgba[o + 3] = 255;
+        rgba[o + 3] = mask.roadWide?.data[i] ?? 0;   // A = 차도 거리(숲을 비움)
       }
       if (!activeUrbanTex || (activeUrbanTex.image as { width?: number })?.width !== n) {
         activeUrbanTex?.dispose();

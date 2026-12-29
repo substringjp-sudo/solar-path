@@ -1,0 +1,203 @@
+/**
+ * roads.wgsl.ts — 도로 메시(`roadSurfaceMesh.ts` · `farRoads.ts`)의 WGSL. 넓히기 · 덮는 몫 · 차선 규칙은 `engine/scene/roadSurfaceGlsl.ts` 와 같습니다.
+ */
+import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
+import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
+import { TERRAIN_SEA_WGSL } from './terrainSea.wgsl';
+
+const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
+const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
+const MIN_CLOUD_T = OPTICS_RATIOS.surface.minGlobalCloudTrans.toFixed(2);
+const f = (v: number) => v.toFixed(1);
+const bit = (n: number) => `((c & ${n}u) != 0u)`;
+
+export const ROADS_WGSL = /* wgsl */ `
+${TERRAIN_SEA_WGSL}
+
+struct RoadVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) groundXZ: vec2<f32>,
+  @location(1) worldPos: vec3<f32>,
+  @location(2) elevM: f32,
+  @location(3) roadAttr: vec3<f32>,
+  @location(4) @interpolate(flat) code: u32,
+  @location(5) cover: f32,
+};
+
+// v = [동, 남, 높이, 조각 크기 + 층], a = [가로, 진행 방향 거리 또는 옆 방향 각, 차도 반폭, 코드]
+@vertex
+fn vsRoad(@location(0) v: vec4<f32>, @location(1) a: vec4<f32>) -> RoadVsOut {
+  var g = v.xy;
+  var cover = 1.0;
+  var code = a.w;
+  if (a.w >= ${f(ROAD_CODE.FAR)}) {
+    // 먼 리본: 정점이 가운데 줄에 겹쳐 있어 옆으로 벌립니다. 화소보다 가늘면 화소만큼 넓히고 그 몫만큼 옅게.
+    let fade = floor(a.w / 64.0) - ${f(ROAD_CODE.FAR / 64)};
+    let side = vec2<f32>(cos(a.y), sin(a.y));
+    let dc = max(length(g), 1.0);
+    let rad = dot(side, g / dc);
+    let up = clamp((world.eye.y - sampleDemElevM(g)) / dc, 0.004, 1.0);
+    let seen = sqrt(max(0.0, 1.0 - rad * rad) + rad * rad * up * up);
+    let widen = clamp(0.0014 * dc * world.camUp.w / (max(1.0, abs(a.x)) * seen), 1.0, 16.0);
+    g += side * a.x * widen;
+    cover = clamp(fade / 63.0, 0.0, 1.0) / widen;
+    code = a.w - 64.0 * fade;
+  }
+  var elev = v.z;
+  if (v.z < ${f(ROAD_DRAPE_T)}) { elev = sampleDemElevM(g) + v.z - (${f(ROAD_DRAPE_BASE)}); }
+  let worldPos = vec3<f32>(g.x, elev - earthCurvatureDrop(g), g.y);
+  let clip = projectWorld(worldPos);
+  // 땅 격자가 성겨 노면을 뚫지 않게 깊이만 거리의 0.6 % 앞으로, 겹치는 도로는 층마다 조금 더
+  let pull = select(1.0, 0.994 - 0.0008 * floor(v.w / ${f(ROAD_LAYER)}), clip.w > 0.5);
+
+  var out: RoadVsOut;
+  out.pos = vec4<f32>(clip.xy * pull, clip.z, clip.w * pull);
+  out.groundXZ = g;
+  out.worldPos = worldPos;
+  out.elevM = elev;
+  out.roadAttr = a.xyz;
+  out.code = u32(code + 0.5);
+  out.cover = cover;
+  return out;
+}
+
+fn rsLine(x: f32, c: f32, w: f32, fw: f32) -> f32 {
+  return clamp((min(x + 0.5 * fw, c + 0.5 * w) - max(x - 0.5 * fw, c - 0.5 * w)) / max(fw, 1e-3), 0.0, 1.0);
+}
+fn rsSpan(x: f32, lo: f32, hi: f32, fw: f32) -> f32 { return rsLine(x, 0.5 * (lo + hi), hi - lo, fw); }
+// 점선: 주기 per 안에서 앞 on 만큼. 화소가 주기보다 크면 평균.
+fn rsDash(x: f32, on: f32, per: f32, fw: f32) -> f32 {
+  return mix(rsLine(x - per * floor(x / per), 0.5 * on, on, fw), on / per, smoothstep(0.5 * per, per, fw));
+}
+/** x = 아스팔트, y = 보도 · 콘크리트, z = 연석(셋의 합 1) */
+fn rsCover(c: u32, at: vec3<f32>, px: f32) -> vec3<f32> {
+  if (c == 0u) { return vec3<f32>(0.0, 1.0, 0.0); }
+  if (!${bit(ROAD_CODE.WALK)}) { return vec3<f32>(1.0, 0.0, 0.0); }
+  if (c >= ${ROAD_CODE.FAR}u) { return vec3<f32>(0.0, 1.0, 0.0); }
+  let k = 1.0 - rsSpan(abs(at.x) - at.z, 0.24, 1e4, px);
+  return vec3<f32>(0.0, 1.0 - k, k);
+}
+/** 차선: x = 흰 칠, y = 노란 칠. fw = (가로, 진행) 화소 발자국(m) */
+fn rsMarks(c: u32, at: vec3<f32>, fw: vec2<f32>) -> vec2<f32> {
+  if (c >= ${ROAD_CODE.FAR}u || c == 0u || ${bit(ROAD_CODE.WALK)} || ${bit(ROAD_CODE.JUNCTION)}) { return vec2<f32>(0.0); }
+  let off = at.x;
+  let d = at.y;
+  let halfW = at.z;
+  let ao = abs(off);
+  let lanes = f32((c / ${ROAD_CODE.LANES}u) % 8u);
+  let fo = max(fw.x, 0.01);
+  let fa = max(fw.y, 0.01);
+  let oneway = ${bit(ROAD_CODE.ONEWAY)};
+  let crossing = ${bit(ROAD_CODE.CROSS)};
+  let stopping = ${bit(ROAD_CODE.STOP)};
+  let warm = ${bit(ROAD_CODE.YELLOW)};
+  let open = select(${bit(ROAD_CODE.OPEN_NEG)}, ${bit(ROAD_CODE.OPEN_POS)}, off > 0.0);
+  var white = 0.0;
+  var yellow = 0.0;
+  let cw = select(0.0, select(3.6, 5.0, halfW > 7.0), crossing);
+  let stopAt = cw + select(0.6, 2.0, crossing);
+  if (crossing) { white = rsDash(off + 0.25, 0.5, 1.0, fo) * rsSpan(ao, -1.0, halfW - 0.35, fo) * rsSpan(d, 0.3, cw, fa); }
+  if (stopping && select(${bit(ROAD_CODE.APPROACH_NEG)}, ${bit(ROAD_CODE.APPROACH_POS)}, off > 0.0)) {
+    white = max(white, rsSpan(ao, select(0.15, -1.0, oneway), halfW - 0.35, fo) * rsLine(d, stopAt + 0.22, 0.45, fa));
+  }
+  if (lanes > 1.5) {
+    let body = select(1.0, rsSpan(d, stopAt + 0.45, 1e4, fa), stopping || crossing);
+    let laneW = (2.0 * halfW - 1.0) / lanes;
+    let edge = select(body * rsLine(ao, halfW - 0.45, 0.15, fo), 0.0, open);
+    if (oneway && warm && lanes > 2.5 && off < 0.0) { yellow = edge; } else { white = max(white, edge); }
+    if (!oneway) {
+      let ctr = body * select(rsLine(off, 0.0, 0.15, fo), rsLine(ao, 0.17, 0.14, fo), lanes > 3.5);
+      if (warm) { yellow = max(yellow, ctr); } else { white = max(white, ctr); }
+    }
+    let k = select(abs(fract(ao / laneW + 0.5) - 0.5), abs(fract(off / laneW + 0.5 * lanes + 0.5) - 0.5), oneway) * laneW;
+    let inner = step(0.5 * laneW, halfW - 0.5 - ao) * select(step(0.5 * laneW, ao), 1.0, oneway);
+    let solid = select(0.0, 1.0 - smoothstep(25.0, 25.5, d - stopAt), stopping || crossing);
+    white = max(white, body * inner * rsLine(k, 0.0, 0.15, fo) * max(rsDash(d, 3.0, 8.0, fa), solid));
+  }
+  return vec2<f32>(white, yellow);
+}
+
+@fragment
+fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
+  // 미분은 분기 전에(균일 제어 흐름)
+  let fw = max(vec2<f32>(length(vec2<f32>(dpdx(in.roadAttr.x), dpdy(in.roadAttr.x))), length(vec2<f32>(dpdx(in.roadAttr.y), dpdy(in.roadAttr.y)))), vec2<f32>(1e-3));
+  let dpdxPos = dpdx(in.worldPos);
+  let dpdyPos = dpdy(in.worldPos);
+
+  let toSurf = in.worldPos - world.eye.xyz;
+  let distM = length(toSurf);
+  let rd = toSurf / max(distM, 1e-4);
+  let sunDir = normalize(world.sun.xyz);
+  let light = computeBrunetonLightingBase(in.worldPos, max(in.elevM, 0.0));
+  let cloudShadow = light.cloudT;
+  let pave = samplePaveMask(in.groundXZ);
+  let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
+
+  let isTop = (in.code & ${ROAD_CODE.TOP}u) != 0u;
+  let part = rsCover(in.code, in.roadAttr, fw.x);
+  let asphaltW = part.x;
+  var albedo = (vec3<f32>(0.048, 0.050, 0.054) * part.x + vec3<f32>(0.21, 0.212, 0.208) * part.y + vec3<f32>(0.29, 0.295, 0.302) * part.z) * paveGrain;
+  let markFade = 1.0 - smoothstep(600.0, 1000.0, distM);
+  if (markFade > 0.0) {
+    let marks = rsMarks(in.code, in.roadAttr, fw) * markFade;
+    let paintGrain = 0.90 + 0.18 * valueNoise2(in.groundXZ * 0.85);
+    albedo = mix(albedo, vec3<f32>(0.58, 0.58, 0.56) * paintGrain, marks.x * 0.88);
+    albedo = mix(albedo, vec3<f32>(0.54, 0.42, 0.12) * paintGrain, marks.y * 0.85);
+  }
+
+  let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
+  let roadWetness = select(
+    0.0,
+    clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
+    asphaltW > 0.01,
+  );
+  albedo *= mix(1.0, 0.65, roadWetness);
+
+  // 상판은 수평에 가깝고, 옆면은 수직에 가깝도록 기하 법선 추정
+  let nGeom = normalize(cross(dpdyPos, dpdxPos));
+  let nFlip = select(-nGeom, nGeom, nGeom.y >= 0.0);
+  let N = select(normalize(nFlip), vec3<f32>(0.0, 1.0, 0.0), isTop);
+
+  let elevPx = sampleDemElevM(in.groundXZ);
+  let ndotl = max(dot(N, sunDir), 0.0);
+  let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
+  var terrainShadow: f32 = 1.0;
+  if (ndotl > 0.001 && sunUpGate > 0.001) {
+    terrainShadow = sampleTerrainSunShadow(in.groundXZ, in.elevM, sunDir, distM);
+    if (terrainShadow > 0.001) {
+      terrainShadow *= sampleBuildingSunShadow(in.groundXZ, in.elevM, sunDir, distM, terrainExtra.bldHeightMeta);
+    }
+  }
+  let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, N, distM, 1.0);
+  let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
+  let skyVis = (0.55 + 0.45 * N.y) * skyOcc * bldAo;
+  let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
+  var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
+
+  if (roadWetness > 0.01) {
+    let Vroad = -rd;
+    let ndotvRoad = max(dot(N, Vroad), 0.02);
+    let roadFresnel = (0.03 + 0.97 * pow(1.0 - ndotvRoad, 5.0)) * 0.55;
+    let Rroad = reflect(rd, N);
+    let roadCloudRefl = sampleReflectedCloud(Rroad);
+    let roadSkyBase = (light.skyIrr * 0.22 + light.sunIrr * (cloudSunTransRoad * 0.03)) * (1.0 / PI);
+    let roadReflRad = roadSkyBase * roadCloudRefl.a + roadCloudRefl.rgb;
+    landRad = mix(landRad, roadReflRad, clamp(roadFresnel * roadWetness, 0.0, 0.65));
+  }
+
+  let lampGlow = world.building.y;
+  if (lampGlow > 0.005 && pave.a > 0.02 && isTop) {
+    let wetLampBoost = 1.0 + roadWetness * 1.4;
+    landRad += vec3<f32>(1.0, 0.78, 0.46) * (pave.a * lampGlow) * 0.0085 * wetLampBoost;
+  }
+
+  // 가로등 자리 지도(±4 km) 밖의 큰길: 줄지은 가로등이 비춘 노면의 평균 밝기
+  if (in.code >= ${ROAD_CODE.FAR}u && lampGlow > 0.0005) {
+    landRad += vec3<f32>(1.0, 0.75, 0.40) * (lampGlow * 0.0022 * smoothstep(3600.0, 4200.0, distM) * smoothstep(${FAR_GLOW[0].toFixed(3)}, ${FAR_GLOW[1].toFixed(3)}, world.sun.w));
+  }
+
+  let finalRad = applyAerialPerspective(landRad, in.worldPos);
+  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), in.cover);
+}
+`;

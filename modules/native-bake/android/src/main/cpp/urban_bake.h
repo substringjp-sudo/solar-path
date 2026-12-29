@@ -486,7 +486,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }, cancel)) return {};
   }
 
-  // Pass 2: 도로(5) 스탬핑 + 가로등 추출
+  // Pass 2: 도로(5) — 시가지 넓이 + 가로등 추출
   for (int c = 0; c < cmdCount; c++) {
     if ((c & 31) == 0 && cancel.isCancelled()) return {};
     if ((int)cmdMeta[c * 4] != 5) continue;
@@ -502,18 +502,9 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     for (int i = 1; i < n; i++) {
       double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
       double bx = pts[i * 2], bz = pts[i * 2 + 1];
-      if (isCement) {
-        // 골목(service): 아스팔트·3.5m 보도 없이 시멘트(ch 0)로만 칠합니다.
-        stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5, 255);
-        stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + 10.0, 255);
-      } else {
-        double walkPad = noSidewalk ? 0.0 : ROAD_SIDEWALK_M_CPP;
-        if (!noSidewalk) {
-          stampSegmentCpp(pave.data(), pSize, pHalf, 0, ax, az, bx, bz, w * 0.5 + ROAD_SIDEWALK_M_CPP, 255);
-        }
-        stampSegmentCpp(pave.data(), pSize, pHalf, 1, ax, az, bx, bz, w * 0.5, 255);
-        stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + walkPad + 10.0, 255);
-      }
+      // 도로는 메시가 그리므로 칠하지 않습니다 — 여기서는 시가지 넓이와 가로등 자리만 냅니다.
+      double walkPad = isCement || noSidewalk ? 0.0 : ROAD_SIDEWALK_M_CPP;
+      stampSegmentMonoCpp(bldCover.data(), bldSize, halfM, ax, az, bx, bz, w * 0.5 + walkPad + 10.0, 255);
       if (!lit) continue;
       double dx = bx - ax, dz = bz - az;
       double len = std::hypot(dx, dz);

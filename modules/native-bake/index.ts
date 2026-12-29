@@ -755,7 +755,7 @@ const EMPTY_U8 = new Uint8Array(0);
 export interface NativeDemFlattenOut {
   rgba: Uint8Array;
   stats: { touched: number; meanDropM: number; maxDropM: number; maxRaiseM: number };
-  /** 입체 도로 노면 줄(`solidRoads.ts`) — roads 앞에 요청 기록을 붙였을 때만. 옛 네이티브면 없음. */
+  /** 도로 노면 줄(`roadSurfaceMesh.ts`) — roads 앞에 요청 기록을 붙였을 때만. 옛 네이티브면 없음. */
   solidRoads?: Float32Array;
 }
 

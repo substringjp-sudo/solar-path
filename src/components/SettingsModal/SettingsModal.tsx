@@ -29,7 +29,6 @@ import {
 } from '../../utils/cache/storageCleanup';
 import { LAYER } from '../../theme/layers'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 import { riversOn, setRiversOverride } from '../../utils/terrain/riverTrial';
-import { roads3dOn, setRoads3dOverride } from '../../utils/terrain/roadTrial';
 import { natureOn, nearDetailOn, setNatureOverride, setNearOverride } from '../../engine/scene/terrainLook';
 
 interface SettingsModalProps {
@@ -128,7 +127,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [cacheStats, setCacheStats] = useState<StorageCacheStats | null>(null);
   const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null);
   const [devRivers, setDevRivers] = useState(() => riversOn());
-  const [devRoads3d, setDevRoads3d] = useState(() => roads3dOn());
   const [devNear, setDevNear] = useState(() => nearDetailOn());
   const [devNature, setDevNature] = useState(() => natureOn());
 
@@ -704,13 +702,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onPress={() => { const next = !devRivers; setRiversOverride(next); setDevRivers(next); }}
                     />
                     <OptionToggleTile
-                      label={L3(language, '입체 도로 (roads3d)', '3D roads (roads3d)', '立体道路 (roads3d)')}
-                      Icon={Code2}
-                      tone="#38BDF8"
-                      active={devRoads3d}
-                      onPress={() => { const next = !devRoads3d; setRoads3dOverride(next); setDevRoads3d(next); }}
-                    />
-                    <OptionToggleTile
                       label={L3(language, '근경 정밀 (near)', 'Near detail (near)', '近景精細 (near)')}
                       Icon={Code2}
                       tone="#10B981"
@@ -728,9 +719,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Text style={[styles.modeHint, { color: color.textDim }]}>
                     {L3(
                       language,
-                      'river · roads3d · near · nature 전환은 지역 다시 불러오기 또는 앱 재시작 후 완전히 반영됩니다.',
-                      'Changes to river, roads3d, near, and nature take full effect after reloading the area or restarting.',
-                      'river・roads3d・near・nature の変更は地域の再読み込みまたは再起動後に反映されます。',
+                      'river · near · nature 전환은 지역 다시 불러오기 또는 앱 재시작 후 완전히 반영됩니다.',
+                      'Changes to river, near, and nature take full effect after reloading the area or restarting.',
+                      'river・near・nature の変更は地域の再読み込みまたは再起動後に反映されます。',
                     )}
                   </Text>
                 </View>

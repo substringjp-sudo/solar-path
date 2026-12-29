@@ -22,14 +22,13 @@ import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
-import type { FarBuildingLightData, FarRoadMeshData } from '../../utils/buildings/farBuildingsLoad';
+import type { FarBuildingLightData } from '../../utils/buildings/farBuildingsLoad';
 import type { CityLightPointData } from '../../utils/buildings/cityLightPoints';
 import type { UrbanMaskResult } from '../../utils/buildings/mvtTiles';
 import { buildForestClumpPrototypes, buildSignalPrototype, buildTreePrototypes, extractForestClumps, extractStreetTreesBySpecies, type PropMeshPrototype, type StreetPropInstances } from '../../utils/buildings/streetProps';
 import {
   BUILDING_VERT,
   LAMP_VERT, LAMP_FRAG,
-  FAR_ROAD_VERT, FAR_ROAD_FRAG,
   FAR_BLD_LIGHT_VERT, FAR_BLD_LIGHT_FRAG,
 } from './BuildingFieldShaders';
 import { BUILDING_FRAG } from './BuildingFieldShadersMain';
@@ -161,10 +160,7 @@ export interface BuildingFieldHandle {
   farLightSilhouettesWindows: THREE.Mesh;
   /** 원거리 건물 투영 그림자(기존 silGeo 재사용, LAYER_TERRAIN_LIT 직달광 알파만 감쇠). */
   farLightShadowsLit: THREE.Mesh;
-  /** 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 메시. */
-  farRoadMesh: THREE.Mesh;
   setFarBuildingLights: (data: FarBuildingLightData | null) => void;
-  setFarRoads: (data: FarRoadMeshData | null) => void;
   /** 먼 도시(24~330 km) 불빛 점(밤 불빛 지도에서). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   cityLightPoints: THREE.Points;
   setCityLights: (data: CityLightPointData | null) => void;
@@ -440,21 +436,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   farLightShadowsLit.renderOrder = 1;
   farLightShadowsLit.layers.set(LAYER_TERRAIN_LIT);
 
-  const farRoadMaterial = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: FAR_ROAD_VERT,
-    fragmentShader: FAR_ROAD_FRAG,
-    side: THREE.DoubleSide,
-    transparent: true,
-    blending: THREE.NormalBlending,
-    depthWrite: false,
-    depthTest: true,
-  });
-  const farRoadMesh = new THREE.Mesh(new THREE.BufferGeometry(), farRoadMaterial);
-  farRoadMesh.name = 'farRoadMesh';
-  farRoadMesh.frustumCulled = false;
-  farRoadMesh.visible = false;
-
   const cityLightMaterial = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: CITY_LIGHT_VERT,
@@ -574,7 +555,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   let hasLamps = false;
   let hasFarLights = false;
-  let hasFarRoads = false;
   let hasCityLights = false;
   let nearLampCount = 0;
   let nearTreeCount = 0;
@@ -599,7 +579,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let currentGeo = emptyGeo;
   let rawBuildingData: BuildingMeshData | null = null;
   let deckMesh: DeckMesh | null = null;   // 물길 시험판의 다리 상판
-  let rawFarRoads: FarRoadMeshData | null = null;
   let deckLampDx = 0, deckLampDz = 0;     // 가로등 좌표(포장 지도 기준) → 건물 좌표
   const decksNow = () => rawBuildingData?.bridges ?? [];
   const LAMP_DECK_PAD_M = 5.5;
@@ -869,19 +848,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     rebuildLampPointsGeometry();
     rebuildNearLamps3D(u.x, u.y, true);
   };
-  /** 상판 위를 지나는 먼 도로 리본(땅에 붙어 그림)은 물 위에 또 그려지므로 뺍니다. */
-  const farRoadIndices = (data: FarRoadMeshData): Uint32Array => {
-    const decks = decksNow();
-    if (decks.length === 0) return data.indices;
-    const keep: number[] = [];
-    for (let s = 0; s < data.segCount; s++) {
-      const o = s * 12, x = (data.positions[o] + data.positions[o + 6]) / 2, z = (data.positions[o + 2] + data.positions[o + 8]) / 2;
-      if (Math.hypot(x, z) < 3600 && deckAt(decks, x, z, 6)) continue;
-      for (let i = s * 6; i < s * 6 + 6; i++) keep.push(data.indices[i]);
-    }
-    return Uint32Array.from(keep);
-  };
-
   const syncVisibility = () => {
     const eyeH = Number(uniforms.uEyeHeightM?.value ?? 1.6);
     const show = enabled && hasData;
@@ -897,7 +863,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farLightSilhouettesLit.visible = farLightSilhouettes.visible;
     farLightSilhouettesWindows.visible = farLightSilhouettes.visible && Number(uniforms.uWinGlow.value) > 0.001 && Number(uniforms.uWinRate.value) > 0;
     farLightShadowsLit.visible = farLightSilhouettes.visible;
-    farRoadMesh.visible = hasFarRoads && eyeH <= 1800;
     cityLightPoints.visible = hasCityLights && eyeH <= 6000 && Number(uniforms.uCityGlow.value) > 0.001;
     lampMesh3D.visible = hasLamps && nearLampCount > 0 && eyeH <= 220;
     const showNearTrees = eyeH <= 220;
@@ -927,7 +892,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     farLightSilhouettesLit,
     farLightSilhouettesWindows,
     farLightShadowsLit,
-    farRoadMesh,
     cityLightPoints,
     setCityLights: (data) => {
       const old = cityLightPoints.geometry;
@@ -983,25 +947,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       oldSil.dispose();
       syncVisibility();
     },
-    setFarRoads: (data) => {
-      rawFarRoads = data;
-      const oldRoad = farRoadMesh.geometry;
-      const roadGeo = new THREE.BufferGeometry();
-      if (data && data.segCount > 0) {
-        roadGeo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-        roadGeo.setAttribute('aRoadOffset', new THREE.BufferAttribute(data.offsets, 3));
-        roadGeo.setIndex(new THREE.BufferAttribute(farRoadIndices(data), 1));
-        hasFarRoads = true;
-      } else {
-        hasFarRoads = false;
-      }
-      farRoadMesh.geometry = roadGeo;
-      oldRoad.dispose();
-      syncVisibility();
-      if (__DEV__) {
-        console.log('[FarRoads]', { segCount: data?.segCount ?? 0, visible: farRoadMesh.visible, eyeH: Number(uniforms.uEyeHeightM?.value ?? 0) });
-      }
-    },
     setLamps: (xz, dirs) => {
       const n = xz ? Math.floor(xz.length / 2) : 0;
       rawLampXZ = n > 0 && xz ? xz : null;
@@ -1050,7 +995,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (data?.bridges !== decksBefore || data?.tunnelPortals !== portalsBefore) {
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);
-        if (rawFarRoads) farRoadMesh.geometry.setIndex(new THREE.BufferAttribute(farRoadIndices(rawFarRoads), 1));
         if (rawUrbanMask) {
           rawTreePropsBySpecies = extractStreetTreesBySpecies(rawUrbanMask, data?.bridges, { maxRadiusM: 420, lat: rawUrbanLat, lon: rawUrbanLon });
           rawForestClumpsBySpecies = extractForestClumps(rawUrbanMask, data?.bridges, { lat: rawUrbanLat, lon: rawUrbanLon });
@@ -1171,8 +1115,6 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       farSilLitMaterial.dispose();
       farSilWindowMaterial.dispose();
       farShadowLitMaterial.dispose();
-      farRoadMesh.geometry.dispose();
-      farRoadMaterial.dispose();
       cityLightPoints.geometry.dispose();
       cityLightMaterial.dispose();
       lampMesh3D.geometry.dispose();
@@ -1199,7 +1141,6 @@ export function updateBuildingFieldEye(handle: BuildingFieldHandle, camera: THRE
   handle.litMesh.position.copy(camera.position);
   handle.windowMesh.position.copy(camera.position);
   handle.lampPoints.position.copy(camera.position);
-  handle.farRoadMesh.position.copy(camera.position);
   handle.farLightSilhouettes.position.copy(camera.position);
   handle.farLightSilhouettesLit.position.copy(camera.position);
   handle.farLightSilhouettesWindows.position.copy(camera.position);

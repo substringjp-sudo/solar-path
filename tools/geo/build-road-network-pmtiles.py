@@ -1489,6 +1489,153 @@ def _split_global_to_tiles(
     return out_tiles, (min_lon, min_lat, max_lon, max_lat), len(all_keys), total_edges, total_juncs
 
 
+# ─────────────────────────── 먼 거리용 성긴 도로망 ───────────────────────────
+
+# (줌, 남기는 가장 낮은 등급, 램프를 남길지, 수평 오차 m, 높이 오차 m) — 오차는 그 줌을 쓰기 시작하는 거리에서 화소 하나 안팎
+OVERVIEW_LEVELS: Tuple[Tuple[int, str, bool, float, float], ...] = (
+    (11, "tertiary", True, 4.0, 1.5),
+    (9, "primary", False, 15.0, 4.0),
+)
+
+
+def _simplify_keep(xyz: Sequence[Tuple[float, float, float]], tol: float, tol_z: float) -> List[int]:
+    """더글러스-포이커. 높이 차는 tol/tol_z 를 곱해 같은 자로 잽니다. 남길 점 번호를 돌려줍니다."""
+    kz = tol / max(tol_z, 1e-6)
+    p = [(x, y, z * kz) for x, y, z in xyz]
+    keep = {0, len(p) - 1}
+    stack = [(0, len(p) - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        ax, ay, az = p[a]
+        dx, dy, dz = p[b][0] - ax, p[b][1] - ay, p[b][2] - az
+        ll = dx * dx + dy * dy + dz * dz
+        worst, at = -1.0, -1
+        for k in range(a + 1, b):
+            qx, qy, qz = p[k][0] - ax, p[k][1] - ay, p[k][2] - az
+            t = max(0.0, min(1.0, (qx * dx + qy * dy + qz * dz) / ll)) if ll > 1e-9 else 0.0
+            d = (qx - dx * t) ** 2 + (qy - dy * t) ** 2 + (qz - dz * t) ** 2
+            if d > worst:
+                worst, at = d, k
+        if worst > tol * tol:
+            keep.add(at)
+            stack.append((a, at))
+            stack.append((at, b))
+    return sorted(keep)
+
+
+def _overview_network(
+    juncs: Sequence[RoadJunction],
+    edges: Sequence[RoadEdge],
+    lowest_cls: str,
+    keep_ramps: bool,
+    tol_m: float,
+    tol_z_m: float,
+) -> Tuple[List[RoadJunction], List[RoadEdge]]:
+    """
+    풀이가 끝난 3D 그래프에서 먼 거리에 보일 도로만 남기고, 갈림길이 아닌 마디를 이어 붙여 점을 줄입니다.
+    터널은 땅 위에 없으므로 뺍니다. 상판의 절대 고도와 띄움은 남은 점에 그대로 실립니다.
+    """
+    max_cls = CLASS_TO_ID[lowest_cls]
+    sel = [
+        e for e in edges
+        if e.cls_id <= max_cls and len(e.pts) >= 2 and not (e.flags & FLAG_TUNNEL) and (keep_ramps or not (e.flags & FLAG_RAMP))
+    ]
+    if not sel:
+        return [], []
+    m_lat = 110574.0
+    m_lon = 111320.0 * max(0.2, math.cos(math.radians(sel[0].pts[0][0])))
+    adj: Dict[int, List[int]] = defaultdict(list)
+    for i, e in enumerate(sel):
+        adj[e.u_node].append(i)
+        adj[e.v_node].append(i)
+
+    def key(e: RoadEdge) -> Tuple:
+        return (e.cls_id, e.flags & ~(FLAG_BRIDGE | FLAG_HAS_Z), round(e.width_m * 2), e.lanes, e.layer if e.flags & FLAG_BAKED_DECK else 0)
+
+    def oriented(i: int, start: int) -> Tuple[List, List[float], int]:
+        e = sel[i]
+        lifts = list(e.lifts) if e.lifts else [0.0] * len(e.pts)
+        if e.u_node == start:
+            return list(e.pts), lifts, e.v_node
+        return list(reversed(e.pts)), list(reversed(lifts)), e.u_node
+
+    used = [False] * len(sel)
+    one_way = FLAG_ONEWAY | FLAG_REV_ONEWAY
+    out_edges: List[RoadEdge] = []
+    for i0, e0 in enumerate(sel):
+        if used[i0]:
+            continue
+        used[i0] = True
+        k0 = key(e0)
+        pts = list(e0.pts)
+        lifts = list(e0.lifts) if e0.lifts else [0.0] * len(pts)
+        ends = [e0.u_node, e0.v_node]
+        for side in (1, 0):
+            while True:
+                node = ends[side]
+                nb = [j for j in adj[node] if not used[j]]
+                if len(adj[node]) != 2 or len(nb) != 1 or key(sel[nb[0]]) != k0:
+                    break
+                e = sel[nb[0]]
+                # 일방통행은 진행 방향이 이어질 때만 붙임
+                if (e0.flags & one_way) and (e.u_node == node) != (side == 1):
+                    break
+                q, ql, other = oriented(nb[0], node)
+                used[nb[0]] = True
+                if side == 1:
+                    pts += q[1:]
+                    lifts += ql[1:]
+                else:
+                    pts = list(reversed(q[1:])) + pts
+                    lifts = list(reversed(ql[1:])) + lifts
+                ends[side] = other
+        baked = (e0.flags & FLAG_BAKED_DECK) != 0
+        xyz = [((p[1] - pts[0][1]) * m_lon, (p[0] - pts[0][0]) * m_lat, (p[2] or 0.0) if baked else 0.0) for p in pts]
+        keep = _simplify_keep(xyz, tol_m, tol_z_m)
+        out_edges.append(RoadEdge(
+            u_node=ends[0], v_node=ends[1], width_m=e0.width_m, cls_id=e0.cls_id, flags=e0.flags, lanes=e0.lanes, layer=e0.layer,
+            pts=[pts[k] for k in keep], lifts=[lifts[k] for k in keep], banks_deg=[0.0] * len(keep), bridge_struct=0,
+        ))
+
+    remap: Dict[int, int] = {}
+    out_juncs: List[RoadJunction] = []
+    for e in out_edges:
+        ids = []
+        for nid in (e.u_node, e.v_node):
+            if nid not in remap:
+                remap[nid] = len(out_juncs)
+                j = juncs[nid]
+                out_juncs.append(RoadJunction(lat=j.lat, lon=j.lon, elev_m=j.elev_m, degree=0))
+            out_juncs[remap[nid]].degree += 1
+            ids.append(remap[nid])
+        e.u_node, e.v_node = ids
+    return out_juncs, out_edges
+
+
+def _tiles_all_zooms(
+    juncs: List[RoadJunction],
+    edges: List[RoadEdge],
+    zoom: int,
+    has_z: bool,
+    prop_lines: Sequence[PropLine] = (),
+    prop_points: Sequence[PropPoint] = (),
+) -> Tuple[Dict[Tuple[int, int, int], bytes], Tuple[float, float, float, float], int, int, int]:
+    """가까운 거리용 원본 줌과 먼 거리용 성긴 줌을 한 묶음으로. 범위(bbox)는 원본 줌의 것."""
+    tiles, bbox, n_tiles, n_edges, n_juncs = _split_global_to_tiles(juncs, edges, zoom, has_z, prop_lines, prop_points)
+    for oz, lowest, ramps, tol, tol_z in OVERVIEW_LEVELS:
+        if oz >= zoom:
+            continue
+        oj, oe = _overview_network(juncs, edges, lowest, ramps, tol, tol_z)
+        if not oe:
+            continue
+        ot, _, ont, one, _ = _split_global_to_tiles(oj, oe, oz, has_z)
+        tiles.update(ot)
+        print(f"[rdn1] 먼 거리용 z{oz}({lowest} 이상): {ont}타일, 도로선={one:,}, 점={sum(len(e.pts) for e in oe):,}, {sum(len(b) for b in ot.values()) / 1024:.0f} KB")
+    return tiles, bbox, n_tiles, n_edges, n_juncs
+
+
 def _write_rdn1_pmtiles(
     out_path: Path,
     tiles: Dict[Tuple[int, int, int], bytes],
@@ -1500,7 +1647,7 @@ def _write_rdn1_pmtiles(
         out_path,
         tiles,
         bbox,
-        zoom,
+        min(z for z, _, _ in tiles),
         zoom,
         metadata={
             "name": layer_id,
@@ -1573,7 +1720,7 @@ def _extract_from_mvt(
     ref_lat = lat_sum / max(1, lat_cnt)
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
     has_z = dem_sampler is not None and any(j.elev_m is not None for j in juncs)
-    return _split_global_to_tiles(juncs, edges, zoom, has_z)
+    return _tiles_all_zooms(juncs, edges, zoom, has_z)
 
 
 def _parse_bridge_struct(raw: object) -> int:
@@ -1769,7 +1916,7 @@ def _extract_from_pbf(
     baked_plines, baked_ppts = _bake_road_props(edges, raw_prop_lines, raw_prop_points, dem_sampler, ref_lat)
     print(f"[rdn1] 도로 부속 구조물 베이크 완료: 선형={len(baked_plines):,}, 점형={len(baked_ppts):,}")
     has_z = dem_sampler is not None and any(j.elev_m is not None for j in juncs)
-    return _split_global_to_tiles(juncs, edges, zoom, has_z, baked_plines, baked_ppts)
+    return _tiles_all_zooms(juncs, edges, zoom, has_z, baked_plines, baked_ppts)
 
 
 def run_self_test() -> int:
@@ -1858,6 +2005,15 @@ def run_self_test() -> int:
     assert len(mtn_dep) == 0, f"mountain tunnel approach must not be depressed, got {len(mtn_dep)}"
     assert (mtn_edges[0].flags & FLAG_BAKED_DECK) == 0 and mtn_edges[0].layer == 0
 
+    # 먼 거리용: 갈림길 아닌 마디는 한 줄로, 곧은 점은 없어지고, 골목과 터널은 빠져야 함
+    P, M, S = CLASS_TO_ID["primary"], CLASS_TO_ID["minor"], CLASS_TO_ID["secondary"]
+    ov_j = [RoadJunction(37.52, 126.97 + 0.001 * k) for k in range(4)] + [RoadJunction(37.53, 126.972)]
+    mk = lambda u, v, c, f=0: RoadEdge(u, v, 16.0, c, f, 4, 0, pts=[(ov_j[u].lat, ov_j[u].lon, None), ((ov_j[u].lat + ov_j[v].lat) / 2, (ov_j[u].lon + ov_j[v].lon) / 2, None), (ov_j[v].lat, ov_j[v].lon, None)])
+    oj, oe = _overview_network(ov_j, [mk(0, 1, P), mk(2, 1, P), mk(2, 3, P), mk(2, 4, S), mk(1, 4, M), mk(0, 3, P, FLAG_TUNNEL)], "secondary", True, 4.0, 1.5)
+    assert len(oe) == 3 and all(len(e.pts) == 2 for e in oe), f"overview merge: {[(e.cls_id, len(e.pts)) for e in oe]}"
+    assert abs(oe[0].pts[0][1] - 126.97) < 1e-9 and abs(oe[0].pts[-1][1] - 126.972) < 1e-9
+    assert max(j.degree for j in oj) == 3
+
     print("[self-test] ALL CHECKS PASSED")
     return 0
 
@@ -1913,7 +2069,7 @@ def main() -> int:
             "kind": "roads",
             "url": f"./{out_path.name}",
             "bbox": [round(v, 5) for v in bbox],
-            "minZoom": args.zoom,
+            "minZoom": min(z for z, _, _ in tiles),
             "maxZoom": args.zoom,
             "version": "v3",
             "priority": args.priority,

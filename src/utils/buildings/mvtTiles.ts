@@ -16,7 +16,8 @@ import {
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
-import { clearPaveUnderDecks, loadBridgeSet, overlayRdn1GroundPave, type BridgeMvtLoader } from './bridgeDecks';
+import { loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
+import { applyRoadGraph, type RoadMask } from './roadMask';
 import { loadTrafficSignals, type StreetPropInstances } from './streetProps';
 
 export { setMvtDiskCacheAdapter, readAuxBinaryCache, writeAuxBinaryCache };
@@ -550,7 +551,7 @@ export interface UrbanMaskResult {
   /** 0=자연/비도시, 255=도시·거주지 포장 지반 (행=+Z 남쪽, 열=+X 동쪽) */
   data: Uint8Array;
   /**
-   * 2026-11-18 포장 지도(관측자 둘레 ±paveHalfM, paveSize²) — 칸마다 [시멘트, 아스팔트] 0~255 두 바이트(행=+Z 남쪽, 열=+X 동쪽).
+   * 2026-11-18 포장 지도(관측자 둘레 ±paveHalfM, paveSize²) — 칸마다 [시멘트 바닥, 활주로(255 = 지하차도 구멍)] 0~255 두 바이트(행=+Z 남쪽, 열=+X 동쪽).
    * 시멘트 = 건물 둘레 PAVE_BUILDING_APRON_M + 도로 가장자리(인도), 아스팔트 = 도로 폭(종류별 ROAD_WIDTH_M). 없으면 undefined.
    */
   pave?: { size: number; halfM: number; data: Uint8Array; lamp?: Uint8Array };
@@ -569,7 +570,11 @@ export interface UrbanMaskResult {
   water?: Uint8Array;
   /** 고해상도 물 마스크(0~255, ±paveHalfM, paveSize²). 지형 위 호수·하천·운하 경계에 씁니다. */
   waterHi?: { size: number; halfM: number; data: Uint8Array };
-  nearGround?: Uint8Array; nature?: Uint8Array;   // 실험: 포장 텍스처 아래 차선 · 건물 거리(nearGround.ts) / 위성 땅 종류 세 겹(landcoverTiles.ts)
+  nearGround?: Uint8Array; nature?: Uint8Array;   // 실험: 포장 텍스처 아래 건물 거리 · 광장(nearGround.ts) / 위성 땅 종류 세 겹(landcoverTiles.ts)
+  /** 도로망 그래프의 차도 지도(나무 · 신호등 자리용, 화면에는 안 씀) */
+  roadMask?: RoadMask;
+  /** 같은 것을 도시 지도 크기로(숲이 도로 위를 덮지 않게) */
+  roadWide?: RoadMask;
   /** 4채널 토지피복 RGBA8 (size²×4: R=숲, G=초원·공원, B=논밭, A=모래·해변). 구버전 UMK2 캐시/네이티브에서는 undefined. */
   landcover?: Uint8Array;
   /** 교차로 3D 신호등 배치 (동 x, 남 z, m + 도로 안쪽 단위 방향). 캐시된 z=13 MVT 에서 계산. */
@@ -704,15 +709,12 @@ export async function fetchUrbanMask(
 ): Promise<UrbanMaskResult | null> {
   const mask = await buildUrbanMask(lat, lon, opts);
   if (!mask || opts.signal?.aborted) return mask;
-  const signals = mask.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal, mask).catch(() => null)) ?? undefined;
-  const withSignals = signals && !mask.signals ? { ...mask, signals } : mask;
-  if (opts.signal?.aborted) return withSignals;
-  const [unified, bridgeSet] = await Promise.all([
-    overlayRdn1GroundPave(withSignals, lat, lon, mvtBridgeLoader, PAVE_SDF_HALF_PX),
-    loadBridgeSet(lat, lon, mvtBridgeLoader),
-  ]);
-  if (opts.signal?.aborted) return unified;
-  return clearPaveUnderDecks(unified, bridgeSet);   // 다리·고가 상판 아래 도로 칠은 지움
+  const set = await loadBridgeSet(lat, lon, mvtBridgeLoader);
+  if (opts.signal?.aborted) return mask;
+  const out = await applyRoadGraph(mask, set, lat, lon, mvtBridgeLoader, PAVE_SDF_HALF_PX);
+  if (opts.signal?.aborted) return out;
+  const signals = out.signals ?? (await loadTrafficSignals(lat, lon, mvtBridgeLoader, 420, opts.signal, out).catch(() => null)) ?? undefined;
+  return signals ? { ...out, signals } : out;
 }
 
 async function buildUrbanMask(
@@ -724,7 +726,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v10_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v11_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {

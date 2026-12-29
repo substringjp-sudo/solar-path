@@ -8,9 +8,9 @@
 //  2. 좌우: 노면 폭 + 고도 칸 한 칸 몫은 평평하게. 겹치거나 고도 칸을 나눠 쓰는 도로끼리는 높이를 맞춥니다.
 //  3. 옆 땅: 노면 끝에서 깎기 1:1 · 쌓기 1:1.5 비탈 안으로만 고칩니다.
 // 강을 건너는 다리는 재지도 새기지도 않습니다. 다리가 아닌데 물에 걸친 도로와, 다리라도 뭍에서 SHORE_M 안에만 있는 구간(강변 고가 · 개울)은
-// 이웃 높이로 이은 둑길이 됩니다.
+// 이웃 높이로 이은 둑길이 됩니다 — 물 칸의 땅은 그대로 두고 노면 줄만 그 높이로 지나갑니다(도로 메시가 벽을 세움).
 //
-// 입체 도로(시험판): roads 맨 앞에 [0, 깎는 깊이, 거리, 인도 폭](m)이 오면, 푼 높이를 그대로 가진 노면 줄(RoadSolid)도 돌려주고 그 밑의 땅은
+// 도로 면: roads 맨 앞에 [0, 깎는 깊이, 거리, 인도 폭](m)이 오면, 푼 높이를 그대로 가진 노면 줄(RoadSolid)도 돌려주고 그 밑의 땅은
 // 노면보다 낮춥니다(cutUnderRoads) — 고도 칸을 나눠 쓰는 도로도 저마다 제 높이로 서게. 이 기록을 모르는 옛 코드는 점이 0개인 도로로 보고 건너뜁니다.
 //
 // roads(float32) = 도로마다 [점 수, 폭(m), 기울기 한계, 다리(0/1)] 뒤에 (동, 남) m 쌍. 시험: tools/audit/verify-road-grade.js
@@ -130,7 +130,7 @@ static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, dou
     if (l < 1e-3) continue;
     const double ux = ex / l, uy = ey / l;
     const int na = std::max(1, (int)std::ceil(l / SAMPLE_M)), nc = std::max(1, (int)std::ceil(2 * w / SAMPLE_M));
-    // 막다른 끝은 노면이 반원만큼 더 나감(solidRoads.ts)
+    // 막다른 끝은 노면이 반원만큼 더 나감(roadSurfaceMesh.ts)
     const double head = o == 0 || v[o - 1] < 0.0f ? w : 0.0, tail = v[o + 7] < 0.0f ? w : 0.0;
     for (int a = (int)-std::ceil(head / SAMPLE_M); a <= na + (int)std::ceil(tail / SAMPLE_M); a++) {
       const double d = a < 0 ? std::max(-head, a * SAMPLE_M) : a > na ? l + std::min(tail, (a - na) * SAMPLE_M) : l * a / na;
@@ -395,8 +395,7 @@ static bool gradeRoadsPass(
   if (solid) {
     std::vector<uint8_t> drawn(N, 0);
     auto near = [&](int i) { return std::hypot(X[i] - obsCol, Y[i] - obsRow) * texelM < solid->reachM; };
-    auto onWater = [&](int i) { return isWater((size_t)(int)Y[i] * n + (int)X[i]); };
-    for (int a : seg) drawn[a] = !(wet[a] && wet[a + 1]) && !(onWater(a) && onWater(a + 1)) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
+    for (int a : seg) drawn[a] = !(wet[a] && wet[a + 1]) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
     size_t b = 0;
     for (int i = 0; i < N; i++) {
       while (b < bends.size() && bends[b].after < i) b++;

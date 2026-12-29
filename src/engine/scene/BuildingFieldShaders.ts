@@ -17,12 +17,6 @@ const F_BLD_IN0 = LOD.farCityBuildingFadeInM[0].toFixed(1);
 const F_BLD_IN1 = LOD.farCityBuildingFadeInM[1].toFixed(1);
 const F_BLD_OUT0 = LOD.farCityBuildingFadeOutM[0].toFixed(1);
 const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
-const F_RD_MIN = LOD.farCityRoadDiscardM[0].toFixed(1);
-const F_RD_MAX = LOD.farCityRoadDiscardM[1].toFixed(1);
-const F_RD_IN0 = LOD.farCityRoadFadeInM[0].toFixed(1);
-const F_RD_IN1 = LOD.farCityRoadFadeInM[1].toFixed(1);
-const F_RD_OUT0 = LOD.farCityRoadFadeOutM[0].toFixed(1);
-const F_RD_OUT1 = LOD.farCityRoadFadeOutM[1].toFixed(1);
 
 /** 16비트 log2 지형 거리 판(rtLit.textures[2]) 기반 픽셀 단위 가림: GL_POINTS 스프라이트 반경 번짐·r 오프셋과 무관하게 앞 능선 뒤 불빛을 즉시 폐기. */
 export const TERRAIN_DIST_OCCLUDE_GLSL = /* glsl */ `
@@ -295,79 +289,6 @@ void main() {
   float fade = (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM)) * smoothstep(240.0, 330.0, vDistM);
   float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(2.7) * 0.16, 0.84, 1.16) : 1.0;
   gl_FragColor = vec4(col * uLampGlow * fade * skyGuard * vDistGain * vPxAreaScale * gLum, 1.0);
-}
-`;
-
-/**
- * 주간 중·원거리(820 m ~ 26 km) 연속 도로 리본 셰이더 — 지형 위(+0.35 m, r - 0.04)에 깔리고
- * 원거리 건물 실루엣(depthWrite: true, r - 0.08) 뒤에 그려져 깊이 테스트로 건물 사이·뒤로 자연스럽게 가려집니다.
- */
-export const FAR_ROAD_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + /* glsl */ `
-attribute vec3 aRoadOffset;
-varying float vRoadSide;
-void main() {
-  vec2 gCenter = vec2(position.x, position.z) - uBldEyeOffset;
-  float d = max(length(gCenter), 0.1);
-  if (d < ${F_RD_MIN} || d > ${F_RD_MAX}) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vDistM = 0.0;
-    vSlantM = 0.0;
-    vRoadSide = 0.0;
-    return;
-  }
-  float sideSign = aRoadOffset.z < 0.0 ? -1.0 : 1.0;
-  float effHalfW = max(abs(aRoadOffset.z), d * 0.00185);
-  vec2 g = gCenter + aRoadOffset.xy * (sideSign * effHalfW);
-  float dV = max(length(g), 0.1);
-  // 지형 삼각형 보간 오차에 파묻히지 않도록 +0.85 m, r - 0.05 로 미세하게 띄우되 능선 관통을 막고 건물 실루엣(r - 0.24) 뒤 순서는 유지
-  float r = bf_ringRadius(dV) - 0.05;
-  float h = bf_groundElev(g) + 0.85;
-  float eyeElevM = bf_groundAtEye() + uEyeHeightM;
-  vec3 p = gp_project(g, h, eyeElevM, r);
-  float dzM = h - eyeElevM - gp_drop(dV);
-  vDistM = dV;
-  vSlantM = sqrt(dV * dV + dzM * dzM);
-  vRoadSide = sideSign;
-  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
-}
-`;
-export const FAR_ROAD_FRAG = /* glsl */ `
-precision highp float;
-${ATMOSPHERE_GLSL}
-${GROUND_DISPLAY_GLSL}
-${TERRAIN_DIST_OCCLUDE_GLSL}
-varying float vDistM;
-varying float vSlantM;
-varying float vRoadSide;
-uniform vec3 uSurfaceIrr;
-uniform vec3 uHazeRadiance;
-uniform float uBeta;
-uniform float uFogExtKm;
-uniform float uAngstrom;
-uniform float uElevScale;
-uniform float uExposure;
-uniform float uSaturation;
-uniform float uSunAltDeg;
-void main() {
-  float surfLum = dot(uSurfaceIrr * uExposure, vec3(0.2126, 0.7152, 0.0722));
-  float dayVis = smoothstep(0.015, 0.14, surfLum);
-  if (dayVis <= 0.005 || vDistM < ${F_RD_MIN} || vDistM > ${F_RD_MAX}) discard;
-  if (bf_isBehindTerrain(vSlantM, false)) discard;
-  float absS = abs(vRoadSide);
-  float edgeA = 1.0 - smoothstep(0.88, 1.0, absS);
-  if (edgeA <= 0.01) discard;
-  float dKm = vDistM / 1000.0;
-  float effKm = dKm * (1.1 + max(0.0, uBeta - 0.026) * 6.0);
-  vec3 T = atm_aerialTransmittance(effKm, 0.0, uBeta, uAngstrom, uElevScale) * exp(-uFogExtKm * dKm); // 2026-12-17 안개 1배: 볼륨 합성 뒤에 칠해지므로 지형·건물과 같은 소광(0.35배면 안개 속 도로만 남음)
-  if (T.g <= 0.015) discard;
-  float curbBand = smoothstep(0.64, 0.76, absS);
-  vec3 roadAlb = mix(vec3(0.020, 0.022, 0.027), vec3(0.220, 0.225, 0.235), curbBand);
-  vec3 roadSurf = atm_display_ground(roadAlb * uSurfaceIrr * uExposure, uSaturation, uSunAltDeg);
-  vec3 roadHaze = atm_display(uHazeRadiance * 1.05, uSaturation, uSunAltDeg);
-  float hazeMix = clamp(1.0 - T.g * 0.90, 0.0, 1.0);
-  vec3 col = mix(roadSurf, roadHaze, hazeMix);
-  float distFade = smoothstep(${F_RD_IN0}, ${F_RD_IN1}, vDistM) * (1.0 - smoothstep(${F_RD_OUT0}, ${F_RD_OUT1}, vDistM));
-  gl_FragColor = vec4(col, edgeA * distFade * dayVis * 0.92);
 }
 `;
 

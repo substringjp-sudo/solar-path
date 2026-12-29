@@ -4,22 +4,23 @@
  * - 근거리/원거리 Terrarium DEM 텍스처(`rgba8unorm`, 256바이트 행 정렬 업로드) + 외해 바다 마스크
  * - MVT 도시·수계 텍스처(`urbanTex`: R=도시, G=강/호수, B=건물 주변) + 포장·하천·가로등 텍스처(`paveTex`: R=시멘트 SDF, G=아스팔트 SDF, B=고해상도 하천, A=가로등 빛웅덩이)
  * - 동심원 극좌표 지형/해수면 메쉬 정점·인덱스 버퍼
- * - 근거리 3D 건물(`BuildingMeshData`) + 원거리 건물 실루엣(`FarBuildingLightData`) + 원거리 간선도로 리본(`FarRoadMeshData`)
+ * - 근거리 3D 건물(`BuildingMeshData`) + 원거리 건물 실루엣(`FarBuildingLightData`) + 도로망 메시(`WebGpuRoads`)
  * - 명시적 공용 BindGroupLayout(binding 0..11) + Reverse-Z `depth32float` 깊이 테스트
  */
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
-import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
+import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
 import { BUILDINGS_WGSL } from './shaders/buildings.wgsl';
 import { CANOPY_SHELL_WGSL } from './shaders/canopyShell.wgsl';
-import { FAR_BLD_SIL_WGSL, FAR_ROAD_WGSL } from './shaders/farCity.wgsl';
+import { FAR_BLD_SIL_WGSL } from './shaders/farCity.wgsl';
 import { TERRAIN_SEA_WGSL } from './shaders/terrainSea.wgsl';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuBridgeDecks } from './WebGpuBridgeDecks.web';
-import { WebGpuSolidRoads } from './WebGpuSolidRoads.web';
+import { WebGpuRoads } from './WebGpuRoads.web';
+import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import {
@@ -256,14 +257,6 @@ interface FarSilGpuBuffers {
   silCount: number;
 }
 
-interface FarRoadGpuBuffers {
-  positions: MinimalGPUBuffer;
-  offsets: MinimalGPUBuffer;
-  indices: MinimalGPUBuffer;
-  indexCount: number;
-  segCount: number;
-}
-
 export interface WorldFrameParams {
   eyePosM: readonly [number, number, number];
   eyeAltitudeKm: number;
@@ -312,7 +305,6 @@ export class WebGpuSceneWorld {
   private readonly canopyShellPipeline: unknown;
   private readonly buildingPipeline: unknown;
   private readonly farSilPipeline: unknown;
-  private readonly farRoadPipeline: unknown;
 
   // 지형 및 3겹 캐노피 쉘 동심원 메쉬 버퍼
   private readonly terrainVb: MinimalGPUBuffer;
@@ -350,9 +342,8 @@ export class WebGpuSceneWorld {
   // 3D 건물 · 원거리 건물 실루엣 · 원거리 도로 버퍼
   private buildingBuffers: BuildingGpuBuffers | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
-  private farRoadBuffers: FarRoadGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
-  private readonly solidRoads: WebGpuSolidRoads;
+  private readonly roads: WebGpuRoads;
   private readonly streetLamps: WebGpuStreetLamps;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
@@ -480,7 +471,7 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout, this.buildingShadowBindGroupLayout],
     });
 
-    this.solidRoads = new WebGpuSolidRoads(device, format, terrainPipelineLayout);
+    this.roads = new WebGpuRoads(device, format, terrainPipelineLayout);
 
     // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
     const terrainModule = device.createShaderModule({
@@ -617,46 +608,6 @@ export class WebGpuSceneWorld {
       },
     });
 
-    // 4) 원거리 연속 간선도로 리본 파이프라인 (820m ~ 26km, 알파 블렌딩)
-    const farRoadModule = device.createShaderModule({
-      label: 'ForeScape.FarRoadWGSL',
-      code: FAR_ROAD_WGSL,
-    });
-    this.farRoadPipeline = device.createRenderPipeline({
-      label: 'ForeScape.FarRoadPipeline',
-      layout: pipelineLayout,
-      vertex: {
-        module: farRoadModule,
-        entryPoint: 'vsMain',
-        buffers: [
-          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
-          { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] },
-        ],
-      },
-      fragment: {
-        module: farRoadModule,
-        entryPoint: 'fsMain',
-        targets: [
-          {
-            format,
-            blend: {
-              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-              alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
-            },
-          },
-        ],
-      },
-      primitive: {
-        topology: 'triangle-list',
-        cullMode: 'none',
-      },
-      depthStencil: {
-        format: 'depth32float',
-        depthWriteEnabled: false,
-        depthCompare: 'greater-equal',
-      },
-    });
-
     // 5) 다리 상판 및 가로등(입체 + 밤 빛점)
     this.bridgeDecks = new WebGpuBridgeDecks(device, format, this.bindGroupLayout, this.buildingShadowBindGroupLayout);
     this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
@@ -789,9 +740,8 @@ export class WebGpuSceneWorld {
     try { prevSea.destroy(); } catch { /* ignore */ }
   }
 
-  /** 입체 도로 시험판의 노면 줄(`solidRoads.ts`). */
-  setSolidRoads(pts: Float32Array | null | undefined): void {
-    if (!this.disposed) this.solidRoads.setRoads(pts);
+  setRoads(mesh: RoadMesh | null): void {
+    if (!this.disposed) this.roads.setRoads(mesh);
   }
 
   setUrbanMask(mask: UrbanMaskResult | null): void {
@@ -975,7 +925,7 @@ export class WebGpuSceneWorld {
     };
   }
 
-  setFarCity(lights: FarBuildingLightData | null, roads: FarRoadMeshData | null): void {
+  setFarCity(lights: FarBuildingLightData | null): void {
     if (this.disposed) return;
     this.destroyFarCityBuffers();
 
@@ -1008,16 +958,6 @@ export class WebGpuSceneWorld {
         indices: makeIb(lights.silIndices, 'ForeScape.FarSilIB'),
         indexCount: lights.silIndices.length,
         silCount: lights.silCount,
-      };
-    }
-
-    if (roads && roads.segCount > 0 && roads.indices.length > 0) {
-      this.farRoadBuffers = {
-        positions: makeVb(roads.positions, 'ForeScape.FarRoadPosVB'),
-        offsets: makeVb(roads.offsets, 'ForeScape.FarRoadOffVB'),
-        indices: makeIb(roads.indices, 'ForeScape.FarRoadIB'),
-        indexCount: roads.indices.length,
-        segCount: roads.segCount,
       };
     }
   }
@@ -1103,7 +1043,7 @@ export class WebGpuSceneWorld {
     d[44] = this.urbanMeta.halfM;
     d[45] = this.urbanMeta.valid ? 1 : 0;
     d[46] = this.urbanMeta.paveHalfM;
-    d[47] = this.urbanMeta.paveValid ? (this.solidRoads.active ? 2 : 1) : 0;   // 2 = 입체 도로가 놓임(땅에 도로를 칠하지 않음)
+    d[47] = this.urbanMeta.paveValid ? 1 : 0;
 
     writeAirRegion(d, WORLD_AIR_OFFSET, params.airRegion);
 
@@ -1145,13 +1085,13 @@ export class WebGpuSceneWorld {
 
     // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
-      this.solidRoads.encode(pass, this.worldBindGroup, this.terrainBindGroup);   // 먼저 그려 밑의 땅을 깊이로 거름
       pass.setPipeline(this.terrainPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.terrainBindGroup);
       pass.setVertexBuffer(0, this.terrainVb);
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
+      this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup);
 
       // 비탈면 등고선 뒤틀림 제거: 수평 5겹 수관 쉘을 끄고 직립 수목(streetLamps/clumps)으로 통일합니다.
       const enableCanopyShell = false;
@@ -1163,17 +1103,6 @@ export class WebGpuSceneWorld {
         pass.setIndexBuffer(this.canopyShellIb, 'uint32');
         pass.drawIndexed(this.canopyShellIndexCount, 5, 0, 0, 0);
       }
-    }
-
-    // 2) 원거리 간선도로 리본 (820m ~ 26km)
-    const fr = this.farRoadBuffers;
-    if (fr && fr.indexCount > 0) {
-      pass.setPipeline(this.farRoadPipeline);
-      pass.setBindGroup(0, this.worldBindGroup);
-      pass.setVertexBuffer(0, fr.positions);
-      pass.setVertexBuffer(1, fr.offsets);
-      pass.setIndexBuffer(fr.indices, 'uint32');
-      pass.drawIndexed(fr.indexCount, 1, 0, 0, 0);
     }
 
     // 2.5) 다리 · 고가도로 상판 및 교각 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
@@ -1232,13 +1161,6 @@ export class WebGpuSceneWorld {
       try { fs.sides.destroy(); } catch { /* ignore */ }
       try { fs.indices.destroy(); } catch { /* ignore */ }
     }
-    const fr = this.farRoadBuffers;
-    this.farRoadBuffers = null;
-    if (fr) {
-      try { fr.positions.destroy(); } catch { /* ignore */ }
-      try { fr.offsets.destroy(); } catch { /* ignore */ }
-      try { fr.indices.destroy(); } catch { /* ignore */ }
-    }
   }
 
   dispose(): void {
@@ -1247,7 +1169,7 @@ export class WebGpuSceneWorld {
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();
-    this.solidRoads.dispose();
+    this.roads.dispose();
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }

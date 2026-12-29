@@ -184,7 +184,6 @@ export function useSky3D1(c: C1) {
         field.setVisible(true);
         field.setFarBuildingLights(null);
         field.setFarLamps(null);
-        field.setFarRoads(null);
         const hm = field.heightMap();
         terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
         applyEye();

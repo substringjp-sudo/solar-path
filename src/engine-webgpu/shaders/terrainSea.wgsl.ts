@@ -9,7 +9,6 @@
  * - Bruneton 물리 조명 · 경계층 연무 · 공중 원근 적용
  */
 import { DECK_HEIGHT_MAX_M } from '../../utils/buildings/bridgeDecks';
-import { SOLID_ROAD_PAINT_CUT_M } from '../../utils/terrain/solidRoads';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
@@ -707,49 +706,6 @@ fn samplePaveWaterSmooth(groundXZ: vec2<f32>, centerB: f32) -> vec2<f32> {
   return vec2<f32>(waterTight, waterBroad);
 }
 
-// 근거리 도로 차선 (x: 흰색 가장자리 실선, y: 황색 중앙 점선)
-fn computeRoadMarks(groundXZ: vec2<f32>, paveG: f32, footM: f32, distM: f32) -> vec2<f32> {
-  if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0 || paveG < 0.46 || distM > 280.0) {
-    return vec2<f32>(0.0);
-  }
-  let vis = (1.0 - smoothstep(0.8, 1.4, footM)) * (1.0 - smoothstep(200.0, 280.0, distM));
-  if (vis <= 0.001) {
-    return vec2<f32>(0.0);
-  }
-  let halfM = world.urbanMeta.z;
-  let uv = (groundXZ + vec2<f32>(halfM)) / (2.0 * halfM);
-  if (uv.x <= 0.004 || uv.x >= 0.996 || uv.y <= 0.004 || uv.y >= 0.996) {
-    return vec2<f32>(0.0);
-  }
-
-  let dims = vec2<f32>(textureDimensions(paveTex, 0));
-  let texelUv = vec2<f32>(1.0) / max(dims, vec2<f32>(1.0));
-  let uvLo = vec2<f32>(0.002);
-  let uvHi = vec2<f32>(0.998);
-  let d = texelUv * 2.0;
-
-  let gR = textureSampleLevel(paveTex, linearSamp, clamp(uv + vec2<f32>( d.x, 0.0), uvLo, uvHi), 0.0).g;
-  let gL = textureSampleLevel(paveTex, linearSamp, clamp(uv - vec2<f32>( d.x, 0.0), uvLo, uvHi), 0.0).g;
-  let gS = textureSampleLevel(paveTex, linearSamp, clamp(uv + vec2<f32>( 0.0, d.y), uvLo, uvHi), 0.0).g;
-  let gN = textureSampleLevel(paveTex, linearSamp, clamp(uv - vec2<f32>( 0.0, d.y), uvLo, uvHi), 0.0).g;
-  let grad = vec2<f32>(gR - gL, gS - gN);
-  let gradLen = length(grad);
-
-  let edgeLine = smoothstep(0.525, 0.538, paveG) * (1.0 - smoothstep(0.556, 0.570, paveG));
-
-  let gradGate = smoothstep(0.02, 0.06, gradLen);
-  let nDir = grad / max(gradLen, 1e-4);
-  let tangent = vec2<f32>(-nDir.y, nDir.x);
-  let along = dot(groundXZ, tangent);
-  // 부호 대칭 점선 위상 (법선 방향이 반전되어도 패턴 유지)
-  let dashPhase = abs(fract(along / 6.0) - 0.5) * 6.0;
-  let dash = 1.0 - smoothstep(1.2, 1.5, dashPhase);
-  let centerBand = smoothstep(0.680, 0.700, paveG) * (1.0 - smoothstep(0.740, 0.760, paveG));
-  let yellowCenter = centerBand * dash * gradGate;
-
-  return vec2<f32>(edgeLine, yellowCenter) * vis;
-}
-
 // 파도 한 갈래의 기울기. 깊은 물 분산(ω = √(g·k)), 화소보다 잘아지면 사라지게 해 무아레를 막음
 fn waveSlope(p: vec2<f32>, dir: vec2<f32>, lambdaM: f32, amp: f32, warp: f32, footM: f32, t: f32) -> vec2<f32> {
   let k = 6.2831853 / lambdaM;
@@ -960,26 +916,14 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
     let paveFlatW = 1.0 - smoothstep(paveSlopeLo, paveSlopeHi, tanSlope);
     let paveGrain = 0.88 + 0.24 * valueNoise2(in.groundXZ * 0.35);
-    // 입체 도로가 놓인 안쪽의 땅에는 아스팔트 · 연석 · 차선을 칠하지 않음(칠했던 자리는 시멘트 바닥)
-    let solidCut = select(0.0, 1.0 - smoothstep(${(SOLID_ROAD_PAINT_CUT_M - 60).toFixed(1)}, ${SOLID_ROAD_PAINT_CUT_M.toFixed(1)}, length(in.groundXZ)), world.urbanMeta.w > 1.5);
-    let paintW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
-    let concreteW = max(smoothstep(0.44, 0.56, pave.r) * paveFlatW, paintW * solidCut);
-    let asphaltW = paintW * (1.0 - solidCut);
-    // 연석/도로 가장자리 밝은 테두리 (SDF 0.38 ~ 0.49 구간)
-    let curbW = smoothstep(0.37, 0.44, pave.g) * (1.0 - smoothstep(0.47, 0.52, pave.g)) * paveFlatW * (1.0 - solidCut);
+    // 도로는 메시(roads.wgsl.ts)가 그림 — 여기 아스팔트는 활주로뿐
+    let concreteW = smoothstep(0.44, 0.56, pave.r) * paveFlatW;
+    let asphaltW = smoothstep(0.46, 0.54, pave.g) * paveFlatW;
 
     let concreteCol = vec3<f32>(0.21, 0.212, 0.208) * paveGrain;
-    let curbCol = vec3<f32>(0.29, 0.295, 0.302) * paveGrain;
-    var asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
-    if (asphaltW > 0.01) {
-      let roadMarks = computeRoadMarks(in.groundXZ, pave.g, footM, distM);
-      let paintGrain = 0.90 + 0.18 * valueNoise2(in.groundXZ * 0.85);
-      asphaltCol = mix(asphaltCol, vec3<f32>(0.58, 0.58, 0.56) * paintGrain, roadMarks.x * 0.78);
-      asphaltCol = mix(asphaltCol, vec3<f32>(0.54, 0.42, 0.12) * paintGrain, roadMarks.y * 0.72);
-    }
+    let asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
 
     albedo = mix(albedo, concreteCol, concreteW * 0.88);
-    albedo = mix(albedo, curbCol, curbW * 0.75);
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
     let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);

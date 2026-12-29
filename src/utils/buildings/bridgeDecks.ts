@@ -8,6 +8,7 @@
  * - 높이는 CPU 에서 재지 않습니다. 정점마다 `aDeckAB`/`aDeckT` 를 주면 정점 셰이더(`DECK_ELEV_GLSL`)가 지형 높이를 읽습니다.
  */
 import * as THREE from 'three';
+import { splitAtCrossings, type GroundRoadEdge } from './roadGraph';
 import {
   decodeRdn1Tile,
   type Rdn1BridgeStruct,
@@ -642,6 +643,10 @@ export function decksFromChains(
 /** 상판 목록, 그 밑을 지나는 땅 위 도로인가(칠을 지우면 안 되는 자리), 터널/지하차도 출입구 포탈 목록. */
 export interface BridgeSet {
   decks: BridgeDeck[];
+  /** 상판 · 터널이 아닌 나머지 = 땅 위 도로(모든 등급). 도로 메시 · 땅 다듬기 · 소품 자리의 한 가지 원본. */
+  groundEdges: GroundRoadEdge[];
+  /** 받지 못한 타일이 없음 */
+  complete: boolean;
   groundRoad: (x: number, z: number) => boolean;
   portals?: TunnelPortal[];
   propLines?: RoadPropLine[];
@@ -736,6 +741,8 @@ interface UnifiedGraphEdge {
   tunnel: boolean;
   ramp: boolean;
   noSidewalk: boolean;
+  /** 일방통행인데 점 차례가 진행 방향과 반대 */
+  reversed: boolean;
   /** true = 3D 상판/침하 구간(RDN1 사전 베이크 또는 MVT 교량·고가). */
   bakedDeck: boolean;
   /** RDN1 글로벌 3D 사전 베이크 절대 고도(m ASL) 및 지면 상대 띄움(m). */
@@ -772,6 +779,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           widthM: e.widthM,
           lanes: e.lanes > 0 ? e.lanes : laneCountFor(e.widthM),
           oneway: e.oneway !== 0,
+          reversed: e.oneway === -1,
           cls: e.cls,
           layer: e.layer,
           bridge: e.bridge,
@@ -857,6 +865,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           widthM: e.widthM,
           lanes: e.lanes > 0 ? e.lanes : laneCountFor(e.widthM),
           oneway: e.oneway !== 0,
+          reversed: e.oneway === -1,
           cls: e.cls,
           layer: promote ? Math.max(1, e.layer) : e.layer,
           bridge: e.bridge,
@@ -889,7 +898,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       const noSidewalk = EXPRESSWAY_CLASSES.has(cls) || isRamp;
       const oneway = Math.abs(Number(f.props.oneway ?? 0)) === 1;
       for (const r of f.rings) {
-        const pieces = (isTunnel || promote) ? clipToTile(r, ext) : [r];
+        const pieces = clipToTile(r, ext);
         for (const piece of pieces) {
           if (piece.length < 2) continue;
           graphEdges.push({
@@ -898,6 +907,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
             widthM: w,
             lanes: laneCountFor(w),
             oneway,
+            reversed: Number(f.props.oneway ?? 0) === -1,
             cls,
             layer: promote ? Math.max(1, layer) : layer,
             bridge: isBridge,
@@ -955,6 +965,14 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const anchorDecks: BridgeDeck[] = [];
   const dynamicChains: Chain[] = [];
   const rdnAnchorEdges: UnifiedGraphEdge[] = [];
+  const ownGround: GroundRoadEdge[] = [], mvtGround: GroundRoadEdge[] = [];
+  /** 상판 후보로 넘긴 엣지 — 끝내 상판이 되지 않은 구간은 땅 위 도로로 되돌립니다. */
+  const maybeDeck: UnifiedGraphEdge[] = [];
+  const addGround = (e: UnifiedGraphEdge, pts: XZ[]) => {
+    (e.source === 'rdn1' ? ownGround : mvtGround).push({
+      pts: e.reversed ? [...pts].reverse() : pts, widthM: e.widthM, lanes: e.lanes, oneway: e.oneway, cls: e.cls, ramp: e.ramp, noSidewalk: e.noSidewalk, bridge: e.bridge, snapM: e.source === 'rdn1' ? 0.6 : 2,
+    });
+  };
 
   for (const e of graphEdges) {
     const pts = e.pts;
@@ -977,6 +995,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       continue;
     }
     if (e.bakedDeck) {
+      maybeDeck.push(e);
       // MVT 또는 레거시 RDN1 고가/교량 엣지
       dynamicChains.push({
         widthM: e.widthM,
@@ -998,6 +1017,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       nearElevEnd(p0) || nearElevEnd(p1)
     );
     if (isApproachRamp) {
+      maybeDeck.push(e);
       dynamicChains.push({
         widthM: e.widthM,
         oneway: e.oneway,
@@ -1013,6 +1033,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       continue;
     }
     ground.line(pts, e.widthM * 0.5 + 3);
+    addGround(e, pts);
     if (e.widthM >= 4) {
       const z0 = e.absElevM?.[0];
       const z1 = e.absElevM?.[e.absElevM.length - 1];
@@ -1061,12 +1082,20 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const dynamicDecks = dynamicChains.length > 0
     ? decksFromChains(stitchBridgeLines(dynamicChains), (x, z) => grid.at(x, z), REACH_M, includeWater, anchorDecks).map((d) => ({ ...d, yellow }))
     : [];
+  for (const e of maybeDeck) {
+    let run: XZ[] = [];
+    for (const p of resample(e.pts, STEP_M)) {
+      if (deckAt(dynamicDecks, p.x, p.z)) { if (run.length > 2) addGround(e, run); run = []; } else run.push(p);
+    }
+    if (run.length > 2) addGround(e, run);
+  }
   const decks = anchorDecks.length > 0 ? [...anchorDecks, ...dynamicDecks] : dynamicDecks;
   const portals = detectTunnelPortals(tunnels, openEndpoints);
   if (propLines.length > 0 || propPoints.length > 0) {
     deckPropsMap.set(decks, { propLines, propPoints });
   }
-  return { decks, groundRoad: (x, z) => ground.at(x, z), portals, propLines, propPoints };
+  const groundEdges = mvtGround.length > 0 ? [...ownGround, ...splitAtCrossings(mvtGround)] : ownGround;
+  return { decks, groundEdges, complete: failed === 0, groundRoad: (x, z) => ground.at(x, z), portals, propLines, propPoints };
 }
 
 /** 선을 [0, ext]² 안쪽 조각들로 자릅니다. */
@@ -1096,7 +1125,7 @@ export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoad
   const la = Number(lat.toFixed(3)), lo = Number(lon.toFixed(3)), key = `${la},${lo},${includeWater ? 1 : 0}`;
   let job = cache.get(key);
   if (!job) {
-    job = loadAt(la, lo, mvt, includeWater).catch(() => { cache.delete(key); return { decks: [], groundRoad: () => false, portals: [], propLines: [], propPoints: [] }; });
+    job = loadAt(la, lo, mvt, includeWater).catch(() => { cache.delete(key); return { decks: [], groundEdges: [], complete: false, groundRoad: () => false, portals: [], propLines: [], propPoints: [] }; });
     cache.set(key, job);
     if (cache.size > 4) cache.delete(cache.keys().next().value!);
   }
@@ -1112,6 +1141,8 @@ export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoad
   }
   return {
     decks: shiftedDecks,
+    groundEdges: set.groundEdges.map((e) => ({ ...e, pts: e.pts.map(mv) })),
+    complete: set.complete,
     groundRoad: (x, z) => set.groundRoad(x - dx, z - dz),
     portals: set.portals?.map((p) => ({ ...p, x: p.x + dx, z: p.z + dz })),
     propLines: shiftedPropLines,
@@ -1166,48 +1197,6 @@ export function deckAt(decks: readonly BridgeDeck[], x: number, z: number, padM 
     }
   }
   return null;
-}
-
-/** 상판 아래에 칠해 둔 다리 도로와 가로등 웅덩이를 지웁니다(그 밑을 지나는 땅 위 도로와 이어지는 도로는 그대로). */
-export function clearPaveUnderDecks<
-  T extends {
-    pave?: { data: Uint8Array; size: number; halfM: number; lamp?: Uint8Array };
-    waterHi?: { data: Uint8Array; size: number; halfM: number };
-  },
->(mask: T, { decks, groundRoad }: BridgeSet): T {
-  const pave = mask.pave, wh = mask.waterHi;
-  if (!pave || !wh || wh.size !== pave.size || decks.length === 0) return mask;
-  const n = pave.size, H = pave.halfM, cell = (2 * H) / n;
-  const data = new Uint8Array(pave.data), lamp = pave.lamp ? new Uint8Array(pave.lamp) : undefined;
-  for (const d of decks) {
-    // 평지 지하차도 침하 구간은 지형 컷아웃(G=255)을 유지해야 하므로 포장 지우기 대상에서 제외
-    if (d.depressed || (d.layer ?? 0) < 0) continue;
-    const r = d.widthM * 0.5 + 9;   // 도로 칠의 인도 · 번짐까지
-    let total = 0, before = 0;
-    for (let k = 1; k < d.pts.length; k++) total += dist(d.pts[k - 1], d.pts[k]);
-    for (let k = 1; k < d.pts.length; k++) {
-      const p = d.pts[k - 1], q = d.pts[k], l = dist(p, q);
-      const from = before; before += l;
-      if (l < 1e-3) continue;
-      const ux = (q.x - p.x) / l, uz = (q.z - p.z) / l;
-      const ix = (v: number) => Math.min(n - 1, Math.max(0, Math.floor((v + H) / cell)));
-      if (Math.max(Math.abs((p.x + q.x) / 2), Math.abs((p.z + q.z) / 2)) > H + r) continue;
-      for (let j = ix(Math.min(p.z, q.z) - r); j <= ix(Math.max(p.z, q.z) + r); j++) {
-        for (let i = ix(Math.min(p.x, q.x) - r); i <= ix(Math.max(p.x, q.x) + r); i++) {
-          const o = j * n + i;
-          // 지하차도 지형 컷아웃 마커(G=255)는 상부 고가도로가 지나가더라도 지우지 않고 보존
-          if (data[2 * o + 1] === 255) continue;
-          const gx = (i + 0.5) * cell - H, gz = (j + 0.5) * cell - H, x = gx - p.x, z = gz - p.z, s = x * ux + z * uz;
-          if (s < -cell || s > l + cell || Math.abs(x * uz - z * ux) > r) continue;
-          // 뭍의 양 끝은 칠을 남겨 상판과 땅 위 길이 겹치게 합니다(칠 가장자리가 번져 있어 딱 맞춰 지우면 틈이 보임).
-          if (wh.data[o] < 96 && (groundRoad(gx, gz) || Math.min(from + s, total - from - s) < END_KEEP_M)) continue;
-          data[2 * o] = 0; data[2 * o + 1] = 0;
-          if (lamp) lamp[o] = 0;
-        }
-      }
-    }
-  }
-  return { ...mask, pave: { ...pave, data, lamp } } as T;
 }
 
 export type DeckMesh = {
@@ -1543,169 +1532,4 @@ export function buildDeckHeightTexture(
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
-}
-
-/**
- * RDN1 z13 타일이 존재하는 구역에서는 바닥 아스팔트(`pave.data` G채널)를 MVT 대신 RDN1 지상 도로(`!tunnel && !bakedDeck`)로
- * 완전 통일합니다. 건물 주변 시멘트 마당(`R`), 골목길(`service`), 수역(`waterHi`), 가로등은 그대로 유지합니다.
- */
-export async function overlayRdn1GroundPave<
-  T extends {
-    pave?: { data: Uint8Array; size: number; halfM: number; lamp?: Uint8Array };
-  },
->(mask: T, lat: number, lon: number, mvt: BridgeMvtLoader, sdfHalfPx = 2.75): Promise<T> {
-  const pave = mask.pave;
-  if (!pave || pave.size <= 0) return mask;
-  const n = pave.size;
-  const H = pave.halfM;
-  const cell = (2 * H) / n;
-  const mLat = 111320;
-  const mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  const tiles = mvt.tileListForRadius(lat, lon, H + 100, 13);
-
-  const loaded = await Promise.all(
-    tiles.map(async (tc) => {
-      const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-      const rdn = raw ? decodeRdn1Tile(raw) : null;
-      return rdn && rdn.edges.length > 0 ? { tc, rdn } : null;
-    }),
-  );
-  const data = new Uint8Array(pave.data);
-  // 모든 일반 아스팔트 SDF(MVT 전용 구역 포함)를 204(0.80) 이하로 정규화 — 255(>0.90)는 지하차도 지형 컷아웃 전용
-  for (let i = 1; i < data.length; i += 2) {
-    if (data[i] > 204) data[i] = 204;
-  }
-  const rdnTiles = loaded.filter((t): t is NonNullable<typeof t> => t !== null);
-  if (rdnTiles.length === 0) return { ...mask, pave: { ...pave, data } } as T;
-
-  const lamp = pave.lamp ? new Uint8Array(pave.lamp) : undefined;
-  const ix = (v: number) => Math.max(0, Math.min(n - 1, Math.floor((v + H) / cell)));
-  const sdfSpanM = Math.max(1e-3, 2 * sdfHalfPx * cell);
-
-  // 1) RDN1 커버 타일 범위 내 기존 MVT 아스팔트(G)와 MVT 도로 인도(G>96인 자리의 R)를 초기화해 이중/어긋난 잔상 제거
-  for (const { tc } of rdnTiles) {
-    const tl = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
-    const br = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
-    const xMin = (tl.lon - lon) * mLon;
-    const xMax = (br.lon - lon) * mLon;
-    const zMin = -(tl.lat - lat) * mLat;
-    const zMax = -(br.lat - lat) * mLat;
-    const c0 = ix(Math.min(xMin, xMax)), c1 = ix(Math.max(xMin, xMax));
-    const r0 = ix(Math.min(zMin, zMax)), r1 = ix(Math.max(zMin, zMax));
-    for (let r = r0; r <= r1; r++) {
-      const rowOff = r * n;
-      for (let c = c0; c <= c1; c++) {
-        const o = (rowOff + c) * 2;
-        if (data[o + 1] > 96) data[o] = 0;
-        data[o + 1] = 0;
-      }
-    }
-  }
-
-  // 2) RDN1 지상 도로(!tunnel && !bakedDeck)를 SDF 규격으로 래스터화 (일반 아스팔트 G <= 204 상한, 255는 지하차도 지형 컷아웃 전용)
-  const rasterSeg = (ax: number, az: number, bx: number, bz: number, rAsph: number, rWalk: number) => {
-    const maxR = Math.max(rAsph, rWalk) + sdfHalfPx * cell;
-    if (
-      Math.max(ax, bx) < -H - maxR || Math.min(ax, bx) > H + maxR ||
-      Math.max(az, bz) < -H - maxR || Math.min(az, bz) > H + maxR
-    ) return;
-    const ex = bx - ax, ez = bz - az;
-    const l2 = ex * ex + ez * ez;
-    const c0 = ix(Math.min(ax, bx) - maxR), c1 = ix(Math.max(ax, bx) + maxR);
-    const r0 = ix(Math.min(az, bz) - maxR), r1 = ix(Math.max(az, bz) + maxR);
-    for (let r = r0; r <= r1; r++) {
-      const gz = (r + 0.5) * cell - H;
-      const rowOff = r * n;
-      for (let c = c0; c <= c1; c++) {
-        const gx = (c + 0.5) * cell - H;
-        let t = 0;
-        if (l2 > 1e-6) {
-          t = ((gx - ax) * ex + (gz - az) * ez) / l2;
-          if (t < 0) t = 0;
-          else if (t > 1) t = 1;
-        }
-        const d = Math.hypot(gx - (ax + ex * t), gz - (az + ez * t));
-        const o = (rowOff + c) * 2;
-        if (rAsph > 0) {
-          const sdfA = Math.max(0, Math.min(204, Math.round((0.5 + (rAsph - d) / sdfSpanM) * 255)));
-          if (sdfA > data[o + 1]) data[o + 1] = sdfA;
-        }
-        if (rWalk > 0) {
-          const sdfW = Math.max(0, Math.min(255, Math.round((0.5 + (rWalk - d) / sdfSpanM) * 255)));
-          if (sdfW > data[o]) data[o] = sdfW;
-        }
-      }
-    }
-  };
-
-  const rasterUnderpassCutout = (ax: number, az: number, bx: number, bz: number, rCut: number) => {
-    const maxR = rCut + cell * 0.5;
-    if (
-      Math.max(ax, bx) < -H - maxR || Math.min(ax, bx) > H + maxR ||
-      Math.max(az, bz) < -H - maxR || Math.min(az, bz) > H + maxR
-    ) return;
-    const ex = bx - ax, ez = bz - az;
-    const l2 = ex * ex + ez * ez;
-    const c0 = ix(Math.min(ax, bx) - maxR), c1 = ix(Math.max(ax, bx) + maxR);
-    const r0 = ix(Math.min(az, bz) - maxR), r1 = ix(Math.max(az, bz) + maxR);
-    for (let r = r0; r <= r1; r++) {
-      const gz = (r + 0.5) * cell - H;
-      const rowOff = r * n;
-      for (let c = c0; c <= c1; c++) {
-        const gx = (c + 0.5) * cell - H;
-        let t = 0;
-        if (l2 > 1e-6) {
-          t = ((gx - ax) * ex + (gz - az) * ez) / l2;
-          if (t < 0) t = 0;
-          else if (t > 1) t = 1;
-        }
-        if (Math.hypot(gx - (ax + ex * t), gz - (az + ez * t)) <= rCut) {
-          const o = (rowOff + c) * 2;
-          data[o + 1] = 255;
-          data[o] = 0;
-          if (lamp) lamp[rowOff + c] = 0;
-        }
-      }
-    }
-  };
-
-  for (const { rdn } of rdnTiles) {
-    for (const e of rdn.edges) {
-      if (e.tunnel || e.pts.length < 2) continue;
-      if (e.bakedDeck) {
-        // 3) 평지 지하차도 침하 진입부(layer < 0): 침하 구간(t >= 0.12)의 지형 컷아웃(G=255) 래스터화
-        if (e.layer < 0) {
-          const m = e.pts.length;
-          const zStart = e.pts[0][2] ?? 0;
-          const zEnd = e.pts[m - 1][2] ?? 0;
-          const startIsPortal = zStart < zEnd;
-          const rCut = e.widthM * 0.5 + 0.5;
-          for (let k = 1; k < m; k++) {
-            const fracMid = (k - 0.5) / (m - 1);
-            const depthFrac = startIsPortal ? 1 - fracMid : fracMid;
-            if (depthFrac < 0.12) continue;
-            const p0 = e.pts[k - 1], p1 = e.pts[k];
-            rasterUnderpassCutout(
-              (p0[1] - lon) * mLon, -(p0[0] - lat) * mLat,
-              (p1[1] - lon) * mLon, -(p1[0] - lat) * mLat,
-              rCut,
-            );
-          }
-        }
-        continue;
-      }
-      const rAsph = e.widthM * 0.5;
-      const rWalk = e.noSidewalk ? 0 : rAsph + ROAD_SIDEWALK_M;
-      for (let k = 1; k < e.pts.length; k++) {
-        const p0 = e.pts[k - 1], p1 = e.pts[k];
-        rasterSeg(
-          (p0[1] - lon) * mLon, -(p0[0] - lat) * mLat,
-          (p1[1] - lon) * mLon, -(p1[0] - lat) * mLat,
-          rAsph, rWalk,
-        );
-      }
-    }
-  }
-
-  return { ...mask, pave: { ...pave, data, lamp } } as T;
 }

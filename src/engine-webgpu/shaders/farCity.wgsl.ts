@@ -1,7 +1,7 @@
 /**
  * farCity.wgsl.ts — 순수 WebGPU 원거리 건물 실루엣 · 원거리 도로 리본 · 원거리 야간 불빛 셰이더.
  *
- * 기존 `loadFarBuildings` / `buildFarBuildingLights` / `buildFarRoadMeshData`가 만든 버퍼를
+ * 기존 `loadFarBuildings` / `buildFarBuildingLights`가 만든 버퍼를
  * 그대로 소비해 900m ~ 30km 원거리 스카이라인과 간선도로망을 Reverse-Z 깊이 버퍼 위에서 렌더링합니다.
  */
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
@@ -14,9 +14,6 @@ const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
 const FAR_BLD = PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM;
 const FAR_BLD_IN = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM;
 const FAR_BLD_OUT = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeOutM;
-const FAR_ROAD = PIPELINE_THRESHOLDS.lod.farCityRoadDiscardM;
-const FAR_ROAD_IN = PIPELINE_THRESHOLDS.lod.farCityRoadFadeInM;
-const FAR_ROAD_OUT = PIPELINE_THRESHOLDS.lod.farCityRoadFadeOutM;
 
 /**
  * 1) 원거리 건물 세로 실루엣(900m ~ 30km) + 야간 층별 창문 발광
@@ -158,82 +155,5 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
   return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0);
-}
-`;
-
-/**
- * 2) 원거리 주간·야간 연속 간선도로 리본 (820m ~ 26km)
- */
-export const FAR_ROAD_WGSL = /* wgsl */ `
-${WORLD_COMMON_WGSL}
-
-struct FarRoadVsIn {
-  @location(0) position: vec3<f32>,
-  @location(1) offset: vec3<f32>,
-};
-
-struct FarRoadVsOut {
-  @builtin(position) pos: vec4<f32>,
-  @location(0) worldPos: vec3<f32>,
-  @location(1) distM: f32,
-  @location(2) sideSign: f32,
-  @location(3) elevM: f32,
-};
-
-@vertex
-fn vsMain(in: FarRoadVsIn) -> FarRoadVsOut {
-  var out: FarRoadVsOut;
-  let gCenter = vec2<f32>(in.position.x, in.position.z);
-  let d = length(gCenter);
-  if (d < ${FAR_ROAD[0].toFixed(1)} || d > ${FAR_ROAD[1].toFixed(1)}) {
-    out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
-    return out;
-  }
-
-  let sideSign = select(1.0, -1.0, in.offset.z < 0.0);
-  let effHalfW = max(abs(in.offset.z), d * 0.0018);
-  let g = gCenter + in.offset.xy * (sideSign * effHalfW);
-  let elevM = sampleDemElevM(g);
-  let curv = earthCurvatureDrop(g);
-  // 지형 삼각형 보간 오차에 파묻히지 않도록 +1.1m 띄움
-  let worldPos = vec3<f32>(g.x, elevM + 1.10 - curv, g.y);
-
-  out.pos = projectWorld(worldPos);
-  out.worldPos = worldPos;
-  out.distM = length(g);
-  out.sideSign = sideSign;
-  out.elevM = elevM;
-  return out;
-}
-
-@fragment
-fn fsMain(in: FarRoadVsOut) -> @location(0) vec4<f32> {
-  if (in.distM < ${FAR_ROAD[0].toFixed(1)} || in.distM > ${FAR_ROAD[1].toFixed(1)}) {
-    discard;
-  }
-  let absS = abs(in.sideSign);
-  let edgeA = 1.0 - smoothstep(0.84, 1.0, absS);
-  let distFade = smoothstep(${FAR_ROAD_IN[0].toFixed(1)}, ${FAR_ROAD_IN[1].toFixed(1)}, in.distM) * (1.0 - smoothstep(${FAR_ROAD_OUT[0].toFixed(1)}, ${FAR_ROAD_OUT[1].toFixed(1)}, in.distM));
-  let alpha = edgeA * distFade * 0.90;
-  if (alpha <= 0.01) {
-    discard;
-  }
-
-  let light = computeBrunetonLighting(in.worldPos, max(in.elevM, 0.0));
-  let sunDir = normalize(world.sun.xyz);
-  let curbBand = smoothstep(0.64, 0.78, absS);
-  let roadAlb = mix(vec3<f32>(0.036, 0.038, 0.044), vec3<f32>(0.22, 0.225, 0.235), curbBand);
-  let directSun = light.sunIrr * max(sunDir.y, 0.0) * smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
-  var surfaceRad = roadAlb * (directSun + light.skyIrr * 0.85) * (1.0 / PI);
-
-  // 야간 간선도로 은은한 가로등 노면 반사 (태양 고도에 따른 연속 페이드)
-  let nightRoadFade = smoothstep(${FAR_GLOW[0].toFixed(3)}, ${FAR_GLOW[1].toFixed(3)}, world.sun.w);
-  let effRoadGlow = world.building.y * nightRoadFade;
-  if (effRoadGlow > 0.0005) {
-    surfaceRad += vec3<f32>(1.0, 0.75, 0.40) * effRoadGlow * (1.0 - curbBand) * 0.0022;
-  }
-
-  let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
-  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), alpha);
 }
 `;

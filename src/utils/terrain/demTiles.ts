@@ -122,7 +122,7 @@ export interface DemPatch {
   target?: THREE.WebGLRenderTarget;
   /** 건물 자리를 깎은 높이장(있으면 texture 가 이것). 깎을 때 쓴 건물 덮개(같은 덮개로 두 번 깎지 않음). */
   flattenedTexture?: THREE.DataTexture;
-  /** 입체 도로 노면 줄(시험판 `roadTrial.ts`). 건물 지도 기준점의 동 · 남 m. */
+  /** 도로 노면 줄(`roadSurfaceMesh.ts` 의 heights). `flattenedBy` 를 만든 자리 기준 동 · 남 m. */
   solidRoads?: Float32Array;
   flattenedBy?: object;
   dispose: () => void;

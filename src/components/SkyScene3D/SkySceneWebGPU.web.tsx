@@ -33,7 +33,8 @@ import {
 } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
-import { fetchUrbanMask } from '../../utils/buildings/mvtTiles';
+import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
+import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import type { HeightSampler } from '../../utils/terrain/demPick';
@@ -492,6 +493,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     let active = true;
     const forceRefresh = cityReloadNonce > 0;
 
+    const roads = new RoadMeshLoader(mvtBridgeLoader, (mesh) => { if (active) engineRef.current?.setRoads(mesh); });
+    roads.update(latDeg, lonDeg);
+
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
     void demJob
       .then(async ({ near, far }) => {
@@ -508,9 +512,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           try {
             const cached = await readFarLightDiskCache(latDeg, lonDeg);
             if (!active || !engineRef.current) return;
-            // 가로등 없이 저장된 옛 캐시(간선도로는 있는데 등이 없음)는 다시 만듦
-            if (cached && (cached.lights || cached.roads) && (cached.lamps || !cached.roads)) {
-              engineRef.current.setFarCity(cached.lights, cached.roads);
+            if (cached && (cached.lights || cached.lamps)) {
+              engineRef.current.setFarCity(cached.lights);
               engineRef.current.setFarLamps(cached.lamps);
               setFarBldCount(cached.lights?.silCount ?? 0);
               return;
@@ -545,16 +548,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           if (!active || !engineRef.current) return;
           const nl = getCachedNightLights();
           const nightLights = nl && nl.data.length > 0 ? nl : null;
-          const { lights, lamps, roads } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg, {
+          const { lights, lamps } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg, {
             synthetic: nightLights || cityField
               ? { sample, eyeM, ground0, profile, nightLights, cityField }
               : undefined,
           });
           if (!active || !engineRef.current) return;
-          engineRef.current.setFarCity(lights, roads);
+          engineRef.current.setFarCity(lights);
           engineRef.current.setFarLamps(lamps);
           setFarBldCount(lights?.silCount ?? 0);
-          if (nightPatch) void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, roads);
+          if (nightPatch) void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps);
         } catch { /* ignore */ }
       })
       .catch(() => {});
@@ -590,7 +593,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current || !shaped || shaped.stats.touched === 0) return;
         near.rgba = shaped.rgba;
         engineRef.current.setDemPatches(near, far);
-        engineRef.current.setSolidRoads(shaped.solidRoads);
+        roads.update(latDeg, lonDeg, shaped.solidRoads);
         const ground = sampleWebGpuDemElevM(near, 0, 0);
         if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
       })
@@ -609,6 +612,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
     return () => {
       active = false;
+      roads.dispose();
       ctl.abort();
     };
   }, [ready, latDeg, lonDeg, cityReloadNonce]);

@@ -5,9 +5,10 @@
  * Phase 2: Reverse-Z `depth32float` 깊이 버퍼 + DEM 지형 · 해수면 · 3D 건물(건물별 랜덤 창문)
  * Phase 3: `rgba16float` 선형 HDR 버퍼 + 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
  */
+import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
 import { groundBounceOf, newGroundBounce } from '../engine/volumetric/groundBounce';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
-import type { FarBuildingLightData, FarRoadMeshData } from '../utils/buildings/farBuildingsLoad';
+import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
 import { computeBiomeProfile } from '../engine/terrain/biomeProfile';
@@ -252,8 +253,8 @@ export class WebGpuSkyEngine {
     this.world.setBuildings(mesh);
   }
 
-  setSolidRoads(pts: Float32Array | null | undefined): void {
-    if (!this.disposed) this.world.setSolidRoads(pts);
+  setRoads(mesh: RoadMesh | null): void {
+    if (!this.disposed) this.world.setRoads(mesh);
   }
 
   setUrbanMask(mask: UrbanMaskResult | null): void {
@@ -261,9 +262,9 @@ export class WebGpuSkyEngine {
     this.world.setUrbanMask(mask);
   }
 
-  setFarCity(lights: FarBuildingLightData | null, roads: FarRoadMeshData | null): void {
+  setFarCity(lights: FarBuildingLightData | null): void {
     if (this.disposed) return;
-    this.world.setFarCity(lights, roads);
+    this.world.setFarCity(lights);
   }
 
   setFarLamps(xz: Float32Array | null): void {

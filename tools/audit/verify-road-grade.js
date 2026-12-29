@@ -4,7 +4,7 @@
  *   1. 앞뒤: 다듬은 노면을 따라 잰 기울기가 도로 종류의 한계를 넘지 않음(봉우리 · 구덩이 · 가파른 산비탈)
  *   2. 좌우: 노면 폭 안 높이 차가 작음(산허리 길)
  *   3. 옆 땅은 비탈 한계 안 · 물 칸은 도로가 아니면 그대로 · 평평한 땅과 먼 땅은 그대로
- *   4. 교차로 · 나란한 차도의 높이가 이어짐 · 5. 입체 도로 시험판(노면이 땅 위로)
+ *   4. 교차로 · 나란한 차도의 높이가 이어짐 · 5. 도로 면(노면이 땅 위로 · 메시가 푼 높이를 따름)
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
 const { execFileSync } = require('child_process');
@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, SOLID_ROAD_LAYER, buildSolidRoadMesh } from '${ROOT}/src/utils/terrain/solidRoads';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, SOLID_ROAD_HEADER, SOLID_ROAD_FLOATS, SOLID_ROAD_LAYER, buildSolidRoadMesh } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -81,12 +81,15 @@ const N = 256, T = 15, C = N / 2;
   await check('강변을 따라 물에 걸친 다리는 둑길로 이음', async () => {
     const h = grid((e, s) => (s > 20 ? 2 : 11)), water = new Uint8Array(N * N), ln = [-900, 10, 900, 40];
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if ((y + 0.5 - C) * T > 20) water[y * N + x] = 1;
-    const r = await gradeRoads(h, [{ ...road(ln, 20, 0.08), bridge: true }], water), b = measure(r.heights, ln, 20);
-    assert(b.along <= 0.085 && b.across <= 0.04 && at(r.heights, 700, 36.7) > 9, JSON.stringify(b)); return `노면 ${at(r.heights, 700, 36.7).toFixed(1)} m`;
+    const r = await gradeRoads(h, [{ ...road(ln, 20, 0.08), bridge: true }], water, ROAD_SOLVE_HEADER), v = r.solid;
+    let lo = 1e9, steep = 0;
+    for (let o = 0; o + 8 <= v.length; o += 4) { lo = Math.min(lo, v[o + 2]); const l = Math.hypot(v[o + 4] - v[o], v[o + 5] - v[o + 1]); if (v[o + 3] > 0 && l > 1) steep = Math.max(steep, Math.abs(v[o + 6] - v[o + 2]) / l); }
+    const reach = Math.max(...Array.from(v).filter((_, k) => k % 4 === 0));
+    assert(lo > 9 && steep <= 0.085 && reach > 880, JSON.stringify({ lo, steep, reach })); assert(at(r.heights, 700, 60) < 2.01, '물 칸이 바뀜'); return `노면 ${lo.toFixed(1)} m 이상`;
   });
-  await check('입체 도로 시험판: 노면 밑 땅은 노면보다 낮고, 먼 땅은 그대로', async () => {
+  await check('도로 면: 노면 밑 땅은 노면보다 낮고, 먼 땅은 그대로', async () => {
     const h = grid(scenes['거친 땅']), roads = [road([-800, 5, 800, 5], 16, 0.08), road([7, -800, 7, 800], 10, 0.12)];
-    const plain = await gradeRoads(h, roads), r = await gradeRoads(h, roads, undefined, SOLID_ROAD_HEADER), v = r.solid;
+    const plain = await gradeRoads(h, roads), r = await gradeRoads(h, roads, undefined, ROAD_SOLVE_HEADER), v = r.solid;
     assert(!plain.solid, '끄면 노면 줄이 없어야 함'); assert(v && v.length > 400 && v.every(Number.isFinite), '노면 줄');
     let over = -Infinity, ends = 0, steep = 0;
     for (let o = 0; o + 8 <= v.length; o += 4) {
@@ -100,11 +103,19 @@ const N = 256, T = 15, C = N / 2;
     }
     assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(steep <= 0.13, `기울기 ${steep}`);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const e = (x + 0.5 - C) * T, s = (y + 0.5 - C) * T; if (Math.min(Math.abs(e), Math.abs(s)) > 60) assert(r.heights[y * N + x] === plain.heights[y * N + x], `${x},${y}`); }
-    const m = buildSolidRoadMesh(v), nv = m.vertices.length / SOLID_ROAD_FLOATS;
+    const edge = (r, cls) => ({ pts: [0, 2].map((k) => ({ x: r.pts[k], z: r.pts[k + 1] })), widthM: r.widthM, cls, noSidewalk: false, oneway: false, bridge: false, ramp: false, lanes: 2, snapM: 0.5 });
+    const m = buildRoadMesh({ lat: 37.5, lon: 127, ground: [edge(roads[0], 'primary'), edge(roads[1], 'minor')], decks: [], far: null, complete: true }, v), nv = m.vertices.length / ROAD_FLOATS;
     assert(m.vertices.every(Number.isFinite) && m.indices.every((i) => i < nv), '메시');
-    // 교차로에서 겹치는 두 줄은 깊이 층이 달라야 가로등 빛이 두 번 더해지지 않음
-    const layerNear = (e, s) => { let best = 1e9, l = -1; for (let i = 0; i < m.vertices.length; i += SOLID_ROAD_FLOATS) { const d = Math.hypot(m.vertices[i] - e, m.vertices[i + 1] - s); if (d < best) { best = d; l = Math.floor(m.vertices[i + 3] / SOLID_ROAD_LAYER); } } return l; };
-    assert(layerNear(-400, 5) !== layerNear(7, -400), '겹치는 줄의 깊이 층이 같음'); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
+    // 교차로 밖의 윗면 정점은 푼 노면 높이 + 보도 턱 안
+    let off = 0, seen = 0;
+    for (let i = 0; i < m.vertices.length; i += ROAD_FLOATS) {
+      const e = m.vertices[i], n = m.vertices[i + 1], z = m.vertices[i + 2];
+      if (z < ROAD_DRAPE_T || (Math.floor(m.vertices[i + 7]) & 1) === 0 || Math.abs(n - 5) > 8 || Math.abs(e) > 700 || Math.abs(e) < 60) continue;
+      let k = 0, best = 1e9;
+      for (let o = 0; o + 8 <= v.length; o += 4) if (v[o + 3] > 0 && Math.abs(v[o + 1] - 5) < 0.5 && v[o] <= e && v[o + 4] >= e && e - v[o] < best) { best = e - v[o]; k = o; }
+      const t = (e - v[k]) / Math.max(1e-3, v[k + 4] - v[k]); off = Math.max(off, Math.abs(z - (v[k + 2] + (v[k + 6] - v[k + 2]) * t))); seen++;
+    }
+    assert(seen > 50 && off < 0.3, `메시가 푼 노면과 ${off.toFixed(2)} m 다름(${seen}점)`); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });
