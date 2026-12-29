@@ -26,6 +26,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
 import {
   fetchPlateau3dOverlay,
@@ -1909,11 +1910,14 @@ async function fetchBuildingMesh(
     const hit = buildingCache.get(key)!;
     buildingCache.delete(key);
     buildingCache.set(key, hit);
+    perfMark('건물:메모리캐시히트', { key, blds: hit?.buildingCount ?? 0 });
     return hit;
   }
 
   if (!forceRefresh) {
+    const pDisk = perfBegin('건물:디스크캐시조회', { key });
     const diskHit = await readBuildingMeshDiskCache(key);
+    perfEnd(pDisk, { hit: Boolean(diskHit), blds: diskHit?.buildingCount ?? 0 });
     if (diskHit) {
       buildingCache.set(key, diskHit);
       while (buildingCache.size > CACHE_MAX) {
@@ -1949,40 +1953,55 @@ async function fetchBuildingMesh(
       ? ({ elements: cEls, majorRoads: cRoads }: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => {
           void (async () => {
             if (ctl.signal.aborted || fullFinished) return;
-            const built =
-              (await buildMergedBuildingGeometryNative(cEls, lat, lon, 1600)) ??
-              buildMergedBuildingGeometry(cEls, lat, lon, 1600, cRoads);
+            const pNearBuild = perfBegin('건물:1차근거리빌드', { els: cEls.length, roads: cRoads.length });
+            const builtNat = await buildMergedBuildingGeometryNative(cEls, lat, lon, 1600);
+            const built = builtNat ?? buildMergedBuildingGeometry(cEls, lat, lon, 1600, cRoads);
+            perfEnd(pNearBuild, { native: Boolean(builtNat), blds: built?.buildingCount ?? 0, verts: built?.vertexCount ?? 0 });
             if (ctl.signal.aborted || fullFinished || !built) return;
+            const pNearTag = perfBegin('건물:1차벽면태깅', { verts: built.vertexCount });
             tagNearWallExposure(built, cEls, cRoads, lat, lon);
+            perfEnd(pNearTag);
             opts.onNearReady?.(built);
           })();
         }
       : undefined;
     try {
+      const pMvt = perfBegin('건물:MVT수신+추출', { key, radiusM: Math.round(radiusM) });
       const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh, onCenterReady);
       elements = mvtRes.elements;
       majorRoads = mvtRes.majorRoads;
       partialMvt = mvtRes.partial;
+      perfEnd(pMvt, { els: elements.length, roads: majorRoads.length, partial: partialMvt });
     } catch (mvtErr) {
       if (ctl.signal.aborted) throw mvtErr;
+      perfMark('건물:Overpass폴백', { key });
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
+      const pOvp = perfBegin('건물:Overpass수신', { key });
       elements = await fetchBuildingsFromOverpass(lat, lon, Math.min(radiusM, 1000), ctl.signal);
+      perfEnd(pOvp, { els: elements.length });
     } finally {
       clearTimeout(mvtTimer);
       ctl.signal.removeEventListener('abort', onOuterAbort);
     }
 
+    const pPlat = perfBegin('건물:PLATEAU대기');
     const plateauOverlay = await plateauPromise;
+    perfEnd(pPlat, { hasMesh: Boolean(plateauOverlay?.mesh), fp: plateauOverlay?.footprints.length ?? 0 });
     if (plateauOverlay && plateauOverlay.footprints.length > 0) {
       elements = suppressOverlappingOsmElements(elements, plateauOverlay.footprints, lat, lon);
     }
 
-    const osmData =
-      (await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM)) ??
-      buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
+    const pBuild = perfBegin('건물:전체메시빌드', { els: elements.length, radiusM: Math.round(radiusM) });
+    const osmNat = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
+    const osmData = osmNat ?? buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
+    perfEnd(pBuild, { native: Boolean(osmNat), blds: osmData?.buildingCount ?? 0, verts: osmData?.vertexCount ?? 0 });
+    const pTag = perfBegin('건물:벽면태깅', { verts: osmData?.vertexCount ?? 0 });
     tagNearWallExposure(osmData, elements, majorRoads, lat, lon);
+    perfEnd(pTag);
     fullFinished = true;
+    const pMerge = perfBegin('건물:PLATEAU병합');
     const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
+    perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) void writeBuildingMeshDiskCache(key, data);

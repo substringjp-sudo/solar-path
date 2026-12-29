@@ -12,6 +12,7 @@ import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/dem
 import { flattenDemForBuildingsAsync, mergeBuildings } from '../../engine';
 import { createTerrainBands, setGroundHorizon, disposeTerrainRing, disposeGroundPlane, disposeCompassGroup } from '../../engine';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
+import { perfBegin, perfEnd as appPerfEnd, perfMark } from '../../utils/perf/appPerf';
 import { createWaterMask2DTexture } from '../../utils/terrain/waterMask';
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
@@ -513,6 +514,7 @@ export function useSky3D4(c: C4) {
         )
       : Infinity;
     if ((buildingLoadedKeyRef.current === key || bldDistM < 1500) && buildingFieldRef.current.hasGeometry()) {
+      perfMark('건물:재사용', { key, distM: Number.isFinite(bldDistM) ? Math.round(bldDistM) : -1 });
       buildingProgressRef.current = { phase: 'idle', done: 0, total: 0 };
       setVolumetricStatus({ buildingsReady: true });
       if (demPatchRef.current) {
@@ -553,6 +555,7 @@ export function useSky3D4(c: C4) {
         },
         onNearReady: (nearMesh) => {
           if (controller.signal.aborted || !buildingFieldRef.current || nearReady) return;
+          const pNearApply = perfBegin('건물:1차GPU반영', { blds: nearMesh.buildingCount, verts: nearMesh.vertexCount });
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
           if (demPatchRef.current) {
             publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
@@ -567,6 +570,7 @@ export function useSky3D4(c: C4) {
           applyEye();
           demSerialRef.current += 1;
           sceneDirtyRef.current = true;
+          appPerfEnd(pNearApply);
           requestRender(6);
         },
         onBridgesReady: ({ bridges, tunnelPortals }) => {
@@ -622,6 +626,7 @@ export function useSky3D4(c: C4) {
           // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
           clearFarLightsIfStale(c, key, bldDistM < 4000);
+          const pFinalApply = perfBegin('건물:최종GPU반영', { blds: withBridges?.buildingCount ?? 0, verts: withBridges?.vertexCount ?? 0, partial: isPartial });
           nearBuildingDataRef.current = withBridges;
           const merged = mergeBuildings(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
           mergedBuildingRef.current = merged;
@@ -631,6 +636,7 @@ export function useSky3D4(c: C4) {
           terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
           applyEye();
           demSerialRef.current += 1;
+          appPerfEnd(pFinalApply);
           volSettleRef.current = Math.max(volSettleRef.current, 18);
           if (__DEV__) {
             console.log('[Buildings] 주변 건물 로드:', withBridges ? `${withBridges.buildingCount}채 / ${withBridges.vertexCount}정점${isPartial ? ' (부분 수신 · 보충 예정)' : ''}` : '0채', key);

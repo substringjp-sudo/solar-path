@@ -39,7 +39,9 @@ interface Span {
 interface Stat { n: number; sum: number; max: number; list: number[]; slowFrames: number; frames: number; }
 
 const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
-let enabled = IS_DEV;
+const DEV_PANEL = typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_DEV_PANEL === '1';
+const PERF_ALLOWED = IS_DEV || DEV_PANEL;
+let enabled = PERF_ALLOWED;
 let seq = 0;
 const open = new Map<number, Span>();
 const stats = new Map<string, Stat>();
@@ -110,7 +112,7 @@ function record(name: string, ms: number, frames: number, slow: number): void {
 }
 
 // ── 공개 API ─────────────────────────────────────────────────────────────────
-export function setPerfTraceEnabled(on: boolean): void { enabled = IS_DEV && on; }
+export function setPerfTraceEnabled(on: boolean): void { enabled = PERF_ALLOWED && on; }
 export function isPerfTraceEnabled(): boolean { return enabled; }
 
 /** 프로세스(JS 엔진) 시작부터 경과(ms). */

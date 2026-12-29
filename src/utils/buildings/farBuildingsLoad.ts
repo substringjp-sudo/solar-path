@@ -32,6 +32,7 @@ import { concatPickIndex } from './buildingPick';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import {
   FAR_CLUSTER_RINGS,
   FAR_INNER_M,
@@ -374,14 +375,18 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       for (const t of farReused) farDecoded.get(farKeyOf(t))!.load = seq;
       const farTodo = farReused.length ? farWanted.filter((t) => !farDecoded.has(farKeyOf(t))) : farWanted;
 
+      const pFar1 = perfBegin('원거리:FAR1전체', { total: rawFarTiles.length, todo: farTodo.length, reused: farReused.length });
       let fNext = 0;
       let fDone = 0;
       let fBytes = 0;
       let fFetched = 0;
       let fFailed = 0;
+      let fDecodeMs = 0;
+      let fSelectMs = 0;
 
       const applyFar1Decoded = (tc: TileCoord, d: Omit<FarDecoded, 'load'>) => {
         const key = farKeyOf(tc);
+        const tSel = Date.now();
         const picks = selectVisibleFar(profile, sample, lat, lon, d.cands, {
           outerM: farOuterM,
           minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
@@ -389,6 +394,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           fairCap: true,
           clusterBlocks: false,
         });
+        fSelectMs += Date.now() - tSel;
         tiles.set(key, { key, picks, roadLamps: d.roadLamps, bytes: d.bytes });
         fFetched++;
       };
@@ -412,7 +418,9 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
               args.onProgress?.({ tilesDone: fDone, tilesTotal: farTodo.length, bytes: fBytes });
               continue;
             }
+            const tDec = Date.now();
             const decoded = decodeFar1Tile(raw);
+            fDecodeMs += Date.now() - tDec;
             if (decoded && !signal?.aborted) {
               const d = {
                 cands: decoded.candidates,
@@ -436,9 +444,11 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       if (farTodo.length > 0) {
         await Promise.all(Array.from({ length: fConc }, fWorker));
       }
+      perfEnd(pFar1, { fetched: fFetched, failed: fFailed, bytes: fBytes, decodeMs: fDecodeMs, selectMs: fSelectMs });
       if (fFetched > 0 || farReused.length > 0) {
         return { tiles, plan: farPlan, bytes: fBytes, fetched: fFetched, failed: fFailed, truncated: false };
       }
+      perfMark('원거리:z14폴백', { failed: fFailed, todo: farTodo.length });
       if (__DEV__) {
         console.warn('[FarLights] far-city(FAR1) 타일 없음 — 기존 z=14 MVT로 폴백합니다.');
       }
