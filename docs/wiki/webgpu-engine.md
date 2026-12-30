@@ -5,6 +5,10 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 갱신: 2026-12-30
 
 ## 지금 상태
+- **중·원거리 건물 실루엣·3D 랜드마크 승격 수정(2026-12-30)**:
+  - `farCity.wgsl.ts`가 `FAR_BLD[0] = 3800 m`로 하드코딩해 1.2~3.8 km 중거리 실루엣을 통째로 버리던 공백을 제거: `@group(1)` 공용 `buildingShadowBindGroup`(`farCityMeta` + `bldHeightTex`)을 `farSilPipeline`에 연결해 `detailEndM` 기반 동적 시작 거리(`~950 m`) 및 근거리 3D 건물 발자국 겹침 차단(`bf_hasDetailBuildingAt` 정합)을 적용.
+  - WebGL2 `BuildingFieldShadersFar`와 동일한 최소 화면 각폭 하한(`pxDiam`/`halfRad`/`zoomInv`/`minPxScale`)을 추가해 4~30 km 서브픽셀 실루엣 소실 방지 및 첨탑 폭 보존.
+  - `SkySceneWebGPU.web.tsx`에 야간 불빛 지도 기반 `keepTile` 필터, 점진 웨이브 표시(`4 → 12 → +12` 타일), `promoteComplex3DMaxDistM: 9000` + `promotedFarMeshAsync` + `mergeBuildingsAsync`(1~9 km 초고층·복합 랜드마크 3D 승격) 및 근거리 `onNearReady` 즉시 반영 추가.
 - **Windows WebGPU 초기 로딩·조작 멈춤 해소(2026-12-30)**:
   - **전 파이프라인 비동기 병렬 컴파일(`webgpuPipelineAsync.web.ts`)**: Windows D3D12/DXC에서 메인 스레드를 15초 가까이 막던 25+개 동기 `createRenderPipeline`/`createComputePipeline` 호출을 모두 `createRenderPipelineAsync`/`createComputePipelineAsync`로 전환. 핵심 경로(`WebGpuAtmosphereLut` 7개 컴퓨트 + `skyPipeline` → `postPipeline` + `WebGpuSkyLight`)만 병렬 대기해 첫 화면 진입을 앞당기고, 지형·건물·도로·다리·가로등·먼 불빛·구름·그림자 베이크 파이프라인은 백그라운드 Dawn 워커 스레드에서 병렬 컴파일(준비된 레이어부터 자동 표시). 강수(`precipPipeline`)·장노출(`accumPipeline`)은 실제 필요 시 지연 비동기 컴파일.
   - **도로 셰이더 슬림화(`terrainSea.wgsl.ts` `TERRAIN_SHARED_WGSL` · `roads.wgsl.ts`)**: 도로 타일 도착 직후 메인 스레드를 5초 이상 멈추게 하던 `WebGpuRoads.setRoads()` 동기 컴파일을 비동기로 바꾸고, `ROADS_WGSL`이 `TERRAIN_SEA_WGSL` 전체(64 KB) 대신 공용부 `TERRAIN_SHARED_WGSL`(8.7 KB)만 포함하도록 분리해 셰이더 크기 86% 감축.

@@ -50,8 +50,8 @@ const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
 // TerrainExtraUniforms: 5 x vec4<f32> (landcoverMeta + bldHeightMeta + biomeMeta + climateSnow + climateSeason) + pitReach + pits
 const TERRAIN_EXTRA_FLOATS = 24 + PIT_VEC4S * 4;   // 뒤쪽 = 지하차도 구덩이(roadMask.ts)
 const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
-// BuildingExtraUniforms: 3 x vec4<f32> = 12 floats = 48 bytes (bldHeightMeta + roofRegion + climateSnow)
-const BLD_SHADOW_UNIFORM_FLOATS = 12;
+// BuildingExtraUniforms: 4 x vec4<f32> = 16 floats = 64 bytes (bldHeightMeta + roofRegion + climateSnow + farCityMeta)
+const BLD_SHADOW_UNIFORM_FLOATS = 16;
 const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
 import { BUILDING_HEIGHT_HALF_M } from '../utils/buildings/buildingTiles';
 const BLD_HEIGHT_SIZE = 512;
@@ -284,6 +284,8 @@ export class WebGpuSceneWorld {
   private readonly farCityLights: WebGpuFarCityLights;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
+  private farCityInnerM = 900;
+  private farCityFadeIn1M = 1050;
   private disposed = false;
 
   constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut, private readonly cloudShadowView: unknown) {
@@ -380,12 +382,12 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout, this.terrainBindGroupLayout],
     });
 
-    // 건물·고가도로·교각 그림자 전용 @group(1)/@group(2): 메타 유니폼 + 건물 높이맵 + 교량/교각 높이맵
+    // 건물·고가도로·교각·원거리 실루엣 공용 @group(1)/@group(2): 메타 유니폼 + 건물 높이맵 + 교량/교각 높이맵
     this.buildingShadowBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.BuildingShadowBGL',
       entries: [
-        { binding: 0, visibility: GPU_SHADER_STAGE.FRAGMENT, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 0, visibility: vf, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
@@ -469,14 +471,14 @@ export class WebGpuSceneWorld {
       if (!this.disposed) this.buildingPipeline = p;
     });
 
-    // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km)
+    // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km, buildingPipelineLayout 으로 bldHeightTex·farCityMeta 공유)
     const farSilModule = device.createShaderModule({
       label: 'ForeScape.FarBldSilWGSL',
       code: FAR_BLD_SIL_WGSL,
     });
     void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.FarBldSilPipeline',
-      layout: pipelineLayout,
+      layout: buildingPipelineLayout,
       vertex: {
         module: farSilModule,
         entryPoint: 'vsMain',
@@ -893,6 +895,8 @@ export class WebGpuSceneWorld {
     }
 
     if (!mesh || mesh.vertexCount <= 0) {
+      this.farCityInnerM = 900;
+      this.farCityFadeIn1M = 1050;
       this.bakeBuildingHeightMapOnGpu(null, 0);
       this.bldHeightValid = false;
       this.rebuildTerrainBindGroup();
@@ -901,6 +905,14 @@ export class WebGpuSceneWorld {
       try { prevDeckHeight.destroy(); } catch { /* ignore */ }
       return;
     }
+
+    // WebGL2 BuildingField.ts 와 동일한 동적 원거리 실루엣 시작 거리 계산 (1.2~3.8 km 공백 방지)
+    let endM = (mesh.detailEndM != null && Number.isFinite(mesh.detailEndM))
+      ? Math.max(1000, Math.min(BLD_HEIGHT_HALF_M, mesh.detailEndM))
+      : 1200;
+    if (mesh.partial) endM = Math.min(endM, 1100);
+    this.farCityInnerM = Math.max(900, endM - 250);
+    this.farCityFadeIn1M = Math.max(1050, endM + 50);
 
     this.rebuildBuildingVertexBuffers(mesh);
     this.bakeBuildingHeightMapOnGpu(this.buildingBuffers?.positions ?? null, mesh.vertexCount);
@@ -1080,6 +1092,10 @@ export class WebGpuSceneWorld {
     bs[9] = params.climateSnow[1];
     bs[10] = params.climateSnow[2];
     bs[11] = params.climateSeason[0];
+    bs[12] = this.farCityInnerM;
+    bs[13] = this.farCityFadeIn1M;
+    bs[14] = 0;
+    bs[15] = 0;
     this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, 0, bs);
   }
 
@@ -1140,6 +1156,7 @@ export class WebGpuSceneWorld {
     if (showBuildings && this.farSilPipeline && fs && fs.indexCount > 0) {
       pass.setPipeline(this.farSilPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.buildingShadowBindGroup);
       pass.setVertexBuffer(0, fs.positions);
       pass.setVertexBuffer(1, fs.sides);
       pass.setIndexBuffer(fs.indices, 'uint32');

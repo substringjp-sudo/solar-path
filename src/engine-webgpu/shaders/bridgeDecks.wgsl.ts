@@ -28,6 +28,8 @@ struct DeckShadowUniforms {
   roofRegion: vec4<f32>,
   // x: snowCover, y: snowLineM, z: snowBeltM, w: rainWetness
   climateSnow: vec4<f32>,
+  // x: farCityInnerM, y: farCityFadeIn1M, z: 0, w: 0
+  farCityMeta: vec4<f32>,
 };
 @group(2) @binding(0) var<uniform> deckShadowExtra: DeckShadowUniforms;
 @group(2) @binding(1) var bldHeightTex: texture_2d<f32>;

@@ -14,6 +14,7 @@ import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import * as THREE from 'three';
 import SunCalc from 'suncalc';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
+import { mergeBuildingsAsync, promotedFarMeshAsync } from '../../engine/scene/SkyScene3DHelpers';
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
 import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain/surfaceClimate';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
@@ -29,13 +30,14 @@ import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import type { LiveSceneArgs } from '../../engine/volumetric/liveSceneBase';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
-import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
+import { BUILDING_RADIUS_M, fetchNearbyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { BuildingPickIndex } from '../../utils/buildings/buildingPick';
 import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import {
   loadFarBuildings,
   readFarLightDiskCache,
   writeFarLightDiskCache,
+  type FarTileData,
 } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
@@ -46,8 +48,8 @@ import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import { targetPointAt, type HeightSampler } from '../../utils/terrain/demPick';
 import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
-import { ensureNightLightsForLocation, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
-import { hasNightLightData } from '../../utils/buildings/cityLightMap';
+import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasNightLightData, lightAt } from '../../utils/buildings/cityLightMap';
 import { L3 } from '../../utils/ui/i18n';
 import { getForecastWeather } from '../../utils/weather/weather';
 import { nearestStationLatest, type MetarObs } from '../../utils/weather/metar';
@@ -754,6 +756,22 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const roads = new RoadMeshLoader(mvtBridgeLoader, (mesh) => { if (active) engineRef.current?.setRoads(mesh); });
     let latestSolidRoads: Float32Array | null = null;
     let latestAprons: BuildingApronInput | null = null;
+    let nearBldMesh: BuildingMeshData | null = null;
+    let promotedFar: Awaited<ReturnType<typeof promotedFarMeshAsync>> = null;
+    const farLightTiles = new Map<string, FarTileData>();
+    const emptyFarTiles = new Map<string, FarTileData>();
+    const applyMergedBuildings = async () => {
+      if (!active || !engineRef.current) return;
+      if (!nearBldMesh && !promotedFar) return;
+      const merged = promotedFar
+        ? await mergeBuildingsAsync(nearBldMesh, emptyFarTiles, latDeg, lonDeg, undefined, promotedFar)
+        : nearBldMesh;
+      if (!active || !engineRef.current || !merged) return;
+      bldPickRef.current = merged.pick ?? null;
+      engineRef.current.setBuildings(merged);
+      setBldCount(merged.buildingCount ?? 0);
+      wakeFullRate(1500);
+    };
     roads.update(latDeg, lonDeg);
 
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
@@ -770,20 +788,21 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         setDemReady(Boolean(near || far));
         wakeFullRate(1500);
 
-        // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드 (초기 프레임·조작과 경합하지 않도록 짧게 양보)
-        void new Promise<void>((r) => setTimeout(r, 250))
-          .then(() => (active ? ensureNightLightsForLocation(latDeg, lonDeg) : undefined))
-          .then(() => {
-            if (!active || !engineRef.current) return;
-            const nl = getCachedNightLights();
-            if (hasNightLightData(nl)) {
-              const pts = buildCityLightPoints(nl, latDeg, lonDeg, { minDistKm: 24, maxDistKm: 330 });
-              engineRef.current.setFarCityLightPoints(pts);
-            }
-          })
-          .catch(() => {});
+        const lightMapPromise = loadNightLights().catch(() => null);
+        const nightPatchPromise = ensureNightPatch(latDeg, lonDeg).catch(() => null);
+        const nlLocPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
 
-        // 원거리 건물·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT 타일 비동기 로드
+        // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드
+        void nlLocPromise.then(() => {
+          if (!active || !engineRef.current) return;
+          const nl = getCachedNightLights();
+          if (hasNightLightData(nl)) {
+            const pts = buildCityLightPoints(nl, latDeg, lonDeg, { minDistKm: 24, maxDistKm: 330 });
+            engineRef.current.setFarCityLightPoints(pts);
+          }
+        }).catch(() => {});
+
+        // 원거리 건물 실루엣·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT/FAR1 타일 점진 로드
         if (!forceRefresh) {
           try {
             const cached = await readFarLightDiskCache(latDeg, lonDeg);
@@ -792,43 +811,99 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
               engineRef.current.setFarCity(cached.lights);
               engineRef.current.setFarLamps(cached.lamps);
               setFarBldCount(cached.lights?.silCount ?? 0);
+              wakeFullRate(1500);
               return;
             }
           } catch { /* fallback to network */ }
         }
 
-        await new Promise<void>((r) => setTimeout(r, 450));
-        if (!active || !engineRef.current) return;
         const sample: HeightSampler = (eastM, southM) =>
           sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
         const ground0 = groundElevRef.current;
         const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
-        const profile = await buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal, { near, far });
+        const [profile, lightMap] = await Promise.all([
+          buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal, { near, far }),
+          lightMapPromise,
+        ]);
         if (!active || !engineRef.current || !profile) return;
         horizonCacheRef.current = { key: `${latDeg.toFixed(4)}_${lonDeg.toFixed(4)}_${Math.round(eyeM)}`, prof: profile };
-        const nightPatchPromise = ensureNightPatch(latDeg, lonDeg);
-        const nlFieldPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
+
+        let appliedWaveCount = 0;
+        let waveApplying = false;
+        let lastWaveAt = 0;
+        const baseOpts = {
+          lat: latDeg,
+          lon: lonDeg,
+          eyeM,
+          sample,
+          profile,
+          existing: farLightTiles,
+          signal: ctl.signal,
+          ...FAR_CITY_LOAD,
+          maxTiles: 128,
+          promoteComplex3DMaxDistM: 9000,
+          keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
+          concurrency: 6,
+          fetchConcurrency: 12,
+        };
         try {
-          const res = await loadFarBuildings({
-            lat: latDeg,
-            lon: lonDeg,
-            eyeM,
-            sample,
-            profile,
-            signal: ctl.signal,
-            ...FAR_CITY_LOAD,
-            maxTiles: 128,
-            concurrency: 4,
-            fetchConcurrency: 6,
+          let res = await loadFarBuildings({
+            ...baseOpts,
             forceRefresh,
+            onProgress: (p) => {
+              if (!active || !engineRef.current || waveApplying) return;
+              const now = Date.now();
+              const firstWave = appliedWaveCount === 0 && p.tilesDone >= Math.min(4, p.tilesTotal);
+              const secondWave = appliedWaveCount > 0 && appliedWaveCount < 12 && p.tilesDone >= Math.min(12, p.tilesTotal);
+              const nextWave = appliedWaveCount >= 12 && p.tilesDone - appliedWaveCount >= 12 && now - lastWaveAt >= 1200;
+              if (firstWave || secondWave || nextWave) {
+                appliedWaveCount = p.tilesDone;
+                lastWaveAt = now;
+                waveApplying = true;
+                void buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg)
+                  .then(({ lights, lamps }) => {
+                    if (!active || !engineRef.current) return;
+                    engineRef.current.setFarCity(lights);
+                    engineRef.current.setFarLamps(lamps);
+                    setFarBldCount(lights?.silCount ?? 0);
+                    wakeFullRate(1200);
+                  })
+                  .catch(() => {})
+                  .finally(() => { waveApplying = false; });
+              }
+            },
           });
+          if (res.failed > 0 && active && engineRef.current) {
+            await new Promise<void>((r) => setTimeout(r, 350));
+            if (active && engineRef.current) {
+              const retry = await loadFarBuildings({ ...baseOpts, forceRefresh: true });
+              res = { ...retry, fetched: res.fetched + retry.fetched, bytes: res.bytes + retry.bytes };
+            }
+          }
           if (!active || !engineRef.current) return;
-          const nightPatch = await nightPatchPromise;
-          const cityField = nightPatch ?? (await nlFieldPromise);
+
+          // 중·원거리(1~9 km) 승격 3D 초고층·복합 랜드마크를 백그라운드 C++ WASM으로 병합
+          let hasPromotable = false;
+          outer: for (const t of farLightTiles.values()) {
+            for (const p of t.picks) {
+              if (p.item.ring.length >= 3) { hasPromotable = true; break outer; }
+            }
+          }
+          if (hasPromotable) {
+            const nearExcl = nearBldMesh ? (nearBldMesh.detailEndM ?? BUILDING_RADIUS_M) : 0;
+            const nextPromoted = await promotedFarMeshAsync(emptyFarTiles, farLightTiles, latDeg, lonDeg, nearExcl);
+            if (active && engineRef.current && nextPromoted) {
+              promotedFar = nextPromoted;
+              await applyMergedBuildings();
+            }
+          }
+
+          const [nightPatch, nlField] = await Promise.all([nightPatchPromise, nlLocPromise]);
+          const cityField = nightPatch ?? nlField;
           if (!active || !engineRef.current) return;
           const nl = getCachedNightLights();
-          const nightLights = hasNightLightData(nl) ? nl : null;
-          const { lights, lamps } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg, {
+          const nightLights = hasNightLightData(nl) ? nl : (lightMap ?? null);
+          const { lights, lamps } = await buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg, {
             synthetic: nightLights || cityField
               ? { sample, eyeM, ground0, profile, nightLights, cityField }
               : undefined,
@@ -837,7 +912,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           engineRef.current.setFarCity(lights);
           engineRef.current.setFarLamps(lamps);
           setFarBldCount(lights?.silCount ?? 0);
-          if (nightPatch) void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps);
+          wakeFullRate(1500);
+          if (res.failed === 0 && !res.truncated && nightPatch) {
+            void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps);
+          }
         } catch { /* ignore */ }
       })
       .catch(() => {});
@@ -885,15 +963,19 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       .catch((err) => console.warn('[SkySceneWebGPU] 땅 다듬기 실패:', err));
 
     void fetchNearbyBuildings(latDeg, lonDeg, {
+      radiusM: BUILDING_RADIUS_M,
       signal: ctl.signal,
       forceRefresh,
+      onNearReady: (nearMesh) => {
+        if (!active || !engineRef.current || nearBldMesh) return;
+        nearBldMesh = nearMesh;
+        void applyMergedBuildings();
+      },
     })
       .then((mesh) => {
         if (!active || !engineRef.current) return;
-        bldPickRef.current = mesh?.pick ?? null;
-        engineRef.current.setBuildings(mesh);
-        setBldCount(mesh?.buildingCount ?? 0);
-        wakeFullRate(1500);
+        nearBldMesh = mesh;
+        void applyMergedBuildings();
       })
       .catch(() => {});
 
