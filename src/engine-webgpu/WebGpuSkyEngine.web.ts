@@ -328,7 +328,7 @@ export class WebGpuSkyEngine {
       });
       this.depthView = this.depthTexture.createView();
     }
-    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH, input.cloudScale ?? 0.5);
+    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH, input.cloudScale ?? 1.0);
     if (resized) {
       this.lastPixelW = pixelW;
       this.lastPixelH = pixelH;

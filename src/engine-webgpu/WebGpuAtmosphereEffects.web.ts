@@ -534,7 +534,7 @@ export class WebGpuAtmosphereEffects {
     return { midHighCount, hasLowLane, hasWave: Boolean(W) };
   }
 
-  private ensureCloudHalfTarget(width: number, height: number, cloudScale = 0.5): void {
+  private ensureCloudHalfTarget(width: number, height: number, cloudScale = 1.0): void {
     const halfW = Math.max(1, Math.floor(width * cloudScale));
     const halfH = Math.max(1, Math.floor(height * cloudScale));
     if (this.cloudHalfTex && halfW === this.cloudHalfWidth && halfH === this.cloudHalfHeight) {
@@ -564,7 +564,7 @@ export class WebGpuAtmosphereEffects {
       : null;
   }
 
-  ensureSceneHdrTarget(width: number, height: number, cloudScale = 0.5): unknown {
+  ensureSceneHdrTarget(width: number, height: number, cloudScale = 1.0): unknown {
     this.ensureCloudHalfTarget(width, height, cloudScale);
     if (this.sceneHdrTex && width === this.hdrWidth && height === this.hdrHeight) {
       return this.sceneHdrView;

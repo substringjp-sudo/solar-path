@@ -560,7 +560,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       shadowLift: overrides?.shadowLift ?? 0,
       toneChroma: L.toneChroma,
       interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
-      cloudScale: gov.cloudScale,
+      cloudScale: L.highQuality ? gov.cloudScale : Math.min(gov.cloudScale, 0.75),
       snowCover: climate.snow.snowCover,
       snowLineM: climate.snow.snowLineM,
       snowBeltM: climate.snow.snowBeltM,

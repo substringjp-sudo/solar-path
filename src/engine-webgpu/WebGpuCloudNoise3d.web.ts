@@ -1,10 +1,10 @@
 /**
- * WebGpuCloudNoise3d.web.ts — 구름 레이마치용 64³ 타일 가능 3D 노이즈 텍스처 GPU 1회 베이크.
+ * WebGpuCloudNoise3d.web.ts — 구름 레이마치용 128³ 타일 가능 3D 노이즈 텍스처 GPU 1회 베이크.
  *
  * 기존 `volumetricClouds.wgsl.ts`는 저층 구름 표본마다 4옥타브 `fbm3` + `noise3`(해시 40회),
  * 채우기 덱 표본마다 `waveNoise`(해시 최대 24회)를 절차 계산했습니다.
- * 시작 시 1회 컴퓨트 셰이더로 `64×64×64 rgba8unorm`(1 MB, <2 ms) 3D 텍스처를 구워
- * 런타임에는 하드웨어 삼선형 읽기 1회로 대체합니다.
+ * 시작 시 1회 컴퓨트 셰이더로 `128×128×128 rgba8unorm`(8 MB, <4 ms) 3D 텍스처를 구워
+ * 나이퀴스트 뭉개짐 없이 4옥타브 세부 적운 윤곽을 유지하면서 런타임 삼선형 읽기 1회로 대체합니다.
  *
  * - R 채널: 4옥타브 타일 가능 fbm3 × 0.78 + 세부 노이즈 × 0.22 (주기 = 8.0 → UV = samplePos * 0.125)
  * - G 채널: 단일 옥타브 타일 가능 value noise3 (주기 = 16.0 → UV = p * 0.5, 기존 noise3(p * 8.0) 정합)
@@ -16,7 +16,7 @@ import {
   type MinimalGPUTexture,
 } from './webgpuTypes';
 
-const NOISE_3D_SIZE = 64;
+const NOISE_3D_SIZE = 128;
 
 const BAKE_CLOUD_NOISE_3D_WGSL = /* wgsl */ `
 @group(0) @binding(0) var outTex: texture_storage_3d<rgba8unorm, write>;
@@ -65,9 +65,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let o0 = periodicNoise3(uvw, 8);
   let o1 = periodicNoise3(uvw + vec3<f32>(0.17, 0.31, 0.53), 16);
   let o2 = periodicNoise3(uvw + vec3<f32>(0.43, 0.11, 0.79), 32);
-  let o3 = periodicNoise3(uvw + vec3<f32>(0.67, 0.59, 0.23), 32);
+  let o3 = periodicNoise3(uvw + vec3<f32>(0.67, 0.59, 0.23), 64);
   let fbm = o0 * 0.52 + o1 * 0.2496 + o2 * 0.1198 + o3 * 0.0575;
-  let detail = periodicNoise3(uvw + vec3<f32>(0.525, 0.7375, 0.0875), 24);
+  let detail = periodicNoise3(uvw + vec3<f32>(0.525, 0.7375, 0.0875), 48);
   let shaped = clamp(fbm * 0.78 + detail * 0.22, 0.0, 1.0);
 
   // G: 기존 waveNoise(p) = noise3(p * 8.0) 정합 (주기 16 → UV = p * 0.5)

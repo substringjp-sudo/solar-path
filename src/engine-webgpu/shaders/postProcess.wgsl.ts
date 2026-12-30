@@ -60,9 +60,12 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   var mapped = volToneChromaMap(hdr);
 
-  // 장노출 암부 올림(shadowLift)
+  // 장노출 암부 올림(shadowLift) + 8-bit sRGB 하늘 그라데이션 밴딩 억제용 삼각 IGN 디더링
   mapped += (vec3<f32>(1.0) - mapped) * (clamp(post.params.z, 0.0, 0.8) * 0.14);
-  return vec4<f32>(volLinearToSrgb(mapped), 1.0);
+  let n1 = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+  let n2 = fract(52.9829189 * fract(dot(in.pos.xy + vec2<f32>(17.0, 31.0), vec2<f32>(0.06711056, 0.00583715))));
+  let dither = (n1 + n2 - 1.0) * (0.75 / 255.0);
+  return vec4<f32>(clamp(volLinearToSrgb(mapped) + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 `;
 

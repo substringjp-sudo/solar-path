@@ -1093,12 +1093,18 @@ fn vsMain(@builtin(vertex_index) vid: u32) -> VsOut {
 
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
-  // 행진 시작점을 화소마다 어긋낸 잡음(IGN)은 이웃 3×3 평균에서 사라짐 — 이중선형 네 번으로 그 넓이를 덮음
-  let o = 0.75 / vec2<f32>(textureDimensions(cloudHalfTex));
-  return 0.25 * (
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, -o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(o.x, -o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + o, 0.0));
+  // 구름 경계(투과율 차가 큰 곳)는 선명하게 보존하고, 내부 IGN 행진 지터 잡음만 좁은 5-tap 양방향 필터로 정돈
+  let o = 0.5 / vec2<f32>(textureDimensions(cloudHalfTex));
+  let c0 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv, 0.0);
+  let c1 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, -o.y), 0.0);
+  let c2 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(o.x, -o.y), 0.0);
+  let c3 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, o.y), 0.0);
+  let c4 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + o, 0.0);
+  let w1 = exp(-abs(c1.a - c0.a) * 14.0) * 0.45;
+  let w2 = exp(-abs(c2.a - c0.a) * 14.0) * 0.45;
+  let w3 = exp(-abs(c3.a - c0.a) * 14.0) * 0.45;
+  let w4 = exp(-abs(c4.a - c0.a) * 14.0) * 0.45;
+  let wSum = 1.0 + w1 + w2 + w3 + w4;
+  return (c0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / wSum;
 }
 `;
