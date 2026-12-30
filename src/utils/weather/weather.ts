@@ -155,6 +155,13 @@ function createClearSkyFallback(
 // ---------------------------------------------------------------------------
 
 /**
+ * 날씨 타일(UTC 시간축)로 만들어 저장됐던 고리인지. 시간대를 0 으로 주장하고 자료원 표시가 없습니다
+ * (Open-Meteo 고리는 늘 `origin` 이 있거나, 옛 저장본이면 실제 시간대를 가짐). 읽어 쓰면 시계가 UTC 가 되므로 버립니다.
+ */
+export const isUtcTileRing = (data: CloudPathData[] | undefined): boolean =>
+  data?.[0]?.utcOffsetSeconds === 0 && data[0].origin === undefined;
+
+/**
  * **디스크에 둔 고리를 모듈 캐시에 채웁니다.**
  *
  * 이게 있으면 `fetchDayWeatherRing` 을 부르는 쪽(`IsolineMap`·`skyTimeline`)을
@@ -169,7 +176,7 @@ export const primeRingCache = (
 ): void => {
   const now = Date.now();
   for (const e of entries) {
-    if (!e?.key || !Array.isArray(e.data) || e.data.length === 0 || e.data[0]?.isFallback) continue;
+    if (!e?.key || !Array.isArray(e.data) || e.data.length === 0 || e.data[0]?.isFallback || isUtcTileRing(e.data)) continue;
     setCapped(ringCache, e.key, e.data, MAX_RING_MEM_CACHE);
     setCapped(MEM_RING_CACHE, e.key, { data: e.data, time: now }, MAX_RING_MEM_CACHE);
     // w_ 와 ring_ 접두어를 상호 등록하여 캐시 누락 방지

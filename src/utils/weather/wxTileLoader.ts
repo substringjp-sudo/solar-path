@@ -2,6 +2,10 @@
  * wxTileLoader.ts — Cloudflare R2 의 WX1 기상 타일(manifest.json + *.wx1)을 읽어
  * fetchDayWeatherRing() 이 그대로 쓸 수 있는 CloudPathData[] 로 반환하는 로더.
  *
+ * ⚠ 기본 끔(`EXPO_PUBLIC_WX_TILES=1` 일 때만 읽음). 지금 타일은 UTC 00~23시만 담고 관측지 시간대를 모릅니다. 앱의 하루는
+ * 관측지 현지 00~24시라서(한국은 09시간 어긋남), 이대로 읽으면 시계 · 일출몰이 UTC 로 바뀝니다. 현지 하루를 덮는 타일과
+ * 시간대를 갖추기 전에는 켜지 않습니다.
+ *
  * 안전장치:
  *  - EXPO_PUBLIC_WX_MANIFEST_URL 이 미설정이면 즉시 null 반환(네트워크 호출 0, 기존 동작 그대로).
  *  - 요청 날짜가 manifest.date 와 다르거나 좌표가 타일 범위 밖이면 null 반환(기존 Open-Meteo 폴백).
@@ -137,6 +141,7 @@ export async function tryFetchWx1WeatherRing(
   dateStr: string,
   signal?: AbortSignal,
 ): Promise<CloudPathData[] | null> {
+  if (process.env.EXPO_PUBLIC_WX_TILES !== '1') return null;
   const manifestUrl = getManifestUrl();
   if (!manifestUrl) return null;
 

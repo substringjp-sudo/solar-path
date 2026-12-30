@@ -18,7 +18,7 @@ import {
   findEntry, MAX_CACHE_ENTRIES, MAX_RING_ENTRIES, sameBucket,
   canaryPrint, canarySaysSkip, canaryIsUsable,
 } from '../utils/cache/cachePolicy';
-import { TerrainData, fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, primeRingCache, setRingPersister, setRingFallbackFinder } from '../utils/weather/weather';
+import { TerrainData, fetchTerrainProfile, fetchDayWeatherRing, fetchWeatherCanary, primeRingCache, isUtcTileRing, setRingPersister, setRingFallbackFinder } from '../utils/weather/weather';
 import { encryptData, decryptData } from '../utils/security';
 import NetInfo from '@react-native-community/netinfo';
 import type { LearnEntry } from '../utils/learn/learnSections';
@@ -765,7 +765,7 @@ export const useCelestialStore = create<CelestialState>()(
           const isInvalidWeather = (item: any) => {
             const d = item?.data;
             if (!d || !Array.isArray(d) || d.length === 0) return true;
-            if (d[0]?.isFallback) return true;
+            if (d[0]?.isFallback || isUtcTileRing(d)) return true;
             return false;
           };
           try {

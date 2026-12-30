@@ -274,7 +274,7 @@ export function buildWeatherRingFromWxTiles(
       azimuthOffset: 0,
       hourly: buildObserverHourlyFromWxTiles(tiles, lat, lon),
       source: 'standard',
-      utcOffsetSeconds: 0,
+      // utcOffsetSeconds 는 넣지 않습니다 — 타일은 관측지 시간대를 모릅니다(0 을 넣으면 앱 시계가 UTC 가 됨).
     },
   ];
 
