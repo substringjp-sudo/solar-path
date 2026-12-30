@@ -20,6 +20,7 @@ import { METER_CODES, METER_STEP } from './shaders/cloudWeather.generated';
 import type { GroundInput } from '../engine/volumetric/groundBounce';
 import { airRegionOf } from '../engine/volumetric/airRegion';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { createComputePipelineAsyncSafe, createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE,
   type MinimalGPUBuffer, type MinimalGPUCommandEncoder, type MinimalGPUDevice, type MinimalGPUTexture, type WebGpuCloudSky, type WebGpuCloudSkyAt, type WebGpuSkyFrameInput,
@@ -111,18 +112,27 @@ export class WebGpuSkyLight {
   private skyAt: WebGpuCloudSkyAt | null = null;
   private disposed = false;
 
-  constructor(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut) {
+  static async create(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut): Promise<WebGpuSkyLight> {
+    const pipe = (name: string, code: string, format: string, flip: boolean) =>
+      createRenderPipelineAsyncSafe(device, {
+        label: `ForeScape.${name}`, layout: 'auto',
+        vertex: { module: device.createShaderModule({ label: `ForeScape.${name}Vert`, code: VERT(flip) }), entryPoint: 'main' },
+        fragment: { module: device.createShaderModule({ label: `ForeScape.${name}`, code }), entryPoint: 'main', targets: [{ format }] },
+        primitive: { topology: 'triangle-list' },
+      }) as Promise<Pipeline>;
+    const [codesPipe, stepPipe] = await Promise.all([
+      pipe('MeterCodes', METER_CODES.wgsl, 'rgba8unorm', true),
+      pipe('MeterStep', METER_STEP.wgsl, 'rgba16float', false),
+    ]);
+    return new WebGpuSkyLight(device, lut, codesPipe, stepPipe);
+  }
+
+  private constructor(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut, codesPipe: Pipeline, stepPipe: Pipeline) {
     this.device = device;
     this.lut = lut;
-    const pipe = (name: string, code: string, format: string, flip: boolean) => device.createRenderPipeline({
-      label: `ForeScape.${name}`, layout: 'auto',
-      vertex: { module: device.createShaderModule({ label: `ForeScape.${name}Vert`, code: VERT(flip) }), entryPoint: 'main' },
-      fragment: { module: device.createShaderModule({ label: `ForeScape.${name}`, code }), entryPoint: 'main', targets: [{ format }] },
-      primitive: { topology: 'triangle-list' },
-    }) as Pipeline;
     // 앱(GL)은 아래쪽 줄이 0 번 — 줄마다 다른 측광 가중이 뒤집히지 않게 세로를 뒤집어 담음
-    this.codesPipe = pipe('MeterCodes', METER_CODES.wgsl, 'rgba8unorm', true);
-    this.stepPipe = pipe('MeterStep', METER_STEP.wgsl, 'rgba16float', false);
+    this.codesPipe = codesPipe;
+    this.stepPipe = stepPipe;
     this.stepBuffer = device.createBuffer({ label: 'ForeScape.MeterStep', size: METER_STEP.count * 16, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST });
     this.nearest = device.createSampler({ label: 'ForeScape.MeterNearest' });
     const tex = (label: string, n: number, format: string) => device.createTexture({
@@ -155,7 +165,12 @@ export class WebGpuSkyLight {
 
   private async probe(): Promise<void> {
     const d = this.device, bytes = ILLUM_N * 8;
-    const pipe = d.createComputePipeline({ label: 'ForeScape.IllumProbe', layout: 'auto', compute: { module: d.createShaderModule({ label: 'ForeScape.IllumProbe', code: PROBE }), entryPoint: 'main' } }) as Pipeline;
+    const pipe = (await createComputePipelineAsyncSafe(d, {
+      label: 'ForeScape.IllumProbe',
+      layout: 'auto',
+      compute: { module: d.createShaderModule({ label: 'ForeScape.IllumProbe', code: PROBE }), entryPoint: 'main' },
+    })) as Pipeline;
+    if (this.disposed) return;
     const out = d.createBuffer({ label: 'ForeScape.IllumOut', size: bytes, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC });
     const read = d.createBuffer({ label: 'ForeScape.IllumRead', size: bytes, usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST }) as Readable;
     const enc = d.createCommandEncoder({ label: 'ForeScape.IllumProbe' });

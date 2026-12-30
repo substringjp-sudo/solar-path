@@ -27,6 +27,7 @@ import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { WebGpuFarCityLights } from './WebGpuFarCityLights.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
 import { WebGpuTerrainShade } from './WebGpuTerrainShade.web';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import type { CityLightPointData } from '../utils/buildings/cityLightPoints';
 import {
   GPU_BUFFER_USAGE,
@@ -235,10 +236,10 @@ export class WebGpuSceneWorld {
   private readonly buildingShadowBindGroupLayout: unknown;
   private readonly buildingShadowUniformBuffer: MinimalGPUBuffer;
   private readonly buildingShadowData = new Float32Array(BLD_SHADOW_UNIFORM_FLOATS);
-  private readonly terrainPipeline: unknown;
-  private readonly buildingPipeline: unknown;
-  private readonly farSilPipeline: unknown;
-  private readonly bldHeightBakePipeline: unknown;
+  private terrainPipeline: unknown = null;
+  private buildingPipeline: unknown = null;
+  private farSilPipeline: unknown = null;
+  private bldHeightBakePipeline: unknown = null;
   private readonly terrainShade: WebGpuTerrainShade;
 
   // 지형 동심원 메쉬 버퍼
@@ -395,12 +396,12 @@ export class WebGpuSceneWorld {
 
     this.roads = new WebGpuRoads(device, format, terrainPipelineLayout);
 
-    // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
+    // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인 (백그라운드 비동기 병렬 컴파일)
     const terrainModule = device.createShaderModule({
       label: 'ForeScape.TerrainSeaWGSL',
       code: TERRAIN_SEA_WGSL,
     });
-    this.terrainPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.TerrainSeaPipeline',
       layout: terrainPipelineLayout,
       vertex: {
@@ -427,6 +428,8 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.terrainPipeline = p;
     });
 
     // 2) 근거리 3D 건물 + 창문 내부/반사 파이프라인 (5개 정점 속성 슬롯)
@@ -434,7 +437,7 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BuildingsWGSL',
       code: BUILDINGS_WGSL,
     });
-    this.buildingPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BuildingsPipeline',
       layout: buildingPipelineLayout,
       vertex: {
@@ -462,6 +465,8 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.buildingPipeline = p;
     });
 
     // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km)
@@ -469,7 +474,7 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.FarBldSilWGSL',
       code: FAR_BLD_SIL_WGSL,
     });
-    this.farSilPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.FarBldSilPipeline',
       layout: pipelineLayout,
       vertex: {
@@ -494,6 +499,8 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.farSilPipeline = p;
     });
 
     // 5) 다리 상판 · 가로등 · 30km+ 먼 도시 불빛 · 지형 그림자 베이크 · 건물 높이맵 GPU 래스터라이저
@@ -505,7 +512,7 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BldHeightBakeWGSL',
       code: BLD_HEIGHT_BAKE_WGSL,
     });
-    this.bldHeightBakePipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BldHeightBakePipeline',
       layout: 'auto',
       vertex: {
@@ -527,6 +534,14 @@ export class WebGpuSceneWorld {
         ],
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
+    }).then((p) => {
+      if (this.disposed) return;
+      this.bldHeightBakePipeline = p;
+      if (this.buildingBuffers && this.rawBuildingMesh && this.rawBuildingMesh.vertexCount > 0) {
+        this.bakeBuildingHeightMapOnGpu(this.buildingBuffers.positions, this.rawBuildingMesh.vertexCount);
+        this.bldHeightValid = true;
+        this.terrainShade.invalidate();
+      }
     });
 
     this.rebuildBindGroup();
@@ -830,6 +845,7 @@ export class WebGpuSceneWorld {
   }
 
   private bakeBuildingHeightMapOnGpu(positionsVb: MinimalGPUBuffer | null, vertexCount: number): void {
+    if (!this.bldHeightBakePipeline) return;
     const enc = this.device.createCommandEncoder({ label: 'ForeScape.BldHeightBakeEncoder' });
     const pass = enc.beginRenderPass({
       label: 'ForeScape.BldHeightBakePass',
@@ -1089,12 +1105,14 @@ export class WebGpuSceneWorld {
 
     // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
-      pass.setPipeline(this.terrainPipeline);
-      pass.setBindGroup(0, this.worldBindGroup);
-      pass.setBindGroup(1, this.terrainBindGroup);
-      pass.setVertexBuffer(0, this.terrainVb);
-      pass.setIndexBuffer(this.terrainIb, 'uint32');
-      pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
+      if (this.terrainPipeline) {
+        pass.setPipeline(this.terrainPipeline);
+        pass.setBindGroup(0, this.worldBindGroup);
+        pass.setBindGroup(1, this.terrainBindGroup);
+        pass.setVertexBuffer(0, this.terrainVb);
+        pass.setIndexBuffer(this.terrainIb, 'uint32');
+        pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
+      }
       this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup);
     }
 
@@ -1105,7 +1123,7 @@ export class WebGpuSceneWorld {
 
     // 3) 근거리 3D 건물 + 3D 창문 내부 & 하늘 반사
     const b = this.buildingBuffers;
-    if (showBuildings && b && b.vertexCount > 0) {
+    if (showBuildings && this.buildingPipeline && b && b.vertexCount > 0) {
       pass.setPipeline(this.buildingPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.buildingShadowBindGroup);
@@ -1119,7 +1137,7 @@ export class WebGpuSceneWorld {
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
     const fs = this.farSilBuffers;
-    if (showBuildings && fs && fs.indexCount > 0) {
+    if (showBuildings && this.farSilPipeline && fs && fs.indexCount > 0) {
       pass.setPipeline(this.farSilPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setVertexBuffer(0, fs.positions);

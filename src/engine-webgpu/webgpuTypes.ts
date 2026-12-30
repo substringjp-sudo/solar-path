@@ -195,6 +195,8 @@ export interface MinimalGPUDevice {
   createBindGroup: (descriptor: Record<string, unknown>) => unknown;
   createRenderPipeline: (descriptor: Record<string, unknown>) => unknown;
   createComputePipeline: (descriptor: Record<string, unknown>) => unknown;
+  createRenderPipelineAsync?: (descriptor: Record<string, unknown>) => Promise<unknown>;
+  createComputePipelineAsync?: (descriptor: Record<string, unknown>) => Promise<unknown>;
   createCommandEncoder: (descriptor?: Record<string, unknown>) => MinimalGPUCommandEncoder;
   pushErrorScope?: (filter: 'validation' | 'out-of-memory' | 'internal') => void;
   popErrorScope?: () => Promise<{ message?: string } | null>;

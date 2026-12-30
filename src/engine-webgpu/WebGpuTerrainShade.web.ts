@@ -14,6 +14,7 @@
 import { DECK_HEIGHT_MAX_M } from '../utils/buildings/bridgeDecks';
 import { PIPELINE_THRESHOLDS } from '../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './shaders/worldCommon.wgsl';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_TEXTURE_USAGE,
   type MinimalGPUCommandEncoder,
@@ -250,7 +251,7 @@ fn fsMain(in: BakeVsOut) -> @location(0) vec4<f32> {
 `;
 
 export class WebGpuTerrainShade {
-  private readonly pipeline: unknown;
+  private pipeline: unknown = null;
   private readonly tex: MinimalGPUTexture;
   readonly view: unknown;
   private dirty = true;
@@ -266,7 +267,7 @@ export class WebGpuTerrainShade {
       label: 'ForeScape.TerrainShadeBakeWGSL',
       code: TERRAIN_SHADE_BAKE_WGSL,
     });
-    this.pipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.TerrainShadeBakePipeline',
       layout: pipelineLayout,
       vertex: { module: mod, entryPoint: 'vsMain' },
@@ -276,6 +277,11 @@ export class WebGpuTerrainShade {
         targets: [{ format: 'rgba8unorm' }],
       },
       primitive: { topology: 'triangle-list' },
+    }).then((p) => {
+      if (!this.disposed) {
+        this.pipeline = p;
+        this.dirty = true;
+      }
     });
     this.tex = device.createTexture({
       label: 'ForeScape.TerrainShadeTex',
@@ -308,7 +314,7 @@ export class WebGpuTerrainShade {
     showBuildings: boolean,
     interacting: boolean,
   ): boolean {
-    if (this.disposed) return false;
+    if (this.disposed || !this.pipeline) return false;
     const dot = Number.isFinite(this.lastSunX)
       ? Math.max(-1, Math.min(1, sunDir[0] * this.lastSunX + sunDir[1] * this.lastSunY + sunDir[2] * this.lastSunZ))
       : -1;

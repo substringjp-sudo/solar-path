@@ -30,6 +30,7 @@ import {
   COMPUTE_SINGLE_SCATTERING_WGSL,
   COMPUTE_TRANSMITTANCE_WGSL,
 } from './shaders/brunetonCompute.wgsl';
+import { createComputePipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_TEXTURE_USAGE,
@@ -265,24 +266,34 @@ export class WebGpuAtmosphereLut {
     let deltaIrrNext = makeTex2D(device, 'Atm.DeltaIrrB', IRRADIANCE_TEXTURE_WIDTH, IRRADIANCE_TEXTURE_HEIGHT);
 
     const makePipeline = (label: string, code: string) =>
-      device.createComputePipeline({
+      createComputePipelineAsyncSafe(device, {
         label,
         layout: 'auto',
         compute: {
           module: device.createShaderModule({ label: `${label}.Module`, code }),
           entryPoint: 'main',
         },
-      }) as { getBindGroupLayout: (index: number) => unknown };
+      }) as Promise<{ getBindGroupLayout: (index: number) => unknown }>;
 
-    const transmittancePipe = makePipeline('Atm.TransmittancePipe', COMPUTE_TRANSMITTANCE_WGSL);
-    const accumTransPipe = effectiveTransmittance
-      ? makePipeline('Atm.AccumTransPipe', ACCUMULATE_TRANSMITTANCE_WGSL)
-      : null;
-    const directIrrPipe = makePipeline('Atm.DirectIrrPipe', COMPUTE_DIRECT_IRRADIANCE_WGSL);
-    const singleScatPipe = makePipeline('Atm.SingleScatPipe', COMPUTE_SINGLE_SCATTERING_WGSL);
-    const scatDensityPipe = makePipeline('Atm.ScatDensityPipe', COMPUTE_SCATTERING_DENSITY_WGSL);
-    const indirectIrrPipe = makePipeline('Atm.IndirectIrrPipe', COMPUTE_INDIRECT_IRRADIANCE_WGSL);
-    const multiScatPipe = makePipeline('Atm.MultiScatPipe', COMPUTE_MULTIPLE_SCATTERING_WGSL);
+    const [
+      transmittancePipe,
+      accumTransPipe,
+      directIrrPipe,
+      singleScatPipe,
+      scatDensityPipe,
+      indirectIrrPipe,
+      multiScatPipe,
+    ] = await Promise.all([
+      makePipeline('Atm.TransmittancePipe', COMPUTE_TRANSMITTANCE_WGSL),
+      effectiveTransmittance
+        ? makePipeline('Atm.AccumTransPipe', ACCUMULATE_TRANSMITTANCE_WGSL)
+        : Promise.resolve(null),
+      makePipeline('Atm.DirectIrrPipe', COMPUTE_DIRECT_IRRADIANCE_WGSL),
+      makePipeline('Atm.SingleScatPipe', COMPUTE_SINGLE_SCATTERING_WGSL),
+      makePipeline('Atm.ScatDensityPipe', COMPUTE_SCATTERING_DENSITY_WGSL),
+      makePipeline('Atm.IndirectIrrPipe', COMPUTE_INDIRECT_IRRADIANCE_WGSL),
+      makePipeline('Atm.MultiScatPipe', COMPUTE_MULTIPLE_SCATTERING_WGSL),
+    ]);
 
     const tempBuffers: MinimalGPUBuffer[] = [];
     const makeUniformBuffer = (label: string, data: ArrayBuffer | ArrayBufferView): MinimalGPUBuffer => {

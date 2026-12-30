@@ -6,7 +6,7 @@ import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
-import { TERRAIN_SEA_WGSL } from './terrainSea.wgsl';
+import { TERRAIN_SHARED_WGSL } from './terrainSea.wgsl';
 
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
 const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
@@ -15,7 +15,7 @@ const f = (v: number) => v.toFixed(1);
 const bit = (n: number) => `((c & ${n}u) != 0u)`;
 
 export const ROADS_WGSL = /* wgsl */ `
-${TERRAIN_SEA_WGSL}
+${TERRAIN_SHARED_WGSL}
 
 struct RoadVsOut {
   @builtin(position) pos: vec4<f32>,

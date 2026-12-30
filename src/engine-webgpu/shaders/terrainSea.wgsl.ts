@@ -25,7 +25,7 @@ const INV_MIN_CLOUD_T = (1 - OPTICS_RATIOS.surface.minGlobalCloudTrans).toFixed(
 const NAT_EDGE = (0.5 / NATURE_SIZE).toFixed(6);
 const [NAT_L0, NAT_L1, NAT_L2] = NATURE_LEVELS.map((l) => l.halfM.toFixed(1));
 
-export const TERRAIN_SEA_WGSL = /* wgsl */ `
+export const TERRAIN_SHARED_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
 
 struct TerrainExtraUniforms {
@@ -236,6 +236,27 @@ fn sampleBuildingContactAo(
   return clamp(1.0 - aoDrop, 0.46, 1.0);
 }
 
+fn hash21(p: vec2<f32>) -> f32 {
+  var q = fract(p * vec2<f32>(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+fn valueNoise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`;
+
+export const TERRAIN_SEA_WGSL = /* wgsl */ `
+${TERRAIN_SHARED_WGSL}
+
 struct TerrainVsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) groundXZ: vec2<f32>,
@@ -258,23 +279,6 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   out.worldPos = worldPos;
   out.elevM = elevM;
   return out;
-}
-
-fn hash21(p: vec2<f32>) -> f32 {
-  var q = fract(p * vec2<f32>(123.34, 456.21));
-  q += dot(q, q + 45.32);
-  return fract(q.x * q.y);
-}
-
-fn valueNoise2(p: vec2<f32>) -> f32 {
-  let i = floor(p);
-  let f = fract(p);
-  let u = f * f * (3.0 - 2.0 * f);
-  let a = hash21(i);
-  let b = hash21(i + vec2<f32>(1.0, 0.0));
-  let c = hash21(i + vec2<f32>(0.0, 1.0));
-  let d = hash21(i + vec2<f32>(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 fn terrainNormalMacro(groundXZ: vec2<f32>, distM: f32) -> vec3<f32> {

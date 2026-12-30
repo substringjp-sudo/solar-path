@@ -6,6 +6,7 @@
 import { buildDeckMesh, deckAt, DECK_LAMPS_MAX, type BridgeDeck, type DeckMesh, type TunnelPortal } from '../utils/buildings/bridgeDecks';
 import { LAMP_ARM_REACH_M } from '../utils/buildings/roadLampAlign';
 import { BRIDGE_DECKS_WGSL } from './shaders/bridgeDecks.wgsl';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_SHADER_STAGE,
@@ -51,7 +52,7 @@ function interleaveDeckVertices(mesh: DeckMesh): Float32Array {
 
 export class WebGpuBridgeDecks {
   private readonly device: MinimalGPUDevice;
-  private readonly pipeline: unknown;
+  private pipeline: unknown = null;
   private readonly lampUniformBuffer: MinimalGPUBuffer;
   private readonly lampBindGroup: unknown;
   private readonly lampData = new Float32Array(DECK_LAMPS_MAX * 4);
@@ -89,7 +90,7 @@ export class WebGpuBridgeDecks {
       label: 'ForeScape.BridgeDecksWGSL',
       code: BRIDGE_DECKS_WGSL,
     });
-    this.pipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BridgeDecksPipeline',
       layout: pipelineLayout,
       vertex: {
@@ -123,6 +124,8 @@ export class WebGpuBridgeDecks {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.pipeline = p;
     });
   }
 
@@ -191,7 +194,7 @@ export class WebGpuBridgeDecks {
   }
 
   encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown, shadowBindGroup: unknown): void {
-    if (this.disposed || !this.vertexBuffer || this.vertexCount <= 0) return;
+    if (this.disposed || !this.pipeline || !this.vertexBuffer || this.vertexCount <= 0) return;
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, worldBindGroup);
     pass.setBindGroup(1, this.lampBindGroup);

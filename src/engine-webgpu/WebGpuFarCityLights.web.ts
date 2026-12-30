@@ -6,6 +6,7 @@
  */
 import type { CityLightPointData } from '../utils/buildings/cityLightPoints';
 import { WORLD_COMMON_WGSL } from './shaders/worldCommon.wgsl';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   type MinimalGPUBuffer,
@@ -133,7 +134,7 @@ fn fsMain(in: ClVsOut) -> @location(0) vec4<f32> {
 
 export class WebGpuFarCityLights {
   private readonly device: MinimalGPUDevice;
-  private readonly pipeline: unknown;
+  private pipeline: unknown = null;
   private instBuffer: MinimalGPUBuffer | null = null;
   private count = 0;
   private disposed = false;
@@ -145,7 +146,7 @@ export class WebGpuFarCityLights {
       code: FAR_CITY_LIGHTS_WGSL,
     });
     const additive = { srcFactor: 'one', dstFactor: 'one', operation: 'add' };
-    this.pipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.FarCityLightsPipeline',
       layout: pipelineLayout,
       vertex: {
@@ -181,6 +182,8 @@ export class WebGpuFarCityLights {
         depthWriteEnabled: false,
         depthCompare: 'greater-equal',
       },
+    }).then((p) => {
+      if (!this.disposed) this.pipeline = p;
     });
   }
 
@@ -216,7 +219,7 @@ export class WebGpuFarCityLights {
   }
 
   encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown, eyeHeightM: number, glow: number): void {
-    if (this.disposed || !this.instBuffer || this.count <= 0 || eyeHeightM > MAX_EYE_M || glow <= 0.002) {
+    if (this.disposed || !this.pipeline || !this.instBuffer || this.count <= 0 || eyeHeightM > MAX_EYE_M || glow <= 0.002) {
       return;
     }
     pass.setPipeline(this.pipeline);

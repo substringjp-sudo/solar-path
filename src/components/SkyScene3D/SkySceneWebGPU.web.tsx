@@ -64,6 +64,7 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 import {
   azElToScreenPoint,
+  buildHorizonProfileAsync,
   fovForTelephoto,
   makeToLatLon,
   pickWebGpuTarget,
@@ -741,8 +742,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         setDemReady(Boolean(near || far));
         wakeFullRate(1500);
 
-        // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드
-        void ensureNightLightsForLocation(latDeg, lonDeg)
+        // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드 (초기 프레임·조작과 경합하지 않도록 짧게 양보)
+        void new Promise<void>((r) => setTimeout(r, 250))
+          .then(() => (active ? ensureNightLightsForLocation(latDeg, lonDeg) : undefined))
           .then(() => {
             if (!active || !engineRef.current) return;
             const nl = getCachedNightLights();
@@ -767,11 +769,15 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           } catch { /* fallback to network */ }
         }
 
+        await new Promise<void>((r) => setTimeout(r, 450));
+        if (!active || !engineRef.current) return;
         const sample: HeightSampler = (eastM, southM) =>
           sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
         const ground0 = groundElevRef.current;
         const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
-        const profile = buildHorizonProfile(sample, eyeM, { maxDistM: 30000 });
+        const profile = await buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal);
+        if (!active || !engineRef.current || !profile) return;
+        horizonCacheRef.current = { key: `${latDeg.toFixed(4)}_${lonDeg.toFixed(4)}_${Math.round(eyeM)}`, prof: profile };
         const nightPatchPromise = ensureNightPatch(latDeg, lonDeg);
         const nlFieldPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
         try {

@@ -22,6 +22,7 @@ import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_TEXTURE_USAGE,
@@ -117,6 +118,9 @@ export class WebGpuSkyEngine {
     device: MinimalGPUDevice,
     format: string,
     atmLut: WebGpuAtmosphereLut,
+    skyPipeline: { getBindGroupLayout: (index: number) => unknown },
+    effects: WebGpuAtmosphereEffects,
+    light: WebGpuSkyLight,
     onDeviceLost?: (reason: string) => void,
   ) {
     this.canvas = canvas;
@@ -132,39 +136,12 @@ export class WebGpuSkyEngine {
       alphaMode: 'opaque',
     });
 
-    const shaderModule = this.device.createShaderModule({
-      label: 'ForeScape.SkyAtmosphereWGSL',
-      code: SKY_ATMOSPHERE_WGSL,
-    });
-
     this.frameUniformBuffer = this.device.createBuffer({
       label: 'ForeScape.SkyFrameUniforms',
       size: FRAME_UNIFORM_BYTES,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
 
-    // Phase 3: 하늘·구름·지형·건물·강수는 모두 선형 HDR(rgba16float) 버퍼에 렌더
-    const skyPipeline = this.device.createRenderPipeline({
-      label: 'ForeScape.SkyAtmospherePipeline',
-      layout: 'auto',
-      vertex: {
-        module: shaderModule,
-        entryPoint: 'vsMain',
-      },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fsMain',
-        targets: [{ format: 'rgba16float' }],
-      },
-      primitive: {
-        topology: 'triangle-list',
-      },
-      depthStencil: {
-        format: 'depth32float',
-        depthWriteEnabled: false,
-        depthCompare: 'always',
-      },
-    }) as { getBindGroupLayout: (index: number) => unknown };
     this.skyPipeline = skyPipeline;
 
     this.skyBindGroup = this.device.createBindGroup({
@@ -181,9 +158,9 @@ export class WebGpuSkyEngine {
       ],
     });
 
-    this.effects = new WebGpuAtmosphereEffects(this.device, this.format, this.atmLut);
+    this.effects = effects;
     this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut, this.effects.cloudShadowView);
-    this.light = new WebGpuSkyLight(this.device, this.atmLut);
+    this.light = light;
 
     if (typeof this.device.addEventListener === 'function') {
       this.uncapturedErrorHandler = (ev) => {
@@ -224,12 +201,43 @@ export class WebGpuSkyEngine {
       ? gpu.getPreferredCanvasFormat()
       : 'bgra8unorm';
 
+    const initT0 = performance.now();
     device.pushErrorScope?.('validation');
-    let atmLut: WebGpuAtmosphereLut;
     let engine: WebGpuSkyEngine;
     try {
-      atmLut = await WebGpuAtmosphereLut.create(device);
-      engine = new WebGpuSkyEngine(opts.canvas, ctx, device, format, atmLut, opts.onDeviceLost);
+      // 핵심 경로(대기 LUT + 하늘 셰이더)를 비동기 병렬 컴파일 → 이어서 후처리·측광만 대기하고 즉시 첫 프레임 진입
+      // 지형·건물·도로·구름·가로등·그림자 베이크 파이프라인은 백그라운드 Dawn 워커 스레드에서 병렬 컴파일
+      const skyModule = device.createShaderModule({
+        label: 'ForeScape.SkyAtmosphereWGSL',
+        code: SKY_ATMOSPHERE_WGSL,
+      });
+      const [atmLut, skyPipeRaw] = await Promise.all([
+        WebGpuAtmosphereLut.create(device),
+        createRenderPipelineAsyncSafe(device, {
+          label: 'ForeScape.SkyAtmospherePipeline',
+          layout: 'auto',
+          vertex: { module: skyModule, entryPoint: 'vsMain' },
+          fragment: { module: skyModule, entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+        }),
+      ]);
+      const [effects, light] = await Promise.all([
+        WebGpuAtmosphereEffects.create(device, format, atmLut),
+        WebGpuSkyLight.create(device, atmLut),
+      ]);
+      engine = new WebGpuSkyEngine(
+        opts.canvas,
+        ctx,
+        device,
+        format,
+        atmLut,
+        skyPipeRaw as { getBindGroupLayout: (index: number) => unknown },
+        effects,
+        light,
+        opts.onDeviceLost,
+      );
+      console.log(`[WebGpuSkyEngine] ready in ${Math.round(performance.now() - initT0)}ms (LUT ${atmLut.bakeMs}ms)`);
     } catch (err) {
       try { await device.popErrorScope?.(); } catch { /* ignore */ }
       device.destroy();
@@ -596,6 +604,8 @@ export class WebGpuSkyEngine {
    */
   async renderLongExposure(req: WebGpuLongExposureRequest): Promise<string | null> {
     if (this.disposed) return null;
+    await this.effects.ensureAccumPipeline();
+    if (this.disposed || req.signal?.aborted) return null;
     const totalSteps = Math.max(2, Math.min(120, Math.round(req.steps)));
     const firstInput = req.buildFrameInput(0, totalSteps);
     const { pixelW, pixelH, depthView, hdrView } = this.ensureTargets(firstInput);

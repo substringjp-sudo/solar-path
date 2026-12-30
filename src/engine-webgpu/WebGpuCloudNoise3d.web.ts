@@ -9,6 +9,7 @@
  * - R 채널: 4옥타브 타일 가능 fbm3 × 0.78 + 세부 노이즈 × 0.22 (주기 = 8.0 → UV = samplePos * 0.125)
  * - G 채널: 단일 옥타브 타일 가능 value noise3 (주기 = 16.0 → UV = p * 0.5, 기존 noise3(p * 8.0) 정합)
  */
+import { createComputePipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_TEXTURE_USAGE,
   type MinimalGPUDevice,
@@ -80,6 +81,7 @@ export interface CloudNoise3dResources {
   tex: MinimalGPUTexture;
   view: unknown;
   sampler: unknown;
+  isReady: () => boolean;
 }
 
 export function createCloudNoise3d(device: MinimalGPUDevice): CloudNoise3dResources {
@@ -104,25 +106,30 @@ export function createCloudNoise3d(device: MinimalGPUDevice): CloudNoise3dResour
     label: 'ForeScape.BakeCloudNoise3DWGSL',
     code: BAKE_CLOUD_NOISE_3D_WGSL,
   });
-  const pipe = device.createComputePipeline({
+  let baked = false;
+  void createComputePipelineAsyncSafe(device, {
     label: 'ForeScape.BakeCloudNoise3DPipeline',
     layout: 'auto',
     compute: { module: mod, entryPoint: 'main' },
-  }) as { getBindGroupLayout: (index: number) => unknown };
-  const bg = device.createBindGroup({
-    label: 'ForeScape.BakeCloudNoise3DBG',
-    layout: pipe.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: view }],
+  }).then((pipeRaw) => {
+    const pipe = pipeRaw as { getBindGroupLayout: (index: number) => unknown };
+    const bg = device.createBindGroup({
+      label: 'ForeScape.BakeCloudNoise3DBG',
+      layout: pipe.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: view }],
+    });
+    const enc = device.createCommandEncoder({ label: 'ForeScape.BakeCloudNoise3DEncoder' });
+    const pass = enc.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, bg);
+    const wg = NOISE_3D_SIZE / 4;
+    pass.dispatchWorkgroups(wg, wg, wg);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    baked = true;
+  }).catch((err) => {
+    console.warn('[WebGpuCloudNoise3d] 3D 노이즈 베이크 실패:', err);
   });
 
-  const enc = device.createCommandEncoder({ label: 'ForeScape.BakeCloudNoise3DEncoder' });
-  const pass = enc.beginComputePass();
-  pass.setPipeline(pipe);
-  pass.setBindGroup(0, bg);
-  const wg = NOISE_3D_SIZE / 4;
-  pass.dispatchWorkgroups(wg, wg, wg);
-  pass.end();
-  device.queue.submit([enc.finish()]);
-
-  return { tex, view, sampler };
+  return { tex, view, sampler, isReady: () => baked };
 }

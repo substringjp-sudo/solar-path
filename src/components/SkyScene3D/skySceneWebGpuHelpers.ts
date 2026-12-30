@@ -2,8 +2,10 @@
  * skySceneWebGpuHelpers.ts — SkySceneWebGPU용 카메라 투영 · 3D 피킹 · HUD 동기화 · 좌표 변환 헬퍼.
  */
 import * as THREE from 'three';
+import { curvatureDropM, REFRACTION_K } from '../../utils/earth';
 import { GROUND_BASE_VFOV_DEG } from '../../utils/photo/lensInfo';
-import type { HeightSampler, PickedTarget } from '../../utils/terrain/demPick';
+import { groundXZ, type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
+import { NO_TERRAIN, type HorizonProfile } from '../../utils/terrain/horizon';
 import { pickTargetAt } from '../../utils/terrain/pickTarget';
 import type { BuildingPickIndex } from '../../utils/buildings/buildingPick';
 import { TELE_MAX, TELE_MIN } from './SkyScene3DTypes';
@@ -153,4 +155,51 @@ export function pickWebGpuTarget(args: {
     tolDeg: Math.min(2.5, degPerPx * 14),
     toLatLon: makeToLatLon(args.latDeg, args.lonDeg),
   });
+}
+
+/**
+ * 웹 메인 스레드 멈춤 없이 지평선 프로필(360°×30 km)을 청크 분할 계산합니다.
+ * 방위 24°씩 계산 후 이벤트 루프에 양보해 카메라 드래그·클릭이 끊기지 않습니다.
+ */
+export async function buildHorizonProfileAsync(
+  sample: HeightSampler,
+  eyeM: number,
+  opts: { azStepDeg?: number; distStepM?: number; maxDistM?: number; refractionK?: number } = {},
+  signal?: AbortSignal,
+): Promise<HorizonProfile | null> {
+  const azStepDeg = opts.azStepDeg ?? 1;
+  const distStepM = opts.distStepM ?? 250;
+  const maxDistM = opts.maxDistM ?? 15000;
+  const refrK = opts.refractionK ?? REFRACTION_K;
+  const nAz = Math.round(360 / azStepDeg);
+  const nDist = Math.ceil(maxDistM / distStepM);
+  const cum = new Float32Array(nAz * nDist).fill(NO_TERRAIN);
+  const maxStep = distStepM / 2;
+  const CHUNK_AZ = 24;
+
+  for (let a0 = 0; a0 < nAz; a0 += CHUNK_AZ) {
+    if (signal?.aborted) return null;
+    const aEnd = Math.min(nAz, a0 + CHUNK_AZ);
+    for (let a = a0; a < aEnd; a++) {
+      const az = a * azStepDeg;
+      let m = NO_TERRAIN;
+      let k = 0;
+      for (let d = 6; d <= maxDistM + 1e-6;) {
+        const kk = Math.min(nDist - 1, Math.floor((d - 1e-9) / distStepM));
+        while (k < kk) { cum[a * nDist + k] = m; k++; }
+        const [e, s] = groundXZ(az, d);
+        const h = sample(e, s);
+        if (h != null) {
+          const ang = Math.atan2(h - eyeM - curvatureDropM(d, refrK), d) * RAD2DEG;
+          if (ang > m) m = ang;
+        }
+        d += Math.min(maxStep, Math.max(6, d * 0.012));
+      }
+      while (k < nDist) { cum[a * nDist + k] = m; k++; }
+    }
+    if (aEnd < nAz) {
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+  }
+  return signal?.aborted ? null : { eyeM, nAz, azStepDeg, nDist, distStepM, cum };
 }
