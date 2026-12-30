@@ -52,6 +52,7 @@ export function useJoystickDriver(host: DriverHost) {
   const hostRef = useRef(host);
   hostRef.current = host;
   const stick = useRef<StickState>(OFF);
+  const maxSpeedRef = useRef<number | undefined>(undefined);
   const state = useRef<DriverState>(IDLE);
   const timer = useRef<number | null>(null);
   const lastT = useRef(0);
@@ -69,7 +70,12 @@ export function useJoystickDriver(host: DriverHost) {
     const t = nowMs();
     const dt = (t - lastT.current) / 1000;
     lastT.current = t;
-    const step = advance(state.current, dt, { stick: stick.current, mode: h.mode, ref: h.ref, headingDeg: h.getHeading() }, h.getOrigin());
+    const step = advance(
+      state.current,
+      dt,
+      { stick: stick.current, mode: h.mode, ref: h.ref, headingDeg: h.getHeading(), maxSpeedMps: maxSpeedRef.current },
+      h.getOrigin(),
+    );
     state.current = step.state;
     if (step.eye) h.setEye(step.eye);
     if (step.done === 'commit' && step.commit) h.commit(step.commit);
@@ -87,14 +93,16 @@ export function useJoystickDriver(host: DriverHost) {
     if (timer.current !== null) { caf(timer.current); timer.current = null; }
     state.current = IDLE;
     stick.current = OFF;
+    maxSpeedRef.current = undefined;
     wasMoving.current = false;
     setReadout(REST);
   }, []);
 
   /** 손잡이 상태가 바뀔 때마다. 쥐었거나 미끄러지는 중이면 프레임 순환을 시작합니다. */
-  const onStick = useCallback((s: StickState) => {
+  const onStick = useCallback((s: StickState, maxSpeedMps?: number) => {
     if (s.active && !stick.current.active) hostRef.current.onGrab?.();
     stick.current = s;
+    maxSpeedRef.current = s.active ? maxSpeedMps : undefined;
     if ((s.active || state.current.eye) && timer.current === null) {
       lastT.current = nowMs();
       schedule();

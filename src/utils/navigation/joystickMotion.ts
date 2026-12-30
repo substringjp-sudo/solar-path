@@ -32,14 +32,16 @@ export interface Vec2 { east: number; north: number }
 const finite = (x: number): number => (Number.isFinite(x) ? x : 0);
 
 /**
- * 손잡이 상태 → 목표 속도(m/s). 방향은 손잡이 축(동 = 화면 오른쪽, 북 = 화면 위), 크기는 `모드 최고 속도 × mag²`.
+ * 손잡이 상태 → 목표 속도(m/s). 방향은 손잡이 축(동 = 화면 오른쪽, 북 = 화면 위), 크기는 `최고 속도 × mag²`.
+ * `maxSpeedMps` 가 주어지면 모드 최고 속도 대신 그 값을 사용합니다(데스크탑 웹 WASD 고도별 속도 등).
  * 비활성이거나 값이 NaN 이면 0 입니다.
  */
-export function targetVelocity(s: StickState, mode: MoveMode): Vec2 {
+export function targetVelocity(s: StickState, mode: MoveMode, maxSpeedMps?: number): Vec2 {
   if (!s.active || !Number.isFinite(s.east) || !Number.isFinite(s.north) || !Number.isFinite(s.mag)) return { east: 0, north: 0 };
   const mag = Math.min(1, Math.max(0, s.mag));
   const len = Math.hypot(s.east, s.north);
-  const speed = MODE_MAX_SPEED_MPS[mode] * mag * mag;
+  const cap = maxSpeedMps !== undefined && Number.isFinite(maxSpeedMps) && maxSpeedMps >= 0 ? maxSpeedMps : MODE_MAX_SPEED_MPS[mode];
+  const speed = cap * mag * mag;
   if (!(len > 0) || !(speed > 0)) return { east: 0, north: 0 };
   return { east: (s.east / len) * speed, north: (s.north / len) * speed };
 }

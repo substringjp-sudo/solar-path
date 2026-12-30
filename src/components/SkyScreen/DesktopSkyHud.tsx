@@ -20,6 +20,18 @@ const DAY_MS = 86_400_000;
 const PLAY_TICK_MS = 120;
 const PLAY_STEP_MIN = 5;
 
+const WASD_MIN_SPEED_MPS = 2;
+const WASD_MAX_SPEED_MPS = 10;
+const WASD_MIN_ALT_M = 0.5;
+const WASD_MAX_ALT_M = 200;
+
+function desktopWasdSpeedMps(eyeH: number, shift: boolean): number {
+  const h = Number.isFinite(eyeH) ? eyeH : WASD_MIN_ALT_M;
+  const t = Math.max(0, Math.min(1, (h - WASD_MIN_ALT_M) / (WASD_MAX_ALT_M - WASD_MIN_ALT_M)));
+  const base = WASD_MIN_SPEED_MPS + t * (WASD_MAX_SPEED_MPS - WASD_MIN_SPEED_MPS);
+  return Math.min(WASD_MAX_SPEED_MPS, shift ? base * 1.5 : base);
+}
+
 function wasdDirOf(e: KeyboardEvent): 'w' | 'a' | 's' | 'd' | null {
   if (e.code === 'KeyW') return 'w';
   if (e.code === 'KeyA') return 'a';
@@ -32,9 +44,17 @@ function wasdDirOf(e: KeyboardEvent): 'w' | 'a' | 's' | 'd' | null {
 function useDesktopWasdMove(
   enabled: boolean,
   driver: C9['shutterMoveDriver'],
+  eyeH: number,
 ): void {
   const driverRef = useRef(driver);
   driverRef.current = driver;
+  const eyeHRef = useRef(eyeH);
+  eyeHRef.current = eyeH;
+  const syncStickRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    syncStickRef.current?.();
+  }, [eyeH]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !enabled) return undefined;
@@ -48,8 +68,10 @@ function useDesktopWasdMove(
         return;
       }
       const len = Math.hypot(east, north);
-      driverRef.current.onStick({ active: true, east: east / len, north: north / len, mag: held.shift ? 1 : 0.65 });
+      const speed = desktopWasdSpeedMps(eyeHRef.current, held.shift);
+      driverRef.current.onStick({ active: true, east: east / len, north: north / len, mag: 1 }, speed);
     };
+    syncStickRef.current = syncStick;
 
     const releaseAll = () => {
       if (!held.w && !held.a && !held.s && !held.d) return;
@@ -91,6 +113,7 @@ function useDesktopWasdMove(
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', releaseAll);
     return () => {
+      syncStickRef.current = null;
       releaseAll();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -134,7 +157,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   const eyeHRef = useRef(eyeH);
   eyeHRef.current = eyeH;
 
-  useDesktopWasdMove(isActive && !spaceMode, shutterMoveDriver);
+  useDesktopWasdMove(isActive && !spaceMode, shutterMoveDriver, eyeH);
 
   useEffect(() => {
     if (!expertMode) setExpertMode(true);

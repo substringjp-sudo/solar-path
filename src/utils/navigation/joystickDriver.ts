@@ -51,6 +51,8 @@ export interface DriveInput {
   ref: HeadingRef;
   /** 장면이 알려 주는 시선 방위(도). 모르면 null. */
   headingDeg: number | null;
+  /** 선택적 최고 속도 오버라이드(m/s). 주어지면 모드 최고 속도 대신 이 값을 사용합니다. */
+  maxSpeedMps?: number;
 }
 
 export interface DriveStep {
@@ -93,7 +95,7 @@ export function advance(state: DriverState, dtS: number, input: DriveInput, orig
   if (!state.eye && !stick.active) return { state, eye: null, commit: null, speed: 0, moving: false, done: null };
 
   const heading = input.headingDeg !== null && Number.isFinite(input.headingDeg) ? input.headingDeg : 0;
-  const target = stick.active ? toWorld(targetVelocity(stick, input.mode), heading, effectiveRef(input.ref, input.headingDeg)) : ZERO;
+  const target = stick.active ? toWorld(targetVelocity(stick, input.mode, input.maxSpeedMps), heading, effectiveRef(input.ref, input.headingDeg)) : ZERO;
   const dt = Number.isFinite(dtS) ? Math.min(dtS, MAX_FRAME_S) : 0;
   const r = stepMotion(state.v, target, dt);
   const base = state.eye ?? origin;

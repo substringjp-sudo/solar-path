@@ -143,8 +143,14 @@ const HeaderCompassReadout: React.FC<{
 const compassStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
-  // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 폭 고정 (최대 "NW 359.9° · -12.3°" 수용)
-  compassText: { width: 134, textAlign: 'left', fontVariant: ['tabular-nums'] },
+  // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 최소 폭 확보 (웹 모노폰트 폭 차이로 "NW 359.9° · -89.9°"가 …로 잘리는 현상 방지)
+  compassText: {
+    minWidth: Platform.OS === 'web' ? 162 : 138,
+    flexShrink: 0,
+    textAlign: 'left',
+    fontVariant: ['tabular-nums'],
+    ...(Platform.OS === 'web' ? ({ whiteSpace: 'nowrap' } as any) : null),
+  },
 });
 
 const HeaderDataTimeReadout: React.FC<{
