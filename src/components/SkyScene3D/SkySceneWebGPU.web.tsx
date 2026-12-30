@@ -17,6 +17,7 @@ import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
+import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import type { WebGpuCloudWeatherData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
 import { computePrecipitationState } from '../../engine/scene/precipitationState';
@@ -157,7 +158,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const [bldCount, setBldCount] = useState<number>(0);
   const [farBldCount, setFarBldCount] = useState<number>(0);
   const [fps, setFps] = useState<number | null>(null);
+  const [govScale, setGovScale] = useState<number>(1);
   const [adapterLabel, setAdapterLabel] = useState<string>(() => getCachedWebGpuCapability()?.adapterName ?? 'WebGPU');
+  const governorRef = useRef<WebGpuGovernor | null>(null);
+  if (!governorRef.current) governorRef.current = new WebGpuGovernor();
+  /** 풀 주사율 활성 유지 시각(ms): 입력·상태 변경 후 1.2초 동안은 풀 주사율, 이후 정지 시 30fps 절전 페이싱 */
+  const fullRateUntilRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() + 3000 : 3000);
+  const wakeFullRate = useCallback((holdMs = 1200) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    fullRateUntilRef.current = Math.max(fullRateUntilRef.current, now + holdMs);
+  }, []);
 
   const showDiagnosticBadge = !hideHudOverlay && (
     isDebugMode ||
@@ -229,7 +239,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     if (typeof cameraAzimuthProp === 'number') camRef.current.az = cameraAzimuthProp;
     if (typeof cameraElevationProp === 'number') camRef.current.el = cameraElevationProp;
     if (typeof fovProp === 'number') camRef.current.fov = fovProp;
-  }, [cameraAzimuthProp, cameraElevationProp, fovProp]);
+    wakeFullRate(800);
+  }, [cameraAzimuthProp, cameraElevationProp, fovProp, wakeFullRate]);
+
+  useEffect(() => {
+    wakeFullRate(1200);
+  }, [dateMs, latDeg, lonDeg, eyeHeightM, exposureScale, graphicsQuality, simResolution, layers, skySettings, wakeFullRate]);
 
   useEffect(() => { void loadGroundAlbedo(); }, []);
   // 0) ResizeObserver로 캔버스 CSS 크기를 캐시 (매 프레임 getBoundingClientRect 리플로우 제거)
@@ -263,6 +278,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     altDeg: -30,
     fraction: 0.5, distKm: 384400,
   });
+  const winRateCacheRef = useRef<{ bucket: number; rate: number }>({ bucket: -1, rate: 0.5 });
 
   const cloudClockRef = useRef<SmoothClock>({ ms: NaN, at: 0 });
   const targetTimeMsRef = useRef<number>(dateMs);
@@ -286,6 +302,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const unsub = subscribeScrubTime((ms) => {
       targetTimeMsRef.current = ms;
       isScrubbingRef.current = true;
+      wakeFullRate(1500);
       cloudClockRef.current.ms = ms;
       cloudClockRef.current.at = performance.now();
       const b = Math.floor(ms / 3_600_000) * 3_600_000 + 1_800_000;
@@ -341,14 +358,19 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       };
     }
 
-    const localDate = new Date(targetMs);
-    const localHour = localDate.getHours() + localDate.getMinutes() / 60;
-    const nightWindowRate = computeNightWindowRate(localHour);
+    const winBucket = Math.floor(targetMs / 10_000);
+    if (winRateCacheRef.current.bucket !== winBucket) {
+      const localDate = new Date(targetMs);
+      const localHour = localDate.getHours() + localDate.getMinutes() / 60;
+      winRateCacheRef.current = { bucket: winBucket, rate: computeNightWindowRate(localHour) };
+    }
+    const nightWindowRate = winRateCacheRef.current.rate;
     const nightWindowGlow = computeNightWindowGlow(sunAlt, L.cityLights, 1.0);
 
     const { w, h } = canvasSizeRef.current;
     const baseDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-    const dpr = Math.max(0.5, Math.min(2, baseDpr * Math.max(0.25, Math.min(1, L.simResolution))));
+    const gov = governorRef.current!;
+    const dpr = gov.effectiveDpr(w, h, baseDpr, L.simResolution);
 
     return {
       width: w,
@@ -391,6 +413,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       shadowLift: overrides?.shadowLift ?? 0,
       toneChroma: L.toneChroma,
       interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
+      cloudScale: gov.cloudScale,
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };
   }, []);
@@ -452,17 +475,36 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         buildingsReady: true,
       });
 
+      let lastDrawnAt = 0;
+      let prevWasFullRate = false;
+      const IDLE_FRAME_INTERVAL_MS = 32; // 정지 상태: ~30fps 절전 페이싱 (120/144Hz GPU 낭비 차단)
+
       const loop = (now: number) => {
         if (cancelled) return;
         if (liveRef.current.isActive && !tabHidden) {
-          drawNow();
-          if (showDiagRef.current) {
-            fpsFrames += 1;
-            const elapsed = now - fpsWindowStart;
-            if (elapsed >= 1000) {
-              setFps(Math.round((fpsFrames * 1000) / elapsed));
-              fpsFrames = 0;
-              fpsWindowStart = now;
+          const needFullRate =
+            isDraggingRef.current ||
+            isScrubbingRef.current ||
+            liveRef.current.wx.precip.active ||
+            now < fullRateUntilRef.current;
+
+          if (needFullRate || now - lastDrawnAt >= IDLE_FRAME_INTERVAL_MS) {
+            if (needFullRate && prevWasFullRate && lastDrawnAt > 0) {
+              governorRef.current?.reportActiveFrame(now - lastDrawnAt, now);
+            }
+            drawNow();
+            lastDrawnAt = now;
+            prevWasFullRate = needFullRate;
+            if (showDiagRef.current) {
+              fpsFrames += 1;
+              const elapsed = now - fpsWindowStart;
+              if (elapsed >= 1000) {
+                setFps(Math.round((fpsFrames * 1000) / elapsed));
+                const nextScale = governorRef.current?.resScale ?? 1;
+                setGovScale((prev) => (prev === nextScale ? prev : nextScale));
+                fpsFrames = 0;
+                fpsWindowStart = now;
+              }
             }
           }
         }
@@ -510,6 +552,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           groundElevRef.current = Math.max(0, sampled);
         }
         setDemReady(Boolean(near || far));
+        wakeFullRate(1500);
 
         // 원거리 건물·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT 타일 비동기 로드
         if (!forceRefresh) {
@@ -614,6 +657,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current) return;
         engineRef.current.setBuildings(mesh);
         setBldCount(mesh?.buildingCount ?? 0);
+        wakeFullRate(1500);
       })
       .catch(() => {});
 
@@ -656,7 +700,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const ms = cloudMinuteRef.current;
     const args = Math.abs(ms - baked.ms) <= 1_800_000 ? cloudSceneArgs(ms) : null;
     engineRef.current.setCloudWeather(args ? advanceWebGpuCloudLayers(baked.data, args) : baked.data);
-  }, [cloudSceneArgs]);
+    wakeFullRate(2000);
+  }, [cloudSceneArgs, wakeFullRate]);
   useEffect(() => {
     if (!ready) return undefined;
     let cancelled = false;
@@ -695,6 +740,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       if (e.button !== 0) return;
       dragging = true;
       isDraggingRef.current = true;
+      wakeFullRate(1500);
       lastX = e.clientX;
       lastY = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -702,6 +748,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
     const onPointerMove = (e: PointerEvent) => {
       if (!dragging) return;
+      wakeFullRate(1200);
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
@@ -715,11 +762,13 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       if (!dragging) return;
       dragging = false;
       isDraggingRef.current = false;
+      wakeFullRate(1200);
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     };
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      wakeFullRate(1200);
       const next = camRef.current.fov * (1 + Math.sign(e.deltaY) * 0.08);
       camRef.current.fov = Math.max(15, Math.min(120, next));
     };
@@ -738,7 +787,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       canvas.removeEventListener('pointercancel', onPointerUp);
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, [disableGestures]);
+  }, [disableGestures, wakeFullRate]);
 
   const handleObj: SkyScene3DHandle = {
     takeSnapshot: async (options) => {
@@ -838,6 +887,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const badgeStatus = [
     'WebGPU',
     fps != null ? `${fps}fps` : null,
+    govScale < 0.99 ? `${govScale.toFixed(2)}×` : null,
     lutMs != null ? `LUT ${lutMs}ms` : null,
     demReady ? 'DEM' : null,
     urbanReady ? 'URB' : null,

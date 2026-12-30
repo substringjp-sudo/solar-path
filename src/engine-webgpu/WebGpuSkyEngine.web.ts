@@ -100,9 +100,13 @@ export class WebGpuSkyEngine {
   private sceneHaze: { value: HazeInput | undefined } | null = null;
 
   private depthTexture: MinimalGPUTexture | null = null;
+  private depthView: unknown = null;
   private disposed = false;
   private lastPixelW = 0;
   private lastPixelH = 0;
+  private cachedGeoKey = '';
+  private cachedBiomeMeta: readonly [number, number, number, number] = [0, 0, 0, 2500];
+  private cachedRoofRegion: readonly [number, number, number, number] = [0, 0, 0, 1];
   private uncapturedErrorCount = 0;
   private readonly uncapturedErrorHandler: ((ev: { error?: { message?: string } }) => void) | null = null;
 
@@ -287,7 +291,7 @@ export class WebGpuSkyEngine {
     return this.world.getFarBuildingCount();
   }
 
-  private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthTex: MinimalGPUTexture; hdrView: unknown } {
+  private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthView: unknown; hdrView: unknown } {
     const pixelW = Math.max(2, Math.round(input.width * input.dpr));
     const pixelH = Math.max(2, Math.round(input.height * input.dpr));
     const resized = pixelW !== this.lastPixelW || pixelH !== this.lastPixelH;
@@ -305,13 +309,14 @@ export class WebGpuSkyEngine {
         format: 'depth32float',
         usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
       });
+      this.depthView = this.depthTexture.createView();
     }
-    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH);
+    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH, input.cloudScale ?? 0.5);
     if (resized) {
       this.lastPixelW = pixelW;
       this.lastPixelH = pixelH;
     }
-    return { pixelW, pixelH, depthTex: this.depthTexture, hdrView };
+    return { pixelW, pixelH, depthView: this.depthView, hdrView };
   }
 
   private encodeHdrScene(
@@ -319,7 +324,7 @@ export class WebGpuSkyEngine {
     input: WebGpuSkyFrameInput,
     pixelW: number,
     pixelH: number,
-    depthTex: MinimalGPUTexture,
+    depthView: unknown,
     hdrView: unknown,
     hold?: SkyLightFrame,
   ): { sunAltRad: number; light: SkyLightFrame } {
@@ -410,6 +415,16 @@ export class WebGpuSkyEngine {
     writeHaze(f, FRAME_HAZE_OFFSET, haze);
     this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
 
+    // 위치 기반 생물군계·지붕 권역은 위경도가 바뀔 때만 계산
+    const geoKey = `${input.latitudeDeg.toFixed(3)},${input.longitudeDeg.toFixed(3)}`;
+    if (geoKey !== this.cachedGeoKey) {
+      this.cachedGeoKey = geoKey;
+      const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
+      const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
+      this.cachedBiomeMeta = [b.aridity, b.tropical, b.boreal, treelineM];
+      this.cachedRoofRegion = computeRoofRegion(input.latitudeDeg, input.longitudeDeg);
+    }
+
     // 2) 지형·바다·건물·원거리 도시 월드 유니폼 갱신
     this.world.updateUniforms({
       eyePosM: [0, eyeY, 0],
@@ -435,13 +450,12 @@ export class WebGpuSkyEngine {
       eyeHeightM: input.eyeHeightM,
       viewportHeight: pixelH,
       dpr: input.dpr,
-      biomeMeta: (() => {
-        const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
-        const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
-        return [b.aridity, b.tropical, b.boreal, treelineM] as const;
-      })(),
-      roofRegion: computeRoofRegion(input.latitudeDeg, input.longitudeDeg),
+      biomeMeta: this.cachedBiomeMeta,
+      roofRegion: this.cachedRoofRegion,
     });
+
+    // 2.5) 지형 그림자·하늘 차폐·접지 AO 사전 베이크 (DEM·건물·해 이동 시에만 실행)
+    this.world.encodeShadeBake(encoder, [sunX, sunY, sunZ], input.showBuildings, Boolean(input.interacting));
 
     // 3) 반해상도 볼류메트릭 구름 패스 (HDR 씬 패스 이전)
     const hasClouds = input.showClouds
@@ -489,7 +503,7 @@ export class WebGpuSkyEngine {
         },
       ],
       depthStencilAttachment: {
-        view: depthTex.createView(),
+        view: depthView,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
         depthClearValue: 0.0,
@@ -533,7 +547,7 @@ export class WebGpuSkyEngine {
     if (this.disposed) return;
 
     // 캔버스 크기를 먼저 맞춤 — 스왑체인 텍스처를 얻은 뒤 크기를 바꾸면 그 텍스처가 파괴되어 제출이 실패함
-    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(input);
+    const { pixelW, pixelH, depthView, hdrView } = this.ensureTargets(input);
     let swapView: unknown;
     try {
       swapView = this.context.getCurrentTexture().createView();
@@ -543,7 +557,7 @@ export class WebGpuSkyEngine {
     }
 
     const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
-    const { sunAltRad, light } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
+    const { sunAltRad, light } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthView, hdrView);
     this.light.encodeMeter(encoder, hdrView, light, input.exposureScale);
 
     this.effects.encodePostProcess(encoder, swapView, {
@@ -567,7 +581,7 @@ export class WebGpuSkyEngine {
     if (this.disposed) return null;
     const totalSteps = Math.max(2, Math.min(120, Math.round(req.steps)));
     const firstInput = req.buildFrameInput(0, totalSteps);
-    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(firstInput);
+    const { pixelW, pixelH, depthView, hdrView } = this.ensureTargets(firstInput);
     const { viewA, viewB } = this.effects.ensureAccumTargets(pixelW, pixelH);
 
     let lastSunAltRad = firstInput.sunAltDeg * DEG2RAD;
@@ -581,7 +595,7 @@ export class WebGpuSkyEngine {
       const dstView = step % 2 === 0 ? viewA : viewB;
 
       const encoder = this.device.createCommandEncoder({ label: `ForeScape.LongExpStep${step}` });
-      const { sunAltRad, light } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthTex, hdrView, held);
+      const { sunAltRad, light } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthView, hdrView, held);
       held ??= light;
       lastSunAltRad = sunAltRad;
       this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0);
@@ -644,6 +658,7 @@ export class WebGpuSkyEngine {
     if (this.depthTexture) {
       try { this.depthTexture.destroy(); } catch { /* ignore */ }
       this.depthTexture = null;
+      this.depthView = null;
     }
     try {
       this.frameUniformBuffer.destroy();

@@ -217,15 +217,25 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let elevPx = sampleDemElevM(in.groundXZ);
   let ndotl = max(dot(N, sunDir), 0.0);
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
+  let bakedShade = sampleBakedTerrainShade(in.groundXZ);
+  let useBakedGround = bakedShade.a > 0.5 && abs(in.elevM - elevPx) < 1.5;
   var terrainShadow: f32 = 1.0;
   if (ndotl > 0.001 && sunUpGate > 0.001) {
-    terrainShadow = sampleTerrainSunShadow(in.groundXZ, in.elevM, sunDir, distM);
-    if (terrainShadow > 0.001) {
-      terrainShadow *= sampleBuildingSunShadow(in.groundXZ, in.elevM, sunDir, distM, terrainExtra.bldHeightMeta);
+    if (useBakedGround) {
+      terrainShadow = bakedShade.r;
+    } else {
+      terrainShadow = sampleTerrainSunShadow(in.groundXZ, in.elevM, sunDir, distM);
+      if (terrainShadow > 0.001) {
+        terrainShadow *= sampleBuildingSunShadow(in.groundXZ, in.elevM, sunDir, distM, terrainExtra.bldHeightMeta);
+      }
     }
   }
-  let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, N, distM, 1.0);
-  let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
+  let skyOcc = 1.0;
+  let bldAo = select(
+    sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta),
+    bakedShade.b,
+    bakedShade.a > 0.5,
+  );
   let skyVis = (0.55 + 0.45 * N.y) * skyOcc * bldAo;
   let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
   var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);

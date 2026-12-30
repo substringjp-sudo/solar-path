@@ -58,6 +58,9 @@ export class WebGpuCloudDist {
   /** 지도: 방위각은 이어지고 거리는 끝에서 멈춤 */
   readonly mapSampler: unknown;
   readonly readBuffer: MinimalGPUBuffer;
+  private readonly readData = new Float32Array(CLOUD_DIST_READ.count * 4);
+  private readonly mapData = new Float32Array(CLOUD_DIST.count * 4);
+  private readonly simData = new Float32Array(MACRO_SIM.count * 4);
   private readonly buffers = new Map<string, MinimalGPUBuffer>();
   private readonly values = createCloudDistValues();
   private readonly schedule = createDistBakeSchedule();
@@ -224,7 +227,8 @@ export class WebGpuCloudDist {
     steps.forEach((s, i) => {
       const b = this.buffer(`sim${i}`, MACRO_SIM.count);
       const all = { ...v, uInitMode: s.init ? 1 : 0, uDtHours: s.dtHours, uSimPhase: s.phase, uNudgeAlpha: s.nudge } as Record<string, unknown>;
-      this.device.queue.writeBuffer(b, 0, packUniforms(MACRO_SIM, (k) => all[k], new Float32Array(MACRO_SIM.count * 4)));
+      this.simData.fill(0);
+      this.device.queue.writeBuffer(b, 0, packUniforms(MACRO_SIM, (k) => all[k], this.simData));
       this.draw(enc, 'sim', this.simB!.view, b, {
         uStateTex: [this.simA!.view, this.linear], uNwpPairTex: [this.pair!.view, this.linear], uThermoTex: [(this.thermo ?? this.blank).view, this.linear],
         uDemTex: [(this.dem ?? this.blank).view, this.nearest], uWaveTex: [this.blank.view, this.linear],
@@ -238,7 +242,8 @@ export class WebGpuCloudDist {
     const { u } = this.values;
     (u.uDistBakeSize.value as { set: (a: number, b: number) => void }).set(nt, nr);
     const b = this.buffer(name, CLOUD_DIST.count);
-    this.device.queue.writeBuffer(b, 0, packUniforms(CLOUD_DIST, (k) => u[k]?.value, new Float32Array(CLOUD_DIST.count * 4)));
+    this.mapData.fill(0);
+    this.device.queue.writeBuffer(b, 0, packUniforms(CLOUD_DIST, (k) => u[k]?.value, this.mapData));
     this.draw(enc, 'map', to.view, b, {
       tWeather: [this.tile!.view, this.noiseSampler], tMacro: [(this.simA ?? this.blank).view, this.linear],
       tMacroLut: [(this.lut ?? this.blank).view, this.linear], tNoiseTile: [this.noiseView, this.noiseSampler],
@@ -273,7 +278,8 @@ export class WebGpuCloudDist {
     }
     this.current = step.coarse ? this.coarse : this.fine![step.front];
     (u.uDistBakeV.value as { y: number }).y = step.coarse ? COARSE_NR : DIST_BAKE_NR;
-    this.device.queue.writeBuffer(this.readBuffer, 0, packUniforms(CLOUD_DIST_READ, (k) => u[k]?.value, new Float32Array(CLOUD_DIST_READ.count * 4)));
+    this.readData.fill(0);
+    this.device.queue.writeBuffer(this.readBuffer, 0, packUniforms(CLOUD_DIST_READ, (k) => u[k]?.value, this.readData));
     return this.current!.view;
   }
 

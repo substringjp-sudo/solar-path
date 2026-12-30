@@ -13,6 +13,7 @@ import { PIT_VEC4S, PIT_WGSL } from '../../utils/buildings/roadPits';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { TERRAIN_SHADE_WARP_WGSL } from '../WebGpuTerrainShade.web';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
@@ -46,6 +47,18 @@ ${PIT_WGSL}
 @group(1) @binding(3) var bldHeightTex: texture_2d<f32>;
 @group(1) @binding(4) var cloudHalfTex: texture_2d<f32>;
 @group(1) @binding(5) var deckHeightTex: texture_2d<f32>;
+@group(1) @binding(6) var terrainShadeTex: texture_2d<f32>;
+
+${TERRAIN_SHADE_WARP_WGSL}
+
+// 사전 베이크된 지형 그림자(r)·8방위 하늘 차폐(g)·건물 접지 AO(b)·유효 플래그(a)
+fn sampleBakedTerrainShade(groundXZ: vec2<f32>) -> vec4<f32> {
+  if (max(abs(groundXZ.x), abs(groundXZ.y)) >= 7990.0) {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+  }
+  let uv = clamp(terrainShadeUvOf(groundXZ), vec2<f32>(0.0005), vec2<f32>(0.9995));
+  return textureSampleLevel(terrainShadeTex, linearSamp, uv, 0.0);
+}
 
 // 반사 방향 R 을 현재 카메라 화면 UV 로 투영해 반해상도 구름 버퍼를 샘플링 (premulLight.rgb, trans.a)
 fn sampleReflectedCloud(R: vec3<f32>) -> vec4<f32> {
@@ -994,17 +1007,32 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     let ndotl = max(dot(N, sunDir), 0.0);
     let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
+    let bakedShade = sampleBakedTerrainShade(in.groundXZ);
+    let hasBakedShade = bakedShade.a > 0.5;
     var terrainShadow: f32 = 1.0;
     if (ndotl > 0.001 && sunUpGate > 0.001) {
-      terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
-      if (terrainShadow > 0.001) {
-        terrainShadow *= sampleBuildingSunShadow(in.groundXZ, elevPx, sunDir, distM, terrainExtra.bldHeightMeta);
+      if (hasBakedShade) {
+        terrainShadow = bakedShade.r;
+      } else {
+        terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
+        if (terrainShadow > 0.001) {
+          terrainShadow *= sampleBuildingSunShadow(in.groundXZ, elevPx, sunDir, distM, terrainExtra.bldHeightMeta);
+        }
       }
     }
-    let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny);
+    let paveOccFade = 1.0 - smoothstep(0.25, 0.50, paveAny);
+    let skyOcc = select(
+      sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny),
+      mix(1.0, bakedShade.g, paveOccFade),
+      hasBakedShade,
+    );
     // 수관은 하늘빛 내부 포획, 설원은 높은 되반사 적용
     let skyTrap = mix(1.0, 0.78, surf.forestW * (1.0 - urbanMask) * (1.0 - paveAny));
-    let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
+    let bldAo = select(
+      sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta),
+      bakedShade.b,
+      hasBakedShade,
+    );
     let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc * bldAo;
     let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);

@@ -88,6 +88,8 @@ export interface WebGpuSkyFrameInput {
   /** 설정 "톤 색 유지" */
   toneChroma: boolean;
   interacting?: boolean;
+  /** 구름 반해상도 타깃 배율 (기본 0.5, 가버너가 0.35..0.50 사이로 조절) */
+  cloudScale?: number;
   timeSec: number;
 }
 

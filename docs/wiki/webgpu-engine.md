@@ -2,9 +2,15 @@
 
 Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 WebGL2 엔진이라 기능이 따로 구현됩니다.
 
-갱신: 2026-12-27
+갱신: 2026-12-30
 
 ## 지금 상태
+- **Windows GPU 핵심 성능 최적화 1차(2026-12-30)**:
+  - **지형 그림자·하늘 차폐·접지 AO GPU 사전 베이크(`WebGpuTerrainShade.web.ts`)**: `terrainSea` · `roads`에서 픽셀마다 최대 32회 DEM 읽기 + 9회 AO 샘플을 돌리던 것을 `1024×1024 rgba8unorm` 워프드 맵(중심 ~2.3 m/px ~ ±8 km) 1회 읽기로 대체. DEM/건물 변경 시 즉시, 태양 이동 시 0.015 rad(조작 중 0.035 rad) 양자화 갱신.
+  - **건물 높이맵 GPU 래스터화(`WebGpuSceneWorld.web.ts`)**: 건물 로드 시 메인 스레드를 점유하던 CPU 512² 삼각형 래스터화(`rasterizeBuildingHeightTex`)를 `r16float` 직교 투영 `max`-블렌드 GPU 패스로 이전.
+  - **구름 3D 노이즈 텍스처 베이크 + 빈 공간 스킵(`WebGpuCloudNoise3d.web.ts` · `volumetricClouds.wgsl.ts`)**: 시작 시 1회 컴퓨트 셰이더로 타일 가능 `64³ rgba8unorm` 3D 텍스처(R: 4옥타브 `fbm3`+세부, G: `waveNoise`)를 구워 표본당 40회 해시 연산을 1회 삼선형 읽기로 대체. 저층·중상층 레이마치에 되감기 보호 2× 빈 공간 스킵 추가.
+  - **매 프레임 GPU 바인드그룹·뷰·배열 재할당 제거**: `WebGpuAtmosphereEffects`(공유 명시적 `cloudBindGroupLayout`, `postBindGroup`·`toneData` 캐시), `WebGpuSkyLight`(`stepBindGroups`·`codesBindGroup`·`codesView`·`stepData` 캐시), `WebGpuSkyEngine`(`depthView`·`biomeMeta`·`roofRegion` 캐시), `WebGpuCloudDist`(`readData`·`mapData`·`simData` 재사용).
+  - **동적 해상도 가버너 + 정지 절전 페이싱(`WebGpuGovernor.ts` · `SkySceneWebGPU.web.tsx`)**: 4K/고DPI 백버퍼 화소 상한(2560×1440 ≈ 3.68M px), 활성 프레임 EMA 기반 4단계 해상도(`1.0..0.60`)·구름 배율(`0.50..0.35`) 자동 조절, 정지 시 ~30fps 절전 페이싱(입력·강수 시 즉시 풀 주사율 복귀). `tsc` · `graph` · `verify-cloud-state-contract` · `expo export --platform web` 통과. 실제 Windows Chrome 실측 확인 대기.
 - **공기 뿌염 · 안개 · 강수 통일(2026-12-27)**: 연무 · 안개 양은 앱 `hazeFromObs`(장면 입력 `input.haze`) 그대로(`WebGpuHaze.web.ts`), 흩어지는 식은 앱 GLSL(`hazeLayer.ts` · `groundFog.ts`)을 불러올 때 WGSL 로 옮김(`shaders/airHaze.wgsl.ts`) → 앱 식을 고치면 Windows 도 바뀜. 하늘 · 구름 앞 · 땅 · 건물 · 가로등이 같은 식. 비 · 눈 양과 비율은 `engine/scene/precipitationState.ts` 를 함께 씀. 흩어져 내려온 햇빛은 구름 그늘만큼 줄임. 화면 비교(앱 / 전 / 후): [비 · 눈 · 황사 · 안개 · 맑음](../evidence/webgpu-air-1227.jpg) — 맥 크롬, 55~60 fps. 실제 Windows PC 는 아직.
 - **구름 분포 통일(2026-12-26)**: 구름을 자르고 채우는 식을 앱 GLSL 에서 자동으로 옮긴 WGSL(`tools/webgpu/gen-cloud-wgsl.js` → `shaders/cloudWeather.generated.ts`)로 바꿈. 날씨 채널 → 24 km 타일 → 거시 운량 고리(768 km) + 성장 계산 → 분포 지도(방위 2048 × 거리 512, 0~420 km) 순서와 갱신 주기까지 앱과 같은 코드(`macroInput` · `weatherTileChannels` · `createWeatherSimClock` · `createDistBakeSchedule`)를 쓰고, 구름 셰이더는 지도를 읽기만 함. 같은 값을 넣으면 지도 차이는 평균 0.06/255 이하 · 최대 7(여러 층 · 저층 · 상층 · 비 4장면). **앱 식을 고치면 생성기를 다시 돌릴 것** — 검사 `cloud-wgsl` 이 어긋나면 실패함. 그림 [전 · 후 · 앱](../evidence/webgpu-dist-unify-1226.jpg).
 - **빛 · 그림자 · 노출 통일(2026-12-26)**: 세 가지를 앱과 같은 식 · 같은 값으로 바꿈. 식은 앱 GLSL 한 곳에 있고 WGSL 은 자동 생성(`npm run verify` 의 `cloud-wgsl` 이 어긋남을 잡음).
