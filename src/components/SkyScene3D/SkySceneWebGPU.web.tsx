@@ -256,21 +256,23 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const wx = extractWeatherSnapshot(interpolatedWeather, latDeg, groundElevRef.current, eyeHeightM);
   const climateCacheRef = useRef<{ key: string; value: SurfaceClimate } | null>(null);
   const getSurfaceClimate = useCallback((ms: number, obs: CloudData | undefined): SurfaceClimate => {
-    const key = `${Math.floor(ms / 300_000)}_${latDeg.toFixed(2)}_${lonDeg.toFixed(2)}_${Math.round(groundElevRef.current / 10)}_${obs?.t2mC ?? ''}_${obs?.precipitation ?? ''}_${obs?.snowDepthCm ?? ''}`;
+    const lat = liveRef.current.latDeg;
+    const lon = liveRef.current.lonDeg;
+    const key = `${Math.floor(ms / 300_000)}_${lat.toFixed(2)}_${lon.toFixed(2)}_${Math.round(groundElevRef.current / 10)}_${obs?.t2mC ?? ''}_${obs?.precipitation ?? ''}_${obs?.snowDepthCm ?? ''}`;
     if (climateCacheRef.current?.key === key) return climateCacheRef.current.value;
-    const metars = observationsFor(latDeg, lonDeg) as MetarObs[];
+    const metars = observationsFor(lat, lon) as MetarObs[];
     const metar = metars.length ? nearestStationLatest(metars) : null;
     const value = computeSurfaceClimate({
       date: new Date(ms),
-      latitude: latDeg,
-      longitude: lonDeg,
+      latitude: lat,
+      longitude: lon,
       obsElevM: groundElevRef.current,
       obs: obs ?? null,
       metar,
     });
     climateCacheRef.current = { key, value };
     return value;
-  }, [latDeg, lonDeg]);
+  }, []);
 
   const liveRef = useRef({
     sunAltitude,
@@ -611,7 +613,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     }
   }, [buildFrameInput]);
 
-  // 1) WebGPU 엔진 초기화 · 백그라운드 탭 절전 정지 · 롤링 FPS 측정
+  const drawNowRef = useRef(drawNow);
+  drawNowRef.current = drawNow;
+  const setAppReadyRef = useRef(setAppReady);
+  setAppReadyRef.current = setAppReady;
+
+  // 1) WebGPU 엔진 초기화 · 백그라운드 탭 절전 정지 · 롤링 FPS 측정 (마운트 시 1회만 생성 — 위치/프롭 변경 시 GPUDevice 재생성 금지)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -650,7 +657,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       const cap = getCachedWebGpuCapability();
       if (cap?.adapterName) setAdapterLabel(cap.adapterName);
       setReady(true);
-      setAppReady(true);
+      setAppReadyRef.current(true);
       setVolumetricStatus({
         phase: 'running',
         summary: 'WebGPU',
@@ -678,7 +685,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             if (needFullRate && prevWasFullRate && lastDrawnAt > 0) {
               governorRef.current?.reportActiveFrame(now - lastDrawnAt, now);
             }
-            drawNow();
+            drawNowRef.current();
             lastDrawnAt = now;
             prevWasFullRate = needFullRate;
             if (showDiagRef.current) {
@@ -711,17 +718,38 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       if (rafId) window.cancelAnimationFrame(rafId);
+      setReady(false);
       engineRef.current?.dispose();
       engineRef.current = null;
     };
-  }, [drawNow, setAppReady]);
+  }, []);
 
   // 2) 위치 변경 또는 강제 리로드 시 근거리/원거리 DEM + 도시 도로/하천 마스크 + 근거리/원거리 건물 비동기 로드
   useEffect(() => {
-    if (!ready || !engineRef.current) return undefined;
+    const engine = engineRef.current;
+    if (!ready || !engine) return undefined;
     const ctl = new AbortController();
     let active = true;
     const forceRefresh = cityReloadNonce > 0;
+
+    // 이전 위치의 지형·건물·도로·불빛·캐시를 정리해 새 위치 로드 중 잔상 방지
+    demBundleRef.current = { near: null, far: null };
+    bldPickRef.current = null;
+    horizonCacheRef.current = null;
+    climateCacheRef.current = null;
+    groundElevRef.current = fallbackElevM;
+    setDemReady(false);
+    setUrbanReady(false);
+    setBldCount(0);
+    setFarBldCount(0);
+    engine.setDemPatches(null, null);
+    engine.setBuildings(null);
+    engine.setRoads(null);
+    engine.setUrbanMask(null);
+    engine.setFarCity(null);
+    engine.setFarLamps(null);
+    engine.setFarCityLightPoints(null);
+    wakeFullRate(2500);
 
     const roads = new RoadMeshLoader(mvtBridgeLoader, (mesh) => { if (active) engineRef.current?.setRoads(mesh); });
     let latestSolidRoads: Float32Array | null = null;
