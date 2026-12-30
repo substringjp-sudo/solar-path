@@ -224,7 +224,7 @@ export class WebGpuSkyLight {
     this.spot = Math.exp(Math.log(this.spot) + (Math.log(goal) - Math.log(this.spot)) * (1 - Math.exp(-Math.max(dt, 0.03) / 0.1)));
     return {
       sky, sunScale, physScale: 1 / sunScale,
-      exposure: lamp * Math.max(0.015, Math.min(64, input.exposureScale)) * this.spot,
+      exposure: lamp * Math.max(0.0005, Math.min(64, input.exposureScale)) * this.spot,
       meterW: pl.sunSkyLum / pl.totalPhysLum,
     };
   }
@@ -248,7 +248,7 @@ export class WebGpuSkyLight {
       v.fill(0);
       const set = (k: string, x: number) => { v[u[k][0] * 4] = x; };
       set('uMode', this.resetNext ? 2 : 0);
-      set('uTable', Math.max(1e-4, f.exposure / Math.max(0.015, Math.min(64, exposureScale)) / this.spot));
+      set('uTable', Math.max(1e-4, f.exposure / Math.max(0.0005, Math.min(64, exposureScale)) / this.spot));
       set('uPhysScale', f.physScale); set('uW', f.meterW);
       // 첫 화면은 순응을 기다리지 않고 바로 맞춤
       set('uDt', Math.max(dt, 0.08)); set('uTau', 0.2); set('uK', 1);

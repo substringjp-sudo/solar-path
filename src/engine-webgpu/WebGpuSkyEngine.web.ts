@@ -20,6 +20,7 @@ import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
 import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuCelestialPaths } from './WebGpuCelestialPaths.web';
 import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
 import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
@@ -94,6 +95,7 @@ export class WebGpuSkyEngine {
   private readonly world: WebGpuSceneWorld;
   private readonly effects: WebGpuAtmosphereEffects;
   private readonly light: WebGpuSkyLight;
+  private readonly celestialPaths: WebGpuCelestialPaths;
   private readonly skyPipeline: unknown;
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
@@ -161,6 +163,7 @@ export class WebGpuSkyEngine {
     this.effects = effects;
     this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut, this.effects.cloudShadowView);
     this.light = light;
+    this.celestialPaths = new WebGpuCelestialPaths(this.device, 'rgba16float');
 
     if (typeof this.device.addEventListener === 'function') {
       this.uncapturedErrorHandler = (ev) => {
@@ -545,6 +548,22 @@ export class WebGpuSkyEngine {
 
     this.world.encodeIntoPass(pass, input.showBuildings);
 
+    if (input.showPaths) {
+      this.celestialPaths.encode(pass, {
+        camRight: [rightX, rightY, rightZ],
+        camUp: [upX, upY, upZ],
+        camFwd: [fwdX, fwdY, fwdZ],
+        aspect,
+        tanHalfFovY,
+        latDeg: input.latitudeDeg,
+        lonDeg: input.longitudeDeg,
+        dateMs: input.dateMs,
+        exposure: light.exposure,
+        showSun: input.showSun,
+        showMoon: input.showMoon,
+      });
+    }
+
     if (input.precip.active) {
       const pr = input.precip;
       // 화면에서 보이는 기울기 = 가로 바람 ÷ 떨어지는 속도(비 10.5 · 눈 1.35 m/s)
@@ -680,6 +699,7 @@ export class WebGpuSkyEngine {
     }
     this.effects.dispose();
     this.light.dispose();
+    this.celestialPaths.dispose();
     this.world.dispose();
     this.atmLut.dispose();
     if (this.depthTexture) {

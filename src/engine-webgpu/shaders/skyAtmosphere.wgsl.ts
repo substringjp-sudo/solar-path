@@ -162,6 +162,11 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let mu = clampCosine(rd.y);
   let muS = clampCosine(sunDir.y);
   let nu = clampCosine(dot(rd, sunDir));
+  // WGSL 균일 제어 흐름 규약: 비균일 분기 전에 태양 원반 각거리 미분(fwidth)을 계산
+  let sunChord = length(rd - sunDir);
+  let sunAngRad = 2.0 * asin(clamp(sunChord * 0.5, 0.0, 1.0));
+  let sunPxAng = max(fwidth(sunAngRad), 1e-4);
+
   let hitsGround = rayIntersectsGround(atm, r, mu);
 
   let transmittance = select(
@@ -235,15 +240,16 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   if (!hitsGround) {
     if (showSun) {
-      let sunAngR = atm.solarAndRadius.w;
-      let cosSunR = cos(sunAngR);
-      let dSun = dot(rd, sunDir);
-      if (dSun > cosSunR * 0.9997) {
-        let angDist = acos(clamp(dSun, -1.0, 1.0)) / sunAngR;
-        let discEdge = 1.0 - smoothstep(0.92, 1.06, angDist);
-        let limb = 0.62 + 0.38 * sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
+      // 물리 태양 원반 (GetSolarRadiance = solarIrr / (PI * sunAngR^2)) — f32 정밀도 안전 각거리 + 에딩턴 주연감광 + 픽셀 AA
+      let sunAngR = max(atm.solarAndRadius.w, 0.00465);
+      let angDist = sunAngRad / sunAngR;
+      let aaHalf = max(0.025, (sunPxAng * 0.75) / sunAngR);
+      if (angDist < 1.0 + aaHalf) {
+        let discEdge = 1.0 - smoothstep(1.0 - aaHalf, 1.0 + aaHalf, angDist);
+        let muLimb = sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
+        let limb = 0.40 + 0.60 * muLimb;
         let solarRad = (atm.solarAndRadius.xyz / (PI * sunAngR * sunAngR)) * atm.sunRadToLum.xyz;
-        radiance += solarRad * transmittance * discEdge * limb * 0.00045;
+        radiance += min(solarRad * transmittance * discEdge * limb, vec3<f32>(48000.0));
       }
     }
 

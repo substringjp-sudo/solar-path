@@ -5,6 +5,9 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 갱신: 2026-12-30
 
 ## 지금 상태
+- **물리 태양 원반 · 태양/달 궤도 가이드 리본 추가(2026-12-30)**:
+  - `skyAtmosphere.wgsl.ts`: 기존 레거시 `* 0.00045` 감쇠(11스톱 이상 어두워져 저노출에서도 원형 태양이 안 보이던 원인)를 제거해 물리 태양 복사휘도(`GetSolarRadiance`, fp16 안전 상한 `48000`) + `length(rd - sunDir)` 정밀 각거리 + 에딩턴 주연감광 + 픽셀 AA 가장자리를 적용하고, `WebGpuSkyLight.web.ts` `exposureScale` 하한을 `0.015 → 0.0005`로 확장.
+  - `WebGpuCelestialPaths.web.ts`: WebGL2 `CelestialPathMesh.ts`와 동일한 태양(황금)·달(하늘색) 하루 궤도 가이드 리본(과거 옅음→미래 진함, 현재 원반 비움, 정시 눈금, 방향 화살표 `>`, 지평선 아래 점선, Reverse-Z `d=90 km` 지형·건물 뒤 차폐, `layers.paths` 연동) 구현.
 - **중·원거리 건물 실루엣·3D 랜드마크 승격 수정(2026-12-30)**:
   - `farCity.wgsl.ts`가 `FAR_BLD[0] = 3800 m`로 하드코딩해 1.2~3.8 km 중거리 실루엣을 통째로 버리던 공백을 제거: `@group(1)` 공용 `buildingShadowBindGroup`(`farCityMeta` + `bldHeightTex`)을 `farSilPipeline`에 연결해 `detailEndM` 기반 동적 시작 거리(`~950 m`) 및 근거리 3D 건물 발자국 겹침 차단(`bf_hasDetailBuildingAt` 정합)을 적용.
   - WebGL2 `BuildingFieldShadersFar`와 동일한 최소 화면 각폭 하한(`pxDiam`/`halfRad`/`zoomInv`/`minPxScale`)을 추가해 4~30 km 서브픽셀 실루엣 소실 방지 및 첨탑 폭 보존.

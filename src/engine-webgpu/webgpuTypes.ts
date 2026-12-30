@@ -69,6 +69,8 @@ export interface WebGpuSkyFrameInput {
   showMilkyWay: boolean;
   showClouds: boolean;
   showBuildings: boolean;
+  /** 태양·달 하루 궤도 가이드 리본 표시 여부 */
+  showPaths?: boolean;
   highQuality: boolean;
   nightWindowRate: number;
   nightWindowGlow: number;
