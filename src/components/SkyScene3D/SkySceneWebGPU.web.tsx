@@ -690,8 +690,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         buildingScene: false,
         demBaking: false,
         shadersReady: true,
-        terrainReady: true,
-        buildingsReady: true,
+        terrainReady: false,
+        buildingsReady: false,
       });
 
       let lastDrawnAt = 0;
@@ -819,6 +819,17 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     roads.update(latDeg, lonDeg);
 
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
+    // 첫 로딩 화면 해제 조건: 지형(DEM) + 주변 건물 요청이 끝남(성공/실패 무관) 또는 15초 상한
+    const gate = { dem: false, bld: false };
+    const releaseGate = () => {
+      setVolumetricStatus({ terrainReady: true, buildingsReady: true });
+    };
+    const markGate = (k: 'dem' | 'bld') => {
+      gate[k] = true;
+      if (gate.dem && gate.bld) releaseGate();
+    };
+    const gateTimer = setTimeout(releaseGate, 15000);
+    void demJob.then(() => markGate('dem'), () => markGate('dem'));
     void demJob
       .then(async ({ near, far }) => {
         if (!active || !engineRef.current) return;
@@ -1022,10 +1033,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         nearBldMesh = mesh;
         void applyMergedBuildings();
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => markGate('bld'));
 
     return () => {
       active = false;
+      clearTimeout(gateTimer);
       roads.dispose();
       ctl.abort();
     };
