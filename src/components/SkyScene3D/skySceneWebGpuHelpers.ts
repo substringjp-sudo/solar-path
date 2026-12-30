@@ -2,6 +2,8 @@
  * skySceneWebGpuHelpers.ts — SkySceneWebGPU용 카메라 투영 · 3D 피킹 · HUD 동기화 · 좌표 변환 헬퍼.
  */
 import * as THREE from 'three';
+import { nativeHorizonProfileAsync } from '../../../modules/native-bake';
+import type { WebGpuDemPatchData } from '../../engine-webgpu/webgpuTypes';
 import { curvatureDropM, REFRACTION_K } from '../../utils/earth';
 import { GROUND_BASE_VFOV_DEG } from '../../utils/photo/lensInfo';
 import { groundXZ, type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
@@ -166,6 +168,7 @@ export async function buildHorizonProfileAsync(
   eyeM: number,
   opts: { azStepDeg?: number; distStepM?: number; maxDistM?: number; refractionK?: number } = {},
   signal?: AbortSignal,
+  dem?: { near?: WebGpuDemPatchData | null; far?: WebGpuDemPatchData | null },
 ): Promise<HorizonProfile | null> {
   const azStepDeg = opts.azStepDeg ?? 1;
   const distStepM = opts.distStepM ?? 250;
@@ -173,6 +176,26 @@ export async function buildHorizonProfileAsync(
   const refrK = opts.refractionK ?? REFRACTION_K;
   const nAz = Math.round(360 / azStepDeg);
   const nDist = Math.ceil(maxDistM / distStepM);
+
+  // Web Worker C++ WASM 가속 경로 우선 시도 (메인 스레드 멈춤 0 ms)
+  if (dem && (dem.near || dem.far)) {
+    const toRef = (p?: WebGpuDemPatchData | null) =>
+      p ? { rgba: p.rgba, n: p.size, spanM: p.tileSpanM, obsU: p.observerU, obsV: p.observerV } : null;
+    const wasmCum = await nativeHorizonProfileAsync({
+      fine: toRef(dem.near),
+      far: toRef(dem.far),
+      eyeM,
+      nAz,
+      azStepDeg,
+      nDist,
+      distStepM,
+      maxDistM,
+      refrK,
+    });
+    if (signal?.aborted) return null;
+    if (wasmCum) return { eyeM, nAz, azStepDeg, nDist, distStepM, cum: wasmCum };
+  }
+
   const cum = new Float32Array(nAz * nDist).fill(NO_TERRAIN);
   const maxStep = distStepM / 2;
   const CHUNK_AZ = 24;

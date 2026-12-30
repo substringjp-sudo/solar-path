@@ -7,6 +7,8 @@
  * (생성물: `modules/native-bake/wasm/native_bake_wasm.cjs`)
  */
 
+import { WasmWorkerPool } from './wasmWorkerPool.web';
+
 export interface WasmBakeNativeLike {
   info(): string;
   bench(size: number): Promise<number[]>;
@@ -16,7 +18,9 @@ export interface WasmBakeNativeLike {
   wave(ints: number[], scalars: number[], modes: number[]): Promise<Uint8Array | null>;
   waveBakeProfile(ints: number[], scalars: number[], modes: number[], profile: number[]): Promise<Uint8Array | null>;
   barnesMacro(ints: number[], scalars: number[], samples: number[]): Uint8Array | null;
+  barnesMacroAsync(ints: number[], scalars: number[], samples: number[]): Promise<Uint8Array | null>;
   farSunMap(ints: number[], scalars: number[], ringPts: number[]): Uint8Array | null;
+  farSunMapAsync(ints: number[], scalars: number[], ringPts: number[]): Promise<Uint8Array | null>;
   buildBuildings(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<Uint8Array | null>;
   buildingHeightTex(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Uint8Array | null;
   flattenDemPatch(
@@ -24,19 +28,31 @@ export interface WasmBakeNativeLike {
     waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array,
   ): Promise<Uint8Array | null>;
   horizonProfile(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): Uint8Array | null;
+  horizonProfileAsync(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): Promise<Uint8Array | null>;
   rasterizeUrbanMask(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array): Promise<Uint8Array | null>;
   buildNightTexture(ints: number[], srcBytes: Uint8Array): Uint8Array | null;
+  buildNightTextureAsync(ints: number[], srcBytes: Uint8Array): Promise<Uint8Array | null>;
   buildEarthTerrainMesh(
     ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array,
     posBytes: Uint8Array, idxBytes: Uint8Array,
   ): Uint8Array | null;
+  buildEarthTerrainMeshAsync(
+    ints: number[], vertExag: number, demElevBytes: Uint8Array, lmRgbaBytes: Uint8Array,
+    posBytes: Uint8Array, idxBytes: Uint8Array,
+  ): Promise<Uint8Array | null>;
   bakeGlobalCloudGrid(ints: number[], scalars: number[], samples: number[]): Uint8Array | null;
+  bakeGlobalCloudGridAsync(ints: number[], scalars: number[], samples: number[]): Promise<Uint8Array | null>;
   buildRegionalTerrainMesh(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Uint8Array | null;
+  buildRegionalTerrainMeshAsync(ints: number[], scalars: number[], demRgbaBytes: Uint8Array): Promise<Uint8Array | null>;
   buildGlobalWindAtlas(year: number): Uint8Array | null;
+  buildGlobalWindAtlasAsync(year: number): Promise<Uint8Array | null>;
   connectedSeaMask(size: number, rgbaBytes: Uint8Array): Uint8Array | null;
+  connectedSeaMaskAsync(size: number, rgbaBytes: Uint8Array): Promise<Uint8Array | null>;
   arHorizonProfile(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Uint8Array | null;
+  arHorizonProfileAsync(ints: number[], scalars: number[], fineRgba: Uint8Array, coarseRgba: Uint8Array): Promise<Uint8Array | null>;
   rasterizeUrbanMaskFromPbf(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array): Promise<Uint8Array | null>;
   assimilateMacroRing(ints: number[], scalars: number[], stations: number[], ring: number[]): Uint8Array | null;
+  assimilateMacroRingAsync(ints: number[], scalars: number[], stations: number[], ring: number[]): Promise<Uint8Array | null>;
 }
 
 interface EmscriptenBakeModule {
@@ -110,7 +126,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     return out;
   };
 
-  return {
+  const adapter: WasmBakeNativeLike = {
     info: () => mod.UTF8ToString(mod._wasm_info()),
     bench: async () => [0, 0, 0],
     stratiform: async (S, p) => {
@@ -151,6 +167,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_barnes_macro(ivPtr, scPtr, smPtr)); }
       finally { freeAll(ivPtr, scPtr, smPtr); }
     },
+    barnesMacroAsync: async (ints, scalars, samples) => adapter.barnesMacro(ints, scalars, samples),
     farSunMap: (ints, scalars, ringPts) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -158,6 +175,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_far_sun_map(ivPtr, scPtr, rpPtr)); }
       finally { freeAll(ivPtr, scPtr, rpPtr); }
     },
+    farSunMapAsync: async (ints, scalars, ringPts) => adapter.farSunMap(ints, scalars, ringPts),
     buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
       const scPtr = allocF64(scalars);
       const mPtr = allocU8(metaBytes);
@@ -197,6 +215,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_horizon_profile(ivPtr, scPtr, fiPtr, faPtr)); }
       finally { freeAll(ivPtr, scPtr, fiPtr, faPtr); }
     },
+    horizonProfileAsync: async (ints, scalars, fineRgba, farRgba) => adapter.horizonProfile(ints, scalars, fineRgba, farRgba),
     rasterizeUrbanMask: async (ints, scalars, cmdMetaBytes, cmdCoordsBytes) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -211,6 +230,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_build_night_texture(ivPtr, sPtr)); }
       finally { freeAll(ivPtr, sPtr); }
     },
+    buildNightTextureAsync: async (ints, srcBytes) => adapter.buildNightTexture(ints, srcBytes),
     buildEarthTerrainMesh: (ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes) => {
       const ivPtr = allocI32(ints);
       const dPtr = allocU8(demElevBytes);
@@ -220,6 +240,8 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_build_earth_terrain_mesh(ivPtr, vertExag, dPtr, lPtr, pPtr, iPtr)); }
       finally { freeAll(ivPtr, dPtr, lPtr, pPtr, iPtr); }
     },
+    buildEarthTerrainMeshAsync: async (ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes) =>
+      adapter.buildEarthTerrainMesh(ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes),
     bakeGlobalCloudGrid: (ints, scalars, samples) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -227,6 +249,7 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_bake_global_cloud_grid(ivPtr, scPtr, smPtr)); }
       finally { freeAll(ivPtr, scPtr, smPtr); }
     },
+    bakeGlobalCloudGridAsync: async (ints, scalars, samples) => adapter.bakeGlobalCloudGrid(ints, scalars, samples),
     buildRegionalTerrainMesh: (ints, scalars, demRgbaBytes) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -234,14 +257,18 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_build_regional_terrain_mesh(ivPtr, scPtr, dPtr)); }
       finally { freeAll(ivPtr, scPtr, dPtr); }
     },
+    buildRegionalTerrainMeshAsync: async (ints, scalars, demRgbaBytes) =>
+      adapter.buildRegionalTerrainMesh(ints, scalars, demRgbaBytes),
     buildGlobalWindAtlas: (year) => {
       return readOut(mod._wasm_build_global_wind_atlas(year));
     },
+    buildGlobalWindAtlasAsync: async (year) => adapter.buildGlobalWindAtlas(year),
     connectedSeaMask: (size, rgbaBytes) => {
       const rPtr = allocU8(rgbaBytes);
       try { return readOut(mod._wasm_connected_sea_mask(size, rPtr)); }
       finally { freeAll(rPtr); }
     },
+    connectedSeaMaskAsync: async (size, rgbaBytes) => adapter.connectedSeaMask(size, rgbaBytes),
     arHorizonProfile: (ints, scalars, fineRgba, coarseRgba) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -250,6 +277,8 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_ar_horizon_profile(ivPtr, scPtr, fiPtr, coPtr)); }
       finally { freeAll(ivPtr, scPtr, fiPtr, coPtr); }
     },
+    arHorizonProfileAsync: async (ints, scalars, fineRgba, coarseRgba) =>
+      adapter.arHorizonProfile(ints, scalars, fineRgba, coarseRgba),
     rasterizeUrbanMaskFromPbf: async (ints, scalars, tileMeta, tileBytes) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -266,6 +295,66 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_assimilate_macro_ring(ivPtr, scPtr, stPtr, rgPtr)); }
       finally { freeAll(ivPtr, scPtr, stPtr, rgPtr); }
     },
+    assimilateMacroRingAsync: async (ints, scalars, stations, ring) =>
+      adapter.assimilateMacroRing(ints, scalars, stations, ring),
+  };
+  return adapter;
+}
+
+function createPoolBackedAdapter(
+  pool: WasmWorkerPool,
+  getSync: () => WasmBakeNativeLike | null,
+): WasmBakeNativeLike {
+  return {
+    info: () => pool.info(),
+    bench: async () => [0, 0, 0],
+    stratiform: (S, p) => pool.call('stratiform', [S, p]),
+    cirrus: (S, p) => pool.call('cirrus', [S, p]),
+    bakeWeather: (S, scalars, layerSpecs) => pool.call('bakeWeather', [S, scalars, layerSpecs]),
+    wave: (ints, scalars, modes) => pool.call('wave', [ints, scalars, modes]),
+    waveBakeProfile: (ints, scalars, modes, profile) => pool.call('waveBakeProfile', [ints, scalars, modes, profile]),
+    barnesMacro: (ints, scalars, samples) => getSync()?.barnesMacro(ints, scalars, samples) ?? null,
+    barnesMacroAsync: (ints, scalars, samples) => pool.call('barnesMacro', [ints, scalars, samples]),
+    farSunMap: (ints, scalars, ringPts) => getSync()?.farSunMap(ints, scalars, ringPts) ?? null,
+    farSunMapAsync: (ints, scalars, ringPts) => pool.call('farSunMap', [ints, scalars, ringPts]),
+    buildBuildings: (elemCount, scalars, metaBytes, coordBytes) =>
+      pool.call('buildBuildings', [elemCount, scalars, metaBytes, coordBytes]),
+    buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>
+      getSync()?.buildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes) ?? null,
+    flattenDemPatch: (ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes) =>
+      pool.call('flattenDemPatch', [ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes]),
+    horizonProfile: (ints, scalars, fineRgba, farRgba) =>
+      getSync()?.horizonProfile(ints, scalars, fineRgba, farRgba) ?? null,
+    horizonProfileAsync: (ints, scalars, fineRgba, farRgba) =>
+      pool.call('horizonProfile', [ints, scalars, fineRgba, farRgba]),
+    rasterizeUrbanMask: (ints, scalars, cmdMetaBytes, cmdCoordsBytes) =>
+      pool.call('rasterizeUrbanMask', [ints, scalars, cmdMetaBytes, cmdCoordsBytes]),
+    buildNightTexture: (ints, srcBytes) => getSync()?.buildNightTexture(ints, srcBytes) ?? null,
+    buildNightTextureAsync: (ints, srcBytes) => pool.call('buildNightTexture', [ints, srcBytes]),
+    buildEarthTerrainMesh: (ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes) =>
+      getSync()?.buildEarthTerrainMesh(ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes) ?? null,
+    buildEarthTerrainMeshAsync: (ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes) =>
+      pool.call('buildEarthTerrainMesh', [ints, vertExag, demElevBytes, lmRgbaBytes, posBytes, idxBytes]),
+    bakeGlobalCloudGrid: (ints, scalars, samples) => getSync()?.bakeGlobalCloudGrid(ints, scalars, samples) ?? null,
+    bakeGlobalCloudGridAsync: (ints, scalars, samples) => pool.call('bakeGlobalCloudGrid', [ints, scalars, samples]),
+    buildRegionalTerrainMesh: (ints, scalars, demRgbaBytes) =>
+      getSync()?.buildRegionalTerrainMesh(ints, scalars, demRgbaBytes) ?? null,
+    buildRegionalTerrainMeshAsync: (ints, scalars, demRgbaBytes) =>
+      pool.call('buildRegionalTerrainMesh', [ints, scalars, demRgbaBytes]),
+    buildGlobalWindAtlas: (year) => getSync()?.buildGlobalWindAtlas(year) ?? null,
+    buildGlobalWindAtlasAsync: (year) => pool.call('buildGlobalWindAtlas', [year]),
+    connectedSeaMask: (size, rgbaBytes) => getSync()?.connectedSeaMask(size, rgbaBytes) ?? null,
+    connectedSeaMaskAsync: (size, rgbaBytes) => pool.call('connectedSeaMask', [size, rgbaBytes]),
+    arHorizonProfile: (ints, scalars, fineRgba, coarseRgba) =>
+      getSync()?.arHorizonProfile(ints, scalars, fineRgba, coarseRgba) ?? null,
+    arHorizonProfileAsync: (ints, scalars, fineRgba, coarseRgba) =>
+      pool.call('arHorizonProfile', [ints, scalars, fineRgba, coarseRgba]),
+    rasterizeUrbanMaskFromPbf: (ints, scalars, tileMeta, tileBytes) =>
+      pool.call('rasterizeUrbanMaskFromPbf', [ints, scalars, tileMeta, tileBytes]),
+    assimilateMacroRing: (ints, scalars, stations, ring) =>
+      getSync()?.assimilateMacroRing(ints, scalars, stations, ring) ?? null,
+    assimilateMacroRingAsync: (ints, scalars, stations, ring) =>
+      pool.call('assimilateMacroRing', [ints, scalars, stations, ring]),
   };
 }
 
@@ -281,26 +370,43 @@ export function getWasmNativeBake(): WasmBakeNativeLike | null {
  * Emscripten WASM 모듈(`native_bake_wasm.cjs`)을 비동기로 로드해 활성화합니다.
  * 빌드되지 않았거나 React Native 네이티브 환경이면 null을 반환합니다.
  */
+async function loadMainThreadAdapter(
+  factoryOverride?: () => Promise<EmscriptenBakeModule>,
+): Promise<WasmBakeNativeLike | null> {
+  try {
+    let factory = factoryOverride;
+    if (!factory) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const loaded = require('./native_bake_wasm.cjs');
+      factory = typeof loaded === 'function' ? loaded : loaded?.default;
+    }
+    if (typeof factory !== 'function') return null;
+    const mod = await factory();
+    return createAdapter(mod);
+  } catch {
+    return null;
+  }
+}
+
 export function initNativeBakeWasm(
   factoryOverride?: () => Promise<EmscriptenBakeModule>,
 ): Promise<WasmBakeNativeLike | null> {
   if (cachedAdapter) return Promise.resolve(cachedAdapter);
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    try {
-      let factory = factoryOverride;
-      if (!factory) {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const loaded = require('./native_bake_wasm.cjs');
-        factory = typeof loaded === 'function' ? loaded : loaded?.default;
+    // 브라우저 환경에서는 Web Worker WASM 풀을 우선 기동해 모든 비동기 C++ 커널을 메인 스레드 밖에서 병렬 실행
+    if (!factoryOverride) {
+      const pool = await WasmWorkerPool.create();
+      if (pool) {
+        let syncFallback: WasmBakeNativeLike | null = null;
+        // 동기 호출자(connectedSeaMask·barnesMacro 등) 호환을 위해 메인 스레드 인스턴스는 백그라운드 지연 로드
+        void loadMainThreadAdapter().then((a) => { syncFallback = a; });
+        cachedAdapter = createPoolBackedAdapter(pool, () => syncFallback);
+        return cachedAdapter;
       }
-      if (typeof factory !== 'function') return null;
-      const mod = await factory();
-      cachedAdapter = createAdapter(mod);
-      return cachedAdapter;
-    } catch {
-      return null;
     }
+    cachedAdapter = await loadMainThreadAdapter(factoryOverride);
+    return cachedAdapter;
   })();
   return initPromise;
 }

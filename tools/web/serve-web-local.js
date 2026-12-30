@@ -170,6 +170,20 @@ async function handleApi(req, res, parsedUrl) {
 function serveStatic(req, res, parsedUrl) {
   let relPath = decodeURIComponent(parsedUrl.pathname);
   if (relPath === '/') relPath = '/index.html';
+  if (relPath === '/wasm/native_bake_wasm.js') {
+    const distWasm = path.join(DIST_DIR, 'wasm', 'native_bake_wasm.js');
+    const srcWasm = path.join(ROOT, 'modules', 'native-bake', 'wasm', 'native_bake_wasm.cjs');
+    const wasmFile = fs.existsSync(distWasm) ? distWasm : srcWasm;
+    if (fs.existsSync(wasmFile)) {
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(wasmFile).pipe(res);
+      return;
+    }
+  }
   const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
   let filePath = path.join(DIST_DIR, safePath);
 

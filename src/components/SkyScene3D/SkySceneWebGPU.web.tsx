@@ -775,7 +775,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
         const ground0 = groundElevRef.current;
         const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
-        const profile = await buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal);
+        const profile = await buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal, { near, far });
         if (!active || !engineRef.current || !profile) return;
         horizonCacheRef.current = { key: `${latDeg.toFixed(4)}_${lonDeg.toFixed(4)}_${Math.round(eyeM)}`, prof: profile };
         const nightPatchPromise = ensureNightPatch(latDeg, lonDeg);

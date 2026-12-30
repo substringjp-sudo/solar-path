@@ -30,6 +30,12 @@ if [ -d "node_modules/@takram/three-atmosphere/assets" ]; then
   cp node_modules/@takram/three-atmosphere/assets/*.bin "$OUT_DIR/assets/" 2>/dev/null || true
 fi
 
+# Web Worker WASM 병렬 풀용 C++ WASM 바이너리 복사 (/wasm/native_bake_wasm.js)
+if [ -f "modules/native-bake/wasm/native_bake_wasm.cjs" ]; then
+  mkdir -p "$OUT_DIR/wasm"
+  cp modules/native-bake/wasm/native_bake_wasm.cjs "$OUT_DIR/wasm/native_bake_wasm.js"
+fi
+
 # public/index.html(정적 랜딩 페이지)이 덮어쓰지 않도록 웹 앱 전용 index.html 생성
 BUNDLE_JS="$(ls "$OUT_DIR/_expo/static/js/web/" | grep -E '^index-.*\.js$' | head -1)"
 if [ -z "$BUNDLE_JS" ]; then
