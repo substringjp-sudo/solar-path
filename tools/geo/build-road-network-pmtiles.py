@@ -2394,7 +2394,7 @@ def _extract_from_pbf(
     juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat, exact=True)
     raw_edges.clear()
     gc.collect()
-    road_lanes.align(edges, ref_lat)
+    road_lanes.align(edges, ref_lat, juncs)
     _thin_ground(edges, ref_lat)
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)

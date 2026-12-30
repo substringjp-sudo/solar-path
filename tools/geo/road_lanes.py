@@ -9,6 +9,7 @@ road_lanes.py — 갈라지고 합쳐지는 자리의 차로 맞춤. build-road-
 from __future__ import annotations
 
 import bisect
+import dataclasses
 import math
 from collections import defaultdict
 from typing import Dict, List, Sequence, Tuple
@@ -392,7 +393,7 @@ class _Line:
         return math.copysign(math.sqrt(best), sg)
 
 
-def align(edges: list, ref_lat: float) -> None:
+def align(edges: list, ref_lat: float, juncs: list) -> None:
     """높이까지 풀린 엣지의 평면 자리를 옮깁니다(제자리에서 고침).
 
     갈래는 모두 갈림점에서 멀어지는 쪽으로 봅니다((엣지, 시작이 갈림점인가)). 갈래 수에 상관없이 왼쪽부터 세워 차로 자리를 나눠 줍니다."""
@@ -665,7 +666,10 @@ def align(edges: list, ref_lat: float) -> None:
     for a in aux:
         if id(a) not in done:
             _merge_lane(edges, a, ml, mo, ext, None)
-    for (i, start), pts, lifts in ext:
+    for (i, start), parts in ext:
+        if not _add_tail(edges, juncs, i, start, parts):
+            continue
+        pts, lifts, _ = parts[0]
         e = edges[i]
         e.pts = pts[::-1] + e.pts if start else e.pts + pts
         if e.lifts is not None:
@@ -784,7 +788,7 @@ def _merge_lane(edges, a: dict, ml: float, mo: float, ext: list, full) -> bool:
     same = [x for x in a["trunk"]]
     for z, (i, _) in enumerate(same):
         e = edges[i]
-        if (e.flags ^ r.flags) & BAKED or (e.layer < 0) != (r.layer < 0):
+        if (e.layer < 0) != (r.layer < 0) or (e.layer < 0 and (e.flags ^ r.flags) & BAKED):
             same = same[:z]
             break
     if not same or (full is not None and len(same) < len(a["trunk"])):
@@ -793,7 +797,7 @@ def _merge_lane(edges, a: dict, ml: float, mo: float, ext: list, full) -> bool:
     reach = total if full is not None else min(AUX_M, total)
     if reach < 4.0:
         return False
-    pts, lifts, run, prev = [], [], 0.0, None
+    parts, run, prev = [], 0.0, None   # 본선이 땅에서 상판으로(또는 거꾸로) 바뀔 때마다 나눔
     for z, (i, st) in enumerate(same):
         e = edges[i]
         q = list(range(len(e.pts))) if st else list(range(len(e.pts) - 1, -1, -1))
@@ -813,15 +817,41 @@ def _merge_lane(edges, a: dict, ml: float, mo: float, ext: list, full) -> bool:
             f = f * f * (3 - 2 * f)
             d = a["sg"] * (a["off0"] + ((a["off1"] if full is None else full) - a["off0"]) * f)
             # sg 는 갈림점에서 램프 쪽으로 볼 때의 오른쪽 — 본선으로는 등지고 가므로 뒤집힘
-            pts.append((p[0] + d * tx / l / ml, p[1] - d * ty / l / mo, *p[2:]))
-            lifts.append(e.lifts[k] if e.lifts else 0.0)
-            if run >= reach:
+            if not parts or (parts[-1][2].flags ^ e.flags) & BAKED:
+                parts.append(([], [], e))
+            parts[-1][0].append((p[0] + d * tx / l / ml, p[1] - d * ty / l / mo, *p[2:]))
+            parts[-1][1].append(e.lifts[k] if e.lifts else 0.0)
+            if full is None and run >= reach:   # 다음 분기까지 잇는 차로는 갈림점까지 다 감
                 break
-        if run >= reach:
+        if full is None and run >= reach:
             break
-    if pts:
-        ext.append((a["ramp"], pts, lifts))
-    return bool(pts)
+    if parts:
+        ext.append((a["ramp"], parts))
+    return bool(parts)
+
+
+def _add_tail(edges, juncs, i: int, start: bool, parts: list) -> bool:
+    """램프와 종류(땅 · 상판)가 다른 본선 옆에서는 본선과 같은 종류의 새 길로 이음(상판으로 땅 위를 덮으면 지형이 뚫고 나옴).
+    첫 조각이 램프와 같은 종류라 램프에 그대로 붙이면 되는가를 돌려줌."""
+    r = edges[i]
+    own = not (parts[0][2].flags ^ r.flags) & BAKED
+    last = parts[0][0][-1] if own else r.pts[0 if start else -1]
+    n, prev = r.u_node if start else r.v_node, r
+    for pts, lifts, t in parts[1 if own else 0:]:
+        mid = len(juncs)
+        juncs.append(type(juncs[n])(lat=last[0], lon=last[1], elev_m=last[2], degree=2))
+        deck = t.flags & BAKED
+        q, li = [last, *pts], [lifts[0], *lifts] if deck else [0.0] * (len(pts) + 1)
+        e = dataclasses.replace(
+            r, u_node=mid, v_node=n, flags=r.flags & ~(BAKED | BRIDGE) | t.flags & (BAKED | BRIDGE),
+            layer=t.layer, bridge_struct=0, pts=q, lifts=li, banks_deg=[0.0] * len(q))
+        if start:
+            e.pts, e.lifts, e.u_node, e.v_node, prev.u_node = q[::-1], li[::-1], n, mid, mid
+        else:
+            prev.v_node = mid
+        edges.append(e)
+        prev, last = e, pts[-1]
+    return own
 
 
 def _len(pts, ml: float, mo: float) -> float:
