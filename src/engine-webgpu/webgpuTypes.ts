@@ -69,6 +69,8 @@ export interface WebGpuSkyFrameInput {
   showMilkyWay: boolean;
   showClouds: boolean;
   showBuildings: boolean;
+  /** 태양·달 하루 궤도 가이드 리본 표시 여부 */
+  showPaths?: boolean;
   highQuality: boolean;
   nightWindowRate: number;
   nightWindowGlow: number;
@@ -88,6 +90,21 @@ export interface WebGpuSkyFrameInput {
   /** 설정 "톤 색 유지" */
   toneChroma: boolean;
   interacting?: boolean;
+  /** 구름 반해상도 타깃 배율 (기본 0.5, 가버너가 0.35..0.50 사이로 조절) */
+  cloudScale?: number;
+  /** 지표 기후(적설·설선·강수 젖음·계절·생물군계, computeSurfaceClimate) */
+  snowCover?: number;
+  snowLineM?: number;
+  snowBeltM?: number;
+  snowLatSign?: number;
+  rainWetness?: number;
+  seasonPhase?: number;
+  temperateFactor?: number;
+  /** 스타일라이즈드 바닥(단색 면 + IGN 디더 경계 + 셀 셰이딩, TERRAIN_LOOK.stylized) */
+  stylizedGround?: boolean;
+  /** 로드된 씬 원점 기준 눈 수평 이동 오프셋(동쪽 +X, 남쪽 +Z, m) */
+  eyeEastM?: number;
+  eyeSouthM?: number;
   timeSec: number;
 }
 
@@ -183,6 +200,8 @@ export interface MinimalGPUDevice {
   createBindGroup: (descriptor: Record<string, unknown>) => unknown;
   createRenderPipeline: (descriptor: Record<string, unknown>) => unknown;
   createComputePipeline: (descriptor: Record<string, unknown>) => unknown;
+  createRenderPipelineAsync?: (descriptor: Record<string, unknown>) => Promise<unknown>;
+  createComputePipelineAsync?: (descriptor: Record<string, unknown>) => Promise<unknown>;
   createCommandEncoder: (descriptor?: Record<string, unknown>) => MinimalGPUCommandEncoder;
   pushErrorScope?: (filter: 'validation' | 'out-of-memory' | 'internal') => void;
   popErrorScope?: () => Promise<{ message?: string } | null>;

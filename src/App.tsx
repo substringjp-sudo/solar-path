@@ -126,7 +126,7 @@ function AppContent() {
   const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
 
-  const [isSplashDismissed, setIsSplashDismissed] = React.useState(() => Platform.OS === 'web');
+  const [isSplashDismissed, setIsSplashDismissed] = React.useState(false);
   const lastFrameUri = useStartupLastFrameUri(), isAppReady = useCelestialStore(s => s.isAppReady);
   const loading = useAppLoadingProgress(false, !isSplashDismissed);
   const [splashTimedOut, setSplashTimedOut] = React.useState(false);
@@ -134,7 +134,10 @@ function AppContent() {
   const coreSceneReady = loading.coreReady || (Boolean(lastFrameUri) && isAppReady && loading.vol.summary != null && !loading.vol.buildingScene);
   React.useEffect(() => { if (loading.startupDone) return; const id = setTimeout(() => setSplashTimedOut(true), STARTUP_LOADING_CAP_MS); return () => clearTimeout(id); }, [loading.startupDone]);
   React.useEffect(() => { if (!coreSceneReady || loading.assetsReady || isSplashDismissed) return; const id = setTimeout(() => setAssetsTimedOut(true), STARTUP_ASSETS_CAP_MS); return () => clearTimeout(id); }, [coreSceneReady, loading.assetsReady, isSplashDismissed]);
-  const splashReady = loading.startupDone || splashTimedOut || (coreSceneReady && (loading.assetsReady || assetsTimedOut));
+  const splashReady = Platform.OS === 'web'
+    // 웹: 위치 프리로드(수 초~십수 초)를 기다리지 않고 3D 첫 프레임 + 지형·건물 요청 완료 시점에 로딩창을 걷습니다.
+    ? (isAppReady && loading.assetsReady) || splashTimedOut
+    : loading.startupDone || splashTimedOut || (coreSceneReady && (loading.assetsReady || assetsTimedOut));
   React.useEffect(() => { if (loading.startupDone) perfMark('앱:시작 로딩 완료(startupDone)', { stage: loading.stage }); }, [loading.startupDone]);
   React.useEffect(() => {
     if (splashTimedOut && !loading.startupDone) {
@@ -142,7 +145,7 @@ function AppContent() {
     }
   }, [splashTimedOut, loading.startupDone]);
 
-  const splashFadeAnim = React.useRef(new Animated.Value(Platform.OS === 'web' ? 0 : 1)).current;
+  const splashFadeAnim = React.useRef(new Animated.Value(1)).current;
   React.useEffect(() => {
     if (Platform.OS === 'web') setStartupPrewarmBoost(false);
   }, []);

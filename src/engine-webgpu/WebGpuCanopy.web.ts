@@ -6,6 +6,7 @@ import { CANOPY_FAR_M } from '../engine/scene/terrainCanopyShellGlsl';
 import type { ViewWedge } from '../utils/terrain/viewCells';
 import { buildRadialTerrainMesh, drawRadialMesh } from './WebGpuTerrainMesh.web';
 import { CANOPY_SHELL_WGSL } from './shaders/canopyShell.wgsl';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import { GPU_BUFFER_USAGE, GPU_SHADER_STAGE, GPU_TEXTURE_USAGE, type MinimalGPUBuffer, type MinimalGPUDevice, type MinimalGPURenderPassEncoder, type MinimalGPUTexture } from './webgpuTypes';
 
 const SPOKES = 256;
@@ -51,7 +52,7 @@ export class WebGpuCanopy {
     if (!data || mine !== this.job) return;
     const crown = await crownTile();
     if (mine !== this.job) return;
-    if (!this.pipeline) this.create(crown);
+    if (!this.crown) this.create(crown);
     this.cover = this.texture('Cover', 'r8unorm', COVER_SIZE, COVER_SIZE * 2, [data], 1);
     this.group = this.device.createBindGroup({
       label: 'ForeScape.CanopyBindGroup',
@@ -97,14 +98,14 @@ export class WebGpuCanopy {
     this.count = mesh.indexCount;
 
     const module = device.createShaderModule({ label: 'ForeScape.CanopyWGSL', code: CANOPY_SHELL_WGSL });
-    this.pipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.CanopyPipeline',
       layout: device.createPipelineLayout({ label: 'ForeScape.CanopyPipelineLayout', bindGroupLayouts: [this.worldLayout, this.layout] }),
       vertex: { module, entryPoint: 'vsCanopy', buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] }] },
       fragment: { module, entryPoint: 'fsCanopy', targets: [{ format: this.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
+    }).then((p) => { this.pipeline = p; });
   }
 
   encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown, wedge: ViewWedge): void {

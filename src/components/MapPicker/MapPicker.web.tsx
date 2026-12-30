@@ -48,6 +48,7 @@ interface WebSlippyMapProps {
   borderColor: string;
   isLocating: boolean;
   onChangeCenter: (lat: number, lon: number) => void;
+  onDragStateChange?: (dragging: boolean) => void;
   onLocateMe: () => void;
 }
 
@@ -59,6 +60,7 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
   borderColor,
   isLocating,
   onChangeCenter,
+  onDragStateChange,
   onLocateMe,
 }) => {
   const [zoom, setZoom] = useState(12);
@@ -92,7 +94,14 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
 
   const handlePointerDown = (e: any) => {
     dragRef.current = { startX: e.clientX, startY: e.clientY, worldX: centerWorld.x, worldY: centerWorld.y, zoom };
+    onDragStateChange?.(true);
     e.currentTarget?.setPointerCapture?.(e.pointerId);
+  };
+
+  const endDrag = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    onDragStateChange?.(false);
   };
 
   const handlePointerMove = (e: any) => {
@@ -118,8 +127,8 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={() => { dragRef.current = null; }}
-        onPointerCancel={() => { dragRef.current = null; }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
         onWheel={handleWheel}
         style={{ position: 'absolute', inset: 0, backgroundColor: '#0B1220', cursor: 'grab', overflow: 'hidden', touchAction: 'none' }}
       >
@@ -238,19 +247,35 @@ export const MapPicker = ({
   const [saveName, setSaveName] = useState('');
   const [isLocating, setIsLocating] = useState(false);
   const [isEditingCoords, setIsEditingCoords] = useState(false);
+  const [isDraggingMap, setIsDraggingMap] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setIsDraggingMap(false);
+      return;
+    }
     setLatInput((location?.coords?.latitude ?? 37.5665).toFixed(6));
     setLonInput((location?.coords?.longitude ?? 126.978).toFixed(6));
     setIsEditingCoords(false);
+    setIsDraggingMap(false);
     setNotice(null);
   }, [visible, location]);
 
   const parsedLat = useMemo(() => (Number.isFinite(parseFloat(latInput)) ? parseFloat(latInput) : 37.5665), [latInput]);
   const parsedLon = useMemo(() => (Number.isFinite(parseFloat(lonInput)) ? parseFloat(lonInput) : 126.978), [lonInput]);
-  const pickedAdminName = useAdministrativeArea(parsedLat, parsedLon, language);
+  // 드래그 중에는 중간 좌표의 역지오코딩 요청을 생략하고, 손을 놓는 즉시(debounce 0 ms) 목적지 행정구역을 조회
+  const [settledCoords, setSettledCoords] = useState<{ lat: number; lon: number }>({ lat: parsedLat, lon: parsedLon });
+  useEffect(() => {
+    if (!visible || isDraggingMap) return;
+    setSettledCoords({ lat: parsedLat, lon: parsedLon });
+  }, [visible, isDraggingMap, parsedLat, parsedLon]);
+  const pickedAdminName = useAdministrativeArea(
+    visible ? settledCoords.lat : undefined,
+    visible ? settledCoords.lon : undefined,
+    language,
+    { debounceMs: isEditingCoords ? 220 : 0 },
+  );
 
   const isDesktop = winW >= 768;
   const modalH = Math.min(Math.round(winH * 0.86), 740);
@@ -351,6 +376,7 @@ export const MapPicker = ({
                     setLatInput(la.toFixed(6));
                     setLonInput(lo.toFixed(6));
                   }}
+                  onDragStateChange={setIsDraggingMap}
                   onLocateMe={handleCurrentLocation}
                 />
                 <ChamferBorder strokeWidth={2} bevel="inset" color={tint(color.text, 0.22)} />

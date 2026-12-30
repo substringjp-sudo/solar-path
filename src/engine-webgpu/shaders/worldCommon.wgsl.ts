@@ -317,12 +317,12 @@ fn computeBrunetonLightingBase(worldPos: vec3<f32>, elevM: f32) -> LightingPair 
     sunIrr *= f.dirT;
   }
 
-  // 야간 달빛 + 별빛/대기광 + 도심 광공해 바운스 (ACES + 노출 48.0 기준 실루엣·도심 가시성 확보)
+  // 야간 달빛 + 별빛/대기광 + 도심 광공해 바운스 (WebGL2 STARLIGHT_SKY_COLOR 색비 정합)
   let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, world.sun.w);
   let moonUp = smoothstep(-0.02, 0.12, world.moon.y) * world.moon.w;
   let cityGlowW = clamp(world.building.y, 0.0, 1.0);
-  let starAmb = vec3<f32>(0.0065, 0.0090, 0.0145);
-  let moonAmb = vec3<f32>(0.0095, 0.0130, 0.0205) * moonUp;
+  let starAmb = vec3<f32>(0.0085, 0.0098, 0.0128);
+  let moonAmb = vec3<f32>(0.0120, 0.0138, 0.0170) * moonUp;
   let cityAmb = vec3<f32>(0.0120, 0.0090, 0.0062) * cityGlowW;
   let nightAmbient = (starAmb + moonAmb + cityAmb) * nightW;
 

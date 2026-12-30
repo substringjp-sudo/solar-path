@@ -1,6 +1,6 @@
 /** canopyShell.wgsl.ts — 숲 덮개의 WGSL. 걷기 · 나무갓 · 색은 `engine/scene/terrainCanopyShellGlsl.ts` 와 같은 식 · 같은 타일입니다. */
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
-import { FOREST_PALETTE_WGSL, FOREST_WGSL_GAIN } from '../../engine/scene/forestPaletteGlsl';
+import { FOREST_PALETTE_WGSL } from '../../engine/scene/forestPaletteGlsl';
 import { CANOPY_FAR_M, CANOPY_NEAR_M } from '../../engine/scene/terrainCanopyShellGlsl';
 import { COVER_HALF_FAR_M, COVER_HALF_NEAR_M, COVER_SIZE, CROWN_TILE_M, CROWN_TILE_SIZE } from '../../utils/terrain/canopyField';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
@@ -44,22 +44,23 @@ struct CanopyVsOut {
 };
 
 @vertex
-fn vsCanopy(@location(0) g: vec2<f32>) -> CanopyVsOut {
+fn vsCanopy(@location(0) local: vec2<f32>) -> CanopyVsOut {
   var out: CanopyVsOut;
-  let d = max(length(g), 0.001);
+  let g = local + world.eye.xz;   // 격자는 눈을 따라감
+  let d = max(length(local), 0.001);
   let r = max(9.0, d * 0.018);
   let cover = max(csCover(g), max(max(csCover(g + vec2<f32>(r, 0.0)), csCover(g - vec2<f32>(r, 0.0))), max(csCover(g + vec2<f32>(0.0, r)), csCover(g - vec2<f32>(0.0, r)))));
   let h = sampleDemElevM(g);
-  let dir = g / d;
+  let dir = local / d;
   let side = vec2<f32>(-dir.y, dir.x);
   let e = max(10.0, d * 0.02);
   let ahead = vec4<f32>(sampleDemElevM(g + dir * 20.0), sampleDemElevM(g + dir * 50.0), sampleDemElevM(g + dir * 110.0), sampleDemElevM(g + dir * 240.0)) - h;
   let sR = (h + ahead.x - sampleDemElevM(g - dir * 20.0)) / 40.0;
   let sS = (sampleDemElevM(g + side * e) - sampleDemElevM(g - side * e)) / (2.0 * e);
   let grad = dir * sR + side * sS;
-  let bio = clamp(terrainExtra.biomeMeta.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
-  let treeline = clamp(terrainExtra.biomeMeta.w, 650.0, 3200.0);
-  var tall = 16.0 * clamp((1.0 + bio.y * 0.6) * (1.0 - bio.z * 0.2) * (1.0 - bio.x * 0.65), 0.3, 1.6)
+  let bio = clamp(terrainExtra.biomeMeta, vec4<f32>(0.0), vec4<f32>(1.0));   // x 건조 · y 화산 · z 열대 · w 아한대
+  let treeline = clamp(terrainExtra.climateSnow.y - 350.0, 950.0, 2600.0);
+  var tall = 16.0 * clamp((1.0 + bio.z * 0.6) * (1.0 - bio.w * 0.2) * (1.0 - bio.x * 0.65), 0.3, 1.6)
            * mix(1.0, 0.25, smoothstep(treeline - 350.0, treeline + 150.0, h))
            * (1.0 - smoothstep(1.1, 1.8, length(grad))) * smoothstep(1.5, 5.0, h);
   let slant = length(vec2<f32>(d, world.eye.y - h));
@@ -99,7 +100,7 @@ struct CanopyFsOut { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: 
 @fragment
 fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   if (in.shell.x < 0.25) { discard; }
-  let d = length(in.groundXZ);
+  let d = length(in.groundXZ - world.eye.xz);
   let rd = normalize(in.worldPos - world.eye.xyz);
   let flatLen = max(length(rd.xz), 1e-4);
   let e = rd.xz / flatLen;
@@ -108,7 +109,7 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   ray.lift = in.shell.x;
   ray.tall = in.shell.y;
   // 땅이 둥글게 가라앉는 몫만큼 시선이 땅에서 뜸
-  ray.slope = rd.y / flatLen + (earthCurvatureDrop(vec2<f32>(d + 50.0, 0.0)) - earthCurvatureDrop(vec2<f32>(d, 0.0))) / 50.0;
+  ray.slope = rd.y / flatLen + (earthCurvatureDrop(in.groundXZ + e * 50.0) - earthCurvatureDrop(in.groundXZ)) / 50.0;
   ray.ahead = in.ahead;
   ray.lod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
   ray.leaf = 1.0 - smoothstep(0.18, 0.55, pix);
@@ -167,16 +168,15 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   }
 
   let elevM = in.slopeElev.z;
-  var albedo = forestCrownColor(g, elevM, c.y, terrainExtra.pitReach.y, terrainExtra.pitReach.z,
-                                vec4<f32>(terrainExtra.biomeMeta.x, 0.0, terrainExtra.biomeMeta.y, terrainExtra.biomeMeta.z)) * ${f(FOREST_WGSL_GAIN, 2)};
+  var albedo = forestCrownColor(g, elevM, c.y, terrainExtra.climateSeason.y, terrainExtra.climateSeason.z, terrainExtra.biomeMeta);
   if (ray.leaf > 0.01) {
     let tuft = textureSampleLevel(crownTex, crownSamp, vec2<f32>(g.x + y * 0.8, g.y - y * 0.6) / 41.0, max(0.0, ray.lod + 2.6)).b;
     albedo *= mix(1.0, mix(0.62, 1.42, smoothstep(0.25, 0.75, tuft)), ray.leaf);
   }
   albedo *= mix(0.55, 1.12, smoothstep(0.1, 0.95, rel));
-  let treeline = clamp(terrainExtra.biomeMeta.w, 650.0, 3200.0);
-  let snow = smoothstep(treeline + 250.0, treeline + 850.0, elevM) * smoothstep(0.25, 0.85, N.y) * smoothstep(0.35, 0.8, rel);
-  albedo = mix(albedo, vec3<f32>(0.54, 0.58, 0.64), clamp(snow, 0.0, 0.88));
+  let cs = terrainExtra.climateSnow;
+  let snow = clamp(max(cs.x, smoothstep(cs.y - cs.z, cs.y + cs.z, elevM)), 0.0, 0.9) * smoothstep(0.25, 0.85, N.y) * smoothstep(0.35, 0.8, rel);
+  albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.55), clamp(snow, 0.0, 0.88));
 
   let light = computeBrunetonLightingBase(hitPos, max(elevM, 0.0));
   let ndotl = max(dot(N, sunDir), 0.0);

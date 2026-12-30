@@ -20,6 +20,7 @@ import { METER_CODES, METER_STEP } from './shaders/cloudWeather.generated';
 import type { GroundInput } from '../engine/volumetric/groundBounce';
 import { airRegionOf } from '../engine/volumetric/airRegion';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { createComputePipelineAsyncSafe, createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE,
   type MinimalGPUBuffer, type MinimalGPUCommandEncoder, type MinimalGPUDevice, type MinimalGPUTexture, type WebGpuCloudSky, type WebGpuCloudSkyAt, type WebGpuSkyFrameInput,
@@ -95,8 +96,13 @@ export class WebGpuSkyLight {
   private readonly stepBuffer: MinimalGPUBuffer;
   private readonly nearest: unknown;
   private readonly codes: MinimalGPUTexture;
+  private readonly codesView: unknown;
   private readonly gains: [MinimalGPUTexture, MinimalGPUTexture];
   private readonly gainViews: [unknown, unknown];
+  private readonly stepBindGroups: [unknown, unknown];
+  private readonly stepData = new Float32Array(METER_STEP.count * 4);
+  private codesBindGroup: unknown = null;
+  private codesBgHdrView: unknown = null;
   private cur = 0;
   private codesReady = false;
   private resetNext = true;
@@ -106,26 +112,49 @@ export class WebGpuSkyLight {
   private skyAt: WebGpuCloudSkyAt | null = null;
   private disposed = false;
 
-  constructor(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut) {
+  static async create(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut): Promise<WebGpuSkyLight> {
+    const pipe = (name: string, code: string, format: string, flip: boolean) =>
+      createRenderPipelineAsyncSafe(device, {
+        label: `ForeScape.${name}`, layout: 'auto',
+        vertex: { module: device.createShaderModule({ label: `ForeScape.${name}Vert`, code: VERT(flip) }), entryPoint: 'main' },
+        fragment: { module: device.createShaderModule({ label: `ForeScape.${name}`, code }), entryPoint: 'main', targets: [{ format }] },
+        primitive: { topology: 'triangle-list' },
+      }) as Promise<Pipeline>;
+    const [codesPipe, stepPipe] = await Promise.all([
+      pipe('MeterCodes', METER_CODES.wgsl, 'rgba8unorm', true),
+      pipe('MeterStep', METER_STEP.wgsl, 'rgba16float', false),
+    ]);
+    return new WebGpuSkyLight(device, lut, codesPipe, stepPipe);
+  }
+
+  private constructor(device: MinimalGPUDevice, lut: WebGpuAtmosphereLut, codesPipe: Pipeline, stepPipe: Pipeline) {
     this.device = device;
     this.lut = lut;
-    const pipe = (name: string, code: string, format: string, flip: boolean) => device.createRenderPipeline({
-      label: `ForeScape.${name}`, layout: 'auto',
-      vertex: { module: device.createShaderModule({ label: `ForeScape.${name}Vert`, code: VERT(flip) }), entryPoint: 'main' },
-      fragment: { module: device.createShaderModule({ label: `ForeScape.${name}`, code }), entryPoint: 'main', targets: [{ format }] },
-      primitive: { topology: 'triangle-list' },
-    }) as Pipeline;
     // 앱(GL)은 아래쪽 줄이 0 번 — 줄마다 다른 측광 가중이 뒤집히지 않게 세로를 뒤집어 담음
-    this.codesPipe = pipe('MeterCodes', METER_CODES.wgsl, 'rgba8unorm', true);
-    this.stepPipe = pipe('MeterStep', METER_STEP.wgsl, 'rgba16float', false);
+    this.codesPipe = codesPipe;
+    this.stepPipe = stepPipe;
     this.stepBuffer = device.createBuffer({ label: 'ForeScape.MeterStep', size: METER_STEP.count * 16, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST });
     this.nearest = device.createSampler({ label: 'ForeScape.MeterNearest' });
     const tex = (label: string, n: number, format: string) => device.createTexture({
       label, size: [n, n, 1], format, usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
     });
     this.codes = tex('ForeScape.MeterCodes', METER_N, 'rgba8unorm');
+    this.codesView = this.codes.createView();
     this.gains = [tex('ForeScape.MeterGainA', 1, 'rgba16float'), tex('ForeScape.MeterGainB', 1, 'rgba16float')];
     this.gainViews = [this.gains[0].createView(), this.gains[1].createView()];
+    const stepAt = METER_STEP.textures;
+    const makeStepBg = (prevIdx: 0 | 1) => device.createBindGroup({
+      label: `ForeScape.MeterStepBG${prevIdx}`,
+      layout: this.stepPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.stepBuffer } },
+        { binding: stepAt.tCodes, resource: this.codesView },
+        { binding: stepAt.tCodes + 1, resource: this.nearest },
+        { binding: stepAt.tPrev, resource: this.gainViews[prevIdx] },
+        { binding: stepAt.tPrev + 1, resource: this.nearest },
+      ],
+    });
+    this.stepBindGroups = [makeStepBg(0), makeStepBg(1)];
     void this.probe().catch((e) => console.warn('[WebGpuSkyLight] 조도 표를 재지 못함:', e));
   }
 
@@ -136,7 +165,12 @@ export class WebGpuSkyLight {
 
   private async probe(): Promise<void> {
     const d = this.device, bytes = ILLUM_N * 8;
-    const pipe = d.createComputePipeline({ label: 'ForeScape.IllumProbe', layout: 'auto', compute: { module: d.createShaderModule({ label: 'ForeScape.IllumProbe', code: PROBE }), entryPoint: 'main' } }) as Pipeline;
+    const pipe = (await createComputePipelineAsyncSafe(d, {
+      label: 'ForeScape.IllumProbe',
+      layout: 'auto',
+      compute: { module: d.createShaderModule({ label: 'ForeScape.IllumProbe', code: PROBE }), entryPoint: 'main' },
+    })) as Pipeline;
+    if (this.disposed) return;
     const out = d.createBuffer({ label: 'ForeScape.IllumOut', size: bytes, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC });
     const read = d.createBuffer({ label: 'ForeScape.IllumRead', size: bytes, usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST }) as Readable;
     const enc = d.createCommandEncoder({ label: 'ForeScape.IllumProbe' });
@@ -190,7 +224,7 @@ export class WebGpuSkyLight {
     this.spot = Math.exp(Math.log(this.spot) + (Math.log(goal) - Math.log(this.spot)) * (1 - Math.exp(-Math.max(dt, 0.03) / 0.1)));
     return {
       sky, sunScale, physScale: 1 / sunScale,
-      exposure: lamp * Math.max(0.015, Math.min(64, input.exposureScale)) * this.spot,
+      exposure: lamp * Math.max(0.0005, Math.min(64, input.exposureScale)) * this.spot,
       meterW: pl.sunSkyLum / pl.totalPhysLum,
     };
   }
@@ -201,33 +235,39 @@ export class WebGpuSkyLight {
     const dt = this.lastMs ? (now - this.lastMs) / 1000 : 1;
     this.lastMs = now;
     const d = this.device;
-    const run = (pipe: Pipeline, view: unknown, entries: Record<string, unknown>[]) => {
+    const run = (pipe: Pipeline, view: unknown, bg: unknown) => {
       const pass = enc.beginRenderPass({ label: 'ForeScape.Meter', colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
       pass.setPipeline(pipe);
-      pass.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }));
+      pass.setBindGroup(0, bg);
       pass.draw(3, 1, 0, 0);
       pass.end();
     };
     if (this.codesReady || this.resetNext) {
-      const u = METER_STEP.uniforms, v = new Float32Array(METER_STEP.count * 4);
+      const u = METER_STEP.uniforms;
+      const v = this.stepData;
+      v.fill(0);
       const set = (k: string, x: number) => { v[u[k][0] * 4] = x; };
       set('uMode', this.resetNext ? 2 : 0);
-      set('uTable', Math.max(1e-4, f.exposure / Math.max(0.015, Math.min(64, exposureScale)) / this.spot));
+      set('uTable', Math.max(1e-4, f.exposure / Math.max(0.0005, Math.min(64, exposureScale)) / this.spot));
       set('uPhysScale', f.physScale); set('uW', f.meterW);
       // 첫 화면은 순응을 기다리지 않고 바로 맞춤
       set('uDt', Math.max(dt, 0.08)); set('uTau', 0.2); set('uK', 1);
       d.queue.writeBuffer(this.stepBuffer, 0, v);
-      const at = METER_STEP.textures, next = 1 - this.cur;
-      run(this.stepPipe, this.gainViews[next], [
-        { binding: 0, resource: { buffer: this.stepBuffer } },
-        { binding: at.tCodes, resource: this.codes.createView() }, { binding: at.tCodes + 1, resource: this.nearest },
-        { binding: at.tPrev, resource: this.gainViews[this.cur] }, { binding: at.tPrev + 1, resource: this.nearest },
-      ]);
+      const next = 1 - this.cur;
+      run(this.stepPipe, this.gainViews[next], this.stepBindGroups[this.cur]);
       this.cur = next;
       this.resetNext = false;
     }
-    const src = METER_CODES.textures.tSrc;
-    run(this.codesPipe, this.codes.createView(), [{ binding: src, resource: hdrView }, { binding: src + 1, resource: this.lut.linearSampler }]);
+    if (!this.codesBindGroup || this.codesBgHdrView !== hdrView) {
+      this.codesBgHdrView = hdrView;
+      const src = METER_CODES.textures.tSrc;
+      this.codesBindGroup = d.createBindGroup({
+        label: 'ForeScape.MeterCodesBG',
+        layout: this.codesPipe.getBindGroupLayout(0),
+        entries: [{ binding: src, resource: hdrView }, { binding: src + 1, resource: this.lut.linearSampler }],
+      });
+    }
+    run(this.codesPipe, this.codesView, this.codesBindGroup);
     this.codesReady = true;
   }
 

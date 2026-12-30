@@ -162,6 +162,11 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let mu = clampCosine(rd.y);
   let muS = clampCosine(sunDir.y);
   let nu = clampCosine(dot(rd, sunDir));
+  // WGSL 균일 제어 흐름 규약: 비균일 분기 전에 태양 원반 각거리 미분(fwidth)을 계산
+  let sunChord = length(rd - sunDir);
+  let sunAngRad = 2.0 * asin(clamp(sunChord * 0.5, 0.0, 1.0));
+  let sunPxAng = max(fwidth(sunAngRad), 1e-4);
+
   let hitsGround = rayIntersectsGround(atm, r, mu);
 
   let transmittance = select(
@@ -173,12 +178,13 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r, mu, muS, nu, hitsGround);
   var skyRad = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
+  // 야간 별빛/대기광·달빛 하늘색을 WebGL2 STARLIGHT_SKY_COLOR(0.76, 0.88, 1.16) 색비와 밝기에 정합
   let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, sunAlt);
-  let airglow = vec3<f32>(0.00045, 0.00068, 0.00115) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
+  let airglow = vec3<f32>(0.00080, 0.00092, 0.00122) * (0.42 + 0.58 * pow(1.0 - abs(mu), 3.0)) * nightW;
   let moonAlt = asin(clamp(moonDir.y, -1.0, 1.0));
   let moonUp = smoothstep(-0.02, 0.08, moonAlt) * frame.moon.w;
   let moonMu = max(dot(rd, moonDir), 0.0);
-  let moonSky = vec3<f32>(0.00095, 0.00130, 0.00200) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
+  let moonSky = vec3<f32>(0.00130, 0.00146, 0.00174) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
   skyRad += airglow + moonSky;
 
   // 경계층 연무·안개 기반 지평선 베일 (태양 직달 경로 감쇠 + 두터운 안개 등방성 전환)
@@ -234,15 +240,16 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   if (!hitsGround) {
     if (showSun) {
-      let sunAngR = atm.solarAndRadius.w;
-      let cosSunR = cos(sunAngR);
-      let dSun = dot(rd, sunDir);
-      if (dSun > cosSunR * 0.9997) {
-        let angDist = acos(clamp(dSun, -1.0, 1.0)) / sunAngR;
-        let discEdge = 1.0 - smoothstep(0.92, 1.06, angDist);
-        let limb = 0.62 + 0.38 * sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
+      // 물리 태양 원반 (GetSolarRadiance = solarIrr / (PI * sunAngR^2)) — f32 정밀도 안전 각거리 + 에딩턴 주연감광 + 픽셀 AA
+      let sunAngR = max(atm.solarAndRadius.w, 0.00465);
+      let angDist = sunAngRad / sunAngR;
+      let aaHalf = max(0.025, (sunPxAng * 0.75) / sunAngR);
+      if (angDist < 1.0 + aaHalf) {
+        let discEdge = 1.0 - smoothstep(1.0 - aaHalf, 1.0 + aaHalf, angDist);
+        let muLimb = sqrt(max(1.0 - min(angDist * angDist, 1.0), 0.0));
+        let limb = 0.40 + 0.60 * muLimb;
         let solarRad = (atm.solarAndRadius.xyz / (PI * sunAngR * sunAngR)) * atm.sunRadToLum.xyz;
-        radiance += solarRad * transmittance * discEdge * limb * 0.00045;
+        radiance += min(solarRad * transmittance * discEdge * limb, vec3<f32>(48000.0));
       }
     }
 

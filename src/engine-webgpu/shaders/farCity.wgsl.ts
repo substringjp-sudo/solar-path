@@ -11,15 +11,27 @@ import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 const S = OPTICS_RATIOS.surface;
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
 const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
-const FAR_BLD = PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM;
-const FAR_BLD_IN = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM;
+const FAR_BLD_MAX = PIPELINE_THRESHOLDS.lod.farCityBuildingDiscardM[1];
 const FAR_BLD_OUT = PIPELINE_THRESHOLDS.lod.farCityBuildingFadeOutM;
 
 /**
  * 1) 원거리 건물 세로 실루엣(900m ~ 30km) + 야간 층별 창문 발광
+ * - @group(1) 공용 buildingShadowBindGroup 으로 detailEndM 기반 동적 시작 거리(`farCityMeta`)와
+ *   근거리 3D 건물 겹침 차단(`bldHeightTex`)을 WebGL2 `BuildingFieldShadersFar`와 동일하게 적용합니다.
  */
 export const FAR_BLD_SIL_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
+
+struct FarCityExtraUniforms {
+  // x: bldHeightHalfM, y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: deckShadowActive (0/1)
+  shadowMeta: vec4<f32>,
+  roofRegion: vec4<f32>,
+  climateSnow: vec4<f32>,
+  // x: farCityInnerM (~950 m), y: farCityFadeIn1M (~1250 m), z: 0, w: 0
+  farCityMeta: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> farExtra: FarCityExtraUniforms;
+@group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
 
 struct FarSilVsIn {
   @location(0) position: vec3<f32>,
@@ -41,21 +53,45 @@ fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
   var out: FarSilVsOut;
   let g = vec2<f32>(in.position.x, in.position.z);
   let distM = length(g);
-  if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)}) {
+  let farInnerM = max(farExtra.farCityMeta.x, 850.0);
+  if (distM < farInnerM || distM > ${FAR_BLD_MAX.toFixed(1)}) {
     out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     return out;
+  }
+
+  // 근거리 3D 건물 발자국과 겹치는 중거리 실루엣 차단 (WebGL2 bf_hasDetailBuildingAt 정합)
+  if (farExtra.shadowMeta.y > 0.5 && farExtra.shadowMeta.x > 1.0 && distM < farExtra.shadowMeta.x) {
+    let halfM = farExtra.shadowMeta.x;
+    let bUv = (g + vec2<f32>(halfM)) / (2.0 * halfM);
+    if (bUv.x > 0.002 && bUv.x < 0.998 && bUv.y > 0.002 && bUv.y < 0.998) {
+      let maxIdx = i32(farExtra.shadowMeta.z) - 1;
+      let tc = clamp(vec2<i32>(bUv * farExtra.shadowMeta.z), vec2<i32>(0), vec2<i32>(maxIdx));
+      if (textureLoad(bldHeightTex, tc, 0).r > 1.0) {
+        out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+        return out;
+      }
+    }
   }
 
   let baseElevM = sampleDemElevM(g);
   let curv = earthCurvatureDrop(g);
   let sideSign = select(1.0, -1.0, in.side < 0.0);
   // 정수부 = 반폭 × 10, 소수부 = 건물 방향(farBuildingsLoad.ts packSilSide)
-  let halfWidthM = max(floor(abs(in.side)) * 0.1, 6.0);
+  let halfWidthM = floor(abs(in.side)) * 0.1;
   out.axis = fract(abs(in.side)) / 0.98;
+
+  // WebGL2 BuildingFieldShadersFar 와 동일한 최소 화면 각폭 하한 (4~30 km 서브픽셀 소실 방지 + 첨탑 유지)
+  let dSafe = max(distM, farInnerM);
+  let pxDiam = clamp(3400.0 / dSafe, 2.0, 5.4);
+  let minPxScale = smoothstep(0.0, 4.0, halfWidthM);
+  let zoomInv = min(1.0, max(world.camUp.w, 0.01) * 1.73205);
+  let halfRad = max(halfWidthM / dSafe, pxDiam * 0.00058 * minPxScale * zoomInv);
+  let effHalfW = halfRad * dSafe;
+
   // 카메라를 향해 수평으로 펼침
   let viewXZ = g / max(distM, 1.0);
   let rightXZ = vec2<f32>(-viewXZ.y, viewXZ.x);
-  let worldXZ = g + rightXZ * (sideSign * halfWidthM);
+  let worldXZ = g + rightXZ * (sideSign * effHalfW);
   let worldPos = vec3<f32>(worldXZ.x, baseElevM + in.position.y - curv, worldXZ.y);
 
   out.pos = projectWorld(worldPos);
@@ -91,24 +127,26 @@ fn silFaceNormal(x: f32, axis: f32, toEye: vec2<f32>, right: vec2<f32>) -> vec2<
 @fragment
 fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let distM = length(in.groundXZ);
-  if (distM < ${FAR_BLD[0].toFixed(1)} || distM > ${FAR_BLD[1].toFixed(1)} || abs(in.sideSign) > 0.92) {
+  let farInnerM = max(farExtra.farCityMeta.x, 850.0);
+  let farFade1M = max(farExtra.farCityMeta.y, farInnerM + 150.0);
+  if (distM < farInnerM || distM > ${FAR_BLD_MAX.toFixed(1)} || abs(in.sideSign) > 0.78) {
     discard;
   }
   let light = computeBrunetonLighting(in.worldPos, max(in.baseElevM, 0.0));
   let sunDir = normalize(world.sun.xyz);
 
-  // 시선 반대 법선 + 좌우 곡면 각도로 태양 직달광·그늘 입체감 부여
+  // 시선 반대 법선 + 각진 상자 두 면 법선으로 태양 직달광·그늘 입체감 부여
   let viewToBld = in.groundXZ / max(distM, 1.0);
   let faceFwd = -viewToBld;
   let faceRight = vec2<f32>(-viewToBld.y, viewToBld.x);
-  let nXZ = silFaceNormal(in.sideSign / 0.92, in.axis, faceFwd, faceRight);
+  let nXZ = silFaceNormal(in.sideSign / 0.78, in.axis, faceFwd, faceRight);
   let N = vec3<f32>(nXZ.x, 0.0, nXZ.y);
 
   let bSeed = floor(in.groundXZ * 0.05);
   let tone = farHash21(bSeed);
   let warm = farHash21(bSeed + vec2<f32>(29.3, 71.7));
-  // 근거리 3D 건물(buildings.wgsl.ts) 평균 외벽 밝기와 정합해 근·원경 전환 팝 방지
-  let bldAlb = mix(vec3<f32>(0.255, 0.245, 0.235), vec3<f32>(0.205, 0.215, 0.230), warm) * (0.86 + 0.28 * tone);
+  // WebGL2 FAR_CITY_ALB_GLSL (0.148..0.122) 와 buildings.wgsl.ts 외벽 밝기 사이 자연 정합
+  let bldAlb = mix(vec3<f32>(0.185, 0.180, 0.174), vec3<f32>(0.145, 0.152, 0.165), warm) * (0.86 + 0.28 * tone);
   let hGrad = 0.72 + 0.30 * smoothstep(0.0, 32.0, in.localY);
   let hFrac = clamp(in.localY / 28.0, 0.0, 1.0);
 
@@ -121,7 +159,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
   let warmBounceIrr = (light.skyIrr * ${S.wallWarmBounce.sky.toFixed(2)} + directFlat * ${S.wallWarmBounce.sun.toFixed(2)}) * vec3<f32>(1.14, 0.98, 0.80) * (1.0 - 0.45 * hFrac);
 
   let cosVS = clamp(dot(vec3<f32>(viewToBld.x, 0.0, viewToBld.y), sunDir), 0.0, 1.0);
-  let rimEdge = smoothstep(0.30, 0.78, abs(in.sideSign));
+  let rimEdge = smoothstep(0.28, 0.72, abs(in.sideSign));
   let rimLight = bldAlb * (light.sunIrr * 0.015 * smoothstep(-0.02, 0.08, sunDir.y) + light.skyIrr * 0.10) * pow(cosVS, 2.2) * rimEdge * 0.55 * (1.0 / PI);
 
   var surfaceRad = bldAlb * hGrad * (directSun + coolSkyIrr * skyVis + warmBounceIrr) * (1.0 / PI) + rimLight;
@@ -147,7 +185,7 @@ fn fsMain(in: FarSilVsOut) -> @location(0) vec4<f32> {
       let coolC = vec3<f32>(0.84, 0.91, 1.0);
       var tempCol = mix(warmC, softC, smoothstep(0.0, 0.58, tTone));
       tempCol = mix(tempCol, coolC, smoothstep(0.62, 1.0, tTone));
-      let farFade = smoothstep(${FAR_BLD_IN[0].toFixed(1)}, ${FAR_BLD_IN[1].toFixed(1)}, distM) * (1.0 - smoothstep(${FAR_BLD_OUT[0].toFixed(1)}, ${FAR_BLD_OUT[1].toFixed(1)}, distM));
+      let farFade = smoothstep(farInnerM, farFade1M, distM) * (1.0 - smoothstep(${FAR_BLD_OUT[0].toFixed(1)}, ${FAR_BLD_OUT[1].toFixed(1)}, distM));
       let distFalloff = 1.0 / pow(1.0 + dKm / 5.5, 0.60);
       surfaceRad += tempCol * effGlow * band * farFade * distFalloff * (0.55 + 0.45 * fract(wHash * 17.3)) * 0.019;
     }

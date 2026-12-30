@@ -27,11 +27,16 @@ import { PIT_VEC4S } from '../utils/buildings/roadPits';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { WebGpuCanopy } from './WebGpuCanopy.web';
 import { buildRadialTerrainMesh, drawRadialMesh } from './WebGpuTerrainMesh.web';
+import { WebGpuFarCityLights } from './WebGpuFarCityLights.web';
+import { WebGpuTerrainShade } from './WebGpuTerrainShade.web';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
+import type { CityLightPointData } from '../utils/buildings/cityLightPoints';
 import {
   GPU_BUFFER_USAGE,
   GPU_SHADER_STAGE,
   GPU_TEXTURE_USAGE,
   type MinimalGPUBuffer,
+  type MinimalGPUCommandEncoder,
   type MinimalGPUDevice,
   type MinimalGPURenderPassEncoder,
   type MinimalGPUTexture,
@@ -44,11 +49,11 @@ const WORLD_AIR_OFFSET = 48;
 const WORLD_HAZE_OFFSET = WORLD_AIR_OFFSET + AIR_REGION_FLOATS;
 const WORLD_UNIFORM_FLOATS = WORLD_HAZE_OFFSET + HAZE_FLOATS;
 const WORLD_UNIFORM_BYTES = WORLD_UNIFORM_FLOATS * 4;
-// TerrainExtraUniforms: 3 x vec4<f32> = 12 floats = 48 bytes (landcoverMeta + bldHeightMeta + biomeMeta)
-const TERRAIN_EXTRA_FLOATS = 16 + PIT_VEC4S * 4;   // 뒤쪽 = 지하차도 구덩이(roadMask.ts)
+// TerrainExtraUniforms: 5 x vec4<f32> (landcoverMeta + bldHeightMeta + biomeMeta + climateSnow + climateSeason) + pitReach + pits
+const TERRAIN_EXTRA_FLOATS = 24 + PIT_VEC4S * 4;   // 뒤쪽 = 지하차도 구덩이(roadMask.ts)
 const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
-// BuildingExtraUniforms: 2 x vec4<f32> = 8 floats = 32 bytes (bldHeightMeta + roofRegion)
-const BLD_SHADOW_UNIFORM_FLOATS = 8;
+// BuildingExtraUniforms: 4 x vec4<f32> = 16 floats = 64 bytes (bldHeightMeta + roofRegion + climateSnow + farCityMeta)
+const BLD_SHADOW_UNIFORM_FLOATS = 16;
 const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
 import { BUILDING_HEIGHT_HALF_M } from '../utils/buildings/buildingTiles';
 const TERRAIN_SPOKES = 160;
@@ -74,21 +79,37 @@ function floatToHalf(val: number): number {
   return sign | (exp << 10) | ((mant + 0x1000) >>> 13);
 }
 
-function createPlaceholderR16Texture(device: MinimalGPUDevice, label: string): MinimalGPUTexture {
-  const tex = device.createTexture({
-    label,
-    size: [1, 1, 1],
+const BLD_HEIGHT_BAKE_WGSL = /* wgsl */ `
+struct BldHeightVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) localY: f32,
+};
+
+@vertex
+fn vsMain(@location(0) position: vec3<f32>) -> BldHeightVsOut {
+  var out: BldHeightVsOut;
+  let invHalf = ${(1 / BLD_HEIGHT_HALF_M).toFixed(8)};
+  out.pos = vec4<f32>(position.x * invHalf, -position.z * invHalf, 0.0, 1.0);
+  out.localY = position.y;
+  return out;
+}
+
+@fragment
+fn fsMain(in: BldHeightVsOut) -> @location(0) vec4<f32> {
+  if (in.localY <= 0.5) {
+    discard;
+  }
+  return vec4<f32>(in.localY, 0.0, 0.0, 1.0);
+}
+`;
+
+function createBuildingHeightTexture(device: MinimalGPUDevice): MinimalGPUTexture {
+  return device.createTexture({
+    label: 'ForeScape.BldHeightTex',
+    size: [BLD_HEIGHT_SIZE, BLD_HEIGHT_SIZE, 1],
     format: 'r16float',
-    usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+    usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
   });
-  const zeroRow = new Uint16Array(128);
-  device.queue.writeTexture(
-    { texture: tex },
-    zeroRow,
-    { bytesPerRow: 256, rowsPerImage: 1 },
-    [1, 1, 1],
-  );
-  return tex;
 }
 
 function createPlaceholderRgba16FTexture(device: MinimalGPUDevice, label: string): MinimalGPUTexture {
@@ -109,99 +130,7 @@ function createPlaceholderRgba16FTexture(device: MinimalGPUDevice, label: string
   return tex;
 }
 
-function rasterizeBuildingHeightTex(device: MinimalGPUDevice, mesh: BuildingMeshData): MinimalGPUTexture {
-  const size = BLD_HEIGHT_SIZE;
-  const halfM = BLD_HEIGHT_HALF_M;
-  const invSpan = size / (2 * halfM);
-  const heights = new Float32Array(size * size);
-  const pos = mesh.positions;
-  const triCount = Math.floor(mesh.vertexCount / 3);
-
-  for (let t = 0; t < triCount; t++) {
-    const o = t * 9;
-    const x0 = pos[o];
-    const y0 = pos[o + 1];
-    const z0 = pos[o + 2];
-    const x1 = pos[o + 3];
-    const y1 = pos[o + 4];
-    const z1 = pos[o + 5];
-    const x2 = pos[o + 6];
-    const y2 = pos[o + 7];
-    const z2 = pos[o + 8];
-
-    const topY = Math.max(y0, Math.max(y1, y2));
-    if (topY <= 0.5) continue;
-
-    const minX = Math.min(x0, Math.min(x1, x2));
-    const maxX = Math.max(x0, Math.max(x1, x2));
-    const minZ = Math.min(z0, Math.min(z1, z2));
-    const maxZ = Math.max(z0, Math.max(z1, z2));
-    if (maxX < -halfM || minX > halfM || maxZ < -halfM || minZ > halfM) continue;
-
-    const u0 = (x0 + halfM) * invSpan;
-    const v0 = (z0 + halfM) * invSpan;
-    const u1 = (x1 + halfM) * invSpan;
-    const v1 = (z1 + halfM) * invSpan;
-    const u2 = (x2 + halfM) * invSpan;
-    const v2 = (z2 + halfM) * invSpan;
-
-    const area2 = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
-    if (Math.abs(area2) < 1e-4) continue;
-
-    const c0 = Math.max(0, Math.floor((minX + halfM) * invSpan));
-    const c1 = Math.min(size - 1, Math.floor((maxX + halfM) * invSpan));
-    const r0 = Math.max(0, Math.floor((minZ + halfM) * invSpan));
-    const r1 = Math.min(size - 1, Math.floor((maxZ + halfM) * invSpan));
-    if (c1 - c0 > 64 || r1 - r0 > 64) continue;
-
-    // 1텍셀 이하 초소형 지붕은 보수적 채움으로 누락 방지
-    if (c0 === c1 && r0 === r1) {
-      const idx = r0 * size + c0;
-      if (topY > heights[idx]) heights[idx] = topY;
-      continue;
-    }
-
-    const invArea2 = 1 / area2;
-    const sign = area2 > 0 ? 1 : -1;
-    for (let r = r0; r <= r1; r++) {
-      const py = r + 0.5;
-      const rowOff = r * size;
-      for (let c = c0; c <= c1; c++) {
-        const px = c + 0.5;
-        const w0 = ((u1 - px) * (v2 - py) - (u2 - px) * (v1 - py)) * sign;
-        const w1 = ((u2 - px) * (v0 - py) - (u0 - px) * (v2 - py)) * sign;
-        const w2 = ((u0 - px) * (v1 - py) - (u1 - px) * (v0 - py)) * sign;
-        if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
-          const b0 = w0 * sign * invArea2;
-          const b1 = w1 * sign * invArea2;
-          const b2 = w2 * sign * invArea2;
-          const h = b0 * y0 + b1 * y1 + b2 * y2;
-          const idx = rowOff + c;
-          if (h > heights[idx]) heights[idx] = h;
-        }
-      }
-    }
-  }
-
-  const packed = new Uint16Array(size * size);
-  for (let i = 0; i < heights.length; i++) {
-    packed[i] = floatToHalf(heights[i]);
-  }
-
-  const tex = device.createTexture({
-    label: 'ForeScape.BldHeightTex',
-    size: [size, size, 1],
-    format: 'r16float',
-    usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
-  });
-  device.queue.writeTexture(
-    { texture: tex },
-    packed,
-    { bytesPerRow: size * 2, rowsPerImage: size },
-    [size, size, 1],
-  );
-  return tex;
-}
+// (건물 높이맵은 GPU 직교 투영 max-블렌드 렌더패스로 래스터화)
 
 function uploadRgba8Texture(
   device: MinimalGPUDevice,
@@ -289,11 +218,14 @@ export interface WorldFrameParams {
   eyeHeightM: number;
   viewportHeight: number;
   dpr: number;
-  /** [aridity, tropical, boreal, treelineM] */
+  /** [aridity, volcanic, tropical, boreal] */
   biomeMeta: readonly [number, number, number, number];
-  season: { seasonPhase: number; temperateFactor: number };
   /** [korea, japan, europe, naGlobal] 권역별 지붕 가중치 (합=1) */
   roofRegion: readonly [number, number, number, number];
+  /** [snowCover, snowLineM, snowBeltM, snowLatSign] */
+  climateSnow: readonly [number, number, number, number];
+  /** [rainWetness, seasonPhase, temperateFactor, stylized] */
+  climateSeason: readonly [number, number, number, number];
 }
 
 export class WebGpuSceneWorld {
@@ -308,15 +240,19 @@ export class WebGpuSceneWorld {
   private readonly buildingShadowBindGroupLayout: unknown;
   private readonly buildingShadowUniformBuffer: MinimalGPUBuffer;
   private readonly buildingShadowData = new Float32Array(BLD_SHADOW_UNIFORM_FLOATS);
-  private readonly terrainPipeline: unknown;
-  private readonly buildingPipeline: unknown;
-  private readonly farSilPipeline: unknown;
+  private terrainPipeline: unknown = null;
+  private buildingPipeline: unknown = null;
+  private farSilPipeline: unknown = null;
+  private bldHeightBakePipeline: unknown = null;
+  private readonly terrainShade: WebGpuTerrainShade;
 
   // 지형 동심원 메쉬 버퍼
   private readonly terrainVb: MinimalGPUBuffer;
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
   private wedge: ViewWedge = null;
+  private eyeX = 0;
+  private eyeZ = 0;
 
   // DEM / 바다 / 도시 / 포장·하천 / 토지피복·자연아틀라스 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
@@ -327,6 +263,7 @@ export class WebGpuSceneWorld {
   private landcoverTex: MinimalGPUTexture;
   private natureTex: MinimalGPUTexture;
   private bldHeightTex: MinimalGPUTexture;
+  private bldHeightView: unknown;
   private bldHeightValid = false;
   private deckHeightTex: MinimalGPUTexture;
   private deckHeightValid = false;
@@ -352,8 +289,11 @@ export class WebGpuSceneWorld {
   private readonly roads: WebGpuRoads;
   private readonly canopy: WebGpuCanopy;
   private readonly streetLamps: WebGpuStreetLamps;
+  private readonly farCityLights: WebGpuFarCityLights;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
+  private farCityInnerM = 900;
+  private farCityFadeIn1M = 1050;
   private disposed = false;
 
   constructor(device: MinimalGPUDevice, format: string, atmLut: WebGpuAtmosphereLut, private readonly cloudShadowView: unknown) {
@@ -384,7 +324,8 @@ export class WebGpuSceneWorld {
     this.paveTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
     this.landcoverTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
     this.natureTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.NaturePlaceholder');
-    this.bldHeightTex = createPlaceholderR16Texture(device, 'ForeScape.BldHeightPlaceholder');
+    this.bldHeightTex = createBuildingHeightTexture(device);
+    this.bldHeightView = this.bldHeightTex.createView();
     this.deckHeightTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.DeckHeightPlaceholder');
     this.cloudHalfPlaceholderTex = createPlaceholderRgba16FTexture(device, 'ForeScape.CloudHalfPlaceholder');
     this.cloudHalfPlaceholderView = this.cloudHalfPlaceholderTex.createView();
@@ -431,7 +372,7 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout],
     });
 
-    // 지형 전용 @group(1): MVT 4채널 토지피복 + 위성 ESA WorldCover 3겹 아틀라스 + 건물 높이맵 + 반해상도 구름 반사 (공용 @group(0) 미변경)
+    // 지형 전용 @group(1): MVT 4채널 토지피복 + 위성 ESA WorldCover 3겹 아틀라스 + 건물 높이맵 + 반해상도 구름 반사 + 교량 높이맵 + 사전 베이크 지형 그림자/차폐 (공용 @group(0) 미변경, 총 16/16 텍스처)
     this.terrainBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.TerrainSurfaceBGL',
       entries: [
@@ -441,6 +382,7 @@ export class WebGpuSceneWorld {
         { binding: 3, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 4, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 5, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 6, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
     const terrainPipelineLayout = device.createPipelineLayout({
@@ -448,12 +390,12 @@ export class WebGpuSceneWorld {
       bindGroupLayouts: [this.bindGroupLayout, this.terrainBindGroupLayout],
     });
 
-    // 건물·고가도로·교각 그림자 전용 @group(1)/@group(2): 메타 유니폼 + 건물 높이맵 + 교량/교각 높이맵
+    // 건물·고가도로·교각·원거리 실루엣 공용 @group(1)/@group(2): 메타 유니폼 + 건물 높이맵 + 교량/교각 높이맵
     this.buildingShadowBindGroupLayout = device.createBindGroupLayout({
       label: 'ForeScape.BuildingShadowBGL',
       entries: [
-        { binding: 0, visibility: GPU_SHADER_STAGE.FRAGMENT, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 0, visibility: vf, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: vf, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 2, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
       ],
     });
@@ -465,12 +407,12 @@ export class WebGpuSceneWorld {
     this.roads = new WebGpuRoads(device, format, terrainPipelineLayout);
     this.canopy = new WebGpuCanopy(device, format, this.bindGroupLayout, this.terrainExtraUniformBuffer);
 
-    // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
+    // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인 (백그라운드 비동기 병렬 컴파일)
     const terrainModule = device.createShaderModule({
       label: 'ForeScape.TerrainSeaWGSL',
       code: TERRAIN_SEA_WGSL,
     });
-    this.terrainPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.TerrainSeaPipeline',
       layout: terrainPipelineLayout,
       vertex: {
@@ -497,6 +439,8 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.terrainPipeline = p;
     });
 
     // 2) 근거리 3D 건물 + 창문 내부/반사 파이프라인 (5개 정점 속성 슬롯)
@@ -504,7 +448,7 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BuildingsWGSL',
       code: BUILDINGS_WGSL,
     });
-    this.buildingPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BuildingsPipeline',
       layout: buildingPipelineLayout,
       vertex: {
@@ -532,16 +476,18 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.buildingPipeline = p;
     });
 
-    // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km)
+    // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km, buildingPipelineLayout 으로 bldHeightTex·farCityMeta 공유)
     const farSilModule = device.createShaderModule({
       label: 'ForeScape.FarBldSilWGSL',
       code: FAR_BLD_SIL_WGSL,
     });
-    this.farSilPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.FarBldSilPipeline',
-      layout: pipelineLayout,
+      layout: buildingPipelineLayout,
       vertex: {
         module: farSilModule,
         entryPoint: 'vsMain',
@@ -564,11 +510,50 @@ export class WebGpuSceneWorld {
         depthWriteEnabled: true,
         depthCompare: 'greater',
       },
+    }).then((p) => {
+      if (!this.disposed) this.farSilPipeline = p;
     });
 
-    // 5) 다리 상판 및 가로등(입체 + 밤 빛점)
+    // 5) 다리 상판 · 가로등 · 30km+ 먼 도시 불빛 · 지형 그림자 베이크 · 건물 높이맵 GPU 래스터라이저
     this.bridgeDecks = new WebGpuBridgeDecks(device, format, this.bindGroupLayout, this.buildingShadowBindGroupLayout);
     this.streetLamps = new WebGpuStreetLamps(device, format, pipelineLayout);
+    this.farCityLights = new WebGpuFarCityLights(device, format, pipelineLayout);
+    this.terrainShade = new WebGpuTerrainShade(device, buildingPipelineLayout);
+    const bldHeightBakeModule = device.createShaderModule({
+      label: 'ForeScape.BldHeightBakeWGSL',
+      code: BLD_HEIGHT_BAKE_WGSL,
+    });
+    void createRenderPipelineAsyncSafe(device, {
+      label: 'ForeScape.BldHeightBakePipeline',
+      layout: 'auto',
+      vertex: {
+        module: bldHeightBakeModule,
+        entryPoint: 'vsMain',
+        buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+      },
+      fragment: {
+        module: bldHeightBakeModule,
+        entryPoint: 'fsMain',
+        targets: [
+          {
+            format: 'r16float',
+            blend: {
+              color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+              alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+            },
+          },
+        ],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    }).then((p) => {
+      if (this.disposed) return;
+      this.bldHeightBakePipeline = p;
+      if (this.buildingBuffers && this.rawBuildingMesh && this.rawBuildingMesh.vertexCount > 0) {
+        this.bakeBuildingHeightMapOnGpu(this.buildingBuffers.positions, this.rawBuildingMesh.vertexCount);
+        this.bldHeightValid = true;
+        this.terrainShade.invalidate();
+      }
+    });
 
     this.rebuildBindGroup();
     this.rebuildTerrainBindGroup();
@@ -605,9 +590,10 @@ export class WebGpuSceneWorld {
         { binding: 0, resource: { buffer: this.terrainExtraUniformBuffer } },
         { binding: 1, resource: this.landcoverTex.createView() },
         { binding: 2, resource: this.natureTex.createView() },
-        { binding: 3, resource: this.bldHeightTex.createView() },
+        { binding: 3, resource: this.bldHeightView },
         { binding: 4, resource: this.cloudHalfView ?? this.cloudHalfPlaceholderView },
         { binding: 5, resource: this.deckHeightTex.createView() },
+        { binding: 6, resource: this.terrainShade.view },
       ],
     });
   }
@@ -633,7 +619,7 @@ export class WebGpuSceneWorld {
       layout: this.buildingShadowBindGroupLayout,
       entries: [
         { binding: 0, resource: { buffer: this.buildingShadowUniformBuffer } },
-        { binding: 1, resource: this.bldHeightTex.createView() },
+        { binding: 1, resource: this.bldHeightView },
         { binding: 2, resource: this.deckHeightTex.createView() },
       ],
     });
@@ -692,6 +678,7 @@ export class WebGpuSceneWorld {
     }
 
     this.rebuildBindGroup();
+    this.terrainShade.invalidate();
 
     try { prevNear.destroy(); } catch { /* ignore */ }
     try { prevFar.destroy(); } catch { /* ignore */ }
@@ -737,7 +724,8 @@ export class WebGpuSceneWorld {
     const n = mask.size;
     const uRgba = new Uint8Array(n * n * 4);
     const wData = mask.water;
-    // 건물 덮개(512²)를 urban 크기(256²)로 축소해 B 채널에 패킹
+    const zData = mask.zone;
+    // 건물 덮개(512²)를 urban 크기(256²)로 축소해 B 채널에 패킹, A 채널 = OSM 세분 구역 코드(×20, 1..12)
     const bldData = mask.bld?.data;
     const bldSize = mask.bld?.size ?? 0;
     const scale = bldSize > 0 ? bldSize / n : 0;
@@ -754,7 +742,7 @@ export class WebGpuSceneWorld {
         } else {
           uRgba[o + 2] = mask.data[idx] ?? 0;
         }
-        uRgba[o + 3] = 255;
+        uRgba[o + 3] = zData ? (zData[idx] ?? 0) : 0;
       }
     }
     this.urbanTex = uploadRgba8Texture(this.device, uRgba, n, n, 'ForeScape.UrbanTex');
@@ -777,9 +765,9 @@ export class WebGpuSceneWorld {
       maskNearBuildingPaveChannel(mask, pRgba, pn, mask.pave.halfM);
       this.paveTex = uploadRgba8Texture(this.device, pRgba, pn, pn, 'ForeScape.PaveTex');
       paveHalfM = mask.pave.halfM;
-      this.terrainExtraData[12] = mask.pave.pits?.reachM ?? 1e6;
-      this.terrainExtraData.fill(0, 16);
-      if (mask.pave.pits) this.terrainExtraData.set(mask.pave.pits.vec4s, 16);
+      this.terrainExtraData[20] = mask.pave.pits?.reachM ?? 1e6;
+      this.terrainExtraData.fill(0, 24);
+      if (mask.pave.pits) this.terrainExtraData.set(mask.pave.pits.vec4s, 24);
       paveValid = true;
     } else {
       this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
@@ -870,6 +858,29 @@ export class WebGpuSceneWorld {
     };
   }
 
+  private bakeBuildingHeightMapOnGpu(positionsVb: MinimalGPUBuffer | null, vertexCount: number): void {
+    if (!this.bldHeightBakePipeline) return;
+    const enc = this.device.createCommandEncoder({ label: 'ForeScape.BldHeightBakeEncoder' });
+    const pass = enc.beginRenderPass({
+      label: 'ForeScape.BldHeightBakePass',
+      colorAttachments: [
+        {
+          view: this.bldHeightView,
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        },
+      ],
+    });
+    if (positionsVb && vertexCount > 0) {
+      pass.setPipeline(this.bldHeightBakePipeline);
+      pass.setVertexBuffer(0, positionsVb);
+      pass.draw(vertexCount, 1, 0, 0);
+    }
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
     this.rawBuildingMesh = mesh;
@@ -877,7 +888,6 @@ export class WebGpuSceneWorld {
     this.bridgeDecks.setDecks(mesh?.bridges, mesh?.tunnelPortals);
     this.streetLamps.setDecks(mesh?.bridges);
 
-    const prevBldHeight = this.bldHeightTex;
     const prevDeckHeight = this.deckHeightTex;
     const deckRgba = mesh?.bridges && mesh.bridges.length > 0
       ? buildDeckHeightRgba(mesh.bridges, BLD_HEIGHT_HALF_M, DECK_HEIGHT_TEX_SIZE)
@@ -897,23 +907,32 @@ export class WebGpuSceneWorld {
     }
 
     if (!mesh || mesh.vertexCount <= 0) {
-      this.bldHeightTex = createPlaceholderR16Texture(this.device, 'ForeScape.BldHeightPlaceholder');
+      this.farCityInnerM = 900;
+      this.farCityFadeIn1M = 1050;
+      this.bakeBuildingHeightMapOnGpu(null, 0);
       this.bldHeightValid = false;
       this.rebuildTerrainBindGroup();
       this.rebuildBuildingShadowBindGroup();
-      try { prevBldHeight.destroy(); } catch { /* ignore */ }
+      this.terrainShade.invalidate();
       try { prevDeckHeight.destroy(); } catch { /* ignore */ }
       return;
     }
 
-    this.bldHeightTex = rasterizeBuildingHeightTex(this.device, mesh);
+    // WebGL2 BuildingField.ts 와 동일한 동적 원거리 실루엣 시작 거리 계산 (1.2~3.8 km 공백 방지)
+    let endM = (mesh.detailEndM != null && Number.isFinite(mesh.detailEndM))
+      ? Math.max(1000, Math.min(BLD_HEIGHT_HALF_M, mesh.detailEndM))
+      : 1200;
+    if (mesh.partial) endM = Math.min(endM, 1100);
+    this.farCityInnerM = Math.max(900, endM - 250);
+    this.farCityFadeIn1M = Math.max(1050, endM + 50);
+
+    this.rebuildBuildingVertexBuffers(mesh);
+    this.bakeBuildingHeightMapOnGpu(this.buildingBuffers?.positions ?? null, mesh.vertexCount);
     this.bldHeightValid = true;
     this.rebuildTerrainBindGroup();
     this.rebuildBuildingShadowBindGroup();
-    try { prevBldHeight.destroy(); } catch { /* ignore */ }
+    this.terrainShade.invalidate();
     try { prevDeckHeight.destroy(); } catch { /* ignore */ }
-
-    this.rebuildBuildingVertexBuffers(mesh);
   }
 
   setFarCity(lights: FarBuildingLightData | null): void {
@@ -958,6 +977,11 @@ export class WebGpuSceneWorld {
     this.streetLamps.setFar(xz);
   }
 
+  setFarCityLightPoints(data: CityLightPointData | null): void {
+    if (this.disposed) return;
+    this.farCityLights.setPoints(data);
+  }
+
   getBuildingCount(): number {
     return this.buildingBuffers?.buildingCount ?? 0;
   }
@@ -994,6 +1018,8 @@ export class WebGpuSceneWorld {
     d[14] = params.camFwd[2];
     d[15] = 1.5; // nearPlaneM
     const ty = params.tanHalfFovY, tx = ty * params.aspect;
+    this.eyeX = params.eyePosM[0];
+    this.eyeZ = params.eyePosM[2];
     this.wedge = viewWedge(params.camRight, params.camUp, params.camFwd, -tx, tx, -ty, ty);
     // sun
     d[16] = params.sunDir[0];
@@ -1059,8 +1085,14 @@ export class WebGpuSceneWorld {
     te[9] = params.biomeMeta[1];
     te[10] = params.biomeMeta[2];
     te[11] = params.biomeMeta[3];
-    te[13] = params.season.seasonPhase;
-    te[14] = params.season.temperateFactor;
+    te[12] = params.climateSnow[0];
+    te[13] = params.climateSnow[1];
+    te[14] = params.climateSnow[2];
+    te[15] = params.climateSnow[3];
+    te[16] = params.climateSeason[0];
+    te[17] = params.climateSeason[1];
+    te[18] = params.climateSeason[2];
+    te[19] = params.climateSeason[3];
     this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, te);
 
     const bs = this.buildingShadowData;
@@ -1072,7 +1104,32 @@ export class WebGpuSceneWorld {
     bs[5] = params.roofRegion[1];
     bs[6] = params.roofRegion[2];
     bs[7] = params.roofRegion[3];
+    bs[8] = params.climateSnow[0];
+    bs[9] = params.climateSnow[1];
+    bs[10] = params.climateSnow[2];
+    bs[11] = params.climateSeason[0];
+    bs[12] = this.farCityInnerM;
+    bs[13] = this.farCityFadeIn1M;
+    bs[14] = 0;
+    bs[15] = 0;
     this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, 0, bs);
+  }
+
+  encodeShadeBake(
+    encoder: MinimalGPUCommandEncoder,
+    sunDir: readonly [number, number, number],
+    showBuildings: boolean,
+    interacting: boolean,
+  ): void {
+    if (this.disposed || !this.hasDem()) return;
+    this.terrainShade.encodeIfNeeded(
+      encoder,
+      this.worldBindGroup,
+      this.buildingShadowBindGroup,
+      sunDir,
+      showBuildings,
+      interacting,
+    );
   }
 
   encodeIntoPass(pass: MinimalGPURenderPassEncoder, showBuildings: boolean): void {
@@ -1081,13 +1138,15 @@ export class WebGpuSceneWorld {
     // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
       this.canopy.encode(pass, this.worldBindGroup, this.wedge);   // 숲 덮개를 먼저 — 가려진 땅의 칠을 아낌
-      pass.setPipeline(this.terrainPipeline);
-      pass.setBindGroup(0, this.worldBindGroup);
-      pass.setBindGroup(1, this.terrainBindGroup);
-      pass.setVertexBuffer(0, this.terrainVb);
-      pass.setIndexBuffer(this.terrainIb, 'uint32');
-      drawRadialMesh(pass, this.terrainIndexCount, TERRAIN_SPOKES, this.wedge);
-      this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup, this.wedge);
+      if (this.terrainPipeline) {
+        pass.setPipeline(this.terrainPipeline);
+        pass.setBindGroup(0, this.worldBindGroup);
+        pass.setBindGroup(1, this.terrainBindGroup);
+        pass.setVertexBuffer(0, this.terrainVb);
+        pass.setIndexBuffer(this.terrainIb, 'uint32');
+        drawRadialMesh(pass, this.terrainIndexCount, TERRAIN_SPOKES, this.wedge);
+      }
+      this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup, this.wedge, this.eyeX, this.eyeZ);
     }
 
     // 2.5) 다리 · 고가도로 상판 및 교각 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
@@ -1097,7 +1156,7 @@ export class WebGpuSceneWorld {
 
     // 3) 근거리 3D 건물 + 3D 창문 내부 & 하늘 반사
     const b = this.buildingBuffers;
-    if (showBuildings && b && b.vertexCount > 0) {
+    if (showBuildings && this.buildingPipeline && b && b.vertexCount > 0) {
       pass.setPipeline(this.buildingPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.buildingShadowBindGroup);
@@ -1107,25 +1166,27 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(3, b.wallCoords);
       pass.setVertexBuffer(4, b.styles);
       const ranges: number[] = [];
-      for (const c of b.cells) pushVisibleCells(c, this.wedge, 0, 0, 0, ranges);
+      for (const c of b.cells) pushVisibleCells(c, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
       for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
     }
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
     const fs = this.farSilBuffers;
-    if (showBuildings && fs && fs.indexCount > 0) {
+    if (showBuildings && this.farSilPipeline && fs && fs.indexCount > 0) {
       pass.setPipeline(this.farSilPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.buildingShadowBindGroup);
       pass.setVertexBuffer(0, fs.positions);
       pass.setVertexBuffer(1, fs.sides);
       pass.setIndexBuffer(fs.indices, 'uint32');
       pass.drawIndexed(fs.indexCount, 1, 0, 0, 0);
     }
 
-    // 5) 가로등: 입체 기둥 · 등, 그 위에 밤 빛점(가산)
+    // 5) 가로등(입체 기둥·등 + 밤 빛점) 및 30~330 km 먼 도시 밤 불빛 점
     if (this.hasDem()) {
       this.streetLamps.encodeMesh(pass, this.worldBindGroup, this.lampEyeHeightM);
       this.streetLamps.encodeGlow(pass, this.worldBindGroup, this.lampEyeHeightM, this.lampGlow);
+      this.farCityLights.encode(pass, this.worldBindGroup, this.lampEyeHeightM, this.lampGlow);
     }
   }
 
@@ -1159,6 +1220,8 @@ export class WebGpuSceneWorld {
     this.roads.dispose();
     this.canopy.dispose();
     this.streetLamps.dispose();
+    this.farCityLights.dispose();
+    this.terrainShade.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }
     try { this.nearDemTex.destroy(); } catch { /* ignore */ }

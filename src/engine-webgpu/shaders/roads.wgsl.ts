@@ -6,7 +6,7 @@ import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
-import { TERRAIN_SEA_WGSL } from './terrainSea.wgsl';
+import { TERRAIN_SHARED_WGSL } from './terrainSea.wgsl';
 
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
 const FAR_GLOW = PIPELINE_THRESHOLDS.sun.farGlowFade;
@@ -15,7 +15,7 @@ const f = (v: number) => v.toFixed(1);
 const bit = (n: number) => `((c & ${n}u) != 0u)`;
 
 export const ROADS_WGSL = /* wgsl */ `
-${TERRAIN_SEA_WGSL}
+${TERRAIN_SHARED_WGSL}
 
 struct RoadVsOut {
   @builtin(position) pos: vec4<f32>,
@@ -202,12 +202,13 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   }
 
   let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
-  let roadWetness = select(
-    0.0,
-    clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
-    asphaltW > 0.01,
-  );
-  albedo *= mix(1.0, 0.65, roadWetness);
+  let roadSnowCover = clamp(terrainExtra.climateSnow.x, 0.0, 1.0);
+  if (roadSnowCover > 0.01 && isTop) {
+    let snowRoadW = roadSnowCover * mix(0.75, 0.22, asphaltW);
+    albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.54), snowRoadW * 0.80);
+  }
+  let roadWetness = clamp(terrainExtra.climateSeason.x, 0.0, 1.0) * (1.0 - roadSnowCover * 0.85) * max(asphaltW, part.y * 0.40);
+  albedo *= mix(1.0, 0.62, roadWetness);
 
   // 상판은 수평에 가깝고, 옆면은 수직에 가깝도록 기하 법선 추정
   let nGeom = normalize(cross(dpdyPos, dpdxPos));
@@ -217,15 +218,25 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let elevPx = sampleDemElevM(in.groundXZ);
   let ndotl = max(dot(N, sunDir), 0.0);
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
+  let bakedShade = sampleBakedTerrainShade(in.groundXZ);
+  let useBakedGround = bakedShade.a > 0.5 && abs(in.elevM - elevPx) < 1.5;
   var terrainShadow: f32 = 1.0;
   if (ndotl > 0.001 && sunUpGate > 0.001) {
-    terrainShadow = sampleTerrainSunShadow(in.groundXZ, in.elevM, sunDir, distM);
-    if (terrainShadow > 0.001) {
-      terrainShadow *= sampleBuildingSunShadow(in.groundXZ, in.elevM, sunDir, distM, terrainExtra.bldHeightMeta);
+    if (useBakedGround) {
+      terrainShadow = bakedShade.r;
+    } else {
+      terrainShadow = sampleTerrainSunShadow(in.groundXZ, in.elevM, sunDir, distM);
+      if (terrainShadow > 0.001) {
+        terrainShadow *= sampleBuildingSunShadow(in.groundXZ, in.elevM, sunDir, distM, terrainExtra.bldHeightMeta);
+      }
     }
   }
-  let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, N, distM, 1.0);
-  let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
+  let skyOcc = 1.0;
+  let bldAo = select(
+    sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta),
+    bakedShade.b,
+    bakedShade.a > 0.5,
+  );
   let skyVis = (0.55 + 0.45 * N.y) * skyOcc * bldAo;
   let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
   var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);

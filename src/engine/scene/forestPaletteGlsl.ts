@@ -24,8 +24,7 @@ vec3 forestCrownColor(vec2 w, float elevM, float tree, float phase, float temper
 }
 `;
 
-/** 같은 식의 WGSL. `valueNoise2` 가 앞에 있어야 합니다. 밝기는 WebGPU 땅 색표에 맞춰 GAIN 배. */
-export const FOREST_WGSL_GAIN = 1.9;
+/** 같은 식의 WGSL. `valueNoise2` 가 앞에 있어야 합니다. */
 export const FOREST_PALETTE_WGSL = /* wgsl */ `
 fn fp_bell(phase: f32, center: f32, width: f32) -> f32 {
   return 1.0 - smoothstep(width * 0.35, width, abs(fract(phase - center + 0.5) - 0.5));

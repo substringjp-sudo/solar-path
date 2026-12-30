@@ -109,6 +109,9 @@ ${AIR_HAZE_FIELDS}
 @group(0) @binding(6) var linearSamp: sampler;
 // 7..11: 분포 지도 조각(CLOUD_DIST_READ) — 값 · 무늬 타일 · 지도
 @group(0) @binding(12) var waveTex: texture_3d<f32>;
+// 13..14: 사전 베이크된 64³ 타일 가능 3D 노이즈 (R: fbm3+세부, G: waveNoise)
+@group(0) @binding(13) var shape3dTex: texture_3d<f32>;
+@group(0) @binding(14) var shape3dSamp: sampler;
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
@@ -207,9 +210,7 @@ fn sampleLowDensity(pKm: vec3<f32>, baseKm: f32, topKm: f32, cover: f32, windOff
     pKm.y * 0.55,
     (pKm.z + windOffset.y) * 0.24,
   );
-  let baseN = fbm3(samplePos);
-  let detailN = noise3(samplePos * 3.1 + vec3<f32>(4.2, -2.1, 8.7));
-  let shaped = baseN * 0.78 + detailN * 0.22;
+  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.125, 0.0).r;
 
   let threshold = mix(0.82, 0.24, pow(clamp(cover, 0.0, 1.0), 0.78));
   let d = clamp((shaped - threshold) / max(1.0 - threshold, 0.08), 0.0, 1.0);
@@ -361,9 +362,9 @@ fn sampleLowWeatherDensity(
   if (!detail) {
     return vec2<f32>(cloudSunCarve(dens, hf, p.y * 1000.0, i32(L.geom.w)) * max(0.0, L.prof.x * exp(L.prof.y * hf) + L.prof.z * hf + L.prof.w), col);
   }
-  // 가장자리 침식 · 깎기는 앱과 같은 식, 잡음만 이 셰이더의 것(앱 3D 무늬의 큰 결 SHAPE_KM 에 맞춤)
+  // 가장자리 침식 · 깎기는 앱과 같은 식, 3D 잡음은 사전 베이크된 64³ 텍스처 1회 읽기 (기존 40회 해시 대체)
   let samplePos = vec3<f32>(pd.x, p.y, -pd.y) / SHAPE_KM;
-  let shaped = fbm3(samplePos) * 0.78 + noise3(samplePos * 3.1 + vec3<f32>(4.2, -2.1, 8.7)) * 0.22;
+  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.125, 0.0).r;
   dens = cloudViewCarve(dens, hf, p.y * 1000.0, footM, clamp(0.5 + (shaped - 0.48) * 2.2, 0.0, 1.0), i32(L.geom.w));
   if (dens <= 1e-3) { return vec2<f32>(0.0); }
 
@@ -534,14 +535,32 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
 
   var light = vec3<f32>(0.0);
   var trans = 1.0;
-  for (var i = 0; i < 40; i++) {
-    if (i >= steps || trans < 0.015) { break; }
-    let t = d0 + (f32(i) + mix(0.5, R.jitter, select(0.5, 1.0, thick >= 0.8))) * dt;
+  var stepIdx = 0;
+  var wasEmpty = false;
+  var didSkip = false;
+  let allowSkip = steps > 10;
+  for (var iter = 0; iter < 44; iter++) {
+    if (stepIdx >= steps || trans < 0.015) { break; }
+    let t = d0 + (f32(stepIdx) + mix(0.5, R.jitter, select(0.5, 1.0, thick >= 0.8))) * dt;
     let h = R.eyeKm + R.rd.y * t + t * t * (1.0 - R.rd.y * R.rd.y) / (2.0 * botR);
     let hf = clamp((h - baseKm) / thick, 0.0, 1.0);
     let pKm = vec2<f32>(R.rd.x, -R.rd.z) * t;
     let dens = laneDensity(L, pKm, hf, footM, true);
-    if (dens.x <= 1e-3) { continue; }
+    if (dens.x <= 1e-3) {
+      let doSkip = allowSkip && wasEmpty && stepIdx + 2 < steps;
+      stepIdx += select(1, 2, doSkip);
+      didSkip = doSkip;
+      wasEmpty = true;
+      continue;
+    }
+    if (didSkip) {
+      stepIdx -= 1;
+      didSkip = false;
+      wasEmpty = false;
+      continue;
+    }
+    wasEmpty = false;
+    stepIdx += 1;
     let ext = dens.x * sigma;
     let sun = sunAt(R, t, h, sunBase);
 
@@ -580,9 +599,9 @@ fn marchLane(L: CloudLane, R: LaneRay) -> vec4<f32> {
   return vec4<f32>((light * air.trans + air.light * alpha) * k, 1.0 - alpha * k);
 }
 
-// 무늬 잡음(−1.5..1.5) — WebGL2 의 3차원 결 타일 자리
+// 무늬 잡음(−1.5..1.5) — 사전 베이크된 64³ 3D 텍스처 G 채널 1회 읽기 (기존 noise3 8회 해시 대체)
 fn waveNoise(p: vec3<f32>) -> f32 {
-  return clamp((noise3(p * 8.0) - 0.5) / 0.30, -1.5, 1.5);
+  return clamp((textureSampleLevel(shape3dTex, shape3dSamp, p * 0.5, 0.0).g - 0.5) / 0.30, -1.5, 1.5);
 }
 
 // 채우기 덱 밀도(customCloudRaymarch2 의 lane0Wave 와 같은 식). x: 밀도, y: 덮임 0..1, z: 단면 안 높이 0..1
@@ -865,14 +884,31 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       var lowTrans = 1.0;
       let sigmaE = select(mix(0.65, 1.35, lowCov), cloud.lowLane.geom.z, lowLaneOn);
 
-      for (var i = 0; i < 56; i++) {
-        if (i >= steps || lowTrans < 0.02) { break; }
-        let dist = d0 + f32(i) * dt + jitter;
+      var stepIdx = 0;
+      var wasEmpty = false;
+      var didSkip = false;
+      for (var iter = 0; iter < 62; iter++) {
+        if (stepIdx >= steps || lowTrans < 0.02) { break; }
+        let dist = d0 + f32(stepIdx) * dt + jitter;
         let p = vec3<f32>(rd.x * dist, eyeKm + rd.y * dist + (dist * dist) * (1.0 - rd.y * rd.y) / (2.0 * botR), rd.z * dist);
         if (lowLaneOn) {
           let L = cloud.lowLane;
           let dens = sampleLowWeatherDensity(L, p, lowBase, lowTop, footM, true);
-          if (dens.x <= 0.003) { continue; }
+          if (dens.x <= 0.003) {
+            let doSkip = wasEmpty && stepIdx + 2 < steps;
+            stepIdx += select(1, 2, doSkip);
+            didSkip = doSkip;
+            wasEmpty = true;
+            continue;
+          }
+          if (didSkip) {
+            stepIdx -= 1;
+            didSkip = false;
+            wasEmpty = false;
+            continue;
+          }
+          wasEmpty = false;
+          stepIdx += 1;
           let ext = dens.x * sigmaE;
           let sun = sunAt(ray, dist, p.y, sunBase);
           var sunTau = ext * max(lowTop - p.y, 0.0) * 0.45 / max(muS, 0.18);
@@ -897,6 +933,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
           continue;
         }
         let dens = sampleLowDensity(p, lowBase, lowTop, lowCov, windVec);
+        stepIdx += 1;
         if (dens > 0.003) {
           // 층 목록이 오기 전 잠깐 쓰는 임시 저층
           var sunTau = 0.0;
@@ -1056,12 +1093,18 @@ fn vsMain(@builtin(vertex_index) vid: u32) -> VsOut {
 
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
-  // 행진 시작점을 화소마다 어긋낸 잡음(IGN)은 이웃 3×3 평균에서 사라짐 — 이중선형 네 번으로 그 넓이를 덮음
-  let o = 0.75 / vec2<f32>(textureDimensions(cloudHalfTex));
-  return 0.25 * (
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, -o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(o.x, -o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, o.y), 0.0) +
-    textureSampleLevel(cloudHalfTex, linearSamp, in.uv + o, 0.0));
+  // 구름 경계(투과율 차가 큰 곳)는 선명하게 보존하고, 내부 IGN 행진 지터 잡음만 좁은 5-tap 양방향 필터로 정돈
+  let o = 0.5 / vec2<f32>(textureDimensions(cloudHalfTex));
+  let c0 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv, 0.0);
+  let c1 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, -o.y), 0.0);
+  let c2 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(o.x, -o.y), 0.0);
+  let c3 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + vec2<f32>(-o.x, o.y), 0.0);
+  let c4 = textureSampleLevel(cloudHalfTex, linearSamp, in.uv + o, 0.0);
+  let w1 = exp(-abs(c1.a - c0.a) * 14.0) * 0.45;
+  let w2 = exp(-abs(c2.a - c0.a) * 14.0) * 0.45;
+  let w3 = exp(-abs(c3.a - c0.a) * 14.0) * 0.45;
+  let w4 = exp(-abs(c4.a - c0.a) * 14.0) * 0.45;
+  let wSum = 1.0 + w1 + w2 + w3 + w4;
+  return (c0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / wSum;
 }
 `;

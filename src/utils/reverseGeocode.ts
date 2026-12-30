@@ -56,21 +56,68 @@ function formatAddress(addr: Location.LocationGeocodedAddress): string {
   return addr.city || addr.district || addr.region || addr.country || '';
 }
 
-const inFlight = new Map<string, Promise<string | null>>();
-const NOMINATIM_MIN_INTERVAL_MS = 1100;
-let lastNominatimReqMs = 0;
-let nominatimQueue: Promise<void> = Promise.resolve();
+interface InFlightEntry {
+  promise: Promise<string | null>;
+  ctrl: AbortController;
+  refs: number;
+  fetchStarted: boolean;
+  abortTimer: ReturnType<typeof setTimeout> | null;
+}
 
-function scheduleNominatimSlot(): Promise<void> {
-  const slot = nominatimQueue.then(async () => {
+interface NominatimWaiter {
+  resolve: (granted: boolean) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+}
+
+const inFlight = new Map<string, InFlightEntry>();
+const NOMINATIM_MIN_INTERVAL_MS = 1050;
+let lastNominatimReqMs = 0;
+let nominatimTimer: ReturnType<typeof setTimeout> | null = null;
+const nominatimWaiters: NominatimWaiter[] = [];
+
+function pumpNominatimQueue(): void {
+  if (nominatimTimer !== null) return;
+  while (nominatimWaiters.length > 0) {
+    const next = nominatimWaiters[0];
+    if (next.signal?.aborted) {
+      nominatimWaiters.shift();
+      if (next.onAbort) next.signal.removeEventListener('abort', next.onAbort);
+      next.resolve(false);
+      continue;
+    }
     const waitMs = Math.max(0, NOMINATIM_MIN_INTERVAL_MS - (Date.now() - lastNominatimReqMs));
     if (waitMs > 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      nominatimTimer = setTimeout(() => {
+        nominatimTimer = null;
+        pumpNominatimQueue();
+      }, waitMs);
+      return;
     }
+    nominatimWaiters.shift();
+    if (next.onAbort && next.signal) next.signal.removeEventListener('abort', next.onAbort);
     lastNominatimReqMs = Date.now();
+    next.resolve(true);
+  }
+}
+
+/** 취소 가능한 Nominatim 1 req/sec 슬롯 — 취소된 구 좌표는 슬롯·대기 시간을 소모하지 않고 즉시 탈출 */
+function scheduleNominatimSlot(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const waiter: NominatimWaiter = { resolve, signal };
+    if (signal) {
+      const onAbort = () => {
+        const idx = nominatimWaiters.indexOf(waiter);
+        if (idx >= 0) nominatimWaiters.splice(idx, 1);
+        resolve(false);
+      };
+      waiter.onAbort = onAbort;
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    nominatimWaiters.push(waiter);
+    pumpNominatimQueue();
   });
-  nominatimQueue = slot.catch(() => {});
-  return slot;
 }
 
 interface NominatimAddress {
@@ -117,16 +164,32 @@ function formatNominatimAddress(data: { address?: NominatimAddress; name?: strin
   return addr.city || addr.town || addr.village || addr.municipality || addr.county || addr.state || addr.country || data?.name || '';
 }
 
+function revGeoCacheKey(lat: number, lon: number, language?: string): string {
+  const webLang = Platform.OS === 'web' ? (language || 'en') : '';
+  return webLang ? `${lat.toFixed(2)}_${lon.toFixed(2)}_${webLang}` : `${lat.toFixed(2)}_${lon.toFixed(2)}`;
+}
+
+/** 메모리 캐시 동기 조회 (캐시 히트 시 0 ms 즉시 표시) */
+export function peekAdministrativeAreaName(lat?: number, lon?: number, language?: string): string | null {
+  if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return cache.get(revGeoCacheKey(lat, lon, language)) ?? null;
+}
+
 /**
  * 좌표(위도, 경도)를 친숙한 행정구역 이름으로 역지오코딩
+ * `language` 는 웹 캐시 분리용(utils 는 store 를 읽지 않으므로 호출하는 쪽이 넘김).
  */
-/** `language` 는 웹 캐시 분리용(utils 는 store 를 읽지 않으므로 호출하는 쪽이 넘김). */
-export async function getAdministrativeAreaName(lat: number, lon: number, language?: string): Promise<string | null> {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+export async function getAdministrativeAreaName(
+  lat: number,
+  lon: number,
+  language?: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || signal?.aborted) return null;
 
   // 약 1km 격자 키 (웹에서는 앱 언어별로 분리 캐시)
   const webLang = Platform.OS === 'web' ? (language || 'en') : '';
-  const cacheKey = webLang ? `${lat.toFixed(2)}_${lon.toFixed(2)}_${webLang}` : `${lat.toFixed(2)}_${lon.toFixed(2)}`;
+  const cacheKey = revGeoCacheKey(lat, lon, language);
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey) || null;
   }
@@ -135,71 +198,158 @@ export async function getAdministrativeAreaName(lat: number, lon: number, langua
     cache.set(cacheKey, diskName);
     return diskName;
   }
+  if (signal?.aborted) return null;
 
-  const pending = inFlight.get(cacheKey);
-  if (pending) return pending;
-
-  const task = (async (): Promise<string | null> => {
-    try {
-      // 1. 네이티브 OS 지오코더 (iOS CoreLocation / Android Geocoder)
-      if (Platform.OS !== 'web') {
-        const results = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lon });
-        if (results && results.length > 0) {
-          const name = formatAddress(results[0]);
-          if (name) {
-            cache.set(cacheKey, name);
-            writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
-            return name;
+  let entry = inFlight.get(cacheKey);
+  if (!entry) {
+    const ctrl = new AbortController();
+    const created: InFlightEntry = {
+      promise: Promise.resolve(null),
+      ctrl,
+      refs: 0,
+      fetchStarted: false,
+      abortTimer: null,
+    };
+    const task = (async (): Promise<string | null> => {
+      try {
+        // 1. 네이티브 OS 지오코더 (iOS CoreLocation / Android Geocoder)
+        if (Platform.OS !== 'web') {
+          const results = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lon });
+          if (results && results.length > 0) {
+            const name = formatAddress(results[0]);
+            if (name) {
+              cache.set(cacheKey, name);
+              writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
+              return name;
+            }
+          }
+        } else {
+          // 2. 웹(Web) 환경 OpenStreetMap Nominatim 역지오코딩 (취소 가능한 1 req/sec 스로틀 + 언어 반영)
+          const granted = await scheduleNominatimSlot(ctrl.signal);
+          if (!granted || ctrl.signal.aborted) return null;
+          created.fetchStarted = true;
+          const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&zoom=12&addressdetails=1&accept-language=${encodeURIComponent(webLang)}`;
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (res.ok) {
+            const data = await res.json();
+            const name = formatNominatimAddress(data);
+            if (name) {
+              cache.set(cacheKey, name);
+              writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
+              return name;
+            }
           }
         }
-      } else {
-        // 2. 웹(Web) 환경 OpenStreetMap Nominatim 역지오코딩 (1 req/sec 스로틀 + 언어 반영)
-        await scheduleNominatimSlot();
-        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&zoom=12&addressdetails=1&accept-language=${encodeURIComponent(webLang)}`;
-        const res = await fetch(url);
-        if (res.ok) {
-          const data = await res.json();
-          const name = formatNominatimAddress(data);
-          if (name) {
-            cache.set(cacheKey, name);
-            writeJsonDiskCache(`revgeo_v1_${cacheKey}`, name, REVGEO_TTL_MS);
-            return name;
-          }
+      } catch (err) {
+        if (!ctrl.signal.aborted && __DEV__) {
+          console.log('[ReverseGeocode] Failed to reverse geocode:', err);
         }
       }
-    } catch (err) {
-      if (__DEV__) console.log('[ReverseGeocode] Failed to reverse geocode:', err);
-    }
-    return null;
-  })();
+      return null;
+    })();
 
-  inFlight.set(cacheKey, task);
-  try {
-    return await task;
-  } finally {
-    inFlight.delete(cacheKey);
+    created.promise = task;
+    entry = created;
+    inFlight.set(cacheKey, created);
+    void task.finally(() => {
+      if (created.abortTimer) clearTimeout(created.abortTimer);
+      if (inFlight.get(cacheKey) === created) inFlight.delete(cacheKey);
+    });
   }
+
+  // 참조 카운트로 공유: 대기열 단계는 즉시 취소, 이미 발송된 fetch는 MapPicker→AppHeader 인계 유예(200ms) 후 중단
+  const shared = entry;
+  if (shared.abortTimer) {
+    clearTimeout(shared.abortTimer);
+    shared.abortTimer = null;
+  }
+  shared.refs += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    shared.refs = Math.max(0, shared.refs - 1);
+    if (shared.refs === 0) {
+      if (!shared.fetchStarted) {
+        shared.ctrl.abort();
+      } else if (!shared.abortTimer) {
+        shared.abortTimer = setTimeout(() => {
+          shared.abortTimer = null;
+          if (shared.refs === 0) shared.ctrl.abort();
+        }, 200);
+      }
+    }
+  };
+  if (signal) {
+    if (signal.aborted) {
+      release();
+      return null;
+    }
+    signal.addEventListener('abort', release, { once: true });
+  }
+  try {
+    return await shared.promise;
+  } finally {
+    if (signal) signal.removeEventListener('abort', release);
+    release();
+  }
+}
+
+export interface UseAdministrativeAreaOptions {
+  /** 웹 환경에서 빠른 좌표 변경을 묶는 디바운스(ms). 캐시 히트 시에는 지연 없이 즉시 반환 */
+  debounceMs?: number;
 }
 
 /**
  * 행정구역 이름 실시간 연동 React Hook
  */
-export function useAdministrativeArea(lat?: number, lon?: number, language?: string): string | null {
-  const [areaName, setAreaName] = useState<string | null>(null);
+export function useAdministrativeArea(
+  lat?: number,
+  lon?: number,
+  language?: string,
+  opts?: UseAdministrativeAreaOptions,
+): string | null {
+  const valid = lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon);
+  const gridKey = valid ? revGeoCacheKey(lat!, lon!, language) : '';
+  const debounceMs = opts?.debounceMs ?? (Platform.OS === 'web' ? 120 : 0);
+
+  const [areaName, setAreaName] = useState<string | null>(() =>
+    valid ? peekAdministrativeAreaName(lat, lon, language) : null,
+  );
 
   useEffect(() => {
-    if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+    if (!valid) {
       setAreaName(null);
-      return;
+      return undefined;
     }
+    const cached = peekAdministrativeAreaName(lat, lon, language);
+    if (cached) {
+      setAreaName(cached);
+      return undefined;
+    }
+    // 다른 격자(새 행정구역 후보)로 이동하면 이전 도시 잔상을 즉시 비우고 새 이름을 조회
+    setAreaName(null);
     let cancelled = false;
-    getAdministrativeAreaName(lat, lon, language).then((name) => {
-      if (!cancelled && name) setAreaName(name);
-    });
+    const ctrl = new AbortController();
+    const run = () => {
+      void getAdministrativeAreaName(lat!, lon!, language, ctrl.signal).then((name) => {
+        if (!cancelled && name) setAreaName(name);
+      });
+    };
+    if (debounceMs > 0) {
+      const timer = setTimeout(run, debounceMs);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+        ctrl.abort();
+      };
+    }
+    run();
     return () => {
       cancelled = true;
+      ctrl.abort();
     };
-  }, [lat, lon, language]);
+  }, [gridKey, debounceMs]);
 
   return areaName;
 }

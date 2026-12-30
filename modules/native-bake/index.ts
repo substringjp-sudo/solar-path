@@ -36,6 +36,7 @@ export interface NativeBakeNative {
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
+  horizonProfileAsync?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): Promise<unknown>;
   rasterizeUrbanMask?(ints: number[], scalars: number[], cmdMetaBytes: Uint8Array, cmdCoordsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildNightTexture?(ints: number[], srcBytes: Uint8Array): unknown;
   buildNightTextureAsync?(ints: number[], srcBytes: Uint8Array): Promise<unknown>;
@@ -867,6 +868,47 @@ export function nativeHorizonProfileSync(args: {
       b.horizonProfile(ints, scalars, fi?.rgba ?? EMPTY_U8, fa?.rgba ?? EMPTY_U8),
       args.nAz * args.nDist,
     );
+  } catch {
+    return null;
+  }
+}
+
+/** 360° 지평선 프로필 병렬 계산(비동기 Web Worker WASM / 네이티브). 미지원/실패 시 null. */
+export async function nativeHorizonProfileAsync(args: {
+  fine?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  far?: { rgba: Uint8Array; n: number; spanM: number; obsU: number; obsV: number } | null;
+  eyeM: number;
+  nAz: number;
+  azStepDeg: number;
+  nDist: number;
+  distStepM: number;
+  maxDistM: number;
+  refrK: number;
+}): Promise<Float32Array | null> {
+  const b = await getBackendAsync();
+  if (!b || (!args.fine && !args.far)) return null;
+  try {
+    const fi = args.fine;
+    const fa = args.far;
+    const ints = [fi?.n ?? 0, fa?.n ?? 0, args.nAz, args.nDist];
+    const scalars = [
+      fi?.spanM ?? 1, fi?.obsU ?? 0, fi?.obsV ?? 0,
+      fa?.spanM ?? 1, fa?.obsU ?? 0, fa?.obsV ?? 0,
+      args.eyeM, args.azStepDeg, args.distStepM, args.maxDistM, args.refrK,
+    ];
+    if (typeof b.horizonProfileAsync === 'function') {
+      return toFloat32(
+        await b.horizonProfileAsync(ints, scalars, fi?.rgba ?? EMPTY_U8, fa?.rgba ?? EMPTY_U8),
+        args.nAz * args.nDist,
+      );
+    }
+    if (typeof b.horizonProfile === 'function') {
+      return toFloat32(
+        b.horizonProfile(ints, scalars, fi?.rgba ?? EMPTY_U8, fa?.rgba ?? EMPTY_U8),
+        args.nAz * args.nDist,
+      );
+    }
+    return null;
   } catch {
     return null;
   }

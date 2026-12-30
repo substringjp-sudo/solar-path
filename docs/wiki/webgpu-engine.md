@@ -2,9 +2,41 @@
 
 Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 WebGL2 엔진이라 기능이 따로 구현됩니다.
 
-갱신: 2026-12-27
+갱신: 2026-12-30
 
 ## 지금 상태
+- **수면 스크린 공간 반사(SSR) 패스 추가(2026-12-30)**:
+  - `WebGpuWaterSsr.web.ts`: `HdrScenePass` 직후 선형 HDR(`sceneHdrTex`) + Reverse-Z 깊이(`depth32float`, `TEXTURE_BINDING`)를 읽어 수면 픽셀(`hdr.a < 0.996`)에 한해 24스텝 지수 레이마치(1.4 m→28 km) + 4스텝 이진 탐색으로 지형(산·능선)·3D 건물(야간 창문 포함)·교각·다리·상판·원거리 실루엣을 실제 HDR 휘도 그대로 수면에 반사.
+  - `terrainSea.wgsl.ts`가 수면 픽셀 알파에 `1 - ssrStrength`를 기록하고 `WebGpuRoads.web.ts` 알파 블렌드를 `one / one-minus-src-alpha`로 정합해 수면 위 교각·상판이 비수면(`a = 1`)으로 정상 마스킹되도록 보장. 비수면 픽셀은 첫 `textureLoad` 직후 즉시 통과.
+- **하늘·구름 해상도 대폭 개선 및 60Hz 가버너 고착 수정(2026-12-30)**:
+  - `WebGpuGovernor.ts`: 60Hz 모니터(`16.67 ms`)에서 `UP_EMA_MS = 13.8 ms` 조건이 수학적으로 도달 불가해 로딩 중 1회 스파이크(`DOWN_SPIKE_MS = 85 ms`)만 발생해도 `resScale = 0.60 × cloudScale = 0.35`(구름 `0.21×` 선형 해상도)에 영구 고착되던 원웨이 래칫 버그를 수정. `DOWN_SPIKE_MS` 제거, `WARMUP_FRAMES = 45`, `DOWN_EMA_MS = 32.0`, `UP_EMA_MS = 18.5`(60Hz VSync 정상 복구)로 조정하고 티어를 `resScale 1.0/1.0/0.92/0.80` · `cloudScale 1.0/0.80/0.68/0.58`(고화질 원해상도 구름, 기존 대비 최대 4×~22× 픽셀)로 상향.
+  - `volumetricClouds.wgsl.ts` `CLOUD_COMPOSITE_WGSL`: 기존 `±0.75` 텍셀 4-tap 박스 블러(구름 경계 7~14px 뭉개짐)를 `±0.5` 텍셀 5-tap 투과율 보존 양방향 필터(`exp(-abs(ci.a - c0.a) * 14.0)`)로 교체해 구름 윤곽을 선명하게 유지하면서 내부 IGN 지터 잡음만 정돈.
+  - `WebGpuCloudNoise3d.web.ts`: 3D 구름 노이즈 볼륨을 `64³` → `128³`(4옥타브 주기 8/16/32/64 + 세부 48)로 상향해 적운 가장자리 나이퀴스트 뭉개짐 해소.
+  - `postProcess.wgsl.ts`: 8-bit sRGB 출력 직전 삼각 IGN 디더링(`±0.75/255`)을 추가해 맑은 하늘·박명 그라데이션 밴딩 억제.
+- **물리 태양 원반 · 태양/달 궤도 가이드 리본 추가(2026-12-30)**:
+  - `skyAtmosphere.wgsl.ts`: 기존 레거시 `* 0.00045` 감쇠(11스톱 이상 어두워져 저노출에서도 원형 태양이 안 보이던 원인)를 제거해 물리 태양 복사휘도(`GetSolarRadiance`, fp16 안전 상한 `48000`) + `length(rd - sunDir)` 정밀 각거리 + 에딩턴 주연감광 + 픽셀 AA 가장자리를 적용하고, `WebGpuSkyLight.web.ts` `exposureScale` 하한을 `0.015 → 0.0005`로 확장.
+  - `WebGpuCelestialPaths.web.ts`: WebGL2 `CelestialPathMesh.ts`와 동일한 태양(황금)·달(하늘색) 하루 궤도 가이드 리본(과거 옅음→미래 진함, 현재 원반 비움, 정시 눈금, 방향 화살표 `>`, 지평선 아래 점선, Reverse-Z `d=90 km` 지형·건물 뒤 차폐, `layers.paths` 연동) 구현.
+- **중·원거리 건물 실루엣·3D 랜드마크 승격 수정(2026-12-30)**:
+  - `farCity.wgsl.ts`가 `FAR_BLD[0] = 3800 m`로 하드코딩해 1.2~3.8 km 중거리 실루엣을 통째로 버리던 공백을 제거: `@group(1)` 공용 `buildingShadowBindGroup`(`farCityMeta` + `bldHeightTex`)을 `farSilPipeline`에 연결해 `detailEndM` 기반 동적 시작 거리(`~950 m`) 및 근거리 3D 건물 발자국 겹침 차단(`bf_hasDetailBuildingAt` 정합)을 적용.
+  - WebGL2 `BuildingFieldShadersFar`와 동일한 최소 화면 각폭 하한(`pxDiam`/`halfRad`/`zoomInv`/`minPxScale`)을 추가해 4~30 km 서브픽셀 실루엣 소실 방지 및 첨탑 폭 보존.
+  - `SkySceneWebGPU.web.tsx`에 야간 불빛 지도 기반 `keepTile` 필터, 점진 웨이브 표시(`4 → 12 → +12` 타일), `promoteComplex3DMaxDistM: 9000` + `promotedFarMeshAsync` + `mergeBuildingsAsync`(1~9 km 초고층·복합 랜드마크 3D 승격) 및 근거리 `onNearReady` 즉시 반영 추가.
+- **Windows WebGPU 초기 로딩·조작 멈춤 해소(2026-12-30)**:
+  - **전 파이프라인 비동기 병렬 컴파일(`webgpuPipelineAsync.web.ts`)**: Windows D3D12/DXC에서 메인 스레드를 15초 가까이 막던 25+개 동기 `createRenderPipeline`/`createComputePipeline` 호출을 모두 `createRenderPipelineAsync`/`createComputePipelineAsync`로 전환. 핵심 경로(`WebGpuAtmosphereLut` 7개 컴퓨트 + `skyPipeline` → `postPipeline` + `WebGpuSkyLight`)만 병렬 대기해 첫 화면 진입을 앞당기고, 지형·건물·도로·다리·가로등·먼 불빛·구름·그림자 베이크 파이프라인은 백그라운드 Dawn 워커 스레드에서 병렬 컴파일(준비된 레이어부터 자동 표시). 강수(`precipPipeline`)·장노출(`accumPipeline`)은 실제 필요 시 지연 비동기 컴파일.
+  - **도로 셰이더 슬림화(`terrainSea.wgsl.ts` `TERRAIN_SHARED_WGSL` · `roads.wgsl.ts`)**: 도로 타일 도착 직후 메인 스레드를 5초 이상 멈추게 하던 `WebGpuRoads.setRoads()` 동기 컴파일을 비동기로 바꾸고, `ROADS_WGSL`이 `TERRAIN_SEA_WGSL` 전체(64 KB) 대신 공용부 `TERRAIN_SHARED_WGSL`(8.7 KB)만 포함하도록 분리해 셰이더 크기 86% 감축.
+  - **Web Worker C++ WASM 멀티코어 풀(`modules/native-bake/wasm/wasmWorkerPool.web.ts` · `wasmAdapter.ts`)**: 기존 메인 스레드 동기 실행이던 C++17 WASM(`native_bake_wasm.cjs`, `-O3 -msimd128`)을 `COOP/COEP` 없이 브라우저 Web Worker 풀(최대 4코어, 지연 증설, `Transferable ArrayBuffer` 제로카피)로 이전. `buildBuildings` · `flattenDemPatch` · `rasterizeUrbanMaskFromPbf` · `waveBakeProfile` · `bakeWeather` · `horizonProfileAsync` 등 20종 비동기 C++ 커널이 백그라운드에서 동시 병렬 실행되며 UI 메인 스레드를 막지 않음(`build-web-app.sh`가 `/wasm/native_bake_wasm.js` 배포, 실패 시 메인 스레드 자동 폴백).
+  - **DEM 도착 후 CPU 멈춤 분산(`skySceneWebGpuHelpers.ts` `buildHorizonProfileAsync`)**: 360°×30 km 지평선 프로필을 24° 청크로 나눠 이벤트 루프에 양보하고, 30 km+ 불빛 점·원거리 건물 로드를 250~450 ms 분산.
+- **WebGL2 → WebGPU 기능 패리티 2차(2026-12-30)**:
+  - **기후·적설·사막·4계절·지형 알베도 정합(`terrainSea.wgsl.ts` · `roads.wgsl.ts` · `buildings.wgsl.ts` · `bridgeDecks.wgsl.ts`)**: `computeSurfaceClimate`를 연결해 실제 적설·설선·4계절(봄/여름/가을/겨울)·실제 강수 젖은 도로(`rainWetness`, 기존 그늘×연무 근사 대체)를 지형·도로·다리·건물 지붕에 반영. `TerrainFieldFrag3.ts` 선형 알베도로 정합해 WebGPU 지형 ~1.8× 과밝음 해소, 사막/화산/열대/아한대 바이옴, OSM 12종 세분 구역(`urbanTex.a`), `TERRAIN_LOOK.stylized` IGN 디더 바닥 셰이딩 추가.
+  - **밤하늘 색감 정합(`skyAtmosphere.wgsl.ts` · `worldCommon.wgsl.ts`)**: `airglow`·`moonSky`·`starAmb`·`moonAmb`를 WebGL2 `STARLIGHT_SKY_COLOR (0.76, 0.88, 1.16)` 비율·휘도에 맞춤.
+  - **수면 건물·야간 창문 반사(`terrainSea.wgsl.ts`)**: `sampleWaterBuildingRefl`로 기존 `bldHeightTex`(±1200 m)를 반사 방향 `R`로 10스텝 추적해 낮 건물 실루엣과 밤 창문 불빛을 수면에 합성.
+  - **30~330 km 원거리 도시 밤 불빛 점(`WebGpuFarCityLights.web.ts`)**: `buildCityLightPoints`(NLB1)를 단일 인스턴스 드로우콜(32 B/인스턴스, Reverse-Z, 지구 지평선 가림)로 렌더링. (30 km+ 낮 원거리 도시 땅색은 지형 텍스처 16/16 한도 때문에 추후 패킹으로 예정.)
+  - **카메라·피킹·HUD·우주/위성 전환 패리티(`SkySceneWebGPU.web.tsx` · `skySceneWebGpuHelpers.ts`)**: `telephotoX` 줌·`Shift+휠` 시간 스크럽·키보드(WASD/화살표/+/-/0), 단클릭 3D 지형·건물 피킹(`onPickTarget`/`pickedTarget` 링)·우클릭 메뉴(`onContextMenuPick`), `ViewfinderOverlay`·`OffscreenSunEdgeIndicator`·`BottomCompassRuler`·`trackingTarget`(해/달 추적), `SatelliteBridge`·`MapGlobe` 위성/우주 전환(우주 모드 시 WebGPU rAF 절전 정지), `getHorizonProfile`·`getSkyline`·`targetFromLatLon` 구현. `tsc`·`graph`·`verify-cloud-state-contract`·`expo export --platform web` 통과, Windows Chrome 실기 확인 대기.
+- **Windows GPU 핵심 성능 최적화 1차(2026-12-30)**:
+  - **지형 그림자·하늘 차폐·접지 AO GPU 사전 베이크(`WebGpuTerrainShade.web.ts`)**: `terrainSea` · `roads`에서 픽셀마다 최대 32회 DEM 읽기 + 9회 AO 샘플을 돌리던 것을 `1024×1024 rgba8unorm` 워프드 맵(중심 ~2.3 m/px ~ ±8 km) 1회 읽기로 대체. DEM/건물 변경 시 즉시, 태양 이동 시 0.015 rad(조작 중 0.035 rad) 양자화 갱신.
+  - **건물 높이맵 GPU 래스터화(`WebGpuSceneWorld.web.ts`)**: 건물 로드 시 메인 스레드를 점유하던 CPU 512² 삼각형 래스터화(`rasterizeBuildingHeightTex`)를 `r16float` 직교 투영 `max`-블렌드 GPU 패스로 이전.
+  - **구름 3D 노이즈 텍스처 베이크 + 빈 공간 스킵(`WebGpuCloudNoise3d.web.ts` · `volumetricClouds.wgsl.ts`)**: 시작 시 1회 컴퓨트 셰이더로 타일 가능 `64³ rgba8unorm` 3D 텍스처(R: 4옥타브 `fbm3`+세부, G: `waveNoise`)를 구워 표본당 40회 해시 연산을 1회 삼선형 읽기로 대체. 저층·중상층 레이마치에 되감기 보호 2× 빈 공간 스킵 추가.
+  - **매 프레임 GPU 바인드그룹·뷰·배열 재할당 제거**: `WebGpuAtmosphereEffects`(공유 명시적 `cloudBindGroupLayout`, `postBindGroup`·`toneData` 캐시), `WebGpuSkyLight`(`stepBindGroups`·`codesBindGroup`·`codesView`·`stepData` 캐시), `WebGpuSkyEngine`(`depthView`·`biomeMeta`·`roofRegion` 캐시), `WebGpuCloudDist`(`readData`·`mapData`·`simData` 재사용).
+  - **동적 해상도 가버너 + 정지 절전 페이싱(`WebGpuGovernor.ts` · `SkySceneWebGPU.web.tsx`)**: 4K/고DPI 백버퍼 화소 상한(2560×1440 ≈ 3.68M px), 활성 프레임 EMA 기반 4단계 해상도(`1.0..0.60`)·구름 배율(`0.50..0.35`) 자동 조절, 정지 시 ~30fps 절전 페이싱(입력·강수 시 즉시 풀 주사율 복귀). `tsc` · `graph` · `verify-cloud-state-contract` · `expo export --platform web` 통과. 실제 Windows Chrome 실측 확인 대기.
 - **공기 뿌염 · 안개 · 강수 통일(2026-12-27)**: 연무 · 안개 양은 앱 `hazeFromObs`(장면 입력 `input.haze`) 그대로(`WebGpuHaze.web.ts`), 흩어지는 식은 앱 GLSL(`hazeLayer.ts` · `groundFog.ts`)을 불러올 때 WGSL 로 옮김(`shaders/airHaze.wgsl.ts`) → 앱 식을 고치면 Windows 도 바뀜. 하늘 · 구름 앞 · 땅 · 건물 · 가로등이 같은 식. 비 · 눈 양과 비율은 `engine/scene/precipitationState.ts` 를 함께 씀. 흩어져 내려온 햇빛은 구름 그늘만큼 줄임. 화면 비교(앱 / 전 / 후): [비 · 눈 · 황사 · 안개 · 맑음](../evidence/webgpu-air-1227.jpg) — 맥 크롬, 55~60 fps. 실제 Windows PC 는 아직.
 - **구름 분포 통일(2026-12-26)**: 구름을 자르고 채우는 식을 앱 GLSL 에서 자동으로 옮긴 WGSL(`tools/webgpu/gen-cloud-wgsl.js` → `shaders/cloudWeather.generated.ts`)로 바꿈. 날씨 채널 → 24 km 타일 → 거시 운량 고리(768 km) + 성장 계산 → 분포 지도(방위 2048 × 거리 512, 0~420 km) 순서와 갱신 주기까지 앱과 같은 코드(`macroInput` · `weatherTileChannels` · `createWeatherSimClock` · `createDistBakeSchedule`)를 쓰고, 구름 셰이더는 지도를 읽기만 함. 같은 값을 넣으면 지도 차이는 평균 0.06/255 이하 · 최대 7(여러 층 · 저층 · 상층 · 비 4장면). **앱 식을 고치면 생성기를 다시 돌릴 것** — 검사 `cloud-wgsl` 이 어긋나면 실패함. 그림 [전 · 후 · 앱](../evidence/webgpu-dist-unify-1226.jpg).
 - **빛 · 그림자 · 노출 통일(2026-12-26)**: 세 가지를 앱과 같은 식 · 같은 값으로 바꿈. 식은 앱 GLSL 한 곳에 있고 WGSL 은 자동 생성(`npm run verify` 의 `cloud-wgsl` 이 어긋남을 잡음).
@@ -12,7 +44,7 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
   - 구름 빛: `customCloudLight.ts` 의 `CLOUD_LIGHT_GLSL`(위상 · 여러 번 산란 · 하늘빛). 침식 · 깎기도 앱 식(`cloudErodeCarve`), 3D 잡음만 WebGPU 것이고 크기는 앱 무늬에 맞춤(`SHAPE_KM` 0.833 km — 예전 값은 너무 잘아 머리 위 작은 구름이 통째로 깎여 사라졌음).
   - 땅 그림자: 구름 분포에서 구운 그림자 지도(`fsShadow`, 1024², 눈에서 65 km, 가운데 한 칸 약 23 m, 0.5초마다 · 해나 날씨가 바뀌면 바로) → 땅 · 물 · 건물 · 다리 · 가로등이 읽음(group 0 binding 12). 그늘의 하늘빛 · 확산광, 구름 아래 공기빛은 `CLOUD_GROUND_GLSL`. 잡음으로 만들던 옛 그림자는 삭제.
   - 비교 그림(전 / 후 / 앱): [낮](../evidence/webgpu-light-day-1226.jpg) · [해질녘 · 밤](../evidence/webgpu-light-dusk-1226.jpg)
-- 아직 다른 것: 땅 재질 색이 앱보다 약 1.8배 밝음(햇빛 · 그늘 모두 같은 비율이라 빛 식 문제가 아님), 0.5× 해상도라 구름 가장자리가 무딤, 가까운 곳 성장 계산 없음, 밤하늘 상수는 WebGPU 전용(밤이 더 푸르고 어두움), 낮은 구름보다 높은 산꼭대기에도 그 구름 그림자가 짐.
+- 아직 다른 것: 가까운 곳 성장 계산 없음, 30 km+ 낮 원거리 도시 땅색 미이식(지형 텍스처 16/16 슬롯), 낮은 구름보다 높은 산꼭대기에도 그 구름 그림자가 짐, 달 LRO 실사진 텍스처/실측 별 카탈로그는 아직 절차식. (구름 원해상도/양방향 합성/128³ 노이즈, 지형 ~1.8× 밝기·밤하늘 색감·눈/사막·수면 건물 반사·30 km+ 밤 불빛 점은 2026-12-30 반영 완료, Windows 실기 확인 대기.)
 - **층 목록 통일(2026-12-25)**: 합치기까지 끝난 층 목록(`buildLiveScene().input.layers`)을 앱과 같은 인자로 만들어 **그대로** 그림(`webGpuLayersOf`, 예전엔 `fill: false` 로 따로 받아 비 오는 날 종류가 달랐음). ① 흐린 날 채우기 덱은 앱과 같은 파동 장(96×96×24, `getOrBakeWaveCpu`) · 같은 밀도 · 덱 빛 식(`marchWave`), 두께는 일사로 잰 τ ② 층 값을 매 분 갱신(`advanceWebGpuCloudLayers` = 앱 `updateContinuousScene`, 예전엔 1시간에 한 번) ③ 목록에 없는 저층을 운량만으로 그리던 임시 잡음 구름은 목록이 도착하기 전에만. 검사 `cloud-layers`: 합성 192장면 · 실제 예보 96시각에서 종류 · 운량 차이 0. [비교](../evidence/2026-12-25-cloud-layers-shared.jpg)
 - **지평선 보라 띠(2026-12-25, 고침)**: 투과율 표가 지평선 근처에서 파란 성분이 0 으로 잘려 두 값을 나눈 구간 투과율이 틀렸음 → 연직 광학두께 차 × 비스듬한 비율(`airToCloud`). 덱 아래 공기빛은 맑은 하늘빛 대신 덱 밑면 빛.
 - **비구름 닫기 · 예약어(2026-12-25)**: 비 내리는 판구름(ns · st · sc · as 중 가장 짙은 한 층)은 목표 운량을 강수량만큼 1 로 올리고, 거의 닫힌 층에서만 남은 틈을 채움(`CloudLane.macroCover` 음수 문턱). WGSL 예약어(`macro` 등)는 이름으로 쓰지 말 것 — tsc 로 안 잡히고 실행 때 WebGL2 로 되돌아감.

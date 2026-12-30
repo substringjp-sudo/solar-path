@@ -8,10 +8,10 @@
 import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
 import { groundBounceOf, newGroundBounce } from '../engine/volumetric/groundBounce';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import type { CityLightPointData } from '../utils/buildings/cityLightPoints';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
-import { computeSeason } from '../engine/terrain/surfaceClimate';
 import { computeBiomeProfile } from '../engine/terrain/biomeProfile';
 import { smoothstep01 } from '../utils/math';
 import type { HazeInput } from '../engine/volumetric/hazeTypes';
@@ -20,8 +20,11 @@ import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import { SKY_ATMOSPHERE_WGSL } from './shaders/skyAtmosphere.wgsl';
 import { WebGpuAtmosphereEffects } from './WebGpuAtmosphereEffects.web';
 import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
+import { WebGpuCelestialPaths } from './WebGpuCelestialPaths.web';
 import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
+import { WebGpuWaterSsr } from './WebGpuWaterSsr.web';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_TEXTURE_USAGE,
@@ -93,6 +96,8 @@ export class WebGpuSkyEngine {
   private readonly world: WebGpuSceneWorld;
   private readonly effects: WebGpuAtmosphereEffects;
   private readonly light: WebGpuSkyLight;
+  private readonly celestialPaths: WebGpuCelestialPaths;
+  private readonly waterSsr: WebGpuWaterSsr;
   private readonly skyPipeline: unknown;
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
@@ -101,9 +106,13 @@ export class WebGpuSkyEngine {
   private sceneHaze: { value: HazeInput | undefined } | null = null;
 
   private depthTexture: MinimalGPUTexture | null = null;
+  private depthView: unknown = null;
   private disposed = false;
   private lastPixelW = 0;
   private lastPixelH = 0;
+  private cachedGeoKey = '';
+  private cachedBiomeMeta: readonly [number, number, number, number] = [0, 0, 0, 0];
+  private cachedRoofRegion: readonly [number, number, number, number] = [0, 0, 0, 1];
   private uncapturedErrorCount = 0;
   private readonly uncapturedErrorHandler: ((ev: { error?: { message?: string } }) => void) | null = null;
 
@@ -113,6 +122,9 @@ export class WebGpuSkyEngine {
     device: MinimalGPUDevice,
     format: string,
     atmLut: WebGpuAtmosphereLut,
+    skyPipeline: { getBindGroupLayout: (index: number) => unknown },
+    effects: WebGpuAtmosphereEffects,
+    light: WebGpuSkyLight,
     onDeviceLost?: (reason: string) => void,
   ) {
     this.canvas = canvas;
@@ -128,39 +140,12 @@ export class WebGpuSkyEngine {
       alphaMode: 'opaque',
     });
 
-    const shaderModule = this.device.createShaderModule({
-      label: 'ForeScape.SkyAtmosphereWGSL',
-      code: SKY_ATMOSPHERE_WGSL,
-    });
-
     this.frameUniformBuffer = this.device.createBuffer({
       label: 'ForeScape.SkyFrameUniforms',
       size: FRAME_UNIFORM_BYTES,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
 
-    // Phase 3: 하늘·구름·지형·건물·강수는 모두 선형 HDR(rgba16float) 버퍼에 렌더
-    const skyPipeline = this.device.createRenderPipeline({
-      label: 'ForeScape.SkyAtmospherePipeline',
-      layout: 'auto',
-      vertex: {
-        module: shaderModule,
-        entryPoint: 'vsMain',
-      },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fsMain',
-        targets: [{ format: 'rgba16float' }],
-      },
-      primitive: {
-        topology: 'triangle-list',
-      },
-      depthStencil: {
-        format: 'depth32float',
-        depthWriteEnabled: false,
-        depthCompare: 'always',
-      },
-    }) as { getBindGroupLayout: (index: number) => unknown };
     this.skyPipeline = skyPipeline;
 
     this.skyBindGroup = this.device.createBindGroup({
@@ -177,9 +162,11 @@ export class WebGpuSkyEngine {
       ],
     });
 
-    this.effects = new WebGpuAtmosphereEffects(this.device, this.format, this.atmLut);
+    this.effects = effects;
     this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut, this.effects.cloudShadowView);
-    this.light = new WebGpuSkyLight(this.device, this.atmLut);
+    this.light = light;
+    this.celestialPaths = new WebGpuCelestialPaths(this.device, 'rgba16float');
+    this.waterSsr = new WebGpuWaterSsr(this.device, this.atmLut.linearSampler);
 
     if (typeof this.device.addEventListener === 'function') {
       this.uncapturedErrorHandler = (ev) => {
@@ -220,12 +207,43 @@ export class WebGpuSkyEngine {
       ? gpu.getPreferredCanvasFormat()
       : 'bgra8unorm';
 
+    const initT0 = performance.now();
     device.pushErrorScope?.('validation');
-    let atmLut: WebGpuAtmosphereLut;
     let engine: WebGpuSkyEngine;
     try {
-      atmLut = await WebGpuAtmosphereLut.create(device);
-      engine = new WebGpuSkyEngine(opts.canvas, ctx, device, format, atmLut, opts.onDeviceLost);
+      // 핵심 경로(대기 LUT + 하늘 셰이더)를 비동기 병렬 컴파일 → 이어서 후처리·측광만 대기하고 즉시 첫 프레임 진입
+      // 지형·건물·도로·구름·가로등·그림자 베이크 파이프라인은 백그라운드 Dawn 워커 스레드에서 병렬 컴파일
+      const skyModule = device.createShaderModule({
+        label: 'ForeScape.SkyAtmosphereWGSL',
+        code: SKY_ATMOSPHERE_WGSL,
+      });
+      const [atmLut, skyPipeRaw] = await Promise.all([
+        WebGpuAtmosphereLut.create(device),
+        createRenderPipelineAsyncSafe(device, {
+          label: 'ForeScape.SkyAtmospherePipeline',
+          layout: 'auto',
+          vertex: { module: skyModule, entryPoint: 'vsMain' },
+          fragment: { module: skyModule, entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+        }),
+      ]);
+      const [effects, light] = await Promise.all([
+        WebGpuAtmosphereEffects.create(device, format, atmLut),
+        WebGpuSkyLight.create(device, atmLut),
+      ]);
+      engine = new WebGpuSkyEngine(
+        opts.canvas,
+        ctx,
+        device,
+        format,
+        atmLut,
+        skyPipeRaw as { getBindGroupLayout: (index: number) => unknown },
+        effects,
+        light,
+        opts.onDeviceLost,
+      );
+      console.log(`[WebGpuSkyEngine] ready in ${Math.round(performance.now() - initT0)}ms (LUT ${atmLut.bakeMs}ms)`);
     } catch (err) {
       try { await device.popErrorScope?.(); } catch { /* ignore */ }
       device.destroy();
@@ -273,6 +291,11 @@ export class WebGpuSkyEngine {
     this.world.setFarLamps(xz);
   }
 
+  setFarCityLightPoints(data: CityLightPointData | null): void {
+    if (this.disposed) return;
+    this.world.setFarCityLightPoints(data);
+  }
+
   setCloudWeather(weather: WebGpuCloudWeatherData | null): void {
     if (this.disposed) return;
     this.effects.setCloudWeather(weather);
@@ -288,7 +311,7 @@ export class WebGpuSkyEngine {
     return this.world.getFarBuildingCount();
   }
 
-  private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthTex: MinimalGPUTexture; hdrView: unknown } {
+  private ensureTargets(input: WebGpuSkyFrameInput): { pixelW: number; pixelH: number; depthView: unknown; hdrView: unknown } {
     const pixelW = Math.max(2, Math.round(input.width * input.dpr));
     const pixelH = Math.max(2, Math.round(input.height * input.dpr));
     const resized = pixelW !== this.lastPixelW || pixelH !== this.lastPixelH;
@@ -304,15 +327,16 @@ export class WebGpuSkyEngine {
         label: 'ForeScape.Depth32Float',
         size: [pixelW, pixelH, 1],
         format: 'depth32float',
-        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
       });
+      this.depthView = this.depthTexture.createView();
     }
-    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH);
+    const hdrView = this.effects.ensureSceneHdrTarget(pixelW, pixelH, input.cloudScale ?? 1.0);
     if (resized) {
       this.lastPixelW = pixelW;
       this.lastPixelH = pixelH;
     }
-    return { pixelW, pixelH, depthTex: this.depthTexture, hdrView };
+    return { pixelW, pixelH, depthView: this.depthView, hdrView };
   }
 
   private encodeHdrScene(
@@ -320,10 +344,10 @@ export class WebGpuSkyEngine {
     input: WebGpuSkyFrameInput,
     pixelW: number,
     pixelH: number,
-    depthTex: MinimalGPUTexture,
+    depthView: unknown,
     hdrView: unknown,
     hold?: SkyLightFrame,
-  ): { sunAltRad: number; light: SkyLightFrame } {
+  ): { sunAltRad: number; light: SkyLightFrame; finalHdrView: unknown } {
     const camAzRad = input.cameraAzDeg * DEG2RAD;
     const camElRad = Math.max(-89, Math.min(89, input.cameraElDeg)) * DEG2RAD;
     const tanHalfFovY = Math.tan(Math.max(1, Math.min(140, input.fovDeg)) * 0.5 * DEG2RAD);
@@ -360,8 +384,12 @@ export class WebGpuSkyEngine {
     const light = this.light.frame(input, [sunX, sunY, sunZ], [moonX, moonY, moonZ], [fwdX, fwdY, fwdZ], hold);
     const cloudSunTrans = 1 - light.sky.shade;
 
-    const eyeY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
-    const eyeAltitudeKm = Math.max(0.002, eyeY * 0.001);
+    const eyeX = input.eyeEastM ?? 0;
+    const eyeZ = input.eyeSouthM ?? 0;
+    const eyeCurvDropM = (eyeX * eyeX + eyeZ * eyeZ) / (2 * 6_360_000);
+    const eyeGroundY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
+    const eyeY = eyeGroundY - eyeCurvDropM;
+    const eyeAltitudeKm = Math.max(0.002, eyeGroundY * 0.001);
     const lstRad = computeLstRad(input.dateMs, input.longitudeDeg);
     const flagBits =
       (input.showSun ? 1 : 0) |
@@ -411,9 +439,18 @@ export class WebGpuSkyEngine {
     writeHaze(f, FRAME_HAZE_OFFSET, haze);
     this.device.queue.writeBuffer(this.frameUniformBuffer, 0, this.frameData);
 
+    // 위치 기반 생물군계·지붕 권역은 위경도가 바뀔 때만 계산
+    const geoKey = `${input.latitudeDeg.toFixed(3)},${input.longitudeDeg.toFixed(3)}`;
+    if (geoKey !== this.cachedGeoKey) {
+      this.cachedGeoKey = geoKey;
+      const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
+      this.cachedBiomeMeta = [b.aridity, b.volcanic, b.tropical, b.boreal];
+      this.cachedRoofRegion = computeRoofRegion(input.latitudeDeg, input.longitudeDeg);
+    }
+
     // 2) 지형·바다·건물·원거리 도시 월드 유니폼 갱신
     this.world.updateUniforms({
-      eyePosM: [0, eyeY, 0],
+      eyePosM: [eyeX, eyeY, eyeZ],
       eyeAltitudeKm,
       camRight: [rightX, rightY, rightZ],
       camUp: [upX, upY, upZ],
@@ -436,14 +473,24 @@ export class WebGpuSkyEngine {
       eyeHeightM: input.eyeHeightM,
       viewportHeight: pixelH,
       dpr: input.dpr,
-      biomeMeta: (() => {
-        const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
-        const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
-        return [b.aridity, b.tropical, b.boreal, treelineM] as const;
-      })(),
-      season: computeSeason(new Date(input.dateMs), input.latitudeDeg),
-      roofRegion: computeRoofRegion(input.latitudeDeg, input.longitudeDeg),
+      biomeMeta: this.cachedBiomeMeta,
+      roofRegion: this.cachedRoofRegion,
+      climateSnow: [
+        input.snowCover ?? 0,
+        input.snowLineM ?? 6000,
+        input.snowBeltM ?? 180,
+        input.snowLatSign ?? (input.latitudeDeg >= 0 ? 1 : -1),
+      ],
+      climateSeason: [
+        input.rainWetness ?? 0,
+        input.seasonPhase ?? 0.5,
+        input.temperateFactor ?? Math.max(0, Math.min(1, (Math.abs(input.latitudeDeg) - 18) / 20)),
+        input.stylizedGround ? 1 : 0,
+      ],
     });
+
+    // 2.5) 지형 그림자·하늘 차폐·접지 AO 사전 베이크 (DEM·건물·해 이동 시에만 실행)
+    this.world.encodeShadeBake(encoder, [sunX, sunY, sunZ], input.showBuildings, Boolean(input.interacting));
 
     // 3) 반해상도 볼류메트릭 구름 패스 (HDR 씬 패스 이전)
     const hasClouds = input.showClouds
@@ -491,7 +538,7 @@ export class WebGpuSkyEngine {
         },
       ],
       depthStencilAttachment: {
-        view: depthTex.createView(),
+        view: depthView,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
         depthClearValue: 0.0,
@@ -507,6 +554,22 @@ export class WebGpuSkyEngine {
     }
 
     this.world.encodeIntoPass(pass, input.showBuildings);
+
+    if (input.showPaths) {
+      this.celestialPaths.encode(pass, {
+        camRight: [rightX, rightY, rightZ],
+        camUp: [upX, upY, upZ],
+        camFwd: [fwdX, fwdY, fwdZ],
+        aspect,
+        tanHalfFovY,
+        latDeg: input.latitudeDeg,
+        lonDeg: input.longitudeDeg,
+        dateMs: input.dateMs,
+        exposure: light.exposure,
+        showSun: input.showSun,
+        showMoon: input.showMoon,
+      });
+    }
 
     if (input.precip.active) {
       const pr = input.precip;
@@ -528,14 +591,30 @@ export class WebGpuSkyEngine {
     }
 
     pass.end();
-    return { sunAltRad, light };
+
+    // 5) 수면 스크린 공간 반사(SSR): 지형·건물·교각·다리 상판·원거리 실루엣을 수면에 합성
+    const finalHdrView = this.waterSsr.encode(encoder, hdrView, depthView, {
+      eyePosM: [eyeX, eyeY, eyeZ],
+      timeSec: input.timeSec,
+      camRight: [rightX, rightY, rightZ],
+      camUp: [upX, upY, upZ],
+      camFwd: [fwdX, fwdY, fwdZ],
+      aspect,
+      tanHalfFovY,
+      hazeExt: horizonHazeExt,
+      highQuality: input.highQuality && !input.interacting,
+      sunAltRad,
+      width: pixelW,
+      height: pixelH,
+    });
+    return { sunAltRad, light, finalHdrView };
   }
 
   render(input: WebGpuSkyFrameInput): void {
     if (this.disposed) return;
 
     // 캔버스 크기를 먼저 맞춤 — 스왑체인 텍스처를 얻은 뒤 크기를 바꾸면 그 텍스처가 파괴되어 제출이 실패함
-    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(input);
+    const { pixelW, pixelH, depthView, hdrView } = this.ensureTargets(input);
     let swapView: unknown;
     try {
       swapView = this.context.getCurrentTexture().createView();
@@ -545,8 +624,8 @@ export class WebGpuSkyEngine {
     }
 
     const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
-    const { sunAltRad, light } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthTex, hdrView);
-    this.light.encodeMeter(encoder, hdrView, light, input.exposureScale);
+    const { sunAltRad, light, finalHdrView } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthView, hdrView);
+    this.light.encodeMeter(encoder, finalHdrView, light, input.exposureScale);
 
     this.effects.encodePostProcess(encoder, swapView, {
       sunAltRad,
@@ -557,7 +636,7 @@ export class WebGpuSkyEngine {
       bloomStrength: input.highQuality ? 0.24 : 0.12,
       width: pixelW,
       height: pixelH,
-    });
+    }, finalHdrView);
 
     this.device.queue.submit([encoder.finish()]);
   }
@@ -567,9 +646,11 @@ export class WebGpuSkyEngine {
    */
   async renderLongExposure(req: WebGpuLongExposureRequest): Promise<string | null> {
     if (this.disposed) return null;
+    await this.effects.ensureAccumPipeline();
+    if (this.disposed || req.signal?.aborted) return null;
     const totalSteps = Math.max(2, Math.min(120, Math.round(req.steps)));
     const firstInput = req.buildFrameInput(0, totalSteps);
-    const { pixelW, pixelH, depthTex, hdrView } = this.ensureTargets(firstInput);
+    const { pixelW, pixelH, depthView, hdrView } = this.ensureTargets(firstInput);
     const { viewA, viewB } = this.effects.ensureAccumTargets(pixelW, pixelH);
 
     let lastSunAltRad = firstInput.sunAltDeg * DEG2RAD;
@@ -583,10 +664,10 @@ export class WebGpuSkyEngine {
       const dstView = step % 2 === 0 ? viewA : viewB;
 
       const encoder = this.device.createCommandEncoder({ label: `ForeScape.LongExpStep${step}` });
-      const { sunAltRad, light } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthTex, hdrView, held);
+      const { sunAltRad, light, finalHdrView } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthView, hdrView, held);
       held ??= light;
       lastSunAltRad = sunAltRad;
-      this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0);
+      this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0, finalHdrView);
       this.device.queue.submit([encoder.finish()]);
       finalAccumView = dstView;
 
@@ -641,11 +722,14 @@ export class WebGpuSkyEngine {
     }
     this.effects.dispose();
     this.light.dispose();
+    this.celestialPaths.dispose();
+    this.waterSsr.dispose();
     this.world.dispose();
     this.atmLut.dispose();
     if (this.depthTexture) {
       try { this.depthTexture.destroy(); } catch { /* ignore */ }
       this.depthTexture = null;
+      this.depthView = null;
     }
     try {
       this.frameUniformBuffer.destroy();

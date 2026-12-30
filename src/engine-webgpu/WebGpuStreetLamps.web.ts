@@ -6,6 +6,7 @@ import {
   type StreetPropInstances,
 } from '../utils/buildings/streetProps';
 import { LAMP_GLOW_WGSL, LAMP_MESH_WGSL } from './shaders/streetLamps.wgsl';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
   type MinimalGPUBuffer,
@@ -51,8 +52,9 @@ function buildLampMesh(): Float32Array {
 
 export class WebGpuStreetLamps {
   private readonly device: MinimalGPUDevice;
-  private readonly meshPipeline: unknown;
-  private readonly glowPipeline: unknown;
+  private meshPipeline: unknown = null;
+  private glowPipeline: unknown = null;
+  private disposed = false;
   private readonly meshVb: MinimalGPUBuffer;
   private readonly meshVertexCount: number;
   private readonly signalVb: MinimalGPUBuffer;
@@ -79,7 +81,7 @@ export class WebGpuStreetLamps {
     this.signalVb = this.makeVb(signalProto.interleaved, 'ForeScape.SignalMeshVB');
 
     const meshModule = device.createShaderModule({ label: 'ForeScape.LampMeshWGSL', code: LAMP_MESH_WGSL });
-    this.meshPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.LampMeshPipeline',
       layout: pipelineLayout,
       vertex: {
@@ -108,11 +110,13 @@ export class WebGpuStreetLamps {
       fragment: { module: meshModule, entryPoint: 'fsMain', targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
+    }).then((p) => {
+      if (!this.disposed) this.meshPipeline = p;
     });
 
     const glowModule = device.createShaderModule({ label: 'ForeScape.LampGlowWGSL', code: LAMP_GLOW_WGSL });
     const additive = { srcFactor: 'one', dstFactor: 'one', operation: 'add' };
-    this.glowPipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.LampGlowPipeline',
       layout: pipelineLayout,
       vertex: {
@@ -137,6 +141,8 @@ export class WebGpuStreetLamps {
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater-equal' },
+    }).then((p) => {
+      if (!this.disposed) this.glowPipeline = p;
     });
   }
 
@@ -258,7 +264,7 @@ export class WebGpuStreetLamps {
   }
 
   encodeMesh(pass: MinimalGPURenderPassEncoder, bindGroup: unknown, eyeHeightM: number): void {
-    if (eyeHeightM > MESH_MAX_EYE_M || (!this.meshInstances && !this.signalInstances)) return;
+    if (this.disposed || !this.meshPipeline || eyeHeightM > MESH_MAX_EYE_M || (!this.meshInstances && !this.signalInstances)) return;
     pass.setPipeline(this.meshPipeline);
     pass.setBindGroup(0, bindGroup);
     if (this.meshInstances && this.meshCount > 0) {
@@ -274,7 +280,7 @@ export class WebGpuStreetLamps {
   }
 
   encodeGlow(pass: MinimalGPURenderPassEncoder, bindGroup: unknown, eyeHeightM: number, glow: number): void {
-    if (!this.glowInstances || eyeHeightM > GLOW_MAX_EYE_M || glow <= 0.005) return;
+    if (this.disposed || !this.glowPipeline || !this.glowInstances || eyeHeightM > GLOW_MAX_EYE_M || glow <= 0.005) return;
     pass.setPipeline(this.glowPipeline);
     pass.setBindGroup(0, bindGroup);
     pass.setVertexBuffer(0, this.glowInstances);
@@ -298,6 +304,7 @@ export class WebGpuStreetLamps {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.destroyInstances();
     this.destroyPropInstances();
     try { this.meshVb.destroy(); } catch { /* ignore */ }

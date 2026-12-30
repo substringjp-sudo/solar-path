@@ -13,7 +13,8 @@ import { PIT_VEC4S, PIT_WGSL } from '../../utils/buildings/roadPits';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
-import { FOREST_PALETTE_WGSL, FOREST_WGSL_GAIN } from '../../engine/scene/forestPaletteGlsl';
+import { FOREST_PALETTE_WGSL } from '../../engine/scene/forestPaletteGlsl';
+import { TERRAIN_SHADE_WARP_WGSL } from '../WebGpuTerrainShade.web';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
@@ -30,10 +31,14 @@ export const TERRAIN_EXTRA_WGSL = /* wgsl */ `struct TerrainExtraUniforms {
   landcoverMeta: vec4<f32>,
   // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: cloudHalfValid (0/1)
   bldHeightMeta: vec4<f32>,
-  // x: aridity, y: tropical, z: boreal, w: treelineM
+  // x: aridity, y: volcanic, z: tropical, w: boreal
   biomeMeta: vec4<f32>,
+  // x: snowCover, y: snowLineM, z: snowBeltM, w: snowLatSign
+  climateSnow: vec4<f32>,
+  // x: rainWetness, y: seasonPhase, z: temperateFactor, w: stylizedGround (0/1)
+  climateSeason: vec4<f32>,
   // 지하차도 구덩이(roadMask.ts PitList)
-  pitReach: vec4<f32>,   // y 계절 위상(0..1) · z 온대 정도(surfaceClimate.ts 와 같은 값)
+  pitReach: vec4<f32>,
   pits: array<vec4<f32>, ${PIT_VEC4S}>,
 };
 
@@ -56,10 +61,11 @@ fn valueNoise2(p: vec2<f32>) -> f32 {
 }
 `;
 
-export const TERRAIN_SEA_WGSL = /* wgsl */ `
+export const TERRAIN_SHARED_WGSL = /* wgsl */ `
 ${WORLD_COMMON_WGSL}
 
 ${TERRAIN_EXTRA_WGSL}
+${WGSL_VALUE_NOISE}
 @group(1) @binding(0) var<uniform> terrainExtra: TerrainExtraUniforms;
 ${PIT_WGSL}
 @group(1) @binding(1) var landcoverTex: texture_2d<f32>;
@@ -67,6 +73,18 @@ ${PIT_WGSL}
 @group(1) @binding(3) var bldHeightTex: texture_2d<f32>;
 @group(1) @binding(4) var cloudHalfTex: texture_2d<f32>;
 @group(1) @binding(5) var deckHeightTex: texture_2d<f32>;
+@group(1) @binding(6) var terrainShadeTex: texture_2d<f32>;
+
+${TERRAIN_SHADE_WARP_WGSL}
+
+// 사전 베이크된 지형 그림자(r)·8방위 하늘 차폐(g)·건물 접지 AO(b)·유효 플래그(a)
+fn sampleBakedTerrainShade(groundXZ: vec2<f32>) -> vec4<f32> {
+  if (max(abs(groundXZ.x), abs(groundXZ.y)) >= 7990.0) {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+  }
+  let uv = clamp(terrainShadeUvOf(groundXZ), vec2<f32>(0.0005), vec2<f32>(0.9995));
+  return textureSampleLevel(terrainShadeTex, linearSamp, uv, 0.0);
+}
 
 // 반사 방향 R 을 현재 카메라 화면 UV 로 투영해 반해상도 구름 버퍼를 샘플링 (premulLight.rgb, trans.a)
 fn sampleReflectedCloud(R: vec3<f32>) -> vec4<f32> {
@@ -240,6 +258,11 @@ fn sampleBuildingContactAo(
   return clamp(1.0 - aoDrop, 0.46, 1.0);
 }
 
+`;
+
+export const TERRAIN_SEA_WGSL = /* wgsl */ `
+${TERRAIN_SHARED_WGSL}
+
 struct TerrainVsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) groundXZ: vec2<f32>,
@@ -249,22 +272,22 @@ struct TerrainVsOut {
 
 @vertex
 fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
-  let elevM = sampleDemElevM(groundXZ);
-  let seaMask = sampleSeaMask(groundXZ);
+  let g = groundXZ + world.eye.xz;
+  let elevM = sampleDemElevM(g);
+  let seaMask = sampleSeaMask(g);
   let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5));
   let surfaceElev = select(elevM, 0.0, isSea > 0.5);
-  let worldY = surfaceElev - earthCurvatureDrop(groundXZ);
-  let worldPos = vec3<f32>(groundXZ.x, worldY, groundXZ.y);
+  let worldY = surfaceElev - earthCurvatureDrop(g);
+  let worldPos = vec3<f32>(g.x, worldY, g.y);
 
   var out: TerrainVsOut;
   out.pos = projectWorld(worldPos);
-  out.groundXZ = groundXZ;
+  out.groundXZ = g;
   out.worldPos = worldPos;
   out.elevM = elevM;
   return out;
 }
 
-${WGSL_VALUE_NOISE}
 ${FOREST_PALETTE_WGSL}
 
 fn terrainNormalMacro(groundXZ: vec2<f32>, distM: f32) -> vec3<f32> {
@@ -485,11 +508,67 @@ struct TerrainSurfaceOut {
   forestW: f32,
   rockW: f32,
   snowW: f32,
+  grassW: f32,
+  farmW: f32,
+  sandW: f32,
+  grassCol: vec3<f32>,
+  forestCol: vec3<f32>,
+  farmCol: vec3<f32>,
+  sandCol: vec3<f32>,
+  rockCol: vec3<f32>,
 };
+
+fn seasonBell(phase: f32, center: f32, width: f32) -> f32 {
+  let d = abs(fract(phase - center + 0.5) - 0.5);
+  return 1.0 - smoothstep(width * 0.35, width, d);
+}
+
+fn tfDitherNoise(p: vec2<f32>) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn tfDitherCut(mask: f32, dither: f32, lo: f32, hi: f32) -> f32 {
+  let t = clamp((mask - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
+  return step(dither, t);
+}
+
+fn tfCelDither(v: f32, bands: f32, dither: f32, softWidth: f32) -> f32 {
+  let scaled = clamp(v, 0.0, 1.0) * bands;
+  let lo = floor(scaled);
+  let f = fract(scaled);
+  let stepUp = step(dither, smoothstep(0.5 - softWidth, 0.5 + softWidth, f));
+  return clamp((lo + stepUp) / bands, 0.0, 1.0);
+}
+
+// MVT/OSM 세분 구역 코드(1..12) 복원 — urbanTex.a(×20 패킹)을 텍셀 중심(±0.45 디더)에서 읽기
+fn sampleUrbanZoneCode(groundXZ: vec2<f32>, fragPosXY: vec2<f32>, styOn: f32) -> f32 {
+  if (world.urbanMeta.y < 0.5 || world.urbanMeta.x <= 1.0) {
+    return 0.0;
+  }
+  let uv = (groundXZ + vec2<f32>(world.urbanMeta.x)) / (2.0 * world.urbanMeta.x);
+  if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+    return 0.0;
+  }
+  let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0;
+  let edgeFade = 1.0 - smoothstep(0.82, 0.99, edge);
+  if (edgeFade <= 0.25) {
+    return 0.0;
+  }
+  let dims = vec2<f32>(textureDimensions(urbanTex, 0));
+  let jit = select(
+    vec2<f32>(0.0),
+    (vec2<f32>(tfDitherNoise(fragPosXY), tfDitherNoise(fragPosXY + vec2<f32>(5.588238, 2.314159))) - 0.5) * 0.90,
+    styOn > 0.5,
+  );
+  let zUv = clamp((floor(uv * dims + jit) + vec2<f32>(0.5)) / max(dims, vec2<f32>(1.0)), vec2<f32>(0.002), vec2<f32>(0.998));
+  let zRaw = textureSampleLevel(urbanTex, linearSamp, zUv, 0.0).a;
+  return floor(zRaw * 255.0 / 20.0 + 0.5);
+}
 
 fn computeLandcoverAlbedo(
   groundXZ: vec2<f32>,
   elevM: f32,
+  nMacro: vec3<f32>,
   tanSlope: f32,
   footM: f32,
   seaMask: f32,
@@ -499,6 +578,21 @@ fn computeLandcoverAlbedo(
 ) -> TerrainSurfaceOut {
   var res: TerrainSurfaceOut;
   let pixM = max(footM, 0.25);
+
+  let biomeArid = clamp(terrainExtra.biomeMeta.x, 0.0, 1.0);
+  let biomeVolc = clamp(terrainExtra.biomeMeta.y, 0.0, 1.0);
+  let biomeTrop = clamp(terrainExtra.biomeMeta.z, 0.0, 1.0);
+  let biomeBor  = clamp(terrainExtra.biomeMeta.w, 0.0, 1.0);
+  let snowCover = clamp(terrainExtra.climateSnow.x, 0.0, 1.0);
+  let snowLineM = terrainExtra.climateSnow.y;
+  let snowBeltM = max(terrainExtra.climateSnow.z, 30.0);
+  let snowLatSign = terrainExtra.climateSnow.w;
+  let seasonPhase = terrainExtra.climateSeason.y;
+  let tempW = clamp(terrainExtra.climateSeason.z * (1.0 - biomeArid * 0.45), 0.0, 1.0);
+  let springW = seasonBell(seasonPhase, 0.26, 0.16) * tempW;
+  let autumnW = seasonBell(seasonPhase, 0.78, 0.17) * tempW;
+  let winterW = seasonBell(seasonPhase, 0.02, 0.17) * tempW;
+  let treelineM = min(1750.0, max(950.0, snowLineM - 350.0));
 
   // ── 1) 절차적 폴백 마스크 (타일 미로드·범위 밖용) ──
   let procShore = (1.0 - smoothstep(0.5, 6.0, elevM)) * smoothstep(0.05, 0.35, seaMask) * (1.0 - smoothstep(0.18, 0.42, tanSlope));
@@ -510,27 +604,26 @@ fn computeLandcoverAlbedo(
           * smoothstep(mix(0.04, 0.025, farDemW), mix(0.14, 0.085, farDemW), tanSlope),
         smoothstep(mix(240.0, 135.0, farDemW), mix(400.0, 245.0, farDemW), elevM))
   ), 0.0, 1.0);
-  let biomeArid = clamp(terrainExtra.biomeMeta.x, 0.0, 1.0);
-  let treelineM = clamp(terrainExtra.biomeMeta.w, 650.0, 3200.0);
-  let procForest = procMtnRelief * smoothstep(1.8, 7.0, elevM) * (1.0 - procShore) * (1.0 - biomeArid * 0.85);
-  let procGrass = clamp(1.0 - procShore - procForest, 0.0, 1.0);
+  let desertDune = biomeArid * (1.0 - smoothstep(0.18, 0.48, tanSlope)) * (0.68 + 0.32 * valueNoise2(groundXZ * (1.0 / 340.0) + vec2<f32>(5.1, 12.8)));
+  let procForest = procMtnRelief * smoothstep(1.8, 7.0, elevM) * (1.0 - procShore) * (1.0 - biomeArid * 0.88);
+  let procGrass = clamp(1.0 - max(procShore, desertDune) - procForest, 0.0, 1.0) * (1.0 - biomeArid * 0.72);
 
   // ── 2) 실측 토지피복 + 절차적 폴백 매끄러운 블렌딩 ──
   let w = lc.weights;
   let known = lc.known;
 
-  // 모래(해변) vs 맨땅/황무지 분리 (natureGlsl.ts 정합: 낮은 해안 평지 = 모래, 내륙/경사 = 흙·자갈·암반)
+  // 모래(해변) + 사막 사구 vs 맨땅/황무지 분리
   let shoreZone = 1.0 - smoothstep(6.0, 14.0, elevM);
   let lcSand = w.a * shoreZone * (1.0 - smoothstep(0.22, 0.48, tanSlope));
   let lcBarren = max(0.0, w.a - lcSand);
 
-  let rawForest = mix(procForest, w.r, known);
-  let rawGrass = mix(procGrass, w.g, known);
+  let rawForest = mix(procForest, w.r, known) * (1.0 - biomeArid * 0.88);
+  let rawGrass = mix(procGrass, w.g, known) * (1.0 - desertDune * 0.75);
   let rawFarm = w.b * known;
-  let rawSand = mix(procShore, lcSand, known);
-  let rawBarren = lcBarren * known;
+  let rawSand = clamp(max(mix(procShore, lcSand, known), desertDune), 0.0, 1.0);
+  let rawBarren = max(lcBarren * known, biomeArid * smoothstep(0.20, 0.55, tanSlope) * 0.75);
 
-  // 자연 재질 경계 샤프닝(고주파 도메인 워핑 + 좁은 높이맵 스플랫으로 저해상도 에어브러시 번짐 제거)
+  // 자연 재질 경계 샤프닝
   let splatWarp = vec2<f32>(
     valueNoise2(groundXZ * 0.045 + vec2<f32>(3.1, 11.7)),
     valueNoise2(groundXZ * 0.045 + vec2<f32>(19.4, 5.3))
@@ -541,20 +634,40 @@ fn computeLandcoverAlbedo(
   let hSplat = 0.58 * spFine + 0.42 * spMid;
   let hBias = (hSplat - 0.5) * 0.32;
 
-  // 암반 분류: 급경사(tanSlope > 0.62), 위도 연동 고산 수목한계선(treelineM), 맨땅 경사지(lcBarren * slope)
+  // 암반 분류: 급경사, 고산 수목한계선, 화산 원뿔, 맨땅 경사지
   let steepRock = smoothstep(0.62, 1.24, tanSlope);
   let alpineRock = smoothstep(treelineM - 200.0, treelineM + 400.0, elevM);
+  let volcConeRock = biomeVolc * smoothstep(treelineM - 100.0, treelineM + 450.0, elevM) * smoothstep(0.42, 0.85, tanSlope) * 0.75;
   let barrenRock = rawBarren * smoothstep(0.22, 0.55, tanSlope);
-  var rockW = clamp(max(max(steepRock, alpineRock * 0.85), barrenRock), 0.0, 1.0);
-  // 실제 숲이 덮인 사면은 매우 가파른 절벽(tanSlope > 1.2)이 아니면 암반 침범 억제
+  var rockW = clamp(max(max(steepRock, alpineRock * 0.85), max(barrenRock, volcConeRock)), 0.0, 1.0);
   rockW *= 1.0 - 0.82 * clamp(rawForest, 0.0, 1.0) * (1.0 - smoothstep(1.15, 1.95, tanSlope));
   rockW = smoothstep(0.36, 0.64, rockW + hBias) * smoothstep(0.02, 0.12, rockW);
 
-  // 위도 연동 고산 설선(만년설/고봉 능선, 급경사 암벽 제외)
-  let snowNoise = valueNoise2(groundXZ * 0.004 + vec2<f32>(3.7, 9.2)) * 220.0;
-  let snowW = smoothstep(treelineM + 250.0, treelineM + 850.0, elevM + snowNoise) * (1.0 - smoothstep(0.55, 1.05, tanSlope) * 0.82);
+  // 계절·고도별 설선 및 겨울철 적설 (WebGL2 TerrainFieldFrag2 정합)
+  var snowW: f32 = 0.0;
+  var snowDrift: f32 = 1.0;
+  if (snowCover > 0.001 || elevM > snowLineM - snowBeltM * 2.8) {
+    let macroWave = (valueNoise2(groundXZ * (1.0 / 1850.0) + vec2<f32>(1.7, 4.3)) - 0.5) * snowBeltM * 1.45
+                  + (valueNoise2(groundXZ * (1.0 / 420.0) + vec2<f32>(8.1, 2.9)) - 0.5) * snowBeltM * 0.95;
+    let mesoNoise = (valueNoise2(groundXZ * (1.0 / 95.0) + vec2<f32>(3.7, 9.2)) - 0.5) * snowBeltM * 0.58
+                  + (valueNoise2(groundXZ * (1.0 / 22.0) + vec2<f32>(19.1, 4.3)) - 0.5) * snowBeltM * 0.26;
+    let leeBias = -nMacro.z * snowLatSign * (snowBeltM * 0.62);
+    let effElevM = elevM + leeBias + macroWave + mesoNoise;
+    let elevSnow = smoothstep(snowLineM - snowBeltM * 1.25, snowLineM + snowBeltM * 1.15, effElevM);
+    let rawSnow = max(snowCover, elevSnow);
+    let patchN = 0.50 * valueNoise2(groundXZ * (1.0 / 160.0) + vec2<f32>(12.3, 4.7))
+               + 0.32 * valueNoise2(groundXZ * (1.0 / 38.0) + vec2<f32>(5.1, 13.7))
+               + 0.18 * valueNoise2(groundXZ * (1.0 / 11.0) + vec2<f32>(21.4, 8.9));
+    let patchLo = 0.92 - rawSnow * 1.12;
+    let patchHi = patchLo + 0.24 + rawSnow * 0.18;
+    let baseSnow = rawSnow * mix(smoothstep(patchLo, patchHi, patchN), 1.0, smoothstep(0.48, 0.90, rawSnow));
+    let slopeHold = 1.0 - smoothstep(0.44, 0.84, tanSlope) * 0.80;
+    let shoreMelt = smoothstep(0.4, 2.4, elevM);
+    snowDrift = clamp(0.88 + 0.24 * valueNoise2(groundXZ * (1.0 / 24.0) + vec2<f32>(11.4, 3.2)), 0.72, 1.15);
+    snowW = clamp(baseSnow * slopeHold * shoreMelt, 0.0, 0.96);
+  }
 
-  // 각 재질 가중치 정규화 (좁은 높이맵 스플랫으로 풀·흙·모래 경계를 유기적으로 끊음)
+  // 각 재질 가중치 정규화
   let vegBudget = (1.0 - rockW) * (1.0 - snowW);
   let sharpSand = smoothstep(0.34, 0.64, rawSand + hBias) * smoothstep(0.02, 0.10, rawSand);
   let sharpForest = smoothstep(0.35, 0.65, rawForest + hBias) * smoothstep(0.02, 0.12, rawForest);
@@ -565,8 +678,7 @@ fn computeLandcoverAlbedo(
   let barrenW = clamp(sharpBarren, 0.0, 1.0) * vegBudget * (1.0 - sandW) * (1.0 - farmW) * (1.0 - forestW);
   let grassW = max(0.0, (1.0 - snowW) - rockW - sandW - farmW - forestW - barrenW);
 
-  // ── 3) 재질별 선형 알베도 & 절차적 미시 디테일 (WebGL 팔레트 기반 WebGPU 노출 보정) ──
-  // A) 숲(Forest): 수관 군락 음영 + 활엽/침엽 톤 변주 + AA 스티플
+  // ── 3) 재질별 WebGL2 정합 선형 알베도 (기존 ~1.8× 과밝음 해소 + 4계절 + 사막/화산/열대/아한대) ──
   let macroVar = valueNoise2(groundXZ * 0.0055 + vec2<f32>(7.3, 19.1));
   let standN = valueNoise2(groundXZ * 0.016 + vec2<f32>(19.3, 7.1));
   var canopyStipple = 0.5;
@@ -592,14 +704,13 @@ fn computeLandcoverAlbedo(
       canopyStipple = mix(canopyStipple, clump, farGain * 0.65);
     }
   }
-  var forestCol = vec3<f32>(0.0);
+  var forestSeason = vec3<f32>(0.0);
   if (forestW > 0.01) {
-    forestCol = forestStandColor(groundXZ, elevM, terrainExtra.pitReach.y, terrainExtra.pitReach.z,
-                                 vec4<f32>(biomeArid, 0.0, terrainExtra.biomeMeta.y, terrainExtra.biomeMeta.z)) * (${FOREST_WGSL_GAIN} * (0.88 + 0.24 * standN));
+    forestSeason = forestStandColor(groundXZ, elevM, seasonPhase, terrainExtra.climateSeason.z, terrainExtra.biomeMeta) * (0.88 + 0.24 * standN);
   }
-  forestCol *= (0.86 + 0.28 * canopyStipple) * (0.93 + 0.14 * macroVar) * farClumpAo;
+  let forestCol = forestSeason * (0.86 + 0.28 * canopyStipple) * (0.93 + 0.14 * macroVar) * farClumpAo;
 
-  // B) 초원·공원·습지(Grass/Meadow/Wetland): 부드러운 풀밭 군락 + 미시 잔디 결
+  // B) 초원·공원·습지(Grass) + 사막/계절
   let meadowN = valueNoise2(groundXZ * 0.015 + vec2<f32>(3.1, 11.4));
   var grassStipple = 0.5;
   if (grassW > 0.01) {
@@ -610,11 +721,17 @@ fn computeLandcoverAlbedo(
       grassStipple = mix(0.5, g1 * 0.60 + g2 * 0.40, visGrass);
     }
   }
-  var grassCol = mix(vec3<f32>(0.082, 0.128, 0.058), vec3<f32>(0.118, 0.165, 0.072), meadowN);
-  grassCol *= (0.88 + 0.24 * grassStipple);
+  var grassBase = vec3<f32>(0.044, 0.072, 0.029);
+  grassBase = mix(grassBase, vec3<f32>(0.034, 0.066, 0.024), biomeTrop * 0.75);
+  grassBase = mix(grassBase, vec3<f32>(0.056, 0.058, 0.030), biomeBor * 0.65);
+  grassBase = mix(grassBase, vec3<f32>(0.098, 0.084, 0.048), biomeArid * 0.75);
+  grassBase = mix(grassBase, vec3<f32>(0.052, 0.084, 0.032), springW * 0.65);
+  grassBase = mix(grassBase, vec3<f32>(0.070, 0.068, 0.032), autumnW * 0.70);
+  grassBase = mix(grassBase, vec3<f32>(0.066, 0.056, 0.034), winterW * 0.88);
+  let grassCol = grassBase * (0.90 + 0.20 * meadowN) * (0.90 + 0.20 * grassStipple);
 
-  // C) 논밭(Cropland/Farm): 구획 회전 + 필지별 색차 + 논두렁 경계 + 이랑(Furrow)
-  var farmCol = vec3<f32>(0.112, 0.140, 0.064);
+  // C) 논밭(Cropland/Farm) + 4계절
+  var farmCol = vec3<f32>(0.058, 0.072, 0.032);
   if (farmW > 0.01) {
     let cellId = floor(groundXZ * (1.0 / 420.0));
     let ang = hash21(cellId + vec2<f32>(2.9, 8.1)) * 1.570796;
@@ -636,37 +753,50 @@ fn computeLandcoverAlbedo(
     let furrowVis = smoothstep(1.0, 3.0, 2.2 / pixM);
     let furrow = mix(0.5, 0.5 + 0.5 * sin(furrowAxis * 2.45), furrowVis);
 
-    var plotCol = mix(vec3<f32>(0.086, 0.140, 0.052), vec3<f32>(0.148, 0.144, 0.068), smoothstep(0.15, 0.72, pR1));
-    plotCol = mix(plotCol, vec3<f32>(0.128, 0.104, 0.072), smoothstep(0.72, 0.96, pR1));
-    plotCol *= mix(0.91, 1.09, furrow);
-    farmCol = mix(plotCol, vec3<f32>(0.088, 0.082, 0.062), farmBorder * 0.70);
+    let farmSummer = mix(vec3<f32>(0.042, 0.074, 0.026), vec3<f32>(0.068, 0.078, 0.034), pR1);
+    let farmSpring = mix(vec3<f32>(0.064, 0.056, 0.038), vec3<f32>(0.026, 0.036, 0.038), smoothstep(0.62, 0.42, pR1));
+    let farmAutumn = mix(vec3<f32>(0.118, 0.094, 0.036), vec3<f32>(0.084, 0.064, 0.036), smoothstep(0.58, 0.78, pR1));
+    let farmWinter = mix(vec3<f32>(0.068, 0.056, 0.040), vec3<f32>(0.052, 0.046, 0.036), pR1);
+    var plotCol = mix(farmSummer, farmSpring, springW);
+    plotCol = mix(plotCol, farmAutumn, autumnW);
+    plotCol = mix(plotCol, farmWinter, winterW);
+    plotCol *= mix(0.92, 1.08, furrow);
+    farmCol = mix(plotCol, vec3<f32>(0.046, 0.044, 0.032), farmBorder * 0.70);
   }
 
-  // D) 모래·해변(Sand/Beach): 젖은 조간대 띠 + 모래 입자/바람 물결
-  var sandCol = vec3<f32>(0.34, 0.30, 0.23);
+  // D) 모래·해변·사막 사구(Sand/Desert)
+  var sandBase = vec3<f32>(0.165, 0.145, 0.110);
+  sandBase = mix(sandBase, vec3<f32>(0.205, 0.148, 0.092), biomeArid * 0.85);
+  sandBase = mix(sandBase, vec3<f32>(0.042, 0.040, 0.042), biomeVolc * 0.78 * (1.0 - biomeArid * 0.6));
+  var sandCol = sandBase;
   if (sandW > 0.01) {
     let rippleVis = smoothstep(1.0, 3.0, 0.65 / pixM);
     let ripple = mix(0.5, 0.5 + 0.5 * sin(dot(groundXZ, vec2<f32>(0.76, 0.65)) * 11.0 + valueNoise2(groundXZ * 0.35) * 6.0), rippleVis);
     let grain = mix(1.0, 0.94 + 0.12 * valueNoise2(groundXZ * 2.4), smoothstep(1.0, 3.0, 0.45 / pixM));
-    let dampBand = (1.0 - smoothstep(0.15, 1.5, elevM)) * smoothstep(0.1, 0.5, seaMask);
-    sandCol = sandCol * mix(0.96, 1.04, ripple) * grain * mix(1.0, 0.86, dampBand);
+    let dampBand = (1.0 - smoothstep(0.15, 1.5, elevM)) * smoothstep(0.1, 0.5, seaMask) * (1.0 - desertDune * 0.8);
+    sandCol = sandBase * mix(0.95, 1.05, ripple) * grain * mix(1.0, 0.72, dampBand);
   }
 
-  // E) 황무지·맨땅(Barren/Soil/Gravel): 자갈 얼룩 + 흙/모래 혼합
-  var barrenCol = vec3<f32>(0.18, 0.156, 0.124);
+  // E) 황무지·맨땅(Barren/Soil)
+  var barrenBase = mix(vec3<f32>(0.096, 0.082, 0.064), vec3<f32>(0.148, 0.110, 0.072), biomeArid * 0.80);
+  var barrenCol = barrenBase;
   if (barrenW > 0.01) {
     let stony = smoothstep(0.32, 0.68, valueNoise2(groundXZ * 0.012 + vec2<f32>(7.1, 3.3)));
     let gravelGrain = mix(1.0, 0.88 + 0.24 * valueNoise2(groundXZ * 0.65), smoothstep(1.0, 3.0, 1.5 / pixM));
-    barrenCol = mix(vec3<f32>(0.186, 0.152, 0.114), vec3<f32>(0.168, 0.162, 0.152), stony) * gravelGrain;
+    barrenCol = mix(barrenBase, barrenBase * vec3<f32>(0.92, 0.96, 1.04), stony) * gravelGrain;
   }
 
-  // F) 암반·절벽(Rock/Cliff): Triplanar 퇴적 지층 음영 + 고산 톤
-  let rockTone = mix(vec3<f32>(0.168, 0.164, 0.158), vec3<f32>(0.225, 0.220, 0.214), smoothstep(950.0, 1750.0, elevM));
+  // F) 암반·절벽(Rock/Cliff) + 사막 사암/화산 현무암
+  var rockBase = vec3<f32>(0.072, 0.076, 0.082);
+  rockBase = mix(rockBase, vec3<f32>(0.118, 0.082, 0.056), biomeArid * 0.85);
+  let volcBasalt = mix(vec3<f32>(0.028, 0.028, 0.032), vec3<f32>(0.052, 0.036, 0.030), smoothstep(0.55, 0.85, cliffStrata));
+  rockBase = mix(rockBase, volcBasalt, biomeVolc * 0.88);
+  let rockTone = mix(rockBase, rockBase * 1.25, smoothstep(950.0, 1750.0, elevM));
   let strataShade = mix(1.0, 0.85 + 0.30 * cliffStrata, smoothstep(0.48, 1.08, tanSlope));
   let rockCol = rockTone * strataShade * (0.94 + 0.12 * macroVar);
 
-  // G) 만년설(Snow)
-  let snowCol = vec3<f32>(0.56, 0.60, 0.66) * (0.94 + 0.12 * valueNoise2(groundXZ * 0.03));
+  // G) 적설(Snow) — WebGL2 snowLit(0.46, 0.50, 0.57) 정합
+  let snowCol = vec3<f32>(0.46, 0.50, 0.57) * snowDrift;
 
   var col = grassCol * grassW
           + forestCol * forestW
@@ -680,14 +810,22 @@ fn computeLandcoverAlbedo(
     let microVis = smoothstep(1.0, 3.0, 8.0 / pixM);
     let n1 = valueNoise2(groundXZ * 0.024);
     let n2 = valueNoise2(groundXZ * 0.095);
-    let micro = (n1 * 0.62 + n2 * 0.38 - 0.5) * 0.18 * microVis;
+    let micro = (n1 * 0.62 + n2 * 0.38 - 0.5) * 0.16 * microVis;
     col *= (1.0 + micro);
   }
 
-  res.albedo = max(col, vec3<f32>(0.02));
+  res.albedo = max(col, vec3<f32>(0.012));
   res.forestW = forestW;
   res.rockW = rockW;
   res.snowW = snowW;
+  res.grassW = grassW;
+  res.farmW = farmW;
+  res.sandW = sandW;
+  res.grassCol = grassBase;
+  res.forestCol = forestSeason;
+  res.farmCol = farmCol;
+  res.sandCol = sandBase;
+  res.rockCol = rockBase;
   return res;
 }
 
@@ -749,9 +887,82 @@ fn waveSlope(p: vec2<f32>, dir: vec2<f32>, lambdaM: f32, amp: f32, warp: f32, fo
   return dir * (amp * keep * cos(dot(p, dir) * k + warp - sqrt(9.81 * k) * t));
 }
 
+const WATER_REFL_STEPS = array<f32, 10>(10.0, 22.0, 40.0, 68.0, 106.0, 158.0, 225.0, 315.0, 430.0, 580.0);
+
+// 수면 반사 광선 R을 bldHeightTex(±1200 m)로 추적해 건물 실루엣·야간 창문 불빛을 수면에 반사
+fn sampleWaterBuildingRefl(
+  groundXZ: vec2<f32>,
+  waterElevM: f32,
+  R: vec3<f32>,
+  light: LightingPair,
+  sunDir: vec3<f32>,
+) -> vec4<f32> {
+  if (terrainExtra.bldHeightMeta.y < 0.5 || terrainExtra.bldHeightMeta.x <= 1.0 || R.y < 0.002 || R.y > 0.72) {
+    return vec4<f32>(0.0);
+  }
+  let rHoriz = length(R.xz);
+  if (rHoriz < 1e-4) {
+    return vec4<f32>(0.0);
+  }
+  let rDirXZ = R.xz / rHoriz;
+  let tanR = R.y / rHoriz;
+  let halfM = terrainExtra.bldHeightMeta.x;
+  let texSize = terrainExtra.bldHeightMeta.z;
+  let maxIdx = i32(texSize) - 1;
+
+  for (var i: i32 = 0; i < 10; i = i + 1) {
+    let t = WATER_REFL_STEPS[i];
+    let p = groundXZ + rDirXZ * t;
+    let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+      break;
+    }
+    let tc = clamp(vec2<i32>(uv * texSize), vec2<i32>(0), vec2<i32>(maxIdx));
+    let bldH = textureLoad(bldHeightTex, tc, 0).r;
+    if (bldH <= 2.0) {
+      continue;
+    }
+    let bldBase = max(sampleDemElevM(p), 0.6);
+    let rayY = waterElevM + t * tanR;
+    if (rayY >= bldBase - 1.5 && rayY <= bldBase + bldH) {
+      let localH = clamp(rayY - bldBase, 0.0, bldH);
+      let bSeed = floor(p * 0.08);
+      let tone = hash21(bSeed);
+      let wallAlb = mix(vec3<f32>(0.18, 0.175, 0.17), vec3<f32>(0.13, 0.14, 0.155), tone);
+      let sunUp = smoothstep(-0.02, 0.06, sunDir.y);
+      let faceLit = max(dot(vec3<f32>(-rDirXZ.x, 0.0, -rDirXZ.y), sunDir), 0.0);
+      var bldRad = wallAlb * (light.sunIrr * light.cloudT * faceLit * sunUp + light.skyIrr * 0.62) * (1.0 / PI);
+
+      let glow = world.building.y;
+      let winRate = world.building.x;
+      if (glow > 0.005 && winRate > 0.01 && localH >= 2.0) {
+        let floorIdx = floor(localH / 3.2);
+        let colIdx = floor(dot(p, vec2<f32>(-rDirXZ.y, rDirXZ.x)) / 3.5);
+        let wHash = hash21(vec2<f32>(colIdx * 13.7 + bSeed.x, floorIdx * 7.3 + bSeed.y));
+        if (wHash < winRate * 0.85) {
+          let wTone = fract(wHash * 29.3);
+          let wCol = mix(
+            mix(vec3<f32>(1.0, 0.70, 0.34), vec3<f32>(1.0, 0.88, 0.66), smoothstep(0.0, 0.60, wTone)),
+            vec3<f32>(0.84, 0.91, 1.0),
+            smoothstep(0.62, 1.0, wTone),
+          );
+          // 수면 물결로 위아래 번짐을 반영해 실제 창문보다 과도하게 타지 않게 절제
+          let distAtten = 1.0 / pow(1.0 + t * 0.0022, 0.85);
+          bldRad += wCol * glow * (0.55 + 0.45 * fract(wHash * 17.1)) * distAtten * 0.012;
+        }
+      }
+
+      let fade = (1.0 - smoothstep(380.0, 580.0, t)) * smoothstep(0.002, 0.035, R.y);
+      return vec4<f32>(bldRad, fade * 0.88);
+    }
+  }
+  return vec4<f32>(0.0);
+}
+
 // riverW: 0 = 바다, 1 = 강 · 호수. shoreProx: 물가 얕은 연안 근접도. foamW: 물가 포말 양. footM: 화소 하나가 수면에서 덮는 길이(m)
 fn shadeWaterSurface(
   groundXZ: vec2<f32>,
+  waterElevM: f32,
   footM: f32,
   rd: vec3<f32>,
   sunDir: vec3<f32>,
@@ -762,7 +973,7 @@ fn shadeWaterSurface(
   shoreProx: f32,
   foamW: f32,
   highQ: bool,
-) -> vec3<f32> {
+) -> vec4<f32> {
   let t = world.render.z;
   // 파봉이 끝없는 직선이 되지 않게 위상을 느리게 흔듦
   let n1 = valueNoise2(groundXZ * 0.006);
@@ -819,6 +1030,11 @@ fn shadeWaterSurface(
   let cloudRefl = sampleReflectedCloud(R);
   skyRefl = skyRefl * cloudRefl.a + cloudRefl.rgb;
 
+  let bldRefl = sampleWaterBuildingRefl(groundXZ, waterElevM, R, light, sunDir);
+  if (bldRefl.a > 0.001) {
+    skyRefl = mix(skyRefl, bldRefl.rgb, bldRefl.a);
+  }
+
   let hazeExt = world.haze.y + world.haze.x;
   if (hazeExt > 0.02) {
     let horizonFogRefl = (light.skyIrr * 0.26 + globalSunIrr * 0.06) * (1.0 / PI);
@@ -848,7 +1064,9 @@ fn shadeWaterSurface(
 
   let foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + directSunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW;
 
-  return mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad;
+  // alpha = 수면 SSR 강도(강·호수에서는 완만한 시야각에서도 다리·건물·산 반사가 자연스럽게 보이도록 하한 확보)
+  let ssrStrength = clamp(max(fresnel, 0.16 * riverW + 0.06 * (1.0 - riverW)) * (1.0 - 0.85 * foamW), 0.0, 0.94);
+  return vec4<f32>(mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad, ssrStrength);
 }
 
 @fragment
@@ -914,6 +1132,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let riverW = riverElev * (1.0 - 0.85 * coastZone) * (1.0 - openSea);
 
   var waterRad = vec3<f32>(0.0);
+  var waterSsrW: f32 = 0.0;
   if (waterW > 0.01) {
     // DEM 의 바다는 대부분 0 m(수심 모름) — 얕은 바다로 보지 않고 연안 평균 수심으로 봄
     let depthM = max(-elevPx, mix(12.0, 4.0, riverW));
@@ -924,7 +1143,9 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let shore = shoreBand * paveIn * smoothstep(-0.35, 0.10, elevPx) * (1.0 - smoothstep(1.2, 2.6, elevPx));
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
     let foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
-    waterRad = shadeWaterSurface(in.groundXZ, footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
+    let wRes = shadeWaterSurface(in.groundXZ, max(elevPx, 0.0), footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
+    waterRad = wRes.rgb;
+    waterSsrW = wRes.a;
   }
 
   var surfaceRad: vec3<f32>;
@@ -932,15 +1153,17 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   if (waterW > 0.99) {
     surfaceRad = waterRad;
   } else {
+    let styOn = step(0.5, terrainExtra.climateSeason.w);
     // ── DEM 미세/절벽 법선 + 토지피복 기반 알베도 + 도시 지반 + 근거리 도로/인도 셰이딩 ──
-    let detailN = perturbTerrainNormal(nMacro, in.groundXZ, elevPx, tanSlope, distM, footM, paveAny, highQ);
-    let N = detailN.normal;
+    let detailN = perturbTerrainNormal(nMacro, in.groundXZ, elevPx, tanSlope, distM, footM, paveAny, highQ && styOn < 0.5);
+    let N = select(detailN.normal, normalize(mix(nMacro, vec3<f32>(0.0, 1.0, 0.0), 0.90 * paveAny)), styOn > 0.5);
     let flatW = 1.0 - smoothstep(0.45, 1.25, tanSlope);
 
-    let surf = computeLandcoverAlbedo(in.groundXZ, elevPx, tanSlope, footM, seaSmooth, detailN.cliffStrata, lc, highQ);
+    let surf = computeLandcoverAlbedo(in.groundXZ, elevPx, nMacro, tanSlope, footM, seaSmooth, detailN.cliffStrata, lc, highQ && styOn < 0.5);
     var albedo = surf.albedo;
+    let zoneCode = sampleUrbanZoneCode(in.groundXZ, in.pos.xy, styOn);
 
-    // 1) 도시·거주지 토지이용 기반 대지 지반 (25 m 텍셀 블러 완화 + 18 m 필지 톤 + 3 m 콘크리트 줄눈)
+    // 1) 도시·거주지 토지이용 기반 대지 지반 (WebGL2 선형 알베도 정합 + OSM 12종 구역 코드)
     let parkForestKeep = clamp(lc.weights.r * 0.90 + lc.weights.g * 0.65, 0.0, 1.0);
     let urbanRaw = clamp(max(urban.r * 0.78, urban.b * 0.92), 0.0, 1.0) * flatW * (1.0 - parkForestKeep * 0.75);
     let urbEdgeN = (valueNoise2(in.groundXZ * 0.09 + vec2<f32>(4.7, 13.1)) - 0.5) * 0.22;
@@ -950,10 +1173,19 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let slabVis = (1.0 - smoothstep(140.0, 340.0, distM)) * (1.0 - smoothstep(0.18, 0.55, footM / 3.0));
     let slabCell = abs(fract(in.groundXZ / 3.0 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 3.0;
     let slabJoint = (1.0 - smoothstep(0.03, max(0.07, footM * 0.8), min(slabCell.x, slabCell.y))) * slabVis;
-    let urbanCol = vec3<f32>(0.142, 0.145, 0.148) * lotTone * (0.93 + 0.14 * valueNoise2(in.groundXZ * 0.05)) * (1.0 - 0.15 * slabJoint);
-    albedo = mix(albedo, urbanCol, urbanMask * 0.86);
+    var urbanZoneCol = vec3<f32>(0.064, 0.066, 0.071);
+    if (abs(zoneCode - 1.0) < 0.5) { urbanZoneCol = vec3<f32>(0.054, 0.060, 0.074); }
+    else if (abs(zoneCode - 2.0) < 0.5) { urbanZoneCol = vec3<f32>(0.080, 0.076, 0.068); }
+    else if (abs(zoneCode - 3.0) < 0.5) { urbanZoneCol = vec3<f32>(0.044, 0.048, 0.055); }
+    else if (abs(zoneCode - 4.0) < 0.5) { urbanZoneCol = vec3<f32>(0.094, 0.089, 0.076); }
+    else if (abs(zoneCode - 5.0) < 0.5) { urbanZoneCol = vec3<f32>(0.114, 0.088, 0.058); }
+    else if (abs(zoneCode - 6.0) < 0.5) { urbanZoneCol = vec3<f32>(0.068, 0.061, 0.056); }
+    else if (abs(zoneCode - 7.0) < 0.5) { urbanZoneCol = vec3<f32>(0.098, 0.100, 0.105); }
+    else if (abs(zoneCode - 10.0) < 0.5) { urbanZoneCol = vec3<f32>(0.036, 0.038, 0.044); }
+    let urbanCol = urbanZoneCol * lotTone * (0.93 + 0.14 * valueNoise2(in.groundXZ * 0.05)) * (1.0 - 0.15 * slabJoint);
+    albedo = mix(albedo, urbanCol, urbanMask * 0.88 * (1.0 - surf.snowW * 0.85));
 
-    // 2) 근거리 포장(시멘트 광장/마당 + 활주로 SDF) — 선명한 경계석 + 바깥쪽 마른 흙/접촉 음영 엣지
+    // 2) 근거리 포장(시멘트 광장/마당 + 활주로 SDF) — WebGL2 선형 알베도 정합
     let bankWaterProx = smoothstep(0.02, 0.35, waterBroad);
     let paveSlopeLo = mix(0.24, 0.11, bankWaterProx);
     let paveSlopeHi = mix(0.52, 0.24, bankWaterProx);
@@ -965,7 +1197,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let vergeVis = (1.0 - smoothstep(260.0, 680.0, distM)) * paveFlatW;
     let vergeBand = smoothstep(0.36, 0.47, pave.r) * (1.0 - concreteW) * vergeVis;
     let curbEdge = smoothstep(0.47, 0.505, pave.r) * (1.0 - smoothstep(0.515, 0.555, pave.r)) * vergeVis;
-    albedo = mix(albedo, vec3<f32>(0.108, 0.098, 0.082) * paveGrain, vergeBand * 0.65 * (1.0 - urbanMask * 0.5));
+    albedo = mix(albedo, vec3<f32>(0.062, 0.056, 0.044) * paveGrain, vergeBand * 0.65 * (1.0 - urbanMask * 0.5));
     albedo *= 1.0 - 0.16 * vergeBand;
 
     let apronCell = floor(in.groundXZ / 2.0);
@@ -976,25 +1208,67 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let plMacroF = abs(fract(plRot / 9.0 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 9.0;
     let plMacroJoint = (1.0 - smoothstep(0.06, max(0.14, footM * 0.8), min(plMacroF.x, plMacroF.y))) * slabVis;
     let plZoneH = hash21(floor(plRot / 18.0) + vec2<f32>(7.3, 13.1));
-    var concreteBase = mix(vec3<f32>(0.205, 0.202, 0.194), vec3<f32>(0.242, 0.236, 0.226), apronTone);
+    var concreteBase = mix(vec3<f32>(0.132, 0.128, 0.122), vec3<f32>(0.156, 0.152, 0.144), apronTone);
     if (plZoneH < 0.28) {
       let stripe = step(0.5, fract(plRot.x / 1.8)) * (1.0 - smoothstep(0.35, 1.1, footM));
-      concreteBase = mix(concreteBase * 0.86, concreteBase * 1.14, stripe);
+      concreteBase = mix(concreteBase * 0.88, concreteBase * 1.12, stripe);
     }
-    let concreteCol = mix(concreteBase * (1.0 - 0.16 * apronJoint), vec3<f32>(0.155, 0.152, 0.148), plMacroJoint * 0.55) * paveGrain;
-    let asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
+    let concreteCol = mix(concreteBase * (1.0 - 0.16 * apronJoint), vec3<f32>(0.105, 0.103, 0.100), plMacroJoint * 0.55) * paveGrain;
+    let asphaltCol = vec3<f32>(0.044, 0.046, 0.050) * paveGrain;
 
-    albedo = mix(albedo, concreteCol, concreteW * 0.92);
-    albedo = mix(albedo, vec3<f32>(0.295, 0.292, 0.284) * paveGrain, curbEdge * 0.78 * (1.0 - asphaltW));
-    albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
+    // 도심 간선 차도는 제설·통행으로 눈이 덜 쌓이고 인도·광장은 눈이 덮임
+    let roadSnow = surf.snowW * mix(1.0, 0.22, asphaltW) * mix(1.0, 0.78, concreteW);
+    albedo = mix(albedo, concreteCol, concreteW * 0.92 * (1.0 - roadSnow * 0.75));
+    albedo = mix(albedo, vec3<f32>(0.155, 0.154, 0.148) * paveGrain, curbEdge * 0.78 * (1.0 - asphaltW));
+    albedo = mix(albedo, asphaltCol, asphaltW * 0.96 * (1.0 - roadSnow * 0.50));
 
+    // 스타일라이즈드 바닥 셰이딩 (단색 면 + 화면 공간 IGN 디더 경계 + OSM 존 코드 12종)
+    let styD0 = tfDitherNoise(in.pos.xy);
+    let styD1 = tfDitherNoise(in.pos.xy + vec2<f32>(5.588238, 2.314159));
+    if (styOn > 0.5) {
+      var styAlb = surf.grassCol;
+      styAlb = mix(styAlb, surf.forestCol, tfDitherCut(surf.forestW, styD0, 0.24, 0.76));
+      styAlb = mix(styAlb, surf.farmCol, tfDitherCut(surf.farmW, styD0, 0.26, 0.74));
+      styAlb = mix(styAlb, surf.sandCol, tfDitherCut(surf.sandW, styD0, 0.24, 0.76));
+      let strataBand = step(0.5, fract(elevPx * 0.11 + styD1 * 0.14));
+      let styRockCol = surf.rockCol * mix(1.0, mix(0.91, 1.07, strataBand), smoothstep(0.55, 1.05, tanSlope));
+      styAlb = mix(styAlb, styRockCol, tfDitherCut(surf.rockW, styD0, 0.24, 0.76));
+      styAlb = mix(styAlb, urbanZoneCol, tfDitherCut(urbanMask, styD0, 0.26, 0.74));
+      // 비포장 농로(8) · 실개천/농수로(9) · 운동장(11) · 비닐하우스(12)
+      if (abs(zoneCode - 8.0) < 0.5 && paveAny < 0.35 && waterW < 0.35) {
+        styAlb = mix(styAlb, vec3<f32>(0.118, 0.096, 0.066), (1.0 - smoothstep(0.35, 0.75, tanSlope)) * (1.0 - surf.snowW * 0.85));
+      } else if (abs(zoneCode - 9.0) < 0.5 && paveAny < 0.35 && waterW < 0.35) {
+        styAlb = mix(styAlb, vec3<f32>(0.022, 0.054, 0.062), (1.0 - smoothstep(0.18, 0.36, tanSlope)) * (1.0 - surf.snowW * 0.75));
+      } else if (abs(zoneCode - 11.0) < 0.5 && paveAny < 0.35 && waterW < 0.35) {
+        styAlb = mix(styAlb, vec3<f32>(0.112, 0.072, 0.048), (1.0 - smoothstep(0.22, 0.48, tanSlope)) * (1.0 - surf.snowW * 0.85));
+      } else if (abs(zoneCode - 12.0) < 0.5 && paveAny < 0.35 && waterW < 0.35) {
+        styAlb = mix(styAlb, vec3<f32>(0.235, 0.248, 0.258), (1.0 - smoothstep(0.25, 0.52, tanSlope)) * (1.0 - surf.snowW * 0.65));
+      }
+      styAlb = mix(styAlb, vec3<f32>(0.142, 0.138, 0.132), concreteW * 0.92);
+      styAlb = mix(styAlb, vec3<f32>(0.044, 0.046, 0.050), asphaltW * 0.96);
+      if (roadSnow > 0.001) {
+        styAlb = mix(styAlb, vec3<f32>(0.46, 0.50, 0.57), tfDitherCut(roadSnow, styD0, 0.26, 0.74));
+      }
+      albedo = styAlb;
+    } else if (paveAny < 0.35 && waterW < 0.35) {
+      if (abs(zoneCode - 8.0) < 0.5) {
+        albedo = mix(albedo, vec3<f32>(0.118, 0.096, 0.066), (1.0 - smoothstep(0.35, 0.75, tanSlope)) * (1.0 - surf.snowW * 0.85));
+      } else if (abs(zoneCode - 9.0) < 0.5) {
+        albedo = mix(albedo, vec3<f32>(0.022, 0.054, 0.062), (1.0 - smoothstep(0.18, 0.36, tanSlope)) * (1.0 - surf.snowW * 0.75));
+      } else if (abs(zoneCode - 11.0) < 0.5) {
+        albedo = mix(albedo, vec3<f32>(0.112, 0.072, 0.048), (1.0 - smoothstep(0.22, 0.48, tanSlope)) * (1.0 - surf.snowW * 0.85));
+      } else if (abs(zoneCode - 12.0) < 0.5) {
+        albedo = mix(albedo, vec3<f32>(0.235, 0.248, 0.258), (1.0 - smoothstep(0.25, 0.52, tanSlope)) * (1.0 - surf.snowW * 0.65));
+      }
+    }
+
+    // 실제 강수량 기반 젖은 지면·도로 (computeSurfaceClimate.rainWetness — 기존 가짜 그늘×연무 근사 대체)
     let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
-    let roadWetness = select(
-      0.0,
-      clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
-      asphaltW > 0.01,
-    );
-    albedo *= mix(1.0, 0.65, roadWetness);
+    let rainWet = clamp(terrainExtra.climateSeason.x, 0.0, 1.0) * (1.0 - smoothstep(0.65, 1.35, tanSlope)) * (1.0 - waterW) * (1.0 - surf.snowW);
+    let roadWetness = rainWet * max(asphaltW, concreteW * 0.45);
+    if (rainWet > 0.001) {
+      albedo *= mix(1.0, mix(0.72, 0.58, paveAny), rainWet);
+    }
 
     // 3) 조간대 젖은 모래·물가 경계만 약하게 어두워짐 + 절제된 물막 광택
     // 고도만으로 저지대 전체를 적시면 내륙 골짜기와 만 등고선이 밤에 연파랑으로 빛나므로 실제 물 마스크 인접에만 적용
@@ -1005,19 +1279,36 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     let ndotl = max(dot(N, sunDir), 0.0);
     let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
+    let bakedShade = sampleBakedTerrainShade(in.groundXZ);
+    let hasBakedShade = bakedShade.a > 0.5;
     var terrainShadow: f32 = 1.0;
     if (ndotl > 0.001 && sunUpGate > 0.001) {
-      terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
-      if (terrainShadow > 0.001) {
-        terrainShadow *= sampleBuildingSunShadow(in.groundXZ, elevPx, sunDir, distM, terrainExtra.bldHeightMeta);
+      if (hasBakedShade) {
+        terrainShadow = bakedShade.r;
+      } else {
+        terrainShadow = sampleTerrainSunShadow(in.groundXZ, elevPx, sunDir, distM);
+        if (terrainShadow > 0.001) {
+          terrainShadow *= sampleBuildingSunShadow(in.groundXZ, elevPx, sunDir, distM, terrainExtra.bldHeightMeta);
+        }
       }
     }
-    let skyOcc = sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny);
+    let paveOccFade = 1.0 - smoothstep(0.25, 0.50, paveAny);
+    let skyOcc = select(
+      sampleSkyHorizonOcc(in.groundXZ, elevPx, nMacro, distM, paveAny),
+      mix(1.0, bakedShade.g, paveOccFade),
+      hasBakedShade,
+    );
     // 수관은 하늘빛 내부 포획, 설원은 높은 되반사 적용
     let skyTrap = mix(1.0, 0.78, surf.forestW * (1.0 - urbanMask) * (1.0 - paveAny));
-    let bldAo = sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta);
-    let skyVis = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc * bldAo;
-    let directSun = light.sunIrr * cloudShadow * terrainShadow * ndotl * sunUpGate;
+    let bldAo = select(
+      sampleBuildingContactAo(in.groundXZ, distM, terrainExtra.bldHeightMeta),
+      bakedShade.b,
+      hasBakedShade,
+    );
+    let skyVisRaw = (0.55 + 0.45 * N.y) * mix(skyTrap, 1.12, surf.snowW) * skyOcc * bldAo;
+    let litEff = select(terrainShadow * ndotl, tfCelDither(terrainShadow * ndotl, 4.0, styD0, 0.28), styOn > 0.5);
+    let skyVis = select(skyVisRaw, tfCelDither(skyVisRaw / 1.25, 5.0, styD1, 0.30) * 1.25, styOn > 0.5);
+    let directSun = light.sunIrr * cloudShadow * litEff * sunUpGate;
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
 
     if (wetShoreW > 0.01) {
@@ -1057,6 +1348,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   }
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
-  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0);
+  // 비수면 = 1.0, 수면 = 1.0 - ssrStrength (WebGpuWaterSsr가 지형·건물·교각·상판 반사에 사용)
+  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0 - clamp(waterSsrW * waterW, 0.0, 0.94));
 }
 `;

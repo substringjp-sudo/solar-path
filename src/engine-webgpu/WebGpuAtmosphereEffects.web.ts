@@ -16,11 +16,14 @@ import { LONG_EXPOSURE_ACCUM_WGSL, POST_PROCESS_WGSL } from './shaders/postProce
 import { PRECIPITATION_WGSL } from './shaders/precipitation.wgsl';
 import { CLOUD_COMPOSITE_WGSL, CLOUD_SHADOW_N, VOLUMETRIC_CLOUDS_WGSL } from './shaders/volumetricClouds.wgsl';
 import { WebGpuCloudDist } from './WebGpuCloudDist.web';
+import { createCloudNoise3d, type CloudNoise3dResources } from './WebGpuCloudNoise3d.web';
 import { cloudNoiseTileData, WEBGPU_CLOUD_LANES } from './WebGpuCloudWeather.web';
+import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import { uploadR16f3d, uploadRgba8Mipped } from './webgpuUpload.web';
 import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import {
   GPU_BUFFER_USAGE,
+  GPU_SHADER_STAGE,
   GPU_TEXTURE_USAGE,
   type MinimalGPUBuffer,
   type MinimalGPUCommandEncoder,
@@ -119,18 +122,22 @@ export class WebGpuAtmosphereEffects {
   private readonly device: MinimalGPUDevice;
   private readonly atmLut: WebGpuAtmosphereLut;
 
-  private readonly cloudPipeline: { getBindGroupLayout: (index: number) => unknown };
-  private readonly cloudCompositePipeline: { getBindGroupLayout: (index: number) => unknown };
-  private readonly shadowPipeline: { getBindGroupLayout: (index: number) => unknown };
+  private readonly cloudBindGroupLayout: unknown;
+  private cloudPipeline: { getBindGroupLayout: (index: number) => unknown } | null = null;
+  private cloudCompositePipeline: { getBindGroupLayout: (index: number) => unknown } | null = null;
+  private shadowPipeline: { getBindGroupLayout: (index: number) => unknown } | null = null;
   private readonly shadowTex: MinimalGPUTexture;
   readonly cloudShadowView: unknown;
   private shadowSig: unknown[] = [];
   private readonly cloudUniformBuffer: MinimalGPUBuffer;
   private readonly cloudNoiseTex: MinimalGPUTexture;
+  private readonly cloudNoiseView: unknown;
+  private readonly cloudNoise3d: CloudNoise3dResources;
   private readonly cloudRepeatSampler: unknown;
   private readonly cloudDist: WebGpuCloudDist;
   private cloudMapView: unknown = null;
   private cloudWaveTex: MinimalGPUTexture;
+  private cloudWaveView: unknown;
   private cloudWeather: WebGpuCloudWeatherData | null = null;
   private cloudWeatherSinceSec = -1;
   private cloudBindGroup: unknown = null;
@@ -141,16 +148,22 @@ export class WebGpuAtmosphereEffects {
   private cloudHalfHeight = 0;
   private readonly cloudData = new Float32Array(CLOUD_UNIFORM_FLOATS);
 
-  private readonly precipPipeline: unknown;
+  private precipPipeline: unknown = null;
+  private precipCompileStarted = false;
   private readonly precipUniformBuffer: MinimalGPUBuffer;
-  private readonly precipBindGroup: unknown;
+  private precipBindGroup: unknown = null;
   private readonly precipData = new Float32Array(PRECIP_UNIFORM_FLOATS);
 
   private readonly postPipeline: { getBindGroupLayout: (index: number) => unknown };
   private readonly postUniformBuffer: MinimalGPUBuffer;
   private readonly postData = new Float32Array(POST_UNIFORM_FLOATS);
+  private readonly toneData = new Float32Array(TONE_MAP.count * 4);
+  private postBindGroup: unknown = null;
+  private postBgHdrView: unknown = null;
+  private postBgGainView: unknown = null;
 
-  private readonly accumPipeline: { getBindGroupLayout: (index: number) => unknown };
+  private accumPipeline: { getBindGroupLayout: (index: number) => unknown } | null = null;
+  private accumPipelinePromise: Promise<{ getBindGroupLayout: (index: number) => unknown }> | null = null;
   private readonly accumUniformBuffer: MinimalGPUBuffer;
   private readonly accumData = new Float32Array(ACCUM_UNIFORM_FLOATS);
 
@@ -169,11 +182,39 @@ export class WebGpuAtmosphereEffects {
   private hdrHeight = 0;
   private disposed = false;
 
-  constructor(device: MinimalGPUDevice, swapchainFormat: string, atmLut: WebGpuAtmosphereLut) {
+  static async create(
+    device: MinimalGPUDevice,
+    swapchainFormat: string,
+    atmLut: WebGpuAtmosphereLut,
+  ): Promise<WebGpuAtmosphereEffects> {
+    const postModule = device.createShaderModule({
+      label: 'ForeScape.PostProcessWGSL',
+      code: POST_PROCESS_WGSL,
+    });
+    const postPipeline = (await createRenderPipelineAsyncSafe(device, {
+      label: 'ForeScape.PostProcessPipeline',
+      layout: 'auto',
+      vertex: { module: postModule, entryPoint: 'vsMain' },
+      fragment: {
+        module: postModule,
+        entryPoint: 'fsMain',
+        targets: [{ format: swapchainFormat }],
+      },
+      primitive: { topology: 'triangle-list' },
+    })) as { getBindGroupLayout: (index: number) => unknown };
+    return new WebGpuAtmosphereEffects(device, atmLut, postPipeline);
+  }
+
+  private constructor(
+    device: MinimalGPUDevice,
+    atmLut: WebGpuAtmosphereLut,
+    postPipeline: { getBindGroupLayout: (index: number) => unknown },
+  ) {
     this.device = device;
     this.atmLut = atmLut;
+    this.postPipeline = postPipeline;
 
-    // 1) 3층 볼류메트릭 구름 반해상도 파이프라인 (HDR rgba16float, 깊이 없음)
+    // 1) 3층 볼류메트릭 구름 반해상도 파이프라인 (명시적 BindGroupLayout · 백그라운드 비동기 병렬 컴파일)
     const cloudModule = device.createShaderModule({
       label: 'ForeScape.VolumetricCloudsWGSL',
       code: VOLUMETRIC_CLOUDS_WGSL,
@@ -183,9 +224,34 @@ export class WebGpuAtmosphereEffects {
       size: CLOUD_UNIFORM_FLOATS * 4,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
-    const cloudPipeline = device.createRenderPipeline({
+    const fragStage = GPU_SHADER_STAGE.FRAGMENT;
+    this.cloudBindGroupLayout = device.createBindGroupLayout({
+      label: 'ForeScape.CloudBGL',
+      entries: [
+        { binding: 0, visibility: fragStage, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: fragStage, buffer: { type: 'uniform' } },
+        { binding: 2, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 3, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 4, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 5, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 6, visibility: fragStage, sampler: { type: 'filtering' } },
+        { binding: 7, visibility: fragStage, buffer: { type: 'uniform' } },
+        { binding: 8, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 9, visibility: fragStage, sampler: { type: 'filtering' } },
+        { binding: 10, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 11, visibility: fragStage, sampler: { type: 'filtering' } },
+        { binding: 12, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 13, visibility: fragStage, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 14, visibility: fragStage, sampler: { type: 'filtering' } },
+      ],
+    });
+    const cloudPipelineLayout = device.createPipelineLayout({
+      label: 'ForeScape.CloudPipelineLayout',
+      bindGroupLayouts: [this.cloudBindGroupLayout],
+    });
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.VolumetricCloudsPipeline',
-      layout: 'auto',
+      layout: cloudPipelineLayout,
       vertex: { module: cloudModule, entryPoint: 'vsMain' },
       fragment: {
         module: cloudModule,
@@ -193,15 +259,21 @@ export class WebGpuAtmosphereEffects {
         targets: [{ format: 'rgba16float' }],
       },
       primitive: { topology: 'triangle-list' },
-    }) as { getBindGroupLayout: (index: number) => unknown };
-    this.cloudPipeline = cloudPipeline;
-    this.shadowPipeline = device.createRenderPipeline({
+    }).then((p) => {
+      if (!this.disposed) this.cloudPipeline = p as { getBindGroupLayout: (index: number) => unknown };
+    });
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.CloudShadowPipeline',
-      layout: 'auto',
+      layout: cloudPipelineLayout,
       vertex: { module: cloudModule, entryPoint: 'vsMain' },
       fragment: { module: cloudModule, entryPoint: 'fsShadow', targets: [{ format: 'rgba8unorm' }] },
       primitive: { topology: 'triangle-list' },
-    }) as { getBindGroupLayout: (index: number) => unknown };
+    }).then((p) => {
+      if (!this.disposed) {
+        this.shadowPipeline = p as { getBindGroupLayout: (index: number) => unknown };
+        this.shadowSig = [];
+      }
+    });
     this.shadowTex = device.createTexture({
       label: 'ForeScape.CloudShadow', size: [CLOUD_SHADOW_N, CLOUD_SHADOW_N, 1], format: 'rgba8unorm',
       usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
@@ -212,7 +284,7 @@ export class WebGpuAtmosphereEffects {
       label: 'ForeScape.CloudCompositeWGSL',
       code: CLOUD_COMPOSITE_WGSL,
     });
-    this.cloudCompositePipeline = device.createRenderPipeline({
+    void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.CloudCompositePipeline',
       layout: 'auto',
       vertex: { module: cloudCompositeModule, entryPoint: 'vsMain' },
@@ -235,10 +307,26 @@ export class WebGpuAtmosphereEffects {
         depthWriteEnabled: false,
         depthCompare: 'always',
       },
-    }) as { getBindGroupLayout: (index: number) => unknown };
+    }).then((p) => {
+      if (this.disposed) return;
+      this.cloudCompositePipeline = p as { getBindGroupLayout: (index: number) => unknown };
+      if (this.cloudHalfView) {
+        this.cloudCompositeBindGroup = this.device.createBindGroup({
+          label: 'ForeScape.CloudCompositeBindGroup',
+          layout: this.cloudCompositePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: this.cloudHalfView },
+            { binding: 1, resource: this.atmLut.linearSampler },
+          ],
+        });
+      }
+    });
     const noise = cloudNoiseTileData();
     this.cloudNoiseTex = uploadRgba8Mipped(device, noise.rgba, noise.size, 'ForeScape.CloudNoiseTile');
+    this.cloudNoiseView = this.cloudNoiseTex.createView();
+    this.cloudNoise3d = createCloudNoise3d(device);
     this.cloudWaveTex = uploadR16f3d(device, new Uint16Array(1), 1, 1, 'ForeScape.CloudWavePlaceholder');
+    this.cloudWaveView = this.cloudWaveTex.createView();
     this.cloudRepeatSampler = device.createSampler({
       label: 'ForeScape.CloudRepeatSampler',
       addressModeU: 'repeat',
@@ -247,19 +335,35 @@ export class WebGpuAtmosphereEffects {
       minFilter: 'linear',
       mipmapFilter: 'linear',
     });
-    this.cloudDist = new WebGpuCloudDist(device, this.cloudNoiseTex.createView(), this.cloudRepeatSampler);
+    this.cloudDist = new WebGpuCloudDist(device, this.cloudNoiseView, this.cloudRepeatSampler);
 
-    // 2) 강수(비/눈) 오버레이 파이프라인 (HDR 가산 블렌드)
-    const precipModule = device.createShaderModule({
-      label: 'ForeScape.PrecipitationWGSL',
-      code: PRECIPITATION_WGSL,
-    });
+    // 2) 강수(비/눈) · 장노출 누적 버퍼만 선할당, 파이프라인은 필요 시 지연 비동기 컴파일
     this.precipUniformBuffer = device.createBuffer({
       label: 'ForeScape.PrecipUniforms',
       size: PRECIP_UNIFORM_FLOATS * 4,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
-    const precipPipeline = device.createRenderPipeline({
+    this.postUniformBuffer = device.createBuffer({
+      label: 'ForeScape.PostUniforms',
+      size: POST_UNIFORM_FLOATS * 4,
+      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+    });
+    this.toneBuffer = device.createBuffer({ label: 'ForeScape.ToneUniforms', size: TONE_MAP.count * 16, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST });
+    this.accumUniformBuffer = device.createBuffer({
+      label: 'ForeScape.AccumUniforms',
+      size: ACCUM_UNIFORM_FLOATS * 4,
+      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+    });
+  }
+
+  private ensurePrecipPipeline(): void {
+    if (this.precipCompileStarted || this.disposed) return;
+    this.precipCompileStarted = true;
+    const precipModule = this.device.createShaderModule({
+      label: 'ForeScape.PrecipitationWGSL',
+      code: PRECIPITATION_WGSL,
+    });
+    void createRenderPipelineAsyncSafe(this.device, {
       label: 'ForeScape.PrecipitationPipeline',
       layout: 'auto',
       vertex: { module: precipModule, entryPoint: 'vsMain' },
@@ -282,86 +386,72 @@ export class WebGpuAtmosphereEffects {
         depthWriteEnabled: false,
         depthCompare: 'always',
       },
-    }) as { getBindGroupLayout: (index: number) => unknown };
-    this.precipPipeline = precipPipeline;
-    this.precipBindGroup = device.createBindGroup({
-      label: 'ForeScape.PrecipBindGroup',
-      layout: precipPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: atmLut.atmParamsBuffer } },
-        { binding: 1, resource: { buffer: this.precipUniformBuffer } },
-        { binding: 2, resource: atmLut.transmittanceView },
-        { binding: 3, resource: atmLut.irradianceView },
-        { binding: 4, resource: atmLut.linearSampler },
-      ],
+    }).then((pRaw) => {
+      if (this.disposed) return;
+      const p = pRaw as { getBindGroupLayout: (index: number) => unknown };
+      this.precipPipeline = p;
+      this.precipBindGroup = this.device.createBindGroup({
+        label: 'ForeScape.PrecipBindGroup',
+        layout: p.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.atmLut.atmParamsBuffer } },
+          { binding: 1, resource: { buffer: this.precipUniformBuffer } },
+          { binding: 2, resource: this.atmLut.transmittanceView },
+          { binding: 3, resource: this.atmLut.irradianceView },
+          { binding: 4, resource: this.atmLut.linearSampler },
+        ],
+      });
     });
-
-    // 3) HDR → 스왑체인 후처리 파이프라인
-    const postModule = device.createShaderModule({
-      label: 'ForeScape.PostProcessWGSL',
-      code: POST_PROCESS_WGSL,
-    });
-    this.postUniformBuffer = device.createBuffer({
-      label: 'ForeScape.PostUniforms',
-      size: POST_UNIFORM_FLOATS * 4,
-      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-    });
-    this.toneBuffer = device.createBuffer({ label: 'ForeScape.ToneUniforms', size: TONE_MAP.count * 16, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST });
-    this.postPipeline = device.createRenderPipeline({
-      label: 'ForeScape.PostProcessPipeline',
-      layout: 'auto',
-      vertex: { module: postModule, entryPoint: 'vsMain' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fsMain',
-        targets: [{ format: swapchainFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    }) as { getBindGroupLayout: (index: number) => unknown };
-
-    // 4) 장노출 누적 핑퐁 파이프라인
-    const accumModule = device.createShaderModule({
-      label: 'ForeScape.LongExposureAccumWGSL',
-      code: LONG_EXPOSURE_ACCUM_WGSL,
-    });
-    this.accumUniformBuffer = device.createBuffer({
-      label: 'ForeScape.AccumUniforms',
-      size: ACCUM_UNIFORM_FLOATS * 4,
-      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-    });
-    this.accumPipeline = device.createRenderPipeline({
-      label: 'ForeScape.LongExposureAccumPipeline',
-      layout: 'auto',
-      vertex: { module: accumModule, entryPoint: 'vsMain' },
-      fragment: {
-        module: accumModule,
-        entryPoint: 'fsMain',
-        targets: [{ format: 'rgba16float' }],
-      },
-      primitive: { topology: 'triangle-list' },
-    }) as { getBindGroupLayout: (index: number) => unknown };
   }
 
-  private cloudBindEntries(): { binding: number; resource: unknown }[] {
-    return [
-      { binding: 0, resource: { buffer: this.atmLut.atmParamsBuffer } },
-      { binding: 1, resource: { buffer: this.cloudUniformBuffer } },
-      { binding: 2, resource: this.atmLut.transmittanceView },
-      { binding: 3, resource: this.atmLut.scatteringView },
-      { binding: 4, resource: this.atmLut.singleMieView },
-      { binding: 5, resource: this.atmLut.irradianceView },
-      { binding: 6, resource: this.atmLut.linearSampler },
-      { binding: 7, resource: { buffer: this.cloudDist.readBuffer } },
-      { binding: 8, resource: this.cloudNoiseTex.createView() },
-      { binding: 9, resource: this.cloudRepeatSampler },
-      { binding: 10, resource: this.cloudMapView ?? this.cloudNoiseTex.createView() },
-      { binding: 11, resource: this.cloudDist.mapSampler },
-      { binding: 12, resource: this.cloudWaveTex.createView() },
-    ];
+  async ensureAccumPipeline(): Promise<void> {
+    if (this.accumPipeline || this.disposed) return;
+    if (!this.accumPipelinePromise) {
+      const accumModule = this.device.createShaderModule({
+        label: 'ForeScape.LongExposureAccumWGSL',
+        code: LONG_EXPOSURE_ACCUM_WGSL,
+      });
+      this.accumPipelinePromise = createRenderPipelineAsyncSafe(this.device, {
+        label: 'ForeScape.LongExposureAccumPipeline',
+        layout: 'auto',
+        vertex: { module: accumModule, entryPoint: 'vsMain' },
+        fragment: {
+          module: accumModule,
+          entryPoint: 'fsMain',
+          targets: [{ format: 'rgba16float' }],
+        },
+        primitive: { topology: 'triangle-list' },
+      }).then((p) => {
+        const pipe = p as { getBindGroupLayout: (index: number) => unknown };
+        if (!this.disposed) this.accumPipeline = pipe;
+        return pipe;
+      });
+    }
+    await this.accumPipelinePromise;
   }
 
   private makeCloudBindGroup(): unknown {
-    return this.device.createBindGroup({ label: 'ForeScape.CloudBindGroup', layout: this.cloudPipeline.getBindGroupLayout(0), entries: this.cloudBindEntries() });
+    return this.device.createBindGroup({
+      label: 'ForeScape.CloudBindGroup',
+      layout: this.cloudBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.atmLut.atmParamsBuffer } },
+        { binding: 1, resource: { buffer: this.cloudUniformBuffer } },
+        { binding: 2, resource: this.atmLut.transmittanceView },
+        { binding: 3, resource: this.atmLut.scatteringView },
+        { binding: 4, resource: this.atmLut.singleMieView },
+        { binding: 5, resource: this.atmLut.irradianceView },
+        { binding: 6, resource: this.atmLut.linearSampler },
+        { binding: 7, resource: { buffer: this.cloudDist.readBuffer } },
+        { binding: 8, resource: this.cloudNoiseView },
+        { binding: 9, resource: this.cloudRepeatSampler },
+        { binding: 10, resource: this.cloudMapView ?? this.cloudNoiseView },
+        { binding: 11, resource: this.cloudDist.mapSampler },
+        { binding: 12, resource: this.cloudWaveView },
+        { binding: 13, resource: this.cloudNoise3d.view },
+        { binding: 14, resource: this.cloudNoise3d.sampler },
+      ],
+    });
   }
 
   /** 중·상층 구름 분포를 바꿉니다. 같은 무늬(key)면 층 값만 갱신합니다. */
@@ -377,6 +467,7 @@ export class WebGpuAtmosphereEffects {
     if (next.wave && prev?.wave?.key !== next.wave.key) {
       const oldWave = this.cloudWaveTex;
       this.cloudWaveTex = uploadR16f3d(this.device, next.wave.half16, next.wave.n, next.wave.nz, 'ForeScape.CloudWaveField');
+      this.cloudWaveView = this.cloudWaveTex.createView();
       this.cloudBindGroup = null;
       try { oldWave.destroy(); } catch { /* ignore */ }
     }
@@ -443,9 +534,9 @@ export class WebGpuAtmosphereEffects {
     return { midHighCount, hasLowLane, hasWave: Boolean(W) };
   }
 
-  private ensureCloudHalfTarget(width: number, height: number): void {
-    const halfW = Math.max(1, Math.floor(width * 0.5));
-    const halfH = Math.max(1, Math.floor(height * 0.5));
+  private ensureCloudHalfTarget(width: number, height: number, cloudScale = 1.0): void {
+    const halfW = Math.max(1, Math.floor(width * cloudScale));
+    const halfH = Math.max(1, Math.floor(height * cloudScale));
     if (this.cloudHalfTex && halfW === this.cloudHalfWidth && halfH === this.cloudHalfHeight) {
       return;
     }
@@ -461,18 +552,20 @@ export class WebGpuAtmosphereEffects {
     this.cloudHalfView = this.cloudHalfTex.createView();
     this.cloudHalfWidth = halfW;
     this.cloudHalfHeight = halfH;
-    this.cloudCompositeBindGroup = this.device.createBindGroup({
-      label: 'ForeScape.CloudCompositeBindGroup',
-      layout: this.cloudCompositePipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.cloudHalfView },
-        { binding: 1, resource: this.atmLut.linearSampler },
-      ],
-    });
+    this.cloudCompositeBindGroup = this.cloudCompositePipeline
+      ? this.device.createBindGroup({
+          label: 'ForeScape.CloudCompositeBindGroup',
+          layout: this.cloudCompositePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: this.cloudHalfView },
+            { binding: 1, resource: this.atmLut.linearSampler },
+          ],
+        })
+      : null;
   }
 
-  ensureSceneHdrTarget(width: number, height: number): unknown {
-    this.ensureCloudHalfTarget(width, height);
+  ensureSceneHdrTarget(width: number, height: number, cloudScale = 1.0): unknown {
+    this.ensureCloudHalfTarget(width, height, cloudScale);
     if (this.sceneHdrTex && width === this.hdrWidth && height === this.hdrHeight) {
       return this.sceneHdrView;
     }
@@ -488,6 +581,7 @@ export class WebGpuAtmosphereEffects {
     this.sceneHdrView = this.sceneHdrTex.createView();
     this.hdrWidth = width;
     this.hdrHeight = height;
+    this.postBindGroup = null;
     return this.sceneHdrView;
   }
 
@@ -528,20 +622,16 @@ export class WebGpuAtmosphereEffects {
       label: 'ForeScape.CloudShadowPass',
       colorAttachments: [{ view: this.cloudShadowView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 1, g: 0, b: 0, a: 1 } }],
     });
-    if (on) {
+    if (on && this.cloudBindGroup && this.shadowPipeline) {
       pass.setPipeline(this.shadowPipeline);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        label: 'ForeScape.CloudShadowBindGroup',
-        layout: this.shadowPipeline.getBindGroupLayout(0),
-        entries: this.cloudBindEntries().filter((e) => e.binding === 1 || e.binding >= 7),
-      }));
+      pass.setBindGroup(0, this.cloudBindGroup);
       pass.draw(3, 1, 0, 0);
     }
     pass.end();
   }
 
   encodeCloudHalfPass(encoder: MinimalGPUCommandEncoder, p: CloudFrameParams): boolean {
-    if (this.disposed || !this.cloudHalfView) return false;
+    if (this.disposed || !this.cloudHalfView || !this.cloudPipeline || !this.cloudNoise3d.isReady()) return false;
     const d = this.cloudData;
     const pixelAngle = (2 * Math.atan(p.tanHalfFovY)) / Math.max(1, this.cloudHalfHeight); // 앱의 uPixelAngle 과 같은 식
     const map = p.showLanes && Number.isFinite(p.dateMs) ? this.cloudDist.encode(encoder, p.dateMs, pixelAngle) : null;
@@ -595,7 +685,7 @@ export class WebGpuAtmosphereEffects {
   }
 
   encodeCloudComposite(pass: MinimalGPURenderPassEncoder): void {
-    if (this.disposed || !this.cloudCompositeBindGroup) return;
+    if (this.disposed || !this.cloudCompositePipeline || !this.cloudCompositeBindGroup) return;
     pass.setPipeline(this.cloudCompositePipeline);
     pass.setBindGroup(0, this.cloudCompositeBindGroup);
     pass.draw(3, 1, 0, 0);
@@ -607,6 +697,10 @@ export class WebGpuAtmosphereEffects {
 
   encodePrecipitation(pass: MinimalGPURenderPassEncoder, p: PrecipFrameParams): void {
     if (this.disposed || p.precipIntensity <= 0.005) return;
+    if (!this.precipPipeline || !this.precipBindGroup) {
+      this.ensurePrecipPipeline();
+      return;
+    }
 
     const d = this.precipData;
     d[0] = p.camAzRad; d[1] = p.camElRad; d[2] = p.aspect; d[3] = p.timeSec;
@@ -626,8 +720,10 @@ export class WebGpuAtmosphereEffects {
     weight: number,
     lighten: boolean,
     isFirst: boolean,
+    overrideCurrView?: unknown,
   ): void {
-    if (this.disposed || !this.sceneHdrView) return;
+    const currView = overrideCurrView ?? this.sceneHdrView;
+    if (this.disposed || !currView || !this.accumPipeline) return;
 
     this.accumData[0] = weight;
     this.accumData[1] = lighten ? 1 : 0;
@@ -641,7 +737,7 @@ export class WebGpuAtmosphereEffects {
       entries: [
         { binding: 0, resource: { buffer: this.accumUniformBuffer } },
         { binding: 1, resource: prevView },
-        { binding: 2, resource: this.sceneHdrView },
+        { binding: 2, resource: currView },
         { binding: 3, resource: this.atmLut.linearSampler },
       ],
     });
@@ -682,21 +778,27 @@ export class WebGpuAtmosphereEffects {
     this.postData[7] = 0;
     this.device.queue.writeBuffer(this.postUniformBuffer, 0, this.postData);
 
-    const tone = new Float32Array(TONE_MAP.count * 4);
+    const tone = this.toneData;
+    tone.fill(0);
     tone[TONE_MAP.uniforms.uToneChroma[0] * 4] = p.toneChroma ? TONE_CHROMA_ON : 0;
     tone[TONE_MAP.uniforms.uToneSunAlt[0] * 4] = (p.sunAltRad * 180) / Math.PI;
     this.device.queue.writeBuffer(this.toneBuffer, 0, tone);
-    const bindGroup = this.device.createBindGroup({
-      label: 'ForeScape.PostBindGroup',
-      layout: this.postPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.postUniformBuffer } },
-        { binding: 1, resource: hdrView },
-        { binding: 2, resource: this.atmLut.linearSampler },
-        { binding: 3, resource: { buffer: this.toneBuffer } },
-        { binding: 4, resource: p.gainView },
-      ],
-    });
+
+    if (!this.postBindGroup || this.postBgHdrView !== hdrView || this.postBgGainView !== p.gainView) {
+      this.postBgHdrView = hdrView;
+      this.postBgGainView = p.gainView;
+      this.postBindGroup = this.device.createBindGroup({
+        label: 'ForeScape.PostBindGroup',
+        layout: this.postPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.postUniformBuffer } },
+          { binding: 1, resource: hdrView },
+          { binding: 2, resource: this.atmLut.linearSampler },
+          { binding: 3, resource: { buffer: this.toneBuffer } },
+          { binding: 4, resource: p.gainView },
+        ],
+      });
+    }
 
     const pass = encoder.beginRenderPass({
       label: 'ForeScape.PostProcessPass',
@@ -710,7 +812,7 @@ export class WebGpuAtmosphereEffects {
       ],
     });
     pass.setPipeline(this.postPipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.postBindGroup);
     pass.draw(3, 1, 0, 0);
     pass.end();
   }
@@ -741,6 +843,7 @@ export class WebGpuAtmosphereEffects {
     try { this.shadowTex.destroy(); } catch { /* ignore */ }
     try { this.cloudWaveTex.destroy(); } catch { /* ignore */ }
     try { this.cloudNoiseTex.destroy(); } catch { /* ignore */ }
+    try { this.cloudNoise3d.tex.destroy(); } catch { /* ignore */ }
     try { this.cloudUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.precipUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.toneBuffer.destroy(); } catch { /* ignore */ }
