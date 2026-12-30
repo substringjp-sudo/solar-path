@@ -7,6 +7,7 @@
  */
 import { laneField } from './roadLampAlign';
 import { buildRoadGraph, type GroundRoadEdge, type RoadChain, type RoadGraph, type RoadXZ } from './roadGraph';
+import type { ViewCells } from '../terrain/viewCells';
 import { isRailClass } from '../terrain/rdn1TileCodec';
 
 /**
@@ -41,7 +42,7 @@ const DRAPE_LIFT_M = 0.1;
 /** 안쪽으로 들어갈 수 있는 교차로 반경의 한도(m) */
 const MAX_TRIM_M = 32;
 
-export interface RoadMesh { vertices: Float32Array; indices: Uint32Array }
+export interface RoadMesh { vertices: Float32Array; /** 땅 칸 순서 */ indices: Uint32Array; cells: ViewCells }
 export interface RoadBlocker { pts: readonly RoadXZ[]; halfM: number; lifts?: readonly number[] }
 export interface RoadSurfaceInput {
   edges: readonly GroundRoadEdge[];
@@ -106,7 +107,7 @@ export class RoadMeshWriter {
       this.v[o + 3] = l + Math.min(this.v[o + 3] - l, cellAt(this.v[o], this.v[o + 1]));
     }
   }
-  mesh(): RoadMesh | null {
+  mesh(): Pick<RoadMesh, 'vertices' | 'indices'> | null {
     return this.ni > 0 ? { vertices: this.v.slice(0, this.nv), indices: this.idx.slice(0, this.ni) } : null;
   }
 }

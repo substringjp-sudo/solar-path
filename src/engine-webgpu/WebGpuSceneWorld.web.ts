@@ -22,6 +22,7 @@ import type { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuBridgeDecks } from './WebGpuBridgeDecks.web';
 import { WebGpuRoads } from './WebGpuRoads.web';
 import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
+import { buildingCells, chunkCells, pushVisibleCells, viewWedge, type ViewCells, type ViewWedge } from '../utils/terrain/viewCells';
 import { PIT_VEC4S } from '../utils/buildings/roadPits';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
 import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
@@ -247,6 +248,7 @@ interface BuildingGpuBuffers {
   groundPos: MinimalGPUBuffer;
   wallCoords: MinimalGPUBuffer;
   styles: MinimalGPUBuffer;
+  cells: ViewCells[];
   vertexCount: number;
   buildingCount: number;
 }
@@ -311,6 +313,7 @@ export class WebGpuSceneWorld {
   private readonly terrainVb: MinimalGPUBuffer;
   private readonly terrainIb: MinimalGPUBuffer;
   private readonly terrainIndexCount: number;
+  private wedge: ViewWedge = null;
 
   // DEM / 바다 / 도시 / 포장·하천 / 토지피복·자연아틀라스 텍스처 및 메타
   private nearDemTex: MinimalGPUTexture;
@@ -855,6 +858,7 @@ export class WebGpuSceneWorld {
       wallCoords: makeVb(wallCoords, 'ForeScape.BldWallVB'),
       styles: makeVb(styles, 'ForeScape.BldStyleVB'),
       vertexCount: totalVerts,
+      cells: [buildingCells(mesh), ...(pontoon ? [chunkCells(pontoon.positions, mesh.vertexCount, pontoon.vertexCount)] : [])],
       buildingCount: mesh.buildingCount,
     };
   }
@@ -982,6 +986,8 @@ export class WebGpuSceneWorld {
     d[13] = params.camFwd[1];
     d[14] = params.camFwd[2];
     d[15] = 1.5; // nearPlaneM
+    const ty = params.tanHalfFovY, tx = ty * params.aspect;
+    this.wedge = viewWedge(params.camRight, params.camUp, params.camFwd, -tx, tx, -ty, ty);
     // sun
     d[16] = params.sunDir[0];
     d[17] = params.sunDir[1];
@@ -1071,7 +1077,7 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(0, this.terrainVb);
       pass.setIndexBuffer(this.terrainIb, 'uint32');
       pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
-      this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup);
+      this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup, this.wedge);
     }
 
     // 2.5) 다리 · 고가도로 상판 및 교각 (지형 · 원거리 도로 위, 건물 · 가로등 아래)
@@ -1090,7 +1096,9 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(2, b.groundPos);
       pass.setVertexBuffer(3, b.wallCoords);
       pass.setVertexBuffer(4, b.styles);
-      pass.draw(b.vertexCount, 1, 0, 0);
+      const ranges: number[] = [];
+      for (const c of b.cells) pushVisibleCells(c, this.wedge, 0, 0, 0, ranges);
+      for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
     }
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)

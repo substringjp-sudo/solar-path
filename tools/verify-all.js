@@ -42,6 +42,7 @@ const STEPS = [
   { name: 'surface-thermo', ...node('tools/shader-preview/verify-surface-thermo.js') },
   { name: 'observed-weather', ...node('tools/audit/verify-observed-weather.js') },
   { name: 'road-grade', ...node('tools/audit/verify-road-grade.js') },
+  { name: 'view-cells', ...node('tools/audit/verify-view-cells.js') },
   { name: 'standard-lens', ...node('tools/audit/verify-standard-lens.js') },
   { name: 'altitude-stage', ...node('tools/audit/verify-altitude-stage.js') },
   { name: 'city-structure', ...node('tools/audit/verify-city-structure.js') },

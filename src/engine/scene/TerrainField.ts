@@ -48,6 +48,8 @@ import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { PIT_VEC4S } from '../../utils/buildings/roadPits';
 import { maskNearBuildingPaveChannel } from '../../utils/buildings/buildingAprons';
 import { ROAD_FLOATS, type RoadMesh } from '../../utils/buildings/roadSurfaceMesh';
+import { pushVisibleCells, type ViewCells } from '../../utils/terrain/viewCells';
+import { drawVisibleRanges } from './viewCulling';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
   EARTH_RADIUS_EFFECTIVE_M, FIELD_NEAR_M, FIELD_FAR_M,
@@ -499,12 +501,22 @@ export function createTerrainField(opts: {
   };
   syncEyeGround();
 
+  let roadCells: ViewCells | null = null;
+  const gridCount = mesh.geometry.getIndex()!.count;
+  for (const m of [mesh, distMesh, litMesh, lampMesh]) {
+    drawVisibleRanges(m, (w, out) => {
+      const o = material.uniforms.uUrbanEyeOffset.value as THREE.Vector2;
+      out.push(0, gridCount);
+      if (roadCells) pushVisibleCells(roadCells, w, o.x, o.y, gridCount, out);
+    });
+  }
   // 도로 메시가 바뀔 때만 기하를 다시 묶음(네 메시가 같은 기하를 씀)
   const gridGeo = mesh.geometry;
   const setRoads = (road: RoadMesh | null) => {
     const old = mesh.geometry, next = withRoads(gridGeo, road);
     for (const m of [mesh, distMesh, litMesh, lampMesh]) m.geometry = next;
     if (old !== gridGeo) old.dispose();
+    roadCells = road?.cells ?? null;
   };
   setRoads(null);
 

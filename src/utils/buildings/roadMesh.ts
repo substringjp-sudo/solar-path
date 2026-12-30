@@ -3,7 +3,8 @@ import { loadBridgeSet, type BridgeMvtLoader, type BridgeSet } from './bridgeDec
 import { buildBuildingApronMesh, type BuildingApronInput } from './buildingAprons';
 import { buildFarRoadMesh, loadFarRoads, type FarRoadSet } from './farRoads';
 import { isLeftDrive, isYellowCentre } from './roadLampAlign';
-import { buildNearRoadMesh, ROAD_NEAR_M, RoadMeshWriter, type RoadMesh } from './roadSurfaceMesh';
+import { sortTrianglesByCell } from '../terrain/viewCells';
+import { buildNearRoadMesh, ROAD_FLOATS, ROAD_NEAR_M, RoadMeshWriter, type RoadMesh } from './roadSurfaceMesh';
 
 export interface RoadScene {
   /** 자료를 받은 자리(메시 좌표의 원점) */
@@ -31,7 +32,7 @@ function* build(
   heights: Float32Array | null | undefined,
   aprons: BuildingApronInput | null | undefined,
   w: RoadMeshWriter,
-): Generator<void> {
+): Generator<void, RoadMesh | null> {
   if (aprons && aprons.footprints.length > 0) {
     yield* buildBuildingApronMesh(aprons, w);
   }
@@ -43,13 +44,14 @@ function* build(
     decks: s.decks.filter((d) => d.pts.some((p) => Math.hypot(p.x, p.z) < ROAD_NEAR_M)).map((d) => ({ pts: d.pts, halfM: d.widthM * 0.5, lifts: d.lifts })),
   }, w);
   yield* buildFarRoadMesh(s.ground, s.far, w);
+  const m = w.mesh();
+  return m ? { vertices: m.vertices, ...(yield* sortTrianglesByCell(m.indices, m.vertices, ROAD_FLOATS, 1)) } : null;
 }
 
 /** 한 번에 굽기(점검 도구용). */
 export function buildRoadMesh(s: RoadScene, heights?: Float32Array | null, aprons?: BuildingApronInput | null): RoadMesh | null {
-  const w = new RoadMeshWriter();
-  for (const _ of build(s, heights, aprons, w)) void _;
-  return w.mesh();
+  const it = build(s, heights, aprons, new RoadMeshWriter());
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
 }
 
 /** 화면이 멈추지 않게 조각내 굽습니다. 그새 더 새로운 요청이 오면(stale) null. */
@@ -60,11 +62,12 @@ export async function buildRoadMeshAsync(
   stale: () => boolean,
   sliceMs = 6,
 ): Promise<RoadMesh | null> {
-  const w = new RoadMeshWriter(), it = build(s, heights, aprons, w);
+  const it = build(s, heights, aprons, new RoadMeshWriter());
   for (;;) {
     const t = Date.now();
     for (;;) {
-      if (it.next().done) return stale() ? null : w.mesh();
+      const r = it.next();
+      if (r.done) return stale() ? null : r.value;
       if (Date.now() - t >= sliceMs) break;
     }
     await new Promise((r) => { setTimeout(r, 0); });

@@ -19,6 +19,7 @@ import {
   tileListForRadius,
   tilePointToLonLat,
 } from './mvtTiles';
+import { cellKeyOf } from '../terrain/viewCells';
 import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
 import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
@@ -1473,7 +1474,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v12_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v13_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1484,7 +1485,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v12_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v13_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1852,6 +1853,17 @@ function explicitRoofHint(tags?: Record<string, string | undefined>): number {
   return -1;
 }
 
+/** 땅 칸 순서로 세웁니다 — 메시가 칸마다 이어져 보이는 쪽만 그릴 수 있게(`viewCells.ts`). */
+export function sortElementsByCell(elements: OsmBuildingElement[], centerLat: number, centerLon: number): OsmBuildingElement[] {
+  const mPerDegLon = 111320 * Math.cos((centerLat * Math.PI) / 180);
+  return elements.map((el) => {
+    let x = 0, z = 0;
+    const g = el.geometry ?? [], n = Math.max(1, g.length);
+    for (const p of g) { x += p.lon - centerLon; z += centerLat - p.lat; }
+    return { el, key: cellKeyOf((x / n) * mPerDegLon, (z / n) * 111320) };
+  }).sort((a, b) => a.key - b.key).map((e) => e.el);
+}
+
 export async function buildMergedBuildingGeometryNative(
   elements: OsmBuildingElement[],
   centerLat: number,
@@ -2032,7 +2044,8 @@ async function fetchBuildingMesh(
       ? ({ elements: cEls, majorRoads: cRoads }: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => {
           void (async () => {
             if (ctl.signal.aborted || fullFinished) return;
-            const { elements: capped, detailEndM: nearDetailEndM } = capMobileBuildingElements(cEls, lat, lon, 1600);
+            const { elements: nearest, detailEndM: nearDetailEndM } = capMobileBuildingElements(cEls, lat, lon, 1600);
+            const capped = sortElementsByCell(nearest, lat, lon);
             const pNearBuild = perfBegin('건물:1차근거리빌드', { els: capped.length, rawEls: cEls.length, roads: cRoads.length, nearDetailEndM: Math.round(nearDetailEndM) });
             const builtNat = await buildMergedBuildingGeometryNative(capped, lat, lon, 1600);
             const built = builtNat ?? buildMergedBuildingGeometry(capped, lat, lon, 1600, cRoads);
@@ -2076,7 +2089,7 @@ async function fetchBuildingMesh(
 
     const rawElsCount = elements.length;
     const cappedRes = capMobileBuildingElements(elements, lat, lon, radiusM, stoppedAtDistM);
-    elements = cappedRes.elements;
+    elements = sortElementsByCell(cappedRes.elements, lat, lon);
     const detailEndM = cappedRes.detailEndM;
     const pBuild = perfBegin('건물:전체메시빌드', { els: elements.length, rawEls: rawElsCount, radiusM: Math.round(radiusM), detailEndM: Math.round(detailEndM) });
     const osmNat = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);

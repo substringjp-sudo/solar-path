@@ -3,7 +3,7 @@ import SunCalc from 'suncalc';
 import { type HeightSampler, type PickedTarget } from '../../utils/terrain/demPick';
 import { makeDemSampler } from '../../utils/terrain/demSampler';
 import { type DemPatch } from '../../utils/terrain/demTiles';
-import { BUILDING_RADIUS_M, buildMergedBuildingGeometry, buildMergedBuildingGeometryNative, type BuildingMeshData, type OsmBuildingElement } from '../../utils/buildings/buildingTiles';
+import { BUILDING_RADIUS_M, buildMergedBuildingGeometry, buildMergedBuildingGeometryNative, sortElementsByCell, type BuildingMeshData, type OsmBuildingElement } from '../../utils/buildings/buildingTiles';
 import { picksToElements, concatBuildingMeshData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { FAR_OUTER_M } from '../../utils/buildings/farBuildings';
 import type { FarPromoted } from '../../utils/buildings/farPromotedCache';
@@ -176,7 +176,7 @@ export function promotedFarMesh(farTiles: Map<string, FarTileData>, extra: Map<s
   const keys: string[] = [], tiles: FarTileData[] = [];
   for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
   const rawEls = tiles.length > 0 ? picksToElements(tiles, 900) : [];
-  const els = filterElementsOutsideRadius(rawEls, lat, lng, minRadiusM);
+  const els = sortElementsByCell(filterElementsOutsideRadius(rawEls, lat, lng, minRadiusM), lat, lng);
   const mesh = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
   return mesh && mesh.vertexCount > 0 ? { mesh, keys } : null;
 }
@@ -187,7 +187,7 @@ export function mergeBuildings(near: BuildingMeshData | null, farTiles: Map<stri
   const promoted = extraFarLightTiles && extraFarLightTiles.size > 0 ? promotedFarMesh(farTiles, extraFarLightTiles, lat, lng, nearExcludeM) : (cached ?? null);
   const skip = new Set(promoted && promoted === cached ? promoted.keys : []);
   const rawEls = farTiles.size > 0 ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN) : [];
-  const els = filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM);
+  const els = sortElementsByCell(filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM), lat, lng);
   const far = els.length > 0 ? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
   return concatBuildingMeshData(concatBuildingMeshData(near, far), promoted?.mesh ?? null);
 }
@@ -203,7 +203,7 @@ export async function promotedFarMeshAsync(
   const keys: string[] = [], tiles: FarTileData[] = [];
   for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
   if (tiles.length === 0) return null;
-  const els = filterElementsOutsideRadius(picksToElements(tiles, 900), lat, lng, minRadiusM);
+  const els = sortElementsByCell(filterElementsOutsideRadius(picksToElements(tiles, 900), lat, lng, minRadiusM), lat, lng);
   if (els.length === 0) return null;
   const mesh = (await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
     ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M);
@@ -227,7 +227,7 @@ export async function mergeBuildingsAsync(
   const rawEls = farTiles.size > 0
     ? picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN)
     : [];
-  const els = filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM);
+  const els = sortElementsByCell(filterElementsOutsideRadius(rawEls, lat, lng, nearExcludeM), lat, lng);
   const far = els.length > 0
     ? ((await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M))
       ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M))

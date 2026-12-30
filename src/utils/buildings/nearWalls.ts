@@ -28,6 +28,9 @@ export interface RefineNearWallsOpts {
   eyeEastM?: number;
   eyeSouthM?: number;
   nearDetail?: boolean;
+  /** 원본 정점 번호(오름차순, 건물 경계). `marksOut` 에 다듬은 뒤의 자리를 적습니다. */
+  marks?: Uint32Array;
+  marksOut?: Uint32Array;
 }
 
 type WallSrc = Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>;
@@ -60,6 +63,8 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
   const { normals: N, groundPos: G, styles: S } = src;
   const nV = src.vertexCount;
   if (nV <= 0) return src;
+  const marks = opts.marks, marksOut = opts.marksOut;
+  let mk = 0;
   const needSkirt = nearDetail && EXTRA_SKIRT_M > 0;
   const P = needSkirt ? new Float32Array(src.positions) : src.positions;
   const W = needSkirt ? new Float32Array(src.wallCoords) : src.wallCoords;
@@ -220,12 +225,14 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
   };
 
   for (let i = 0; i + 2 < nV;) {
+    while (marks && marksOut && mk < marks.length && marks[mk] <= i) marksOut[mk++] = vLen;
     // 650m 바깥 건물은 구면 현 분할/근거리 창문 정렬이 불필요하므로 연속 구간을 TypedArray.set으로 일괄 복사
     const gdx = G[2 * i] - eyeE;
     const gdz = G[2 * i + 1] - eyeS;
     if (gdx * gdx + gdz * gdz > FAR_SKIP_R2) {
       let end = i + 3;
-      while (end + 2 < nV) {
+      const stop = marks && mk < marks.length ? marks[mk] : nV;
+      while (end + 2 < nV && end < stop) {
         const dx = G[2 * end] - eyeE;
         const dz = G[2 * end + 1] - eyeS;
         if (dx * dx + dz * dz <= FAR_SKIP_R2) break;

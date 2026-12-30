@@ -6,6 +6,7 @@
  * 볼륨 하늘의 `LAYER_TERRAIN_DIST`(구름 차단) · `LAYER_TERRAIN_LIT`(하늘/태양/연무 조도)에도 함께 들어갑니다.
  */
 import { nearDetailDefines, nearDetailOn } from './terrainLook'; import { refineNearWalls } from '../../utils/buildings/nearWalls';
+import { buildingCells, chunkCells, pushVisibleCells, type ViewCells } from '../../utils/terrain/viewCells'; import { drawVisibleRanges } from './viewCulling';
 import * as THREE from 'three';
 import { makeDemUniforms, setDemObserver, type DemPatch } from '../../utils/terrain/demTiles';
 import { makeTuningUniforms } from '../../utils/weather/atmosphere';
@@ -537,6 +538,15 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const REBUILD_WALL_MOVE_M = 45;
   let hasData = false;
   let enabled = false;
+  let cellsOf: BuildingMeshData | null = null;
+  let rawCells: ViewCells | null = null;
+  let drawCells: ViewCells[] = [];
+  for (const m of [mesh, distMesh, litMesh, windowMesh]) {
+    drawVisibleRanges(m, (w, out) => {
+      const o = uniforms.uBldEyeOffset.value as THREE.Vector2;
+      for (const c of drawCells) pushVisibleCells(c, w, o.x, o.y, 0, out);
+    });
+  }
   let serial = 0;
 
   const rebuildPontoonMesh = () => {
@@ -552,10 +562,18 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const rebuildBuildingGeometry = (eastM: number, southM: number) => {
     lastRefineEastM = eastM;
     lastRefineSouthM = southM;
-    const nextGeo = rawBuildingData
-      ? createBuildingThreeGeometry(refineNearWalls(rawBuildingData, { eyeEastM: eastM, eyeSouthM: southM, nearDetail: nearDetailOn() }))
-      : new THREE.BufferGeometry();
-    if (rawBuildingData) appendDeckMesh(nextGeo, concatDeckMeshes(deckMesh, pontoonMesh));
+    let nextGeo = new THREE.BufferGeometry();
+    drawCells = [];
+    if (rawBuildingData) {
+      if (cellsOf !== rawBuildingData) { rawCells = buildingCells(rawBuildingData); cellsOf = rawBuildingData; }
+      const raw = rawCells!, start = new Uint32Array(raw.n);
+      const refined = refineNearWalls(rawBuildingData, { eyeEastM: eastM, eyeSouthM: southM, nearDetail: nearDetailOn(), marks: raw.start, marksOut: start });
+      const decks = concatDeckMeshes(deckMesh, pontoonMesh);
+      nextGeo = createBuildingThreeGeometry(refined);
+      appendDeckMesh(nextGeo, decks);
+      drawCells.push({ n: raw.n, start, count: start.map((s, c) => (c + 1 < raw.n ? start[c + 1] : refined.vertexCount) - s), box: raw.box });
+      if (decks) drawCells.push(chunkCells(decks.positions, refined.vertexCount, decks.vertexCount));
+    }
     mesh.geometry = nextGeo;
     distMesh.geometry = nextGeo;
     litMesh.geometry = nextGeo;
