@@ -420,7 +420,8 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           minVisibleDeg: args.pickMinVisibleDeg ?? args.minVisibleDeg,
           maxBuildings: perTileCap,
           fairCap: true,
-          clusterBlocks: false,
+          // FAR1 굽기는 건물을 낱채로 담습니다. 묶지 않으면 3 km 너머 낮은 집이 보이는 각 0.10° 에 걸려 마을째 빠집니다(MVT 길과 같게).
+          clusterBlocks: args.clusterBlocks ?? true,
         });
         fSelectMs += Date.now() - tSel;
         tiles.set(key, { key, picks, roadLamps: d.roadLamps, bytes: d.bytes });
@@ -1062,7 +1063,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v17_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  return `farlights_v18_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 }
 
 export async function readFarLightDiskCache(
