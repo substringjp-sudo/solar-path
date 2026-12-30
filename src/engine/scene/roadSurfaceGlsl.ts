@@ -91,8 +91,8 @@ vec3 rs_marks(vec2 fw) {
   float c = rs_code();
   if (c >= ${f(ROAD_CODE.FAR)} || c < 0.5) return vec3(0.0, 0.0, 100.0);
   float off = vRoadAttr.x, d = vRoadAttr.y, half_ = vRoadAttr.z, ao = abs(off);
-  if (${bit(ROAD_CODE.WALK)}) return vec3(0.0, 0.0, half_ - ao);
   if (${bit(ROAD_CODE.JUNCTION)}) return vec3(0.0, 0.0, 100.0);
+  if (${bit(ROAD_CODE.WALK)}) return vec3(0.0, 0.0, half_ - ao);
   float laneBits = floor(mod(c, 64.0) / 8.0), lanes = ${LANES_OF_FIELD.glsl('laneBits')}, fo = max(fw.x, 0.01), fa = max(fw.y, 0.01);
   bool oneway = ${bit(ROAD_CODE.ONEWAY)}, cross_ = ${bit(ROAD_CODE.CROSS)}, stop = ${bit(ROAD_CODE.STOP)}, warm = ${bit(ROAD_CODE.YELLOW)};
   bool open = off > 0.0 ? ${bit(ROAD_CODE.OPEN_POS)} : ${bit(ROAD_CODE.OPEN_NEG)};

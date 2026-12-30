@@ -48,8 +48,63 @@ const LIGHT_BINS = [0.03, 0.1, 0.22, 0.4, 0.7, 1.2, 2] as const;
 const DEFAULT_PROB = [0.12, 0.55, 0.95, 0.95, 0.95, 0.95, 0.95] as const;
 /** 이 높이부터 둘레 뭉치 위로 솟는 건물로 따로 셉니다. */
 const TALL_M = 30;
+/**
+ * 합성 원거리 시가지에 복제할 수 있는 고층 건물 상한(m).
+ * 롯데월드타워(555m)·파크원(333m) 같은 초고층 랜드마크나 공중 부양 상부 파트가
+ * 합성 시가지 전반에 수십 개씩 복제되어 바늘숲처럼 솟는 현상을 차단합니다.
+ */
+const MAX_SYNTH_TALL_HEIGHT_M = 120;
 const MIN_CELLS_PER_BIN = 60;
 const MIN_BLOCKS_PER_BIN = 12;
+
+interface TileCoverage {
+  /** '14/x/y' 또는 'far1:z/x/y' 타일 키 집합 */
+  keys: Set<string>;
+  /** 로드된 'far1:z/x/y' 타일의 줌 레벨 목록(보통 [12] 또는 [12, 13]) */
+  far1Zooms: number[];
+}
+
+function buildTileCoverageFromKeys(keyIter: Iterable<string>): TileCoverage {
+  const keys = new Set<string>();
+  const zoomSet = new Set<number>();
+  for (const key of keyIter) {
+    if (key.startsWith('14/')) {
+      keys.add(key);
+    } else if (key.startsWith('far1:')) {
+      keys.add(key);
+      const z = Number(key.slice(5).split('/')[0]);
+      if (Number.isInteger(z) && z >= 0 && z <= 22) zoomSet.add(z);
+    }
+  }
+  return { keys, far1Zooms: Array.from(zoomSet) };
+}
+
+function buildTileCoverage(tiles: ReadonlyArray<FarTileData>): TileCoverage {
+  const keys = new Set<string>();
+  const zoomSet = new Set<number>();
+  for (const t of tiles) {
+    if (t.key.startsWith('14/')) {
+      keys.add(t.key);
+    } else if (t.key.startsWith('far1:')) {
+      keys.add(t.key);
+      const z = Number(t.key.slice(5).split('/')[0]);
+      if (Number.isInteger(z) && z >= 0 && z <= 22) zoomSet.add(z);
+    }
+  }
+  return { keys, far1Zooms: Array.from(zoomSet) };
+}
+
+function isLatLonCovered(cov: TileCoverage, lat: number, lon: number): boolean {
+  if (cov.keys.size === 0) return false;
+  const t14 = lonLatToTileXY(lat, lon, 14);
+  if (cov.keys.has(`14/${t14.x}/${t14.y}`)) return true;
+  for (let i = 0; i < cov.far1Zooms.length; i++) {
+    const z = cov.far1Zooms[i];
+    const tz = lonLatToTileXY(lat, lon, z);
+    if (cov.keys.has(`far1:${z}/${tz.x}/${tz.y}`)) return true;
+  }
+  return false;
+}
 
 function hash01(a: number, b: number, c: number): number {
   const x = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453;
@@ -96,15 +151,18 @@ function defaultBlock(bin: number, h: number): FarBuildingCandidate {
 }
 
 /** 받은 타일에서 밝기별 밀도와 실제 뭉치를 모읍니다. */
-export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySet<string>, lightOf: (lat: number, lon: number, e: number, s: number) => number,
+export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySet<string> | TileCoverage, lightOf: (lat: number, lon: number, e: number, s: number) => number,
   land: (e: number, s: number) => number | null, lat0: number, lon0: number): LearnedCity {
+  const cov: TileCoverage = covered instanceof Set ? buildTileCoverageFromKeys(covered) : (covered as TileCoverage);
   const nB = LIGHT_BINS.length;
   const cells = new Array<number>(nB).fill(0), pool: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []), tall: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []);
   const lowCells = Array.from({ length: nB }, () => new Set<string>());
   const seen = new Set<string>();
   for (const t of tiles) for (const p of t.picks) {
-    if (p.distM < LEARN_FROM_M || p.distM > FAR_CLUSTER_MAX_DIST_M || !covered.has(t.key)) continue;
+    if (p.distM < LEARN_FROM_M || p.distM > FAR_CLUSTER_MAX_DIST_M || !cov.keys.has(t.key)) continue;
     const it = p.item;
+    // 공중 부양 상부 파트(minHeightM > 1m), 특수 랜드마크 형상, 초고층(>120m)은 일반 시가지 분포 학습에서 제외
+    if ((it.minHeightM ?? 0) > 1.0 || it.isComplexShape || !Number.isFinite(it.heightM) || it.heightM <= 0 || it.heightM > MAX_SYNTH_TALL_HEIGHT_M) continue;
     const k = it.clusterKey ?? `${it.lat.toFixed(5)}:${it.lon.toFixed(5)}`;
     if (seen.has(k)) continue;
     seen.add(k);
@@ -119,8 +177,8 @@ export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySe
   for (let s = -FAR_CLUSTER_MAX_DIST_M; s <= FAR_CLUSTER_MAX_DIST_M; s += step) for (let e = -FAR_CLUSTER_MAX_DIST_M; e <= FAR_CLUSTER_MAX_DIST_M; e += step) {
     const d2 = e * e + s * s;
     if (d2 < LEARN_FROM_M ** 2 || d2 > FAR_CLUSTER_MAX_DIST_M ** 2) continue;
-    const lat = lat0 - s / mLat, lon = lon0 + e / mLon, t = lonLatToTileXY(lat, lon, 14);
-    if (!covered.has(`14/${t.x}/${t.y}`)) continue;
+    const lat = lat0 - s / mLat, lon = lon0 + e / mLon;
+    if (!isLatLonCovered(cov, lat, lon)) continue;
     const b = binOf(lightOf(lat, lon, e, s));
     if (b >= 0 && land(e, s) != null) cells[b] += 4;
   }
@@ -146,9 +204,8 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
   const lightOf = (lat: number, lon: number, e: number, s: number) => (cf ? sampleCityLightPatch(cf, e, s) * shareAt((cf as NightPatch).detail, e, s) : lightAt(nl!, lat, lon) / CITY_REF_LOCAL);
   const land = (e: number, s: number) => buildableElevM(sample, e, s, maxElevM);
   const tiles = Array.isArray(existingTiles) ? (existingTiles as FarTileData[]) : Array.from(existingTiles);
-  const covered = new Set<string>();
-  for (const t of tiles) if (t.key.startsWith('14/')) covered.add(t.key);
-  const { prob, pool, tallProb, tall } = learnCity(tiles, covered, lightOf, land, lat0, lon0);
+  const cov = buildTileCoverage(tiles);
+  const { prob, pool, tallProb, tall } = learnCity(tiles, cov, lightOf, land, lat0, lon0);
   const profile = opts.profile && opts.profile.nDist * opts.profile.distStepM >= outerM
     ? opts.profile : buildHorizonProfile(sample, opts.eyeM, { maxDistM: outerM });
 
@@ -170,24 +227,25 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
       const [e, s] = lonLatToEastSouth(lat0, lon0, lat, lon);
       const distM = Math.hypot(e, s);
       if (distM < fromM || distM >= toM) continue;
-      if (distM <= FAR_CLUSTER_MAX_DIST_M) {
-        const t = lonLatToTileXY(lat, lon, 14);
-        if (covered.has(`14/${t.x}/${t.y}`)) continue;   // 실제 건물이 있는 자리
-      }
+      if (distM <= FAR_CLUSTER_MAX_DIST_M && isLatLonCovered(cov, lat, lon)) continue; // 실제 건물이 있는 자리(14/ 또는 far1:)
       const light = lightOf(lat, lon, e, s), b = binOf(light);
       if (b < 0) continue;
       const area = band.scale * band.scale;
-      const isTall = hash01(hx, hy, 131.7) < 1 - (1 - tallProb[b]) ** area;
+      const isTall = tall[b].length > 0 && hash01(hx, hy, 131.7) < 1 - (1 - tallProb[b]) ** area;
       if (!isTall && hash01(hx, hy, 53.1) >= 1 - (1 - prob[b]) ** area) continue;
       const g = land(e, s);
       if (g == null) continue;
-      const from = isTall ? tall[b] : pool[b], src = from[Math.floor(hash01(hx, hy, 79.9) * from.length)];
+      const from = isTall ? tall[b] : pool[b];
+      if (from.length === 0) continue;
+      const src = from[Math.floor(hash01(hx, hy, 79.9) * from.length)];
+      const clampedH = Math.min(src.heightM, MAX_SYNTH_TALL_HEIGHT_M);
       const azDeg = normAz(Math.atan2(e, -s) / RAD);
-      const visibleDeg = visibleAngleDeg(profile, azDeg, distM, g, src.heightM);
+      const visibleDeg = visibleAngleDeg(profile, azDeg, distM, g, clampedH);
       if (visibleDeg < 0.02) continue;
       out.push({
         item: {
-          ...src, lat, lon, ring: [], isCluster: true, clusterKey: undefined, clusterRing: undefined,
+          ...src, lat, lon, ring: [], heightM: clampedH, minHeightM: 0, isComplexShape: false,
+          isCluster: true, clusterKey: undefined, clusterRing: undefined,
           clusterCover: src.clusterCover ?? 0.5,
           // 칸이 커진 만큼 낮은 뭉치는 넓히고, 높은 건물은 제 폭 그대로
           halfWidthM: Math.min(68, (src.halfWidthM ?? 20) * (isTall ? 1 : band.scale)), majorHalfM: Math.min(90, (src.majorHalfM ?? 24) * (isTall ? 1 : band.scale)),

@@ -34,6 +34,7 @@ import {
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
+import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
@@ -495,6 +496,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const forceRefresh = cityReloadNonce > 0;
 
     const roads = new RoadMeshLoader(mvtBridgeLoader, (mesh) => { if (active) engineRef.current?.setRoads(mesh); });
+    let latestSolidRoads: Float32Array | null = null;
+    let latestAprons: BuildingApronInput | null = null;
     roads.update(latDeg, lonDeg);
 
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
@@ -570,7 +573,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     void maskJob
       .then((mask) => {
         if (!active || !engineRef.current) return;
+        latestAprons = apronInputFromUrbanMask(mask);
         engineRef.current.setUrbanMask(mask);
+        roads.update(latDeg, lonDeg, latestSolidRoads, latestAprons);
         setUrbanReady(Boolean(mask));
         if (mask && !mask.nature) {
           const mvtLc = mask.landcover ? { data: mask.landcover, size: mask.size, halfM: mask.halfM } : null;
@@ -594,7 +599,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current || !shaped || shaped.stats.touched === 0) return;
         near.rgba = shaped.rgba;
         engineRef.current.setDemPatches(near, far);
-        roads.update(latDeg, lonDeg, shaped.solidRoads);
+        latestSolidRoads = shaped.solidRoads ?? null;
+        roads.update(latDeg, lonDeg, latestSolidRoads, latestAprons);
         const ground = sampleWebGpuDemElevM(near, 0, 0);
         if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
       })

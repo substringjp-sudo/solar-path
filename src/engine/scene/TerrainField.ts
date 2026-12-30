@@ -46,6 +46,7 @@ import { LAYER_TERRAIN_DIST, LAYER_TERRAIN_LIT } from './SceneComposer';
 import { bindTerrainLook, makeTerrainLookUniforms, natureOn, nearDetailDefines, nearDetailOn, terrainDefines } from './terrainLook';
 import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { PIT_VEC4S } from '../../utils/buildings/roadPits';
+import { maskNearBuildingPaveChannel } from '../../utils/buildings/buildingAprons';
 import { ROAD_FLOATS, type RoadMesh } from '../../utils/buildings/roadSurfaceMesh';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
@@ -722,6 +723,7 @@ export function createTerrainField(opts: {
           prgba[i * 4 + 2] = wh ? wh[i] : 0;
           prgba[i * 4 + 3] = mask.pave.lamp ? mask.pave.lamp[i] : 0;   // A = 가로등 빛 웅덩이(2026-11-18)
         }
+        maskNearBuildingPaveChannel(mask, prgba, pn, mask.pave.halfM);
         activePaveTex?.dispose();
         activePaveTex = new THREE.DataTexture(prgba, pn, rows, THREE.RGBAFormat);
         activePaveTex.colorSpace = THREE.NoColorSpace;

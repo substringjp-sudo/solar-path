@@ -10,6 +10,7 @@
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
+import { maskNearBuildingPaveChannel } from '../utils/buildings/buildingAprons';
 import { buildWaterPontoonMesh } from '../utils/buildings/waterPontoons';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
@@ -764,6 +765,7 @@ export class WebGpuSceneWorld {
         pRgba[o + 2] = wh ? wh[i] : 0;
         pRgba[o + 3] = lp ? lp[i] : 0;
       }
+      maskNearBuildingPaveChannel(mask, pRgba, pn, mask.pave.halfM);
       this.paveTex = uploadRgba8Texture(this.device, pRgba, pn, pn, 'ForeScape.PaveTex');
       paveHalfM = mask.pave.halfM;
       this.terrainExtraData[12] = mask.pave.pits?.reachM ?? 1e6;

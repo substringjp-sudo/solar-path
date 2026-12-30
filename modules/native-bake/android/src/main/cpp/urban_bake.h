@@ -446,7 +446,8 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     std::vector<Off> offs;
     for (int dy = -R; dy <= R; dy++) {
       for (int dx = -R; dx <= R; dx++) {
-        double d = std::hypot((double)dx, (double)dy);
+        // 원형 디스크(hypot) 대신 사각 체비쇼프(max) 거리로 확장해 원거리 래스터 마당도 각진 윤곽을 유지합니다.
+        double d = std::max(std::abs((double)dx), std::abs((double)dy));
         if (d < rA + sdfW) {
           double cov = d <= rA - sdfW ? 1.0 : 0.5 + (rA - d) / (2.0 * sdfW);
           int vi = (int)std::llround(255.0 * cov);

@@ -20,6 +20,7 @@ import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
+import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { buildNearGround } from '../../utils/buildings/nearGround';
 import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
@@ -39,9 +40,10 @@ import { isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
 import type { C4 } from './skyScene3DContext';
 
 export function useSky3D4(c: C4) {
-  const { sceneRef, sim, location, groundYRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
+  const { sceneRef, sim, location, groundYRef, lastSkyMeanSunAltRef, requestRender, skySettings, loadDemForRef, demWantKeyRef, skySettingsRef, demLoadedKeyRef, demPatchRef, demMaskPatchRef, demLoadingKeyRef, applyEye, rendererRef, bldCoverRef, terrainFieldRef, farHorizonFieldRef, farHorizonKeyRef, farHorizonAbortRef, buildingFieldRef, seaPlaneRef, demSerialRef, volSettleRef, nearBuildingDataRef, prefetchTallLandmarks, bldCenterRef, demRetryCountRef, demRecenterAfterRef, demRetryTimerRef, setDemRetryTick, demRetryTick, buildingLoadedKeyRef, urbanLoadedKeyRef, urbanCenterRef, urbanSerialRef, sceneDirtyRef, buildingSyncTick, layers, buildingRetryTimerRef, buildingRetryCountRef, buildingProgressRef, farLocKeyRef, farTilesRef, farLightLocKeyRef, farLightAbortRef, farLightTilesRef, farLightCachedDataRef, farLightLoadingRef, mergedBuildingRef, setBuildingRetryTick, buildingRetryTick, animFrameRef, cloudRebuildTimerRef, scrubSettleTimerRef, volBakeDebounceTimerRef, volBakeDebounceKeyRef, volRef, volHasSceneRef, volPendingRef, terrainRef, farAbortRef, tallPrefetchAbortRef, tallPrefetchKeyRef, compassGroupRef, sunRef, moonRef, starFieldRef, milkyWayRef, celestialPathsRef, composerRef, prewarmCancelRef, cloudShadowTexRef, cloudShadowKeyRef, longPressTimerRef, glRef } = c;
   /** 도로 메시: 자리와 다듬은 노면 높이가 바뀔 때마다 부름(`roadMesh.ts`) */
   const roadsRef = useRef<RoadMeshLoader | null>(null);
+  const urbanApronsRef = useRef<BuildingApronInput | null>(null);
   const syncRoads = useCallback((lat: number, lng: number) => {
     roadsRef.current ??= new RoadMeshLoader(mvtBridgeLoader, (road) => {
       terrainFieldRef.current?.setRoads(road);
@@ -50,7 +52,7 @@ export function useSky3D4(c: C4) {
     });
     const patch = demPatchRef.current, cover = bldCoverRef.current;
     const solved = patch && cover && patch.flattenedBy === cover.cover && cover.lat === lat && cover.lng === lng;
-    roadsRef.current.update(lat, lng, solved ? patch.solidRoads : null);
+    roadsRef.current.update(lat, lng, solved ? patch.solidRoads : null, urbanApronsRef.current);
   }, [terrainFieldRef, demPatchRef, bldCoverRef, sceneDirtyRef, requestRender]);
   const obsElevM = sim?.terrain?.observerElevation ?? 0;
   useEffect(() => {
@@ -320,6 +322,8 @@ export function useSky3D4(c: C4) {
     bldForceRefreshRef.current = true;
     farLocKeyRef.current = '';
     farTilesRef.current = new Map();
+    tallPrefetchAbortRef.current?.abort();
+    tallPrefetchKeyRef.current = '';
     clearFarLightsIfStale(c, '__force_reload__');
     markFarLightsForceRefresh('*');
     setUrbanRetryTick((t) => t + 1);
@@ -381,6 +385,7 @@ export function useSky3D4(c: C4) {
             mask.nature = (await loadNatureAtlas(maskLat, maskLng, mvtLc, controller.signal)) ?? undefined;
             if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
+          urbanApronsRef.current = apronInputFromUrbanMask(mask);
           terrainFieldRef.current.setUrbanMask(mask);
           syncRoads(maskLat, maskLng);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);

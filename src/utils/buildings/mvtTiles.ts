@@ -747,7 +747,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v13_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v14_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {

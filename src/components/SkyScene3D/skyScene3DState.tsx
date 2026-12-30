@@ -134,7 +134,7 @@ export function useSky3D0(c: C0) {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
-      void applyFarBuildingLights(lat, lng);
+      void applyFarBuildingLights(lat, lng, { skipSynthetic: farLightLoadingRef.current || farLightTilesRef.current.size === 0 });
       const hm = buildingFieldRef.current.heightMap();
       terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
       demSerialRef.current += 1;
@@ -162,7 +162,7 @@ export function useSky3D0(c: C0) {
     const combined = new Map<string, FarTileData>(farLightTilesRef.current);
     for (const [k, v] of farTilesRef.current) combined.set(k, v);
     let synthetic: import('../../utils/buildings/farCitySynth').SyntheticFarCityOpts | undefined;
-    if (!opts?.skipSynthetic && rendererRef.current && demPatchRef.current) {
+    if (!opts?.skipSynthetic && farLightTilesRef.current.size > 0 && rendererRef.current && demPatchRef.current) {
       const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
       const nightLights = fullLightMap();
       const cityField = getNightPatch(lat, lng) ?? getCachedCityField(lat, lng)?.field ?? getPrehydratedCityLightField(lat, lng);
@@ -174,7 +174,10 @@ export function useSky3D0(c: C0) {
     }
     const p = perfBegin('원거리불빛:건물·가로등빌드');
     try {
-      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng, { synthetic });
+      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng, {
+        synthetic,
+        syntheticSourceTiles: farLightTilesRef.current.values(),
+      });
       if (farLightBuildSeqRef.current !== seq || !buildingFieldRef.current) return built;
       farLightCachedDataRef.current = built.lights;
       buildingFieldRef.current.setFarBuildingLights(built.lights);

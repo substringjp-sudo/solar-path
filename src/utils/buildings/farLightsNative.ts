@@ -22,6 +22,8 @@ export async function buildFarLightsAndLampsAsync(
     outerM?: number;
     maxLamps?: number;
     synthetic?: SyntheticFarCityOpts;
+    /** 합성 원거리 시가지의 커버리지·분포 학습에 사용할 타일(미지정 시 `tiles` 전체) */
+    syntheticSourceTiles?: Iterable<FarTileData>;
   } = {},
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> {
   const tileArr = Array.isArray(tiles) ? tiles : Array.from(tiles);
@@ -36,7 +38,7 @@ export async function buildFarLightsAndLampsAsync(
     }
   }
   const syntheticBlocks = opts.synthetic
-    ? buildSyntheticFarCityBlocks(tileArr, lat0, lon0, opts.synthetic)
+    ? buildSyntheticFarCityBlocks(opts.syntheticSourceTiles ?? tileArr, lat0, lon0, opts.synthetic)
     : undefined;
   if (!hasAny && (!syntheticBlocks || syntheticBlocks.length === 0)) {
     return { lights: null, lamps: null };

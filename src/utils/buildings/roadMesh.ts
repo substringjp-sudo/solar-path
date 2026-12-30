@@ -1,5 +1,6 @@
 /** roadMesh.ts — 두 엔진이 함께 쓰는 도로 메시 한 벌. 가까운 고리는 노면 높이가 풀리면 다시 만들고, 먼 고리는 한 번만 만듭니다. */
 import { loadBridgeSet, type BridgeMvtLoader, type BridgeSet } from './bridgeDecks';
+import { buildBuildingApronMesh, type BuildingApronInput } from './buildingAprons';
 import { buildFarRoadMesh, loadFarRoads, type FarRoadSet } from './farRoads';
 import { isLeftDrive, isYellowCentre } from './roadLampAlign';
 import { buildNearRoadMesh, ROAD_NEAR_M, RoadMeshWriter, type RoadMesh } from './roadSurfaceMesh';
@@ -25,7 +26,15 @@ export async function loadRoadScene(lat: number, lon: number, mvt: BridgeMvtLoad
   return scene;
 }
 
-function* build(s: RoadScene, heights: Float32Array | null | undefined, w: RoadMeshWriter): Generator<void> {
+function* build(
+  s: RoadScene,
+  heights: Float32Array | null | undefined,
+  aprons: BuildingApronInput | null | undefined,
+  w: RoadMeshWriter,
+): Generator<void> {
+  if (aprons && aprons.footprints.length > 0) {
+    yield* buildBuildingApronMesh(aprons, w);
+  }
   yield* buildNearRoadMesh({
     edges: s.ground,
     heights,
@@ -37,15 +46,21 @@ function* build(s: RoadScene, heights: Float32Array | null | undefined, w: RoadM
 }
 
 /** 한 번에 굽기(점검 도구용). */
-export function buildRoadMesh(s: RoadScene, heights?: Float32Array | null): RoadMesh | null {
+export function buildRoadMesh(s: RoadScene, heights?: Float32Array | null, aprons?: BuildingApronInput | null): RoadMesh | null {
   const w = new RoadMeshWriter();
-  for (const _ of build(s, heights, w)) void _;
+  for (const _ of build(s, heights, aprons, w)) void _;
   return w.mesh();
 }
 
 /** 화면이 멈추지 않게 조각내 굽습니다. 그새 더 새로운 요청이 오면(stale) null. */
-export async function buildRoadMeshAsync(s: RoadScene, heights: Float32Array | null | undefined, stale: () => boolean, sliceMs = 6): Promise<RoadMesh | null> {
-  const w = new RoadMeshWriter(), it = build(s, heights, w);
+export async function buildRoadMeshAsync(
+  s: RoadScene,
+  heights: Float32Array | null | undefined,
+  aprons: BuildingApronInput | null | undefined,
+  stale: () => boolean,
+  sliceMs = 6,
+): Promise<RoadMesh | null> {
+  const w = new RoadMeshWriter(), it = build(s, heights, aprons, w);
   for (;;) {
     const t = Date.now();
     for (;;) {
@@ -57,24 +72,26 @@ export async function buildRoadMeshAsync(s: RoadScene, heights: Float32Array | n
   }
 }
 
-/** 장면 하나의 도로를 맡습니다: 자리 · 노면 높이가 바뀔 때마다 update, 메시가 되면 emit. 두 엔진이 함께 씁니다. */
+/** 장면 하나의 도로를 맡습니다: 자리 · 노면 높이 · 건물 마당이 바뀔 때마다 update, 메시가 되면 emit. 두 엔진이 함께 씁니다. */
 export class RoadMeshLoader {
   private scene: RoadScene | null = null;
   private key = '';
   private heights: Float32Array | null = null;
+  private aprons: BuildingApronInput | null = null;
   private load = 0;
   private bake = 0;
 
   constructor(private readonly mvt: BridgeMvtLoader, private readonly emit: (mesh: RoadMesh | null) => void) {}
 
   /** @param heights 이 자리를 원점으로 푼 노면 줄(`BuildingCover.roads` 로 다듬은 결과). 없으면 땅에 붙여 놓습니다. */
-  update(lat: number, lon: number, heights?: Float32Array | null): void {
-    const key = `${lat},${lon}`, h = heights ?? null, moved = key !== this.key;
-    if (!moved && h === this.heights && (this.scene?.complete ?? true)) return;
+  update(lat: number, lon: number, heights?: Float32Array | null, aprons?: BuildingApronInput | null): void {
+    const key = `${lat},${lon}`, h = heights ?? null, ap = aprons ?? null, moved = key !== this.key;
+    if (!moved && h === this.heights && ap === this.aprons && (this.scene?.complete ?? true)) return;
     this.key = key;
     this.heights = h;
+    this.aprons = ap;
     if (!moved && this.scene?.complete) { void this.rebuild(); return; }
-    if (!moved && !this.scene) return;   // 받는 중 — 끝나면 지금 높이로 만듦
+    if (!moved && !this.scene) return;   // 받는 중 — 끝나면 지금 높이·마당으로 만듦
     if (moved) { this.scene = null; this.bake++; this.emit(null); }   // 옛 자리 메시는 원점이 달라 어긋남
     const id = ++this.load, take = (s: RoadScene) => { if (id === this.load) { this.scene = s; void this.rebuild(); } };
     void loadRoadScene(lat, lon, this.mvt, take).then((s) => { if (!this.scene?.far) take(s); }).catch(() => { if (id === this.load) this.key = ''; });
@@ -83,13 +100,15 @@ export class RoadMeshLoader {
   private async rebuild(): Promise<void> {
     const id = ++this.bake, scene = this.scene;
     if (!scene) return;
-    const stale = () => id !== this.bake || scene !== this.scene, mesh = await buildRoadMeshAsync(scene, this.heights, stale);
+    const stale = () => id !== this.bake || scene !== this.scene;
+    const mesh = await buildRoadMeshAsync(scene, this.heights, this.aprons, stale);
     if (!stale()) this.emit(mesh);
   }
 
   dispose(): void {
     this.load++; this.bake++;
     this.scene = null;
+    this.aprons = null;
     this.key = '';
   }
 }

@@ -271,7 +271,7 @@ const enc = (h: number | undefined, add: number) => (h === undefined ? ROAD_DRAP
 /** 중간중간 쉬어 갈 수 있게 generator 로 둡니다(부르는 쪽이 시간 조각마다 화면에 양보). */
 export function* buildNearRoadMesh(input: RoadSurfaceInput, w: RoadMeshWriter): Generator<void> {
   const near = input.edges.filter((e) => e.pts.some((p, k) => Math.hypot(p.x, p.z) < ROAD_NEAR_M || (k > 0 && segDist0(e.pts[k - 1], p) < ROAD_NEAR_M)));
-  if (near.length === 0) return;
+  if (near.length === 0) { yield* w.refine(); return; }
   const g = buildRoadGraph(near);
   const paths = g.chains.map(pathOf);
   const mouths = solveMouths(g, paths);

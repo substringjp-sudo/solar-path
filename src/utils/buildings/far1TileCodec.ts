@@ -7,6 +7,7 @@
  */
 import { gunzipSync } from 'fflate';
 import type { FarBuildingCandidate } from './farBuildingsLoad';
+import { MAX_RENDER_HEIGHT_M } from './mvtTiles';
 
 export const FAR1_MAGIC_0 = 0x46; // 'F'
 export const FAR1_MAGIC_1 = 0x41; // 'A'
@@ -66,8 +67,10 @@ export function decodeFar1Tile(input: Uint8Array): DecodedFar1Tile | null {
   for (let i = 0; i < bldCount; i++) {
     const dLat = dv.getFloat32(off, true);
     const dLon = dv.getFloat32(off + 4, true);
-    const heightM = dv.getUint16(off + 8, true) * 0.1;
-    const minHeightM = dv.getUint16(off + 10, true) * 0.1;
+    const rawHeightM = dv.getUint16(off + 8, true) * 0.1;
+    const rawMinHeightM = dv.getUint16(off + 10, true) * 0.1;
+    const heightM = Math.max(0, Math.min(MAX_RENDER_HEIGHT_M, rawHeightM));
+    const minHeightM = Math.max(0, Math.min(heightM, rawMinHeightM));
     const halfWidthM = dv.getUint16(off + 12, true) * 0.1;
     const majorHalfM = dv.getUint16(off + 14, true) * 0.1;
     const axisE = dv.getInt8(off + 16) / 127;
