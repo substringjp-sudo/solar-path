@@ -8,6 +8,8 @@
  *    높이를 아는 땅 도로도 같은 "다른 도로"로 봅니다.
  *    제 차도 가장자리가 더 넓은 도로의 차도 안이면 보도도 놓지 않습니다(보도만 남아 본선 위로 솟지 않게).
  * 4. 갈라지고 합쳐지는 두 도로 사이의 좁은 틈(GORE_M)은 좁은 쪽이 넓혀 메웁니다 — 마주 선 두 난간과 틈이 생기지 않게.
+ *    그러고도 사방이 차도로 막힌 조각은 deckGores.ts 가 메웁니다.
+ * 5. 붙고 떨어지는 상판만 그 자리의 단면을 촘촘히(NOSE_M) 나눠 한 번 더 계산합니다 — 난간 끝이 비스듬히 튀어나오지 않게.
  */
 import { ROAD_SIDEWALK_M } from './roadLampAlign';
 import type { BridgeDeck, XZ } from './bridgeDecks';
@@ -28,10 +30,16 @@ const LEVEL_M = 2.5;
 /** 겹친 램프가 본선 높이로 다가가는 옆 거리 · 본선 밑으로 숨는 깊이 */
 const CONFORM_M = 6;
 const TUCK_M = 0.05;
+/** 높이 맞춤이 길을 따라 풀리는 기울기 — 맞출 상대가 나타나고 사라지는 자리에 턱이 지지 않게 */
+const EASE_GRADE = 0.08;
 /** 땅 도로와 "같은 노면"으로 보는 높이 차 — 옹벽 위 램프가 밑의 길에 끌려 내려가지 않게 상판끼리보다 좁게 */
 const GROUND_LEVEL_M = 1;
 /** 두 차도 사이를 메우는 가장 넓은 틈 */
 const GORE_M = 2.5;
+/** 메우지 않은 틈이라도 이웃 차도가 이 거리 안이면 갇힌 구멍인지 살핌(deckGores.ts) */
+const BESIDE_M = 7;
+/** 붙고 떨어지는 자리의 단면 간격 */
+const NOSE_M = 1;
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -57,6 +65,10 @@ export interface DeckRibbon {
   buried: Uint8Array;
   /** 점 k 의 [− 쪽 끝, 가운데, + 쪽 끝] 높이 고침(m) — 본선 노면에 맞춘 양 */
   fix: Float32Array;
+  /** 점 k 둘레에 다른 도로가 있을 수 있음 */
+  near: Uint8Array;
+  /** 마디 k 의 [− 쪽, + 쪽] 바로 옆(BESIDE_M 안)에 같은 높이 차도가 있음 */
+  beside: [Uint8Array, Uint8Array];
 }
 
 interface End { deck: number; start: boolean; tx: number; tz: number; mate: End | null }
@@ -196,7 +208,7 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
     });
     return {
       n, pts, t, lifts, absElevM: abs, banksRad: banks, along, side, road: pts.map(() => h), half,
-      open: [new Uint8Array(n), new Uint8Array(n)], buried: new Uint8Array(n), fix: new Float32Array(n * 3),
+      open: [new Uint8Array(n), new Uint8Array(n)], buried: new Uint8Array(n), fix: new Float32Array(n * 3), near: new Uint8Array(n), beside: [new Uint8Array(n), new Uint8Array(n)],
     };
   });
 
@@ -243,22 +255,38 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
     }
   }
 
-  // 3) 다른 도로와 겹치는 자리
-  const CELL = 30, grid = new Map<number, number[]>();
+  resolveOverlaps(ribbons, decks, ends, ground);
+  return ribbons;
+}
+
+/** 3) 다른 도로와 겹치는 자리: 열린 가장자리 · 메운 틈 · 묻힌 마디 · 높이 맞춤을 정해 ribbons 에 채움 */
+function resolveOverlaps(ribbons: (DeckRibbon | null)[], decks: readonly BridgeDeck[], ends: (End | undefined)[][], ground: readonly GroundRoadEdge[]): void {
+  const base = ribbons.map((r) => r && [[...r.half[0].w], [...r.half[1].w]]);
+  const CELL = 12, grid = new Map<number, number[]>();
   const key = (x: number, z: number) => (Math.floor(x / CELL) + 4096) * 8192 + Math.floor(z / CELL) + 4096;
   const segs: [number, number][] = [];
+  /** 마디마다 시작점 · 단위 방향 · 길이 — 안쪽 고리에서 물체를 덜 거치게 */
+  const line: number[] = [];
   const strips: (Strip | null)[] = ribbons.map((r, di) => r && { n: r.n, pts: r.pts, absElevM: r.absElevM, lifts: r.lifts, banksRad: r.banksRad, cover: [[...r.road], [...r.road]], widthM: decks[di].widthM, ground: false });
   const box = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
   for (const r of ribbons) if (r) for (const p of r.pts) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.z0 = Math.min(box.z0, p.z); box.z1 = Math.max(box.z1, p.z); }
+  const deckHalf = decks.reduce((w, d) => Math.max(w, d.widthM * 0.5), 0);
   for (const g of ground) {
-    if (!g.elevM || g.pts.length < 2 || !g.pts.some((p) => p.x > box.x0 - CELL && p.x < box.x1 + CELL && p.z > box.z0 - CELL && p.z < box.z1 + CELL)) continue;
+    // 두 도로의 반폭과 살피는 거리 안에 들 수 있는 길만
+    const m = deckHalf + g.widthM * 0.5 + ROAD_SIDEWALK_M + BESIDE_M;
+    if (!g.elevM || !g.pts.some((b, k) => {
+      const a = g.pts[Math.max(0, k - 1)];
+      return k > 0 && Math.max(a.x, b.x) > box.x0 - m && Math.min(a.x, b.x) < box.x1 + m && Math.max(a.z, b.z) > box.z0 - m && Math.min(a.z, b.z) < box.z1 + m;
+    })) continue;
     const w = g.pts.map(() => g.widthM * 0.5);
     strips.push({ n: g.pts.length, pts: g.pts, absElevM: g.elevM, cover: [w, w], widthM: g.widthM, ground: true });
   }
-  strips.forEach((r, di) => {
+  const enter = (di: number) => {
+    const r = strips[di];
     if (!r) return;
     for (let k = 1; k < r.n; k++) {
-      const a = r.pts[k - 1], b = r.pts[k], w = r.widthM * 0.5 + CONFORM_M, id = segs.push([di, k]) - 1;
+      const a = r.pts[k - 1], b = r.pts[k], w = r.widthM * 0.5 + CONFORM_M, id = segs.push([di, k]) - 1, l = Math.hypot(b.x - a.x, b.z - a.z);
+      line.push(a.x, a.z, l ? (b.x - a.x) / l : 0, l ? (b.z - a.z) / l : 0, l);
       for (let x = Math.floor((Math.min(a.x, b.x) - w) / CELL); x <= Math.floor((Math.max(a.x, b.x) + w) / CELL); x++) {
         for (let z = Math.floor((Math.min(a.z, b.z) - w) / CELL); z <= Math.floor((Math.max(a.z, b.z) + w) / CELL); z++) {
           const q = (x + 4096) * 8192 + z + 4096, c = grid.get(q);
@@ -266,7 +294,10 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
         }
       }
     }
-  });
+  };
+  strips.forEach((_, di) => enter(di));
+  /** 가장 넓은 도로의 반폭 + 살피는 거리 */
+  const FAR_M = strips.reduce((m, r) => Math.max(m, r ? r.widthM * 0.5 : 0), 0) + 2 * GORE_M + BESIDE_M;
   const height = (r: Pick<DeckRibbon, 'absElevM' | 'lifts'>, k: number) => r.absElevM?.[k] ?? r.lifts?.[k] ?? 0;
   /** 넓은 도로가 이깁니다(같으면 땅 도로, 그다음 먼저 온 쪽) */
   const wins = (a: number, b: number) => {
@@ -277,14 +308,20 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
   /** 자리 (x, z, 높이)에 걸친 다른 도로: 차도 안쪽으로 들어간 깊이(음수 = 밖)와 그 노면 높이 */
   const over = (x: number, z: number, y: number, self: number, mates: readonly (number | undefined)[], onlyWinner: boolean, reach: number) => {
     let depth = -Infinity, top = 0;
-    for (const id of grid.get(key(x, z)) ?? []) {
-      const [oi, k] = segs[id];
+    const ids = grid.get(key(x, z));
+    if (ids) for (const id of ids) {
+      const c = id * 5, dx = x - line[c], dz = z - line[c + 1], tx = line[c + 2], tz = line[c + 3], l = line[c + 4], s = dx * tx + dz * tz;
+      if (l < 1e-3 || s < -FAR_M || s > l + FAR_M) continue;
+      let cross = dz * tx - dx * tz, u = s / l;
+      if (Math.abs(cross) > FAR_M) continue;
+      const oi = segs[id][0], k = segs[id][1];
       if (oi === self || mates.includes(oi) || (onlyWinner && !wins(oi, self))) continue;
-      const o = strips[oi]!, a = o.pts[k - 1], b = o.pts[k], ex = b.x - a.x, ez = b.z - a.z, l2 = ex * ex + ez * ez;
-      if (l2 < 1e-6) continue;
-      const u = ((x - a.x) * ex + (z - a.z) * ez) / l2;
-      if (u < -0.01 || u > 1.01) continue;
-      const cross = ((z - a.z) * ex - (x - a.x) * ez) / Math.sqrt(l2);
+      const o = strips[oi]!;
+      if (u < 0 || u > 1) {
+        // 꺾인 마디의 바깥쪽은 어느 선분에도 들지 않는 쐐기 — 마디까지의 거리로 봄. 길의 양 끝 너머는 도로가 아님
+        if (u < 0 ? k > 1 : k < o.n - 1) cross = Math.sign(cross) * Math.hypot(cross, u < 0 ? s : s - l); else if (u < -0.01 || u > 1.01) continue;
+        u = u < 0 ? 0 : 1;
+      }
       const cover = o.cover[cross > 0 ? 1 : 0], inside = mix(cover[k - 1], cover[k], u) - Math.abs(cross);
       if (inside < reach || inside <= depth) continue;
       const bank = o.banksRad ? mix(o.banksRad[k - 1], o.banksRad[k], u) : 0;
@@ -297,35 +334,58 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
   const matesOf = (di: number) => [ends[di][0]?.mate?.deck, ends[di][1]?.mate?.deck, ...nextOf[di]];
   const edgeAt = (r: DeckRibbon) => (k: number, off: number) => ({ x: r.pts[k].x + r.side[k].x * off, z: r.pts[k].z + r.side[k].z * off, y: height(r, k) + off * Math.sin(r.banksRad?.[k] ?? 0) });
   // 더 넓은 차도 속으로 들어간 쪽은 보도를 걷음. 갈라지는 두 차도 사이의 좁은 틈: 지는 쪽이 이기는 쪽 차도 가장자리까지 넓힘
-  ribbons.forEach((r, di) => {
-    if (!r) return;
-    const mates = matesOf(di), at = edgeAt(r);
+  const matesList = ribbons.map((r, di) => (r ? matesOf(di) : []));
+  /** 둘레에 다른 도로가 없는 단면은 아래 계산을 모두 건너뜀 */
+  const markNear = (di: number) => {
+    const r = ribbons[di]!, seen = new Map<number, number>();
+    for (let k = 0; k < r.n; k++) for (const off of [-r.half[0].w[k] - 0.2, 0, r.half[1].w[k] + 0.2]) {
+      const c = key(r.pts[k].x + r.side[k].x * off, r.pts[k].z + r.side[k].z * off);
+      let v = seen.get(c);
+      if (v === undefined) seen.set(c, v = (grid.get(c) ?? []).some((id) => segs[id][0] !== di && !matesList[di].includes(segs[id][0])) ? 1 : 0);
+      r.near[k] |= v;
+    }
+  };
+  // 더 넓은 차도 속으로 들어간 쪽은 보도를 걷음. 갈라지는 두 차도 사이의 좁은 틈: 지는 쪽이 이기는 쪽 차도 가장자리까지 넓힘
+  const gore: (Uint8Array[] | null)[] = ribbons.map(() => null);
+  const widen = (di: number) => {
+    const r = ribbons[di]!, mates = matesList[di], at = edgeAt(r), g = gore[di] = [new Uint8Array(r.n), new Uint8Array(r.n)];
     for (const q of [0, 1]) {
       if (r.half[q].joined) continue;
       const sg = q ? 1 : -1;
       for (let k = 0; k < r.n; k++) {
+        if (!r.near[k]) continue;
         const e = at(k, sg * r.road[k]);
         if (r.half[q].w[k] > r.road[k] && over(e.x, e.z, e.y, di, mates, true, 0).depth > 0) { r.half[q].w[k] = r.road[k]; continue; }
-        const w = r.half[q].w[k], p = at(k, sg * w), hit = over(p.x, p.z, p.y, di, mates, true, -GORE_M);
-        if (hit.depth <= -GORE_M || hit.depth >= 0 || Math.abs(hit.top - p.y) > GROUND_LEVEL_M) continue;
-        const o = at(k, sg * (w + 0.2));
-        if (over(o.x, o.z, o.y, di, mates, true, -GORE_M).depth <= hit.depth) continue;   // 틈이 바깥이 아니라 안쪽에 있음
-        r.half[q].w[k] = w - hit.depth + 0.1;
-        strips[di]!.cover[q][k] = r.half[q].w[k];
+        const w0 = r.half[q].w[k];
+        let w = w0;
+        for (let i = 0; i < 3; i++) {   // 비스듬한 틈은 옆으로 재면 더 넓음 — 닿을 때까지
+          const p = at(k, sg * w), hit = over(p.x, p.z, p.y, di, mates, true, -GORE_M);
+          if (hit.depth <= -GORE_M || hit.depth >= 0 || Math.abs(hit.top - p.y) > GROUND_LEVEL_M) break;
+          const o = at(k, sg * (w + 0.2));
+          if (over(o.x, o.z, o.y, di, mates, true, -GORE_M).depth <= hit.depth) break;   // 틈이 바깥이 아니라 안쪽에 있음
+          w += 0.1 - hit.depth;
+        }
+        if (w === w0) continue;
+        g[q][k] = 1;
+        r.half[q].w[k] = w;
+        strips[di]!.cover[q][k] = w;
       }
     }
-  });
-  ribbons.forEach((r, di) => {
-    if (!r) return;
-    const mates = matesOf(di), at = edgeAt(r);
-    const inside = new Uint8Array(r.n);
+  };
+  /** 이기는 쪽 차도 밑에 든 자리 */
+  const under: (Uint8Array | null)[] = ribbons.map(() => null);
+  const settle = (di: number) => {
+    under[di] = new Uint8Array(ribbons[di]!.n * 3);
+    const r = ribbons[di]!, mates = matesList[di], at = edgeAt(r), inside = new Uint8Array(r.n);
     for (let k = 0; k < r.n; k++) {
+      if (!r.near[k]) continue;
       const offs = [-r.half[0].w[k], 0, r.half[1].w[k]];
       let all = true;
       offs.forEach((off, q) => {
         const p = at(k, off), hit = over(p.x, p.z, p.y, di, mates, true, -CONFORM_M);
         if (hit.depth <= -CONFORM_M) { all = false; return; }
         r.fix[k * 3 + q] = (hit.top - TUCK_M - p.y) * smooth((hit.depth + CONFORM_M) / CONFORM_M);
+        if (hit.depth >= 0) under[di]![k * 3 + q] = 1;
         if (hit.depth < 0.15) all = false;
       });
       inside[k] = all ? 1 : 0;
@@ -333,14 +393,89 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
     for (let k = 1; k < r.n; k++) {
       r.buried[k] = inside[k - 1] & inside[k];
       for (const q of [0, 1]) {
-        if (r.half[q].joined) continue;
+        if (r.half[q].joined || (!r.near[k - 1] && !r.near[k])) continue;
         const sg = q ? 1 : -1, a = at(k - 1, sg * r.half[q].w[k - 1]), b = at(k, sg * r.half[q].w[k]);
-        const hit = over((a.x + b.x) / 2, (a.z + b.z) / 2, (a.y + b.y) / 2, di, mates, false, 0);
+        const hit = over((a.x + b.x) / 2, (a.z + b.z) / 2, (a.y + b.y) / 2, di, mates, false, -BESIDE_M);
         if (hit.depth > 0) r.open[q][k] = 1;
+        if (hit.depth > -BESIDE_M) r.beside[q][k] = 1;
       }
     }
+  };
+  const live = ribbons.flatMap((r, i) => (r ? [i] : []));
+  live.forEach(markNear); live.forEach(widen); live.forEach(settle);
+
+  // 4) 붙고 떨어지는 마디만 촘촘히 나눠 다시
+  const again = live.filter((di) => {
+    const r = ribbons[di]!, cut = new Uint8Array(r.n);
+    for (const q of [0, 1]) for (let k = 1; k < r.n; k++) {
+      if (gore[di]![q][k] !== gore[di]![q][k - 1]) cut[k] = 1;
+      if (k + 1 < r.n && r.open[q][k] !== r.open[q][k + 1]) cut[k] = cut[k + 1] = 1;
+    }
+    const next = cut.includes(1) ? refine(r, base[di]!, cut) : r;
+    if (next.n === r.n) return false;
+    ribbons[di] = next;
+    strips[di] = { ...strips[di]!, n: next.n, pts: next.pts, absElevM: next.absElevM, lifts: next.lifts, banksRad: next.banksRad, cover: [[...next.road], [...next.road]] };
+    return true;
   });
-  return ribbons;
+  if (again.length) {
+    grid.clear(); segs.length = 0; line.length = 0;
+    strips.forEach((_, di) => enter(di));
+    again.forEach(markNear); again.forEach(widen); again.forEach(settle);
+  }
+  ease(ribbons, ends, under);
+}
+
+/**
+ * 높이 맞춤(fix)을 길을 따라 EASE_GRADE 보다 가파르지 않게 폄. 짝지은 끝은 두 상판이 같은 값을 나눠 가져 이어진 길로 퍼집니다.
+ * 이기는 쪽 차도 밑에 든 자리는 그 노면 위로 올라오지 않게 원래 값을 넘지 않습니다.
+ */
+function ease(ribbons: readonly (DeckRibbon | null)[], ends: (End | undefined)[][], under: readonly (Uint8Array | null)[]): void {
+  // [올림, 내림]을 따로 — 서로 지우지 않게
+  const parts = ribbons.map((r) => r && [1, -1].map((sg) => r.fix.map((v) => Math.max(0, sg * v))));
+  const spread = (r: DeckRibbon, v: Float32Array, q: number) => {
+    for (let k = 1; k < r.n; k++) v[k * 3 + q] = Math.max(v[k * 3 + q], v[(k - 1) * 3 + q] - EASE_GRADE * (r.along[k] - r.along[k - 1]));
+    for (let k = r.n - 2; k >= 0; k--) v[k * 3 + q] = Math.max(v[k * 3 + q], v[(k + 1) * 3 + q] - EASE_GRADE * (r.along[k + 1] - r.along[k]));
+  };
+  let todo = new Set(ribbons.flatMap((r, i) => (r && r.fix.some((v) => v !== 0) ? [i] : [])));
+  while (todo.size) {
+    const next = new Set<number>();
+    for (const di of todo) for (const v of parts[di]!) for (let q = 0; q < 3; q++) spread(ribbons[di]!, v, q);
+    for (const di of todo) for (const e of ends[di]) {
+      const m = e?.mate, o = m && ribbons[m.deck];
+      if (!e || !m || !o) continue;
+      const r = ribbons[di]!, a = e.start ? 0 : r.n - 1, b = m.start ? 0 : o.n - 1;
+      for (let s = 0; s < 2; s++) for (let q = 0; q < 3; q++) {
+        const p = b * 3 + (e.start === m.start ? 2 - q : q), v = parts[di]![s][a * 3 + q];   // 서로 마주 보는 상판은 옆이 뒤집힘
+        if (v > parts[m.deck]![s][p] + 0.01) { parts[m.deck]![s][p] = v; next.add(m.deck); }
+      }
+    }
+    todo = next;
+  }
+  ribbons.forEach((r, di) => {
+    if (r) for (let i = 0; i < r.fix.length; i++) {
+      const v = parts[di]![0][i] - parts[di]![1][i];
+      r.fix[i] = under[di]![i] ? Math.min(v, r.fix[i]) : v;
+    }
+  });
+}
+
+/** cut 이 선 마디를 NOSE_M 간격으로 나눈 새 리본. 폭은 틈을 메우기 전(base)에서 다시 시작 */
+function refine(r: DeckRibbon, base: number[][], cut: Uint8Array): DeckRibbon {
+  const from: number[] = [0], f: number[] = [0];   // 새 점 = 옛 점 from 과 from+1 사이의 f
+  for (let k = 1; k < r.n; k++) {
+    const c = cut[k] ? Math.max(1, Math.ceil((r.along[k] - r.along[k - 1]) / NOSE_M - 0.01)) : 1;
+    for (let i = 1; i <= c; i++) { from.push(i === c ? k : k - 1); f.push(i === c ? 0 : i / c); }
+  }
+  const n = from.length;
+  const num = (a: readonly number[]) => from.map((k, i) => (f[i] ? mix(a[k], a[k + 1], f[i]) : a[k]));
+  const xz = (a: readonly XZ[]) => from.map((k, i) => (f[i] ? { x: mix(a[k].x, a[k + 1].x, f[i]), z: mix(a[k].z, a[k + 1].z, f[i]) } : { ...a[k] }));
+  return {
+    n, pts: xz(r.pts), t: num(r.t), along: num(r.along), side: xz(r.side), road: num(r.road),
+    lifts: r.lifts && num(r.lifts), absElevM: r.absElevM && num(r.absElevM), banksRad: r.banksRad && num(r.banksRad),
+    half: r.half.map((h, q) => ({ joined: h.joined, w: num(base[q]) })),
+    open: [new Uint8Array(n), new Uint8Array(n)], buried: new Uint8Array(n), fix: new Float32Array(n * 3),
+    near: new Uint8Array(n), beside: [new Uint8Array(n), new Uint8Array(n)],
+  };
 }
 
 /** 들어오는 방향 a 와 나가는 방향 b 를 반으로 가르는 옆 벡터. 꺾인 만큼 늘려 폭을 지킵니다. */

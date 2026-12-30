@@ -5,6 +5,7 @@
  * - 평지 지하차도(layer < 0)는 땅 아래로 내려가는 U자형 박스(바닥 + 옹벽 + 어두운 입구).
  */
 import { laneField } from './roadLampAlign';
+import { fillDeckHoles } from './deckGores';
 import { buildDeckRibbons } from './deckRibbons';
 import {
   DECK_ABS_T_BASE,
@@ -61,6 +62,9 @@ function computeDeckAABB(d: BridgeDeck): DeckAABB {
   return { minX, maxX, minZ, maxZ };
 }
 
+/** 구멍을 메운 조각을 이웃 차도 밑으로 낮추는 깊이 */
+const GORE_TUCK_M = 0.04;
+
 /** 점 p 에서 옆(m)으로 나란한 다른 상판의 중심선까지 거리(+ · − 쪽). 없으면 0. */
 function sideGap(decks: readonly BridgeDeck[], aabbs: DeckAABB[], self: BridgeDeck, p: XZ, m: XZ, y?: number): [number, number] {
   let plus = 0, minus = 0;
@@ -104,6 +108,14 @@ export function buildRoadGraphDeckMesh(
 
   // ── 1) 고가 · 다리 · 램프의 이어진 단면(deckRibbons.ts) ───────────────────────
   const ribbons = buildDeckRibbons(decks, (d) => !d.depressed && (d.layer ?? 0) >= 0, (di, p, m, y) => sideGap(decks, aabbs, decks[di], p, m, y), attachedProps?.ground);
+  // 차도로 둘러싸인 작은 구멍 — 차선 없는 노면 조각
+  for (const quad of fillDeckHoles(ribbons, attachedProps?.ground ?? [], (di) => Boolean(decks[di].isRail))) for (const i of [0, 1, 2, 0, 2, 3]) {
+    const c = quad[i];
+    pos.push(c.x, -GORE_TUCK_M, c.z); nor.push(0, 1, 0); gnd.push(c.x, c.z); wall.push(0, 0, 50, 8 + 16 + 128 + 256);
+    ab.push(c.x, c.z, c.x, c.z);
+    tt.push(DECK_ABS_T_BASE + c.y - DECK_LIFT_M);
+    en.push(Math.max(0.01, c.lift), 0, c.lift < DECK_LAND_M ? 0.1 : 0);
+  }
 
   // ── 2) 도로 리본 · 지하차도 박스컷 · 교량 상부구조 · 교각 생성 ──────
   for (let di = 0; di < decks.length; di++) {
