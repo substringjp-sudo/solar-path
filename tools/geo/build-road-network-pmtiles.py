@@ -16,7 +16,7 @@ build-road-network-pmtiles.py — 사전 계산된 3D 위상 도로망(RDN1 v3) 
 
 RDN1 v3 바이너리 규격 (Little-Endian, 타일별 gzip, v1/v2 하위 호환):
   Header (32B): <4sBBHddII
-    magic=b"RDN1", version=3, zoom, flags(bit0=hasZ, bit1=globalBaked, bit2=hasProps),
+    magic=b"RDN1", version=3, zoom, flags(bit0=hasZ, bit1=globalBaked, bit2=hasProps, bit3=roadZ),
     tileLat(f64), tileLon(f64), edgeCount(u32), junctionCount(u32)
   Junctions (junctionCount * 12B): <ffhH
     dLat(f32), dLon(f32), elevDm(i16, -32768=없음), degree(u16)
@@ -39,6 +39,7 @@ flags 비트:
 from __future__ import annotations
 
 import argparse
+import bisect
 import gc
 import gzip
 import importlib.util
@@ -101,6 +102,7 @@ NO_ELEV_DM = -32768
 HFLAG_HAS_Z = 1
 HFLAG_GLOBAL_BAKED = 2
 HFLAG_HAS_PROPS = 4
+HFLAG_ROAD_Z = 8        # 땅 도로도 다리와 한 식으로 푼 높이를 가짐(road_profile.py). 앱은 다시 풀지 않고 땅을 여기에 맞춤
 
 PROP_FLAG_HAS_Z = 1
 PROP_FLAG_ON_DECK = 2
@@ -418,6 +420,7 @@ def encode_rdn1_tile(
         (HFLAG_HAS_Z if has_z else 0)
         | (HFLAG_GLOBAL_BAKED if global_baked else 0)
         | (HFLAG_HAS_PROPS if has_props else 0)
+        | (HFLAG_ROAD_Z if has_z and global_baked else 0)
     )
     buf = bytearray()
     buf.extend(struct.pack(
@@ -734,19 +737,132 @@ def _unit_dir_end(
     return (dx / l, dz / l) if l > 1e-4 else (1.0, 0.0)
 
 
+def _span_over_low_roads(edges, juncs, node_z, edge_z, edge_gz, baked, core, lows, m_lat: float, m_lon: float) -> int:
+    """아래로 지나는 길(lows)의 노면 위에 놓인 땅 도로 구간을 상판으로 바꿉니다. 띄움은 아랫길 노면부터."""
+    CELL, GAP_M, MARGIN_M = 30.0, 3.0, 1.5
+    grid: Dict[Tuple[int, int], List[Tuple]] = defaultdict(list)
+    near_e: set[int] = set()
+    pos = lambda p: (p[1] * m_lon, p[0] * m_lat)
+    for lo in lows:
+        if edge_z[lo] is None:
+            continue
+        r = edges[lo].width_m * 0.5 + MARGIN_M
+        for k in range(1, len(edges[lo].pts)):
+            (ax, ay), (bx, by) = pos(edges[lo].pts[k - 1]), pos(edges[lo].pts[k])
+            sg = (lo, r, ax, ay, bx, by, edge_z[lo][k - 1], edge_z[lo][k])
+            for cx in range(math.floor((min(ax, bx) - r) / CELL), math.floor((max(ax, bx) + r) / CELL) + 1):
+                for cy in range(math.floor((min(ay, by) - r) / CELL), math.floor((max(ay, by) + r) / CELL) + 1):
+                    grid[(cx, cy)].append(sg)
+
+    def low_at(ei: int, x: float, y: float, z: float) -> Optional[float]:
+        best = None
+        for lo, r, ax, ay, bx, by, z0, z1 in grid.get((math.floor(x / CELL), math.floor(y / CELL)), ()):
+            if lo == ei:
+                continue
+            dx, dy = bx - ax, by - ay
+            t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / max(1e-6, dx * dx + dy * dy)))
+            zl = z0 + (z1 - z0) * t
+            if z - zl > GAP_M and math.hypot(x - ax - dx * t, y - ay - dy * t) < r and (best is None or zl > best):
+                best = zl
+        return best
+
+    done = 0
+    for ei in range(len(edges)):
+        e, zs = edges[ei], edge_z[ei]
+        if baked[ei] or zs is None or e.flags & FLAG_TUNNEL:
+            continue
+        P = [pos(p) for p in e.pts]
+        if not any((math.floor((a[0] + (b[0] - a[0]) * q) / CELL), math.floor((a[1] + (b[1] - a[1]) * q) / CELL)) in grid for a, b in zip(P, P[1:]) for q in (0.0, 0.5, 1.0)):
+            continue
+        # 1 m 마다 아랫길 위인지 보고, 바뀌는 자리에 점을 넣음
+        pts, z, gz, on = [e.pts[0]], [zs[0]], [edge_gz[ei][0]], [low_at(ei, *P[0], zs[0])]
+        for k in range(1, len(P)):
+            (ax, ay), (bx, by) = P[k - 1], P[k]
+            n = max(1, math.ceil(math.hypot(bx - ax, by - ay)))
+            prev = on[-1]
+            for q in range(1, n + 1):
+                t = q / n
+                zz = zs[k - 1] + (zs[k] - zs[k - 1]) * t
+                v = low_at(ei, ax + (bx - ax) * t, ay + (by - ay) * t, zz)
+                if q == n or (v is None) != (prev is None):
+                    a, b = e.pts[k - 1], e.pts[k]
+                    pts.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, None) if q < n else b)
+                    z.append(zz); gz.append(edge_gz[ei][k - 1] + (edge_gz[ei][k] - edge_gz[ei][k - 1]) * t); on.append(v)
+                prev = v
+        if all(v is None for v in on):
+            continue
+        # 구간으로 나눔. 상판 끝점은 아랫길 바로 밖(on 이 바뀌기 전후 점)
+        cuts, state = [0], on[0] is not None
+        for k in range(1, len(on)):
+            now = on[k] is not None
+            if now != state:
+                c = k - 1 if now else k
+                if c > cuts[-1] and c < len(on) - 1:
+                    cuts.append(c)
+                state = now
+        cuts.append(len(on) - 1)
+        u, last = e.u_node, e.v_node
+        for q, (a, b) in enumerate(zip(cuts, cuts[1:])):
+            over = any(v is not None for v in on[a + 1:b]) or (on[a] is not None and on[b] is not None)
+            v = last
+            if q < len(cuts) - 2:
+                v = len(juncs)
+                juncs.append(RoadJunction(lat=pts[b][0], lon=pts[b][1], degree=2))
+                node_z.append(z[b])
+            sl = slice(a, b + 1)
+            r = RoadEdge(u_node=u, v_node=v, width_m=e.width_m, cls_id=e.cls_id, flags=e.flags | (FLAG_BAKED_DECK if over else 0),
+                         lanes=e.lanes, layer=max(1, e.layer) if over else e.layer, pts=pts[sl], bridge_struct=0)
+            lowz = [w for w in on[a:b + 1] if w is not None]
+            g = [min(gz[k], on[k] if on[k] is not None else lowz[0] if k == a else lowz[-1]) for k in range(a, b + 1)] if over else gz[sl]
+            if q == 0:
+                edges[ei], edge_z[ei], edge_gz[ei], baked[ei] = r, z[sl], g, over
+            else:
+                edges.append(r); edge_z.append(z[sl]); edge_gz.append(g); baked.append(over); core.append(False)
+            done += over
+            u = v
+    return done
+
+
 def _solve_global_3d_network(
     raw_edges: Sequence[Tuple],
     dem_sampler: Optional[DemPmtilesSampler],
     ref_lat: float,
-    passes: int = 100,
+    exact: bool = False,
 ) -> Tuple[List[RoadJunction], List[RoadEdge]]:
+    """도로망 전체의 높이를 풉니다. 진입로를 놓을 자리가 없는 지하차도가 나오면 땅 도로와 함께 풀도록 넣고 다시(많아야 세 번)."""
+    sunk: frozenset = frozenset()
+    for left in (2, 1, 0):
+        juncs, edges, more = _solve_network_pass(raw_edges, dem_sampler, ref_lat, exact, sunk, left == 0)
+        if not more:
+            break
+        print(f"[deck] 자리가 없는 지하차도 {len(more):,}곳을 땅 도로와 함께 다시 풉니다")
+        sunk |= more
+        del juncs, edges
+        gc.collect()
+    return juncs, edges
+
+
+def _solve_network_pass(
+    raw_edges: Sequence[Tuple],
+    dem_sampler: Optional[DemPmtilesSampler],
+    ref_lat: float,
+    exact: bool,
+    sunk: frozenset,
+    last: bool,
+) -> Tuple[List[RoadJunction], List[RoadEdge], frozenset]:
     """
     타일 분할 전 전체 권역 도로망을 하나의 위상 그래프로 묶어
     고가 본선 + 접속 합류/분기 램프의 3D 고도(zM)·띄움(liftM)·뱅크각(bankDeg)을 일괄 풀이합니다.
     """
+    # sunk = 땅 도로와 함께 풀 지하차도(앞 풀이가 찾은 것). 새로 찾으면 셋째 값으로 돌려주고, last 면 있는 대로 끝냅니다.
+    import road_profile  # noqa: PLC0415
+
     m_lat = 110574.0
     m_lon = 111320.0 * max(0.1, math.cos(math.radians(ref_lat)))
     bucket_deg = 0.000018  # ~2m
+    # 원본 OSM 은 만나는 길끼리 점을 공유하므로 좌표가 똑같습니다. 거리로 묶으면 다리 이음매 바로 밑을 지나는 길까지 한 점이 됩니다.
+    # 타일에서 읽은 자료(--mvt)는 좌표가 반올림돼 있어 2.5 m 로 묶습니다.
+    join_m = 0.02 if exact else 2.5
 
     # 0) T/Y 분기점 분할: 다른 비터널 엣지의 끝점이 중간 정점(2.5m 이내)에 닿으면 분할해 위상 단절 방지 (철도·도로 분리)
     end_buckets: Dict[Tuple[int, int, bool], List[Tuple[float, float]]] = defaultdict(list)
@@ -780,7 +896,7 @@ def _solve_global_3d_network(
                     if not cand_list:
                         continue
                     for clat, clon in cand_list:
-                        if math.hypot((lat_k - clat) * m_lat, (lon_k - clon) * m_lon) <= 2.5:
+                        if math.hypot((lat_k - clat) * m_lat, (lon_k - clon) * m_lon) <= join_m:
                             hit = True
                             break
                     if hit:
@@ -808,7 +924,7 @@ def _solve_global_3d_network(
     def get_node(lat: float, lon: float, layer_key: int, is_rail: bool) -> int:
         bx = int(round(lat / bucket_deg))
         by = int(round(lon / bucket_deg))
-        k = (bx, by, layer_key, is_rail)
+        k = (int(round(lat * 1e7)), int(round(lon * 1e7)), 0, is_rail) if exact else (bx, by, layer_key, is_rail)
         nid = key_to_nid.get(k)
         if nid is None:
             nid = len(juncs)
@@ -886,7 +1002,7 @@ def _solve_global_3d_network(
             all_dirs_cache[n] = d
         return d
 
-    for (bx, by, is_rail_b), nids in pos_to_nids.items():
+    for (bx, by, is_rail_b), nids in ({} if exact else pos_to_nids).items():
         elev_here = [n for n in nids if is_elev_nid[n]]
         if not elev_here:
             continue
@@ -987,20 +1103,20 @@ def _solve_global_3d_network(
         # 3D 상판 리샘플링: 36m 미만 짧은 교량도 최소 5정점
         elen = _edge_length_m(e.pts, m_lat, m_lon)
         step_m = min(DECK_RESAMPLE_M, max(2.5, elen / 4.0)) if elen < 36.0 else DECK_RESAMPLE_M
-        e.pts = _resample_pts_ll(e.pts, step_m, m_lat, m_lon)
+        e.pts = road_profile.densify(e.pts, step_m, m_lat, m_lon)
 
     for ei in range(len(edges)):
         if baked_deck[ei]:
             _bake_edge(ei)
 
     if dem_sampler is None:
-        return juncs, edges
+        return juncs, edges, frozenset()
 
     # 4) 전역 DEM 샘플링 + 고가/램프/지상 노드 분류
     base_ground: List[Optional[float]] = [dem_sampler.sample(j.lat, j.lon) for j in juncs]
     sampled_cnt = sum(1 for v in base_ground if v is not None and math.isfinite(v))
     if sampled_cnt == 0:
-        return juncs, edges
+        return juncs, edges, frozenset()
 
     # 전체 영역 외곽 경계 (350m 이내는 bbox 절단 끝점으로 간주)
     min_jlat = min(j.lat for j in juncs)
@@ -1018,74 +1134,77 @@ def _solve_global_3d_network(
             or (max_jlon - j.lon) < border_dlon
         )
 
-    # 5) 종단 높이 풀이: 땅에 닿는 끝 · 입체교차 여유고 · 경사 한계를 조건으로 전체 망을 한 번에 풉니다(deck_profile.py).
-    from deck_profile import solve_deck_profiles  # noqa: PLC0415
-
-    def _solve():
-        deck_n, ground_n = [False] * len(juncs), [False] * len(juncs)
-        for ei, e in enumerate(edges):
-            for n in (e.u_node, e.v_node):
-                if baked_deck[ei] and not (e.flags & FLAG_TUNNEL):
-                    deck_n[n] = True
-                else:
-                    ground_n[n] = True      # 일반 도로 · 터널 입구
-        pinned = [deck_n[i] and (ground_n[i] or (j.degree <= 1 and not _is_border_node(j))) for i, j in enumerate(juncs)]
-        return solve_deck_profiles(edges, len(juncs), baked_deck, core_elev, pinned, FLAG_TUNNEL, FLAG_RAMP, dem_sampler, m_lat, m_lon)
-
-    node_z, edge_z, edge_gz, short = _solve()
+    # 5) 종단 높이 풀이: 땅 도로 · 다리 · 램프를 한 식으로(road_profile.py). 땅은 나중에 이 높이에 맞춰 깎거나 돋웁니다.
+    for ei, e in enumerate(edges):
+        if not baked_deck[ei] and (not e.flags & FLAG_TUNNEL or ei in sunk) and len(e.pts) >= 2:
+            e.pts = road_profile.densify(e.pts, road_profile.ALLEY_STEP_M if e.cls_id in (5, 6) else road_profile.STEP_M, m_lat, m_lon)
+    node_z, edge_z, edge_gz, cross_info = road_profile.solve_road_profiles(
+        edges, len(juncs), baked_deck, core_elev, [_is_border_node(j) for j in juncs], FLAG_TUNNEL, FLAG_RAMP, FLAG_BRIDGE, dem_sampler, m_lat, m_lon, sunk)
+    # 5a) 짧은 지하차도는 열린 길로(윗길이 짧은 다리가 됨). 긴 것은 터널로 두고 양 끝에 입구를 세움
+    OPEN_TUNNEL_M = 80.0
+    for ei in sunk:
+        if edge_z[ei] is not None and _edge_length_m(edges[ei].pts, m_lat, m_lon) <= OPEN_TUNNEL_M:
+            edges[ei].flags &= ~FLAG_TUNNEL
+            edges[ei].layer = 0
     # 5b) 땅에 그냥 누워 있는 램프는 일반 도로로 되돌립니다(땅 위에 상판을 겹쳐 깔지 않게).
     for ei, e in enumerate(edges):
         if baked_deck[ei] and not core_elev[ei] and edge_z[ei] is not None and max(a - g for a, g in zip(edge_z[ei], edge_gz[ei])) < 0.7:
             baked_deck[ei] = False
             e.flags &= ~FLAG_BAKED_DECK
-    # 5c) 짧은 다리라 여유고가 안 나오는 곳은 곧게 이어지는 진입로 앞 APPROACH_M 를 둑(상판)으로 올립니다.
-    APPROACH_M = 110.0
-    inc_of: Dict[int, List[int]] = defaultdict(list)
+    # 5c) 다리로 오르느라 땅보다 높아진 땅 도로 구간은 옹벽 진입로(상판)로 바꿉니다. 다리에서 이어진 구간만.
+    APPROACH_ON_M, APPROACH_OFF_M = 1.2, 0.5
+    touch: Dict[int, List[int]] = defaultdict(list)
     for ei, e in enumerate(edges):
-        inc_of[e.u_node].append(ei)
-        inc_of[e.v_node].append(ei)
-    for br_ei in [ei for ei, v in short.items() if v > 1.0 and core_elev[ei]]:
-        br = edges[br_ei]
-        for nid, br_s in ((br.u_node, True), (br.v_node, False)):
-            inc = inc_of[nid]
-            if len(inc) != 2:
+        if not baked_deck[ei] and not e.flags & FLAG_TUNNEL and edge_z[ei] is not None and e.cls_id not in RAIL_CLASS_IDS and e.width_m >= MIN_RAMP_WIDTH_M and e.u_node != e.v_node:
+            touch[e.u_node].append(ei)
+            touch[e.v_node].append(ei)
+    todo_n = sorted({n for ei, e in enumerate(edges) if baked_deck[ei] and not e.flags & FLAG_TUNNEL for n in (e.u_node, e.v_node)})
+    n_appr = 0
+    while todo_n:
+        nid = todo_n.pop()
+        for ei in list(touch.get(nid, ())):
+            e = edges[ei]
+            if baked_deck[ei] or nid not in (e.u_node, e.v_node):
                 continue
-            ap_ei = inc[0] if inc[1] == br_ei else inc[1]
-            ap = edges[ap_ei]
-            if ap_ei == br_ei or baked_deck[ap_ei] or (ap.flags & FLAG_TUNNEL) or ap.width_m < MIN_RAMP_WIDTH_M or ap.u_node == ap.v_node:
+            at_u = e.u_node == nid
+            up = [a - g for a, g in zip(edge_z[ei], edge_gz[ei])]
+            seq = up if at_u else up[::-1]
+            end = next((q for q, v in enumerate(seq) if v < APPROACH_OFF_M), len(seq) - 1)
+            if end < 1 or max(seq[:end + 1]) < APPROACH_ON_M:
                 continue
-            ap_s = ap.u_node == nid
-            d_br, d_ap = _unit_dir_end(br.pts, br_s, m_lat, m_lon), _unit_dir_end(ap.pts, ap_s, m_lat, m_lon)
-            if abs(d_br[0] * d_ap[0] + d_br[1] * d_ap[1]) < 0.65:
-                continue
-            if _edge_length_m(ap.pts, m_lat, m_lon) > APPROACH_M + 20.0:
-                fine = _resample_pts_ll(ap.pts, 10.0, m_lat, m_lon)      # 자를 자리를 만들기 위해서만
-                cut = int(APPROACH_M / 10.0) if ap_s else len(fine) - 1 - int(APPROACH_M / 10.0)
-                far = fine[cut:] if ap_s else fine[:cut + 1]
+            baked_deck[ei] = True
+            e.flags |= FLAG_BAKED_DECK
+            n_appr += 1
+            if end < len(seq) - 1:
+                cut = end if at_u else len(seq) - 1 - end
                 mid = len(juncs)
-                juncs.append(RoadJunction(lat=fine[cut][0], lon=fine[cut][1], degree=2))
-                base_ground.append(dem_sampler.sample(fine[cut][0], fine[cut][1]))
-                rest = RoadEdge(
-                    u_node=mid if ap_s else ap.u_node, v_node=ap.v_node if ap_s else mid, width_m=ap.width_m, cls_id=ap.cls_id,
-                    flags=ap.flags, lanes=ap.lanes, layer=ap.layer, pts=far, bridge_struct=0,
+                juncs.append(RoadJunction(lat=e.pts[cut][0], lon=e.pts[cut][1], degree=2))
+                node_z.append(edge_z[ei][cut])
+                keep, rest = (slice(0, cut + 1), slice(cut, None)) if at_u else (slice(cut, None), slice(0, cut + 1))
+                r = RoadEdge(
+                    u_node=mid if at_u else e.u_node, v_node=e.v_node if at_u else mid, width_m=e.width_m, cls_id=e.cls_id,
+                    flags=e.flags & ~FLAG_BAKED_DECK, lanes=e.lanes, layer=e.layer, pts=e.pts[rest], bridge_struct=0,
                 )
-                other = rest.v_node if ap_s else rest.u_node
-                inc_of[other] = [len(edges) if q == ap_ei else q for q in inc_of[other]]
-                inc_of[mid] = [ap_ei, len(edges)]
-                edges.append(rest)
+                edges.append(r)
                 baked_deck.append(False)
                 core_elev.append(False)
-                ap.pts = fine[:cut + 1] if ap_s else fine[cut:]
-                if ap_s:
-                    ap.v_node = mid
+                edge_z.append(edge_z[ei][rest]); edge_gz.append(edge_gz[ei][rest])
+                far = r.v_node if at_u else r.u_node
+                touch[far] = [len(edges) - 1 if q == ei else q for q in touch[far]]
+                touch[mid] = [ei, len(edges) - 1]
+                e.pts = e.pts[keep]
+                edge_z[ei], edge_gz[ei] = edge_z[ei][keep], edge_gz[ei][keep]
+                if at_u:
+                    e.v_node = mid
                 else:
-                    ap.u_node = mid
-            _bake_edge(ap_ei)
-    # 2차 풀이 전에 1차 풀이 결과와 인접 테이블을 먼저 비워 피크 메모리 중복 방지
-    del node_z, edge_z, edge_gz, short
-    inc_of.clear()
-    gc.collect()
-    node_z, edge_z, edge_gz, short = _solve()
+                    e.u_node = mid
+            else:
+                todo_n.append(e.v_node if at_u else e.u_node)
+    print(f"[road] 다리로 오르는 옹벽 진입로 {n_appr:,}")
+    # 5d) 땅 도로가 다른 길 위를 건너는 구간은 짧은 다리로
+    lows = {ei for ei in sunk if not edges[ei].flags & FLAG_TUNNEL} | {lo for up, lo, gap, _a, _b in cross_info if gap > 3.0 and not baked_deck[up]}
+    n_span = _span_over_low_roads(edges, juncs, node_z, edge_z, edge_gz, baked_deck, core_elev, lows, m_lat, m_lon)
+    print(f"[road] 함께 푼 지하차도 {len(sunk):,}(열린 길 {sum(1 for ei in sunk if not edges[ei].flags & FLAG_TUNNEL):,}), 윗길 짧은 다리 {n_span:,}")
     for i, j in enumerate(juncs):
         if node_z[i] is not None:
             j.elev_m = node_z[i]
@@ -1100,7 +1219,7 @@ def _solve_global_3d_network(
         else:
             e.lifts = [0.0] * len(e.pts)
             e.banks_deg = [0.0] * len(e.pts)
-    del node_z, edge_z, edge_gz, short, base_ground
+    del node_z, edge_z, edge_gz, cross_info, base_ground
     gc.collect()
 
     # 6c) 평지 지하차도(flat-ground underpass) vs 산악 터널 분류 및 진입부 침하(depressed) 승격
@@ -1124,6 +1243,7 @@ def _solve_global_3d_network(
         return full, full if e.clear_m > 0 else min(full, low_h.get(alley, full) + UNDERPASS_ROOF_M)
 
     UNDERPASS_RAMP_LEN_M = 90.0   # 가장 가파른 곳이 8 % (= 1.5 · 깊이 / 길이). 갈림길까지가 더 짧으면 거기까지
+    RAIL_RAMP_LEN_M = 180.0       # 철도는 가장 가파른 곳이 4 %
     UNDERPASS_MIN_LEN_M = 14.0
     UNDERPASS_SHORT_M = 60.0      # 땅 위에 자리가 모자라면 입구를 터널 쪽으로 옮겨서라도 확보하는 길이(가장 가파른 곳 12 %)
     UNDERPASS_RESAMPLE_M = 6.0
@@ -1176,7 +1296,7 @@ def _solve_global_3d_network(
     CELL = 60.0
     xy = lambda p: ((p[1] - ref_lon) * m_lon, (p[0] - ref_lat) * m_lat)
     ref_lon = edges[0].pts[0][1] if edges else 0.0
-    gseg: Dict[Tuple[int, int], List[Tuple[int, float, float, float, float]]] = defaultdict(list)
+    gseg: Dict[Tuple[int, int], List[Tuple]] = defaultdict(list)
     for ei, e in enumerate(edges):
         if baked_deck[ei] or e.flags & (FLAG_TUNNEL | FLAG_BRIDGE) or e.layer != 0 or e.width_m < MIN_RAIL_WIDTH_M:
             continue
@@ -1184,7 +1304,7 @@ def _solve_global_3d_network(
             (x0, y0), (x1, y1) = xy(p), xy(q)
             for cx in range(math.floor(min(x0, x1) / CELL), math.floor(max(x0, x1) / CELL) + 1):
                 for cy in range(math.floor(min(y0, y1) / CELL), math.floor(max(y0, y1) / CELL) + 1):
-                    gseg[(cx, cy)].append((ei, x0, y0, x1, y1))
+                    gseg[(cx, cy)].append((ei, x0, y0, x1, y1, p[2], q[2]))
 
     def _blocks(line, sign: float, reach: float, width: float, own) -> List[Tuple[float, float]]:
         """line(입구에서 멀어지는 순)을 가로지르는 땅 도로가 덮는 구간들. 거의 나란한 길(25도 아래)은 뺌."""
@@ -1202,7 +1322,7 @@ def _solve_global_3d_network(
                         if sg[0] in own or sg in seen:
                             continue
                         seen.add(sg)
-                        _, x0, y0, x1, y1 = sg
+                        x0, y0, x1, y1 = sg[1:5]
                         m = math.hypot(x1 - x0, y1 - y0)
                         if m < 1e-3:
                             continue
@@ -1221,11 +1341,36 @@ def _solve_global_3d_network(
                 break
         return out
 
+    PORTAL_REACH_M = 45.0     # 입구에서 안쪽으로 이만큼은 천장이 위 도로 밑에 있어야 함(더 안쪽은 화면에 그리지 않음)
+
+    def _pokes_out(line, own, floor_z: float, depth: float) -> bool:
+        """line(입구에서 안쪽으로)을 따라 floor_z 바닥에 depth 높이로 뚫으면 위에 놓인 땅 도로를 뚫고 나오는가."""
+        at = 3.0
+        while at < PORTAL_REACH_M:
+            la, lo = _sample_along_pts(line, True, at)
+            x, y = xy((la, lo))
+            for ei, x0, y0, x1, y1, z0, z1 in gseg.get((math.floor(x / CELL), math.floor(y / CELL)), ()):
+                if ei in own or z0 is None or z1 is None:
+                    continue
+                dx, dy = x1 - x0, y1 - y0
+                t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / max(1e-6, dx * dx + dy * dy)))
+                if math.hypot(x - x0 - dx * t, y - y0 - dy * t) < edges[ei].width_m * 0.5 and z0 + (z1 - z0) * t < floor_z + depth - 0.5:
+                    return True
+            at += 4.0
+        return False
+
+    poke_n = 0
+    no_room: set[int] = set()
     for t_ei in range(n_orig_edges):
         t_e = edges[t_ei]
         if (t_e.flags & FLAG_TUNNEL) == 0 or len(t_e.pts) < 2:
             continue
         t_len = _edge_length_m(t_e.pts, m_lat, m_lon)
+        if t_ei in sunk:
+            for st, nid in ((True, t_e.u_node), (False, t_e.v_node)):
+                if any(x != t_ei and edges[x].flags & FLAG_TUNNEL for x, _ in node_arms[nid]):
+                    t_e.bridge_struct |= TUNNEL_PLAIN_U if st else TUNNEL_PLAIN_V
+            continue
         for t_at_start in (True, False):
             tn_pt = t_e.pts[0] if t_at_start else t_e.pts[-1]
             tn_nid = t_e.u_node if t_at_start else t_e.v_node
@@ -1251,11 +1396,22 @@ def _solve_global_3d_network(
                 gates_n += 1
             else:       # 평지 지하도이거나 터널끼리 이어지는 땅속 자리
                 t_e.bridge_struct |= TUNNEL_PLAIN_U if t_at_start else TUNNEL_PLAIN_V
+            arms = [(x, st) for x, st in node_arms[tn_nid] if not edges[x].flags & FLAG_TUNNEL]
+            arm_z = [z for z in ((edges[x].pts[0] if st else edges[x].pts[-1])[2] for x, st in arms) if z is not None]
+            inward = t_e.pts if t_at_start else t_e.pts[::-1]
+            if arm_z and t_e.cls_id not in RAIL_CLASS_IDS and t_len > 10.0:
+                full_d, low_d = _full_depth(t_e)
+                if _pokes_out(inward, {x for x, _ in arms}, max(arm_z) - (0.0 if mountain else low_d), full_d if mountain else low_d):
+                    poke_n += 1
+                    no_room.add(t_ei)
+                    if not last:
+                        continue
             if mountain:
                 # 산악 터널: 지면 진입부 그대로 유지
                 continue
 
             d_tn = _unit_dir_end(t_e.pts, t_at_start, m_lat, m_lon)
+            full_len = RAIL_RAMP_LEN_M if t_e.cls_id in RAIL_CLASS_IDS else UNDERPASS_RAMP_LEN_M
             if not t_at_start:
                 d_tn = (-d_tn[0], -d_tn[1])  # 터널 안쪽으로 향하는 단위 벡터
 
@@ -1292,7 +1448,7 @@ def _solve_global_3d_network(
                     chain.append((ei, st, run))
                     run += _edge_length_m(edges[ei].pts, m_lat, m_lon)
                     nxt = [x for x in node_arms[edges[ei].v_node if st else edges[ei].u_node] if x[0] != ei]
-                    if run >= UNDERPASS_RAMP_LEN_M or len(nxt) != 1 or not _can_sink(nxt[0][0]) or any(nxt[0][0] == c[0] for c in chain):
+                    if run >= full_len or len(nxt) != 1 or not _can_sink(nxt[0][0]) or any(nxt[0][0] == c[0] for c in chain):
                         break
                     ei, st = nxt[0]
                 chains.append(chain)
@@ -1303,8 +1459,8 @@ def _solve_global_3d_network(
             blocks = _blocks(t_e.pts if t_at_start else t_e.pts[::-1], -1.0, room, t_e.width_m, own)
             for ch in chains:
                 line = [p for ei, st, _ in ch for p in (edges[ei].pts if st else edges[ei].pts[::-1])]
-                blocks += _blocks(line, 1.0, UNDERPASS_RAMP_LEN_M, t_e.width_m, own)
-            free, hi = [], min(limit, UNDERPASS_RAMP_LEN_M)
+                blocks += _blocks(line, 1.0, full_len, t_e.width_m, own)
+            free, hi = [], min(limit, full_len)
             # 입구에서 땅 도로가 함께 갈라지면 갈림점은 땅 높이여야 하므로 진입로를 모두 터널 쪽에 둠
             mine = {t_ei, *(g for g, _ in matched_ground)}
             if any(x not in mine and _can_sink(x) for g, st in todo for x, _ in node_arms[edges[g].u_node if st else edges[g].v_node]):
@@ -1320,29 +1476,39 @@ def _solve_global_3d_network(
             spot = next((f for need in (45.0, 24.0, UNDERPASS_MIN_LEN_M) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
             if spot is None:
                 none_n += 1
+                if t_e.cls_id not in RAIL_CLASS_IDS:
+                    no_room.add(t_ei)
                 continue
             # 입구 자리 = -inner. 밖에 자리가 넉넉하면 그대로 0
             inner = -min(0.0, max(spot[0], -room, spot[1] - UNDERPASS_SHORT_M))
             if inner < 2.0:
                 inner = 0.0
-            ramp = min(UNDERPASS_RAMP_LEN_M, spot[1] + inner)
+            ramp = min(full_len, spot[1] + inner)
             full, low = _full_depth(t_e)
             deep_m = max(low, min(full, ramp * UNDERPASS_GRADE / 1.5))
             started.update(todo)
+            # 입구에서 이어지는 도로 높이. 터널 안쪽은 위에 덮인 땅이 아니라 여기서 이어짐(땅이 완만히 오르내리면 2 % 까지만 따라감)
+            mouth = [z for z in ((edges[g].pts[0] if st else edges[g].pts[-1])[2] for g, st in todo) if z is not None]
+            z_mouth = sum(mouth) / len(mouth) if mouth else dem_portal
+
+            def base_z(la: float, lo: float, s_m: float) -> float:
+                v = dem_sampler.sample(la, lo)
+                return z_mouth + (max(-0.02 * s_m, min(0.02 * s_m, v - z_mouth)) if v is not None and math.isfinite(v) else 0.0)
+
             if inner > 0.0:
                 q = t_e.pts if t_at_start else t_e.pts[::-1]
                 cut = _sample_along_pts(q, True, inner)
-                near, far, run = [q[0]], [(cut[0], cut[1], None)], 0.0
+                near, far, run = [(q[0][0], q[0][1], z_mouth)], [(cut[0], cut[1], None)], 0.0
                 for k, (a, b) in enumerate(zip(q, q[1:])):
                     run += math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
                     if run < inner - 0.5:
-                        near.append(b)
+                        near.append((b[0], b[1], base_z(b[0], b[1], run)))
                     elif run > inner + 0.5 or k == len(q) - 2:
                         far.append(b)
-                near.append((cut[0], cut[1], None))
+                gz = base_z(cut[0], cut[1], inner)
+                near.append((cut[0], cut[1], gz))
                 nid = len(juncs)
-                gz = dem_sampler.sample(cut[0], cut[1])
-                juncs.append(RoadJunction(lat=cut[0], lon=cut[1], elev_m=(gz if gz is not None and math.isfinite(gz) else dem_portal) - deep_m, degree=2))
+                juncs.append(RoadJunction(lat=cut[0], lon=cut[1], elev_m=gz - deep_m, degree=2))
                 t_e.pts = far if t_at_start else far[::-1]
                 if t_at_start:
                     t_e.u_node = nid
@@ -1356,15 +1522,18 @@ def _solve_global_3d_network(
                 sink[len(edges) - 1].append((not t_at_start, 0.0, ramp, deep_m))
                 inner_n += 1
             else:
-                juncs[tn_nid].elev_m = dem_portal - deep_m
+                juncs[tn_nid].elev_m = z_mouth - deep_m
                 for g_ei, g_at_start in todo:
-                    juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = dem_portal - deep_m
+                    juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = z_mouth - deep_m
             for ch in chains:
                 for ei, st, d0 in ch:
                     if d0 + inner < ramp - 1.0:
                         sink[ei].append((st, d0 + inner, ramp, deep_m))
 
     print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}, 산악 터널 입구 {gates_n:,}")
+    print(f"[deck] 천장이 윗길을 뚫는 터널 입구 {poke_n:,}")
+    if no_room and not last:
+        return juncs, edges, frozenset(no_room)
     new_edges: List[RoadEdge] = []
     for ei, src in sink.items():
         e = edges[ei]
@@ -1404,6 +1573,13 @@ def _solve_global_3d_network(
         cum = [0.0]
         for p, q in zip(e.pts, e.pts[1:]):
             cum.append(cum[-1] + math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon))
+        own_z = [p[2] if len(p) > 2 and p[2] is not None else dem_sampler.sample(p[0], p[1]) or 0.0 for p in e.pts]
+
+        def road_z(s_m: float) -> float:
+            q = max(1, min(len(cum) - 1, bisect.bisect_left(cum, s_m)))
+            t = max(0.0, min(1.0, (s_m - cum[q - 1]) / max(1e-6, cum[q] - cum[q - 1])))
+            return own_z[q - 1] + (own_z[q] - own_z[q - 1]) * t
+
         parts, left = [], e.u_node
         for z, (a, b, sunk) in enumerate(cuts):
             inner = [(e.pts[k][0], e.pts[k][1]) for k in range(len(cum)) if a + 0.5 < cum[k] < b - 0.5]
@@ -1418,9 +1594,11 @@ def _solve_global_3d_network(
                     run += math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon)
                     deep.append(depth_at(min(b, run)))
             out_pts = []
-            for (la, lo, _z), d in zip(pts, deep):
-                gz = dem_sampler.sample(la, lo)
-                out_pts.append((la, lo, (gz if gz is not None and math.isfinite(gz) else 0.0) - d))
+            at_m = a
+            for q, ((la, lo, _z), d) in enumerate(zip(pts, deep)):
+                if q:
+                    at_m = min(b, at_m + math.hypot((la - pts[q - 1][0]) * m_lat, (lo - pts[q - 1][1]) * m_lon))
+                out_pts.append((la, lo, road_z(at_m) - d))
             right = e.v_node
             if z < len(cuts) - 1:
                 right = len(juncs)
@@ -1442,7 +1620,7 @@ def _solve_global_3d_network(
     started.clear()
     gc.collect()
 
-    return juncs, edges
+    return juncs, edges, frozenset()
 
 
 def _bake_road_props(
@@ -1697,6 +1875,22 @@ OVERVIEW_LEVELS: Tuple[Tuple[int, str, bool, float, float], ...] = (
     (11, "tertiary", True, 4.0, 1.5),
     (9, "primary", False, 15.0, 4.0),
 )
+
+
+GROUND_KEEP_XY_M, GROUND_KEEP_Z_M = 0.25, 0.08
+
+
+def _thin_ground(edges: Sequence[RoadEdge], ref_lat: float) -> None:
+    """높이를 풀려고 더했던 점 가운데 모양에 보탬이 안 되는 것을 뺍니다(땅 도로만)."""
+    m_lat, m_lon = 110574.0, 111320.0 * max(0.1, math.cos(math.radians(ref_lat)))
+    for e in edges:
+        if e.flags & (FLAG_BAKED_DECK | FLAG_TUNNEL) or len(e.pts) < 3 or any(len(p) < 3 or p[2] is None for p in e.pts):
+            continue
+        la0, lo0, _ = e.pts[0]
+        keep = _simplify_keep([((p[1] - lo0) * m_lon, (p[0] - la0) * m_lat, p[2]) for p in e.pts], GROUND_KEEP_XY_M, GROUND_KEEP_Z_M)
+        e.pts = [e.pts[q] for q in keep]
+        e.lifts = [0.0] * len(keep)
+        e.banks_deg = [0.0] * len(keep)
 
 
 def _simplify_keep(xyz: Sequence[Tuple[float, float, float]], tol: float, tol_z: float) -> List[int]:
@@ -2196,10 +2390,11 @@ def _extract_from_pbf(
     print(f"[rdn1] 글로벌 3D 그래프 풀이 시작: {len(raw_edges):,}개 도로 선분...")
     road_lanes.set_drive_side(*spins)
     raw_edges = road_lanes.prepare(raw_edges, ref_lat)
-    juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat)
+    juncs, edges = _solve_global_3d_network(raw_edges, dem_sampler, ref_lat, exact=True)
     raw_edges.clear()
     gc.collect()
     road_lanes.align(edges, ref_lat)
+    _thin_ground(edges, ref_lat)
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
     depressed_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and e.layer < 0)
@@ -2242,8 +2437,8 @@ def run_self_test() -> int:
     assert (edges[2].flags & FLAG_BAKED_DECK) == 0, "ground arterial should stay ground"
     # 램프 시작점(고가 접속)은 ~25.5m, 끝점(지상 접속)은 ~20.0m
     assert edges[1].pts[0][2] is not None and edges[1].pts[0][2] > 24.0, f"ramp top too low: {edges[1].pts[0]}"
-    assert edges[1].pts[-1][2] is not None and abs(edges[1].pts[-1][2] - 20.0) < 0.2, f"ramp bot not ground: {edges[1].pts[-1]}"
-    assert edges[1].lifts is not None and edges[1].lifts[0] > 4.0 and edges[1].lifts[-1] < 0.2
+    assert edges[1].pts[-1][2] is not None and abs(edges[1].pts[-1][2] - 20.0) < 0.5, f"ramp bot not ground: {edges[1].pts[-1]}"
+    assert edges[1].lifts is not None and edges[1].lifts[0] > 4.0 and edges[1].lifts[-1] < 0.5
     assert edges[1].banks_deg is not None and any(abs(b) > 0.2 for b in edges[1].banks_deg), f"expected curve bank: {edges[1].banks_deg}"
 
     raw_plines = [

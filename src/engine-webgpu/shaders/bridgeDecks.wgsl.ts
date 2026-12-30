@@ -4,7 +4,7 @@
  * 높이 · 표면 판별 · 야간 빛웅덩이 식은 WebGL2 엔진(src/utils/buildings/bridgeDecks.ts)과 맞추고,
  * 도로/인도/연석 색은 terrainSea.wgsl.ts 와 맞춥니다.
  */
-import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M, UNDERPASS_CURB_H_M } from '../../utils/buildings/bridgeDecks';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
@@ -176,6 +176,8 @@ fn vsMain(in: DeckVsIn) -> DeckVsOut {
     h = in.deckT - ${DECK_ABS_T_BASE.toFixed(1)};
     if (in.deckEnd.z < -0.5) {
       h = sampleDemElevM(in.deckAB.xy) + in.deckEnd.x;   // 지하차도: 지금 땅에서 깊이만큼 아래
+    } else if (in.deckEnd.z > 0.2 && in.deckEnd.z < 0.4) {
+      h = h - in.deckEnd.y + clamp(sampleDemElevM(in.position.xz) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, in.deckEnd.y);   // 옹벽 윗변: 옆 땅 + 턱
     } else if (in.deckEnd.z > 0.5) {
       h = mix(sampleDemElevM(in.deckAB.xy) + in.deckEnd.x, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, in.deckEnd.x));
       h = max(h, sampleDemElevM(in.position.xz) + 0.05 - ${DECK_LIFT_M.toFixed(2)});

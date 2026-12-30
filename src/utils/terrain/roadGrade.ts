@@ -13,6 +13,10 @@ export const ROAD_MAX_GRADE: Record<string, number> = {
 /** 관측자 기준 (동, 남) m 쌍의 중심선. */
 export interface RoadLine {
   pts: Float32Array;
+  /** 점마다 정해진 노면 높이(m). 있으면 다시 풀지 않음 */
+  z?: Float32Array;
+  /** 'land' = 땅만 맞추고 노면은 그리지 않음(지하차도 둘레), 'cut' = 노면보다 높은 땅만 깎음(낮은 상판 밑) */
+  only?: 'land' | 'cut';
   widthM: number;
   maxGrade: number;
   /** 다리 구간 — 물 위에서는 땅을 메우지 않음 */
@@ -21,16 +25,17 @@ export interface RoadLine {
   noSidewalk?: boolean;
 }
 
-/** C++ 로 넘기는 꼴: 도로마다 [점 수, 폭, 기울기 한계, 플래그(1=다리, 2=보도없음)] + 점들. head 는 맨 앞에 붙는 요청 기록(입체 도로 시험판). */
+/** C++ 로 넘기는 꼴: 도로마다 [점 수, 폭, 기울기 한계, 플래그(1=다리, 2=보도없음, 4=점마다 높이도, 8=땅만, 16=깎기만)] + 점들. head 는 맨 앞에 붙는 요청 기록(입체 도로 시험판). */
 export function packRoads(roads: readonly RoadLine[], head: readonly number[] = []): Float32Array {
-  const out = new Float32Array(roads.reduce((s, r) => s + 4 + r.pts.length, head.length));
+  const out = new Float32Array(roads.reduce((s, r) => s + 4 + r.pts.length + (r.z?.length ?? 0), head.length));
   out.set(head);
   let o = head.length;
   for (const r of roads) {
-    const flags = (r.bridge ? 1 : 0) | (r.noSidewalk ? 2 : 0);
+    const flags = (r.bridge ? 1 : 0) | (r.noSidewalk ? 2 : 0) | (r.z ? 4 : 0) | (r.only === 'land' ? 8 : r.only === 'cut' ? 16 : 0);
     out[o] = r.pts.length / 2; out[o + 1] = r.widthM; out[o + 2] = r.maxGrade; out[o + 3] = flags;
-    out.set(r.pts, o + 4);
-    o += 4 + r.pts.length;
+    if (r.z) for (let i = 0; i < r.z.length; i++) { out[o + 4 + 3 * i] = r.pts[2 * i]; out[o + 5 + 3 * i] = r.pts[2 * i + 1]; out[o + 6 + 3 * i] = r.z[i]; }
+    else out.set(r.pts, o + 4);
+    o += 4 + r.pts.length + (r.z?.length ?? 0);
   }
   return out;
 }

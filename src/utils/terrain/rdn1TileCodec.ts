@@ -3,7 +3,7 @@
  *
  * Python 빌더(`tools/geo/build-road-network-pmtiles.py`)가 생성한 `RDN1` v1/v2/v3 규격을 해석합니다:
  * - Header (32B, Little-Endian):
- *   magic="RDN1"(4B), version(u8: 1|2|3), zoom(u8), flags(u16: bit0=hasZ, bit1=globalBaked, bit2=hasProps),
+ *   magic="RDN1"(4B), version(u8: 1|2|3), zoom(u8), flags(u16: bit0=hasZ, bit1=globalBaked, bit2=hasProps, bit3=roadZ),
  *   tileLat(f64), tileLon(f64), edgeCount(u32), junctionCount(u32)
  * - Junctions (junctionCount * 12B):
  *   dLat(f32), dLon(f32), elevDm(i16, -32768=없음), degree(u16)
@@ -35,6 +35,8 @@ const NO_ELEV_DM = -32768;
 export const RDN1_HFLAG_HAS_Z = 1;
 export const RDN1_HFLAG_GLOBAL_BAKED = 2;
 export const RDN1_HFLAG_HAS_PROPS = 4;
+/** 땅 도로도 다리와 한 식으로 푼 제 높이를 가짐(road_profile.py) — 화면에서 다시 풀지 않고, 땅을 도로에 맞춤 */
+export const RDN1_HFLAG_ROAD_Z = 8;
 
 export const RDN1_PROP_FLAG_HAS_Z = 1;
 export const RDN1_PROP_FLAG_ON_DECK = 2;
@@ -154,6 +156,7 @@ export interface Rdn1TileData {
   zoom: number;
   hasZ: boolean;
   globalBaked: boolean;
+  roadZ: boolean;
   tileLat: number;
   tileLon: number;
   junctions: Rdn1Junction[];
@@ -322,6 +325,7 @@ export function decodeRdn1Tile(rawBytes: Uint8Array): Rdn1TileData | null {
       zoom,
       hasZ: (hFlags & RDN1_HFLAG_HAS_Z) !== 0,
       globalBaked: (hFlags & RDN1_HFLAG_GLOBAL_BAKED) !== 0,
+      roadZ: (hFlags & RDN1_HFLAG_ROAD_Z) !== 0,
       tileLat,
       tileLon,
       junctions,

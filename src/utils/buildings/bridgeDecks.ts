@@ -59,6 +59,8 @@ export function underpassDepths(lifts: readonly number[], along: readonly number
   return along.map((s) => { const u = first ? 1 - s / len : s / len; return UNDERPASS_DEPTH_M * u * u * (3 - 2 * u); });
 }
 export const DECK_STYLE = 4;
+/** 지하차도 옹벽이 옆 땅 위로 나오는 안전 턱(m) */
+export const UNDERPASS_CURB_H_M = 0.85;
 /** RDN1 3D 절대 고도(m ASL)를 aDeckT 에 인코딩하는 오프셋과 임계값 (aDeckT >= 5000 → absElevM = aDeckT - 10000). */
 export const DECK_ABS_T_BASE = 10000;
 export const DECK_ABS_T_THRESHOLD = 5000;
@@ -178,6 +180,8 @@ export interface BridgeDeck {
   lifts?: number[];
   /** RDN1 DEM 베이크 절대 고도(m ASL). 있으면 런타임 지형 샘플링 대신 이 값을 상판 고도로 씁니다. */
   absElevM?: number[];
+  /** 땅 도로와 함께 푼 높이: 끝을 그려지는 땅에 맞추지 않고 이 높이 그대로(땅이 도로에 맞춤) */
+  ownZ?: boolean;
   /** RDN1 v2 곡선부 편경사/뱅크각(rad). 있으면 상판 횡단면을 곡선 안쪽으로 기울입니다. */
   banksRad?: number[];
   /** 고속도로 · 자동차전용도로 · 램프: 양옆 3.5 m 보도를 붙이지 않습니다. */
@@ -800,6 +804,8 @@ interface UnifiedGraphEdge {
   bakedDeck: boolean;
   /** RDN1 글로벌 3D 사전 베이크 절대 고도(m ASL) 및 지면 상대 띄움(m). */
   absElevM?: number[];
+  /** 이 높이가 땅 도로까지 함께 푼 노면 높이(rdn1 roadZ) */
+  ownZ?: boolean;
   lifts?: number[];
   banksRad?: number[];
   bridgeStruct?: Rdn1BridgeStruct;
@@ -843,6 +849,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           noSidewalk: e.noSidewalk,
           bakedDeck: Boolean(e.bakedDeck && e.lifts && absElevM),
           absElevM,
+          ownZ: rdn.roadZ && hasAllZ,
           lifts: e.lifts ?? undefined,
           banksRad: e.banksDeg?.map((deg) => (deg * Math.PI) / 180),
           bridgeStruct: e.bridgeStruct,
@@ -1034,7 +1041,9 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const maybeDeck: UnifiedGraphEdge[] = [];
   const addGround = (e: UnifiedGraphEdge, pts: XZ[]) => {
     (e.source === 'rdn1' ? ownGround : mvtGround).push({
-      pts: e.reversed ? [...pts].reverse() : pts, widthM: e.widthM, lanes: e.lanes, oneway: e.oneway, cls: e.cls, ramp: e.ramp, noSidewalk: e.noSidewalk, bridge: e.bridge, snapM: e.source === 'rdn1' ? 0.6 : 2,
+      pts: e.reversed ? [...pts].reverse() : pts,
+      elevM: e.ownZ && e.absElevM && pts === e.pts ? (e.reversed ? [...e.absElevM].reverse() : e.absElevM) : undefined,
+      widthM: e.widthM, lanes: e.lanes, oneway: e.oneway, cls: e.cls, ramp: e.ramp, noSidewalk: e.noSidewalk, bridge: e.bridge, snapM: e.source === 'rdn1' ? 0.6 : 2,
     });
   };
 
@@ -1131,6 +1140,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       kind: 'viaduct',
       lifts: isDepressed ? lifts.map(() => 0) : lifts,
       absElevM,
+      ownZ: e.ownZ,
       depthsM: isDepressed ? underpassDepths(lifts, along, absElevM) : undefined,
       banksRad: e.banksRad,
       noSidewalk: e.noSidewalk,
@@ -1312,6 +1322,7 @@ float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
     float h = (aDeckT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
     if (aDeckEnd.z < -0.5) return bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
+    if (aDeckEnd.z > 0.2 && aDeckEnd.z < 0.4) return h - aDeckEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, aDeckEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
     if (aDeckEnd.z > 0.5) {
       h = mix(bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, aDeckEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);

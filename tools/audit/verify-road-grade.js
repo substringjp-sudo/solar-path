@@ -4,7 +4,7 @@
  *   1. 앞뒤: 다듬은 노면을 따라 잰 기울기가 도로 종류의 한계를 넘지 않음(봉우리 · 구덩이 · 가파른 산비탈)
  *   2. 좌우: 노면 폭 안 높이 차가 작음(산허리 길)
  *   3. 옆 땅은 비탈 한계 안 · 물 칸은 도로가 아니면 그대로 · 평평한 땅과 먼 땅은 그대로
- *   4. 교차로 · 나란한 차도의 높이가 이어짐 · 5. 도로 면(노면이 땅 위로 · 메시가 푼 높이를 따름)
+ *   4. 교차로 · 나란한 차도의 높이가 이어짐 · 5. 도로 면(노면이 땅 위로 · 메시가 푼 높이를 따름) · 6. 굽기가 정한 높이는 그대로
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
 const { execFileSync } = require('child_process');
@@ -116,6 +116,22 @@ const N = 256, T = 15, C = N / 2;
       const t = (e - v[k]) / Math.max(1e-3, v[k + 4] - v[k]); off = Math.max(off, Math.abs(z - (v[k + 2] + (v[k + 6] - v[k + 2]) * t))); seen++;
     }
     assert(seen > 50 && off < 0.3, `메시가 푼 노면과 ${off.toFixed(2)} m 다름(${seen}점)`); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
+  });
+  await check('굽기가 정한 높이는 그대로 · 상판을 뚫는 땅만 깎음', async () => {
+    const h = grid(scenes['거친 땅']), zs = (e) => 40 + 0.03 * e, L = [];
+    for (let e = -800; e <= 800; e += 100) L.push(e);
+    const line = (s, z, only) => ({ ...road(L.flatMap((e) => [e, s]), 16, 1), z: Float32Array.from(L, z), only });
+    const r = await gradeRoads(h, [line(5, zs), line(400, () => 45, 'cut'), line(-400, zs, 'land')], undefined, ROAD_SOLVE_HEADER), v = r.solid;
+    let off = 0, n = 0;
+    for (let o = 0; o < v.length; o += 4) { n++; assert(Math.abs(v[o + 1] - 5) < 1, `그리지 않을 줄이 나옴 ${v[o + 1]}`); off = Math.max(off, Math.abs(v[o + 2] - zs(v[o]))); }
+    assert(n > 100 && off < 0.01, `노면 높이가 ${off.toFixed(2)} m 달라짐(${n}점)`);
+    let over = -Infinity, raised = 0, land = 0;
+    for (let e = -780; e <= 780; e += 5) {
+      for (const w of [-8, 0, 8]) over = Math.max(over, at(r.heights, e, 5 + w) - zs(e), at(r.heights, e, 400 + w) - 45);
+      raised = Math.max(raised, at(r.heights, e, 400) - at(h, e, 400)); land = Math.max(land, Math.abs(at(r.heights, e, -400) - zs(e)));
+    }
+    assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(raised < 0.01, `상판 밑을 ${raised.toFixed(2)} m 돋움`); assert(land < 1, `지하차도 둘레 땅이 ${land.toFixed(2)} m 어긋남`);
+    return `높이 차 ${off.toFixed(3)} m, 땅 - 노면 최대 ${over.toFixed(2)} m, 지하차도 둘레 ${land.toFixed(2)} m`;
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

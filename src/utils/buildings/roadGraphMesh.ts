@@ -7,7 +7,9 @@
 import { buildDeckRibbons } from './deckRibbons';
 import {
   DECK_ABS_T_BASE,
+  UNDERPASS_CURB_H_M,
   DECK_LAND_M,
+  DECK_LIFT_M,
   DECK_STYLE,
   type BridgeDeck,
   type DeckMesh,
@@ -34,7 +36,6 @@ const PORTAL_DEPTH_M = 3.2;
 const UNDERPASS_INSIDE_M = 18;
 /** 이보다 얕은 끝은 터널 입구로 보지 않음(m). 굽기의 가장 낮은 높이 제한 1.8 m + 천장보다 조금 아래 */
 const UNDERPASS_MIN_M = 1.9;
-const UNDERPASS_CURB_H_M = 0.85;
 const UNDERPASS_WALL_W_M = 0.55;
 
 const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
@@ -125,13 +126,14 @@ export function buildRoadGraphDeckMesh(
       });
       const code = rawDeck.lanes + 8 + 16 + (rawDeck.oneway ? 32 : 0) + (rawDeck.yellow ? 64 : 0);
 
-      const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, depthM: number) => {
+      const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, depthM: number, floorZ?: number, wallTop = false) => {
         pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(center.x, center.z); wall.push(...w4);
         ab.push(center.x, center.z, center.x, center.z);
-        tt.push(DECK_ABS_T_BASE);
-        en.push(-depthM, 0, -1.0); // 지금 그려지는 땅에서 depthM 아래(DECK_ELEV_GLSL)
+        tt.push(DECK_ABS_T_BASE + (floorZ !== undefined ? floorZ - DECK_LIFT_M : 0));
+        if (floorZ !== undefined) en.push(0.01, wallTop ? y : 0, wallTop ? 0.3 : 0.1);   // 옹벽 윗변은 옆 땅까지만 else en.push(-depthM, 0, -1.0); // 지금 그려지는 땅에서 depthM 아래(DECK_ELEV_GLSL)
       };
 
+      const floorAt = (kk: number) => (rawDeck.ownZ ? rawDeck.absElevM?.[kk] : undefined);
       const wallTopAt = (kk: number): number => depths[kk] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[kk]);
 
       for (let k = 1; k < n; k++) {
@@ -139,7 +141,7 @@ export function buildRoadGraphDeckMesh(
           for (const i of [0, 1, 2, 0, 2, 3]) {
             const [kk, wOff, y] = c[i];
             const p = pts[kk], m = side[kk];
-            putU(p.x + m.x * wOff, y, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], hw, code] : plain, p, depths[kk]);
+            putU(p.x + m.x * wOff, y, p.z + m.z * wOff, nx, ny, nz, top ? [wOff, along[kk], hw, code] : plain, p, depths[kk], floorAt(kk), y > 0);
           }
         };
         const m = side[k];
@@ -185,7 +187,7 @@ export function buildRoadGraphDeckMesh(
         for (const i of ord) {
           const wp = toW(c[i]);
           putU(wp[0], wp[1], wp[2], nx, ny, nz, typeof w4 === 'function' ? w4(c[i][2]) : w4,
-            c[i][2] < -2.5 ? { x: pEnd.x + fx * c[i][2], z: pEnd.z + fz * c[i][2] } : pEnd, pDepth);   // 안쪽은 그 위의 땅을 따라감
+            c[i][2] < -2.5 ? { x: pEnd.x + fx * c[i][2], z: pEnd.z + fz * c[i][2] } : pEnd, pDepth, floorAt(pIdx));   // 안쪽은 그 위의 땅을 따라감
         }
       };
       // 상인방(앞면 · 윗면 · 뒷면)
@@ -247,9 +249,10 @@ export function buildRoadGraphDeckMesh(
       if (isViaduct && center) {
         gnd.push(center.x, center.z);
         ab.push(center.x, center.z, center.x, center.z);
-        tt.push(absZ !== undefined ? DECK_ABS_T_BASE + absZ : 3 + (liftM ?? 0));
+        // 땅 도로와 함께 푼 높이면 셰이더가 더하는 띄움을 미리 빼서 땅 위 노면과 턱 없이 이음
+        tt.push(absZ !== undefined ? DECK_ABS_T_BASE + absZ - (rawDeck.ownZ ? DECK_LIFT_M : 0) : 3 + (liftM ?? 0));
         // 땅에 내려앉는 구간은 그 자리의 실제 땅을 따르게 띄움(m)을 함께 보냄(DECK_ELEV_GLSL)
-        en.push(Math.max(0.01, liftM ?? 0), 0, absZ !== undefined && (liftM ?? 0) < DECK_LAND_M ? 1 : 0);
+        en.push(Math.max(0.01, liftM ?? 0), 0, absZ !== undefined && (liftM ?? 0) < DECK_LAND_M ? (rawDeck.ownZ ? 0.1 : 1) : 0);
       } else {
         const l = landAt(s);
         gnd.push(rawDeck.a.x, rawDeck.a.z);

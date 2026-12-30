@@ -13,7 +13,8 @@
 // 도로 면: roads 맨 앞에 [0, 깎는 깊이, 거리, 인도 폭](m)이 오면, 푼 높이를 그대로 가진 노면 줄(RoadSolid)도 돌려주고 그 밑의 땅은
 // 노면보다 낮춥니다(cutUnderRoads) — 고도 칸을 나눠 쓰는 도로도 저마다 제 높이로 서게. 이 기록을 모르는 옛 코드는 점이 0개인 도로로 보고 건너뜁니다.
 //
-// roads(float32) = 도로마다 [점 수, 폭(m), 기울기 한계, 다리(0/1)] 뒤에 (동, 남) m 쌍. 시험: tools/audit/verify-road-grade.js
+// roads(float32) = 도로마다 [점 수, 폭(m), 기울기 한계, 플래그] 뒤에 (동, 남) m 쌍.
+// 플래그 4 = 점이 (동, 남, 높이): 굽기가 정한 노면 높이라 다시 풀지 않습니다. 8 = 땅만 맞추고 노면 줄은 돌려주지 않음, 16 = 노면보다 높은 땅만 깎음. 시험: tools/audit/verify-road-grade.js
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +106,7 @@ static bool relax(const Net& net, std::vector<float>& z, const CancelToken& canc
 struct RoadSolid {
   float cutM = 0.0f, reachM = 0.0f, walkM = 0.0f;
   std::vector<float> pts;
+  std::vector<float> cuts;   // 땅만 깎는 줄(낮은 상판 밑). 꼴은 pts 와 같음
 };
 
 // 노면 밑의 땅을 노면보다 cutM 낮게. 건물 바닥 맞추기 뒤에 부릅니다.
@@ -114,17 +116,17 @@ static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, dou
   constexpr double SAMPLE_M = 5.0;
   constexpr int PASSES = 40;
   constexpr float EPS_M = 0.02f;
-  const auto& v = solid.pts;
   struct Sample { uint32_t k; float fx, fy, z; };
   std::vector<Sample> ps;
-  ps.reserve(v.size() * 3);
+  ps.reserve((solid.pts.size() + solid.cuts.size()) * 3);
   auto add = [&](double e, double s, double z) {
     const double x = e / texelM + obsCol - 0.5, y = s / texelM + obsRow - 0.5;
     const int i = (int)std::floor(x), j = (int)std::floor(y);
     if (i < 0 || j < 0 || i + 1 >= n || j + 1 >= n) return;
     ps.push_back({ (uint32_t)((size_t)j * n + i), (float)(x - i), (float)(y - j), (float)z - solid.cutM });
   };
-  for (size_t o = 0; o + 8 <= v.size(); o += 4) {
+  for (const auto* rows : { &solid.pts, &solid.cuts }) for (size_t o = 0; o + 8 <= rows->size(); o += 4) {
+    const auto& v = *rows;
     if (v[o + 3] < 0.0f) continue;
     const double w = v[o + 3], ex = v[o + 4] - v[o], ey = v[o + 5] - v[o + 1], l = std::hypot(ex, ey);
     if (l < 1e-3) continue;
@@ -182,7 +184,9 @@ static bool gradeRoadsPass(
   // 1) 중심선을 점으로. 격자 밖에서 끊음.
   std::vector<double> X, Y, HW, G;
   std::vector<int> line, seg;   // seg: 이어진 점 쌍(i, i+1)의 앞 점
-  std::vector<uint8_t> bridge, noSidewalk;
+  std::vector<uint8_t> bridge, noSidewalk, hidden;
+  std::vector<float> givenZ;                     // 정해진 노면 높이(없으면 NaN)
+  bool allGiven = true;
   struct Bend { int after; double x, y, s; };   // 점 after 에서 s(m) 간 자리의 꺾임 — 노면 줄이 모퉁이를 가로지르지 않게
   std::vector<Bend> bends;
   std::vector<double> arc;                       // 다음 점까지의 길이
@@ -192,34 +196,42 @@ static bool gradeRoadsPass(
     const double hw = roads[o + 1] * 0.5, g = roads[o + 2];
     const int rFlags = (int)std::llround(roads[o + 3]);
     const uint8_t br = (rFlags & 1) != 0;
-    const uint8_t noWalk = (rFlags & 2) != 0;
+    const uint8_t noWalk = (rFlags & 2) != 0, hide = (rFlags & 8) != 0;
+    const bool hasZ = (rFlags & 4) != 0;
+    const int st = hasZ ? 3 : 2;
     const float* p = roads + o + 4;
-    if (m < 0 || o + 4 + (size_t)m * 2 > roadFloats) break;
-    o += 4 + (size_t)m * 2;
+    if (m < 0 || o + 4 + (size_t)m * st > roadFloats) break;
+    o += 4 + (size_t)m * st;
     if (m < 2) continue;
+    if (rFlags & 16) {
+      if (solid && hasZ) for (int q = 0; q < m; q++) for (double v : { (double)p[3 * q], (double)p[3 * q + 1], (double)p[3 * q + 2], q + 1 < m ? hw : -hw }) solid->cuts.push_back((float)v);
+      continue;
+    }
+    if (!hasZ) allGiven = false;
     int prev = -1;
     double carry = 0.0;
-    auto add = [&](double e, double s) {
+    auto add = [&](double e, double s, double gz) {
       const double x = e * px + obsCol, y = s * px + obsRow;
       if (!(x > 1 && y > 1 && x < n - 1 && y < n - 1)) { prev = -1; lineId++; return; }
       const int i = (int)X.size();
-      X.push_back(x); Y.push_back(y); HW.push_back(hw); G.push_back(g); arc.push_back(STEP_M); line.push_back(lineId); bridge.push_back(br); noSidewalk.push_back(noWalk);
+      X.push_back(x); Y.push_back(y); HW.push_back(hw); G.push_back(g); arc.push_back(STEP_M); line.push_back(lineId); bridge.push_back(br); noSidewalk.push_back(noWalk); hidden.push_back(hide); givenZ.push_back(hasZ ? (float)gz : std::numeric_limits<float>::quiet_NaN());
       if (prev >= 0) seg.push_back(prev);
       prev = i;
     };
-    add(p[0], p[1]);
+    auto pz = [&](int q) { return hasZ ? (double)p[st * q + 2] : 0.0; };
+    add(p[0], p[1], pz(0));
     for (int q = 1; q < m; q++) {
-      const double ax = p[2 * q - 2], ay = p[2 * q - 1], dx = p[2 * q] - ax, dy = p[2 * q + 1] - ay, len = std::hypot(dx, dy);
+      const double ax = p[st * (q - 1)], ay = p[st * (q - 1) + 1], az = pz(q - 1), dx = p[st * q] - ax, dy = p[st * q + 1] - ay, dz = pz(q) - az, len = std::hypot(dx, dy);
       if (len >= 1e-3) {
-        for (double d = STEP_M - carry; d < len; d += STEP_M) add(ax + dx * d / len, ay + dy * d / len);
+        for (double d = STEP_M - carry; d < len; d += STEP_M) add(ax + dx * d / len, ay + dy * d / len, az + dz * d / len);
         carry = std::fmod(carry + len, STEP_M);
       }
       if (q == m - 1) {
         if (carry <= 0.5) continue;
         if (prev >= 0) arc[prev] = carry;
-        add(p[2 * q], p[2 * q + 1]);
+        add(p[st * q], p[st * q + 1], pz(q));
       } else if (solid && prev >= 0 && carry > 0.5 && carry < STEP_M - 0.5) {
-        bends.push_back({ prev, p[2 * q], p[2 * q + 1], carry });
+        bends.push_back({ prev, p[st * q], p[st * q + 1], carry });
       }
     }
     lineId++;
@@ -228,6 +240,10 @@ static bool gradeRoadsPass(
   stats.roadNodes = (uint32_t)N;
   if (N < 2) return true;
 
+  std::vector<uint8_t> wet(N, 0);
+  std::vector<float> z;
+  // 모든 도로의 높이가 정해져 있으면 재고 푸는 일(1~3)이 필요 없음
+  if (allGiven) z = givenZ; else {
   std::vector<uint8_t> road(N2, 0);
   for (int i = 0; i < N; i++) {
     const double r = HW[i] * px + 0.5;
@@ -239,7 +255,6 @@ static bool gradeRoadsPass(
     }
   }
 
-  std::vector<uint8_t> wet(N, 0);
   std::vector<uint8_t> open(N, 0);   // 뭍에서 먼 물 위
   std::vector<float> z0(N, std::numeric_limits<float>::quiet_NaN());
   const int rShore = std::max(1, (int)std::llround(SHORE_M * px));
@@ -325,7 +340,7 @@ static bool gradeRoadsPass(
   }
 
   // 3) 못 잰 점은 이웃에서 이어 받고 → 한계 넘는 만큼만 나눠 고침 → 꺾임 풀기 → 한계 한 번 더(마지막 가운데 면이 한계를 보장)
-  std::vector<float> z = z0;
+  z = z0;
   if (std::any_of(z0.begin(), z0.end(), [](float v) { return !std::isfinite(v); })) {
     const auto m = midEnvelope(net, z0);
     for (int i = 0; i < N; i++) if (!std::isfinite(z[i])) z[i] = m[i];
@@ -343,6 +358,8 @@ static bool gradeRoadsPass(
   }
   if (!relax(net, z, cancel)) return false;
   z = midEnvelope(net, z);
+  for (int i = 0; i < N; i++) if (std::isfinite(givenZ[i])) { z[i] = givenZ[i]; wet[i] = 0; }
+  }
   if (cancel.isCancelled()) return false;
 
   // 4) 새기기
@@ -395,7 +412,7 @@ static bool gradeRoadsPass(
   if (solid) {
     std::vector<uint8_t> drawn(N, 0);
     auto near = [&](int i) { return std::hypot(X[i] - obsCol, Y[i] - obsRow) * texelM < solid->reachM; };
-    for (int a : seg) drawn[a] = !(wet[a] && wet[a + 1]) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
+    for (int a : seg) drawn[a] = !hidden[a] && !(wet[a] && wet[a + 1]) && std::isfinite(z[a]) && std::isfinite(z[a + 1]) && (near(a) || near(a + 1));
     size_t b = 0;
     for (int i = 0; i < N; i++) {
       while (b < bends.size() && bends[b].after < i) b++;

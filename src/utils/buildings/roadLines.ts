@@ -15,7 +15,14 @@ export async function loadRoadLines(lat: number, lon: number, mvt: BridgeMvtLoad
     if (e.cls === 'service' || !e.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M)) continue;
     const pts = new Float32Array(e.pts.length * 2);
     e.pts.forEach((p, i) => { pts[2 * i] = p.x; pts[2 * i + 1] = p.z; });
-    out.push({ pts, widthM: e.widthM, maxGrade: ROAD_MAX_GRADE[e.cls] ?? 0.15, bridge: e.bridge, noSidewalk: e.noSidewalk });
+    out.push({ pts, z: e.elevM && Float32Array.from(e.elevM), widthM: e.widthM, maxGrade: ROAD_MAX_GRADE[e.cls] ?? 0.15, bridge: e.bridge, noSidewalk: e.noSidewalk });
+  }
+  // 제 높이를 가진 상판: 상판을 뚫는 땅은 깎고(옆 언덕길을 받치는 흙 등), 지하차도 둘레의 땅은 그 길의 원래 높이에 맞춤
+  for (const d of set.decks) {
+    if (!d.ownZ || !d.absElevM || !d.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M)) continue;
+    const pts = new Float32Array(d.pts.length * 2), z = new Float32Array(d.pts.length);
+    d.pts.forEach((p, k) => { pts[2 * k] = p.x; pts[2 * k + 1] = p.z; z[k] = d.absElevM![k] + (d.depressed ? d.depthsM?.[k] ?? 0 : 0); });
+    out.push({ pts, z, only: d.depressed ? 'land' : 'cut', widthM: d.widthM, maxGrade: 1, noSidewalk: true });
   }
   return out;
 }

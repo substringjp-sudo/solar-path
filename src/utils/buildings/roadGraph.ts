@@ -11,6 +11,8 @@ export interface RoadXZ { x: number; z: number }
 /** 땅 위 도로 한 마디(관측자 기준 동 · 남 m). 일방통행은 늘 pts 순서로 달립니다. */
 export interface GroundRoadEdge {
   pts: RoadXZ[];
+  /** 굽기가 정한 노면 높이(m). 있으면 그대로 그리고 땅을 여기에 맞춤 */
+  elevM?: number[];
   widthM: number;
   lanes: number;
   oneway: boolean;
