@@ -6,7 +6,7 @@
  * 시작 시 1회 컴퓨트 셰이더로 `128×128×128 rgba8unorm`(8 MB, <4 ms) 3D 텍스처를 구워
  * 나이퀴스트 뭉개짐 없이 4옥타브 세부 적운 윤곽을 유지하면서 런타임 삼선형 읽기 1회로 대체합니다.
  *
- * - R 채널: 4옥타브 타일 가능 fbm3 × 0.78 + 세부 노이즈 × 0.22 (주기 = 8.0 → UV = samplePos * 0.125)
+ * - R 채널: 4옥타브 타일 가능 fbm3 × 0.78 + 세부 노이즈 × 0.22 (주기 = 8.0 → UV = samplePos * 0.25)
  * - G 채널: 단일 옥타브 타일 가능 value noise3 (주기 = 16.0 → UV = p * 0.5, 기존 noise3(p * 8.0) 정합)
  */
 import { createComputePipelineAsyncSafe } from './webgpuPipelineAsync.web';

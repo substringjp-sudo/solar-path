@@ -40,7 +40,7 @@ ${CLOUD_SHADOW_WARP_WGSL}
 
 const LANES: i32 = 3;
 // 앱의 3D 무늬(3.3 km 마다 반복, 한 변에 큰 덩이 4개, cloudData.ts)의 덩이 크기 km
-const SHAPE_KM: f32 = 0.833;
+const SHAPE_KM: f32 = 0.833;   // 구운 3D 무늬의 반복은 3.33 km(좌표 * 0.25). 두 배로 늘리면 2차원 지도가 안 깎여 세로 기둥이 섬
 
 // 중 · 상층 구름 한 층 (WebGpuCloudWeather.web.ts 의 WebGpuCloudLane)
 struct CloudLane {
@@ -210,7 +210,7 @@ fn sampleLowDensity(pKm: vec3<f32>, baseKm: f32, topKm: f32, cover: f32, windOff
     pKm.y * 0.55,
     (pKm.z + windOffset.y) * 0.24,
   );
-  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.125, 0.0).r;
+  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.25, 0.0).r;
 
   let threshold = mix(0.82, 0.24, pow(clamp(cover, 0.0, 1.0), 0.78));
   let d = clamp((shaped - threshold) / max(1.0 - threshold, 0.08), 0.0, 1.0);
@@ -364,7 +364,7 @@ fn sampleLowWeatherDensity(
   }
   // 가장자리 침식 · 깎기는 앱과 같은 식, 3D 잡음은 사전 베이크된 64³ 텍스처 1회 읽기 (기존 40회 해시 대체)
   let samplePos = vec3<f32>(pd.x, p.y, -pd.y) / SHAPE_KM;
-  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.125, 0.0).r;
+  let shaped = textureSampleLevel(shape3dTex, shape3dSamp, samplePos * 0.25, 0.0).r;
   dens = cloudViewCarve(dens, hf, p.y * 1000.0, footM, clamp(0.5 + (shaped - 0.48) * 2.2, 0.0, 1.0), i32(L.geom.w));
   if (dens <= 1e-3) { return vec2<f32>(0.0); }
 
@@ -865,7 +865,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       let maxDist = min(d1, select(110.0, 145.0, lowLaneOn));
       // 분포 지도는 화소 크기까지 또렷하므로 걸음이 길면 세로 줄무늬가 생김 — 지나는 길이에 맞춰 걸음 수를 정함
       let spanKm = maxDist - d0;
-      let steps = i32(clamp(spanKm / select(0.16, 0.09, highQ), select(14.0, 24.0, highQ), select(28.0, 56.0, highQ)));
+      // 걸음이 3차원 결(약 0.2 km)보다 길면 층이 잘려 빗살처럼 겹쳐 보임
+      let steps = i32(clamp(spanKm / select(0.07, 0.05, highQ), 24.0, select(48.0, 96.0, highQ)));
       let dt = (maxDist - d0) / f32(steps);
       let jitter = ign(in.pos.xy) * dt;
       let mid = d0 + (maxDist - d0) * 0.5;
@@ -887,7 +888,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       var stepIdx = 0;
       var wasEmpty = false;
       var didSkip = false;
-      for (var iter = 0; iter < 62; iter++) {
+      for (var iter = 0; iter < 172; iter++) {
         if (stepIdx >= steps || lowTrans < 0.02) { break; }
         let dist = d0 + f32(stepIdx) * dt + jitter;
         let p = vec3<f32>(rd.x * dist, eyeKm + rd.y * dist + (dist * dist) * (1.0 - rd.y * rd.y) / (2.0 * botR), rd.z * dist);
