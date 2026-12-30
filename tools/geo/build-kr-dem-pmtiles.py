@@ -32,6 +32,7 @@ import math
 import os
 import struct
 import sys
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -566,19 +567,38 @@ def download_copernicus_tiles(bbox: Tuple[float, float, float, float], cache_dir
                 paths.append(local)
                 continue
             print(f"[copernicus] 다운로드 중: {url}")
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "ForeScape-DEM-Builder/1.0"})
-                with urllib.request.urlopen(req, timeout=60) as resp, open(local, "wb") as out:
-                    while True:
-                        chunk = resp.read(1024 * 256)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                paths.append(local)
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    print(f"[copernicus] 해상(타일 없음 404): {stem} — 건너뜀")
-                else:
+            tmp = local.with_suffix(".tif.part")
+            backoffs = (2, 5, 10)
+            for attempt in range(len(backoffs) + 1):
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "ForeScape-DEM-Builder/1.0"})
+                    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
+                        while True:
+                            chunk = resp.read(1024 * 256)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                    tmp.replace(local)
+                    paths.append(local)
+                    break
+                except urllib.error.HTTPError as e:
+                    tmp.unlink(missing_ok=True)
+                    if e.code == 404:
+                        print(f"[copernicus] 해상(타일 없음 404): {stem} — 건너뜀")
+                        break
+                    if attempt < len(backoffs) and e.code >= 500:
+                        wait = backoffs[attempt]
+                        print(f"[copernicus] HTTP {e.code} 재시도 ({attempt + 1}/{len(backoffs)}, {wait}s 대기): {stem}")
+                        time.sleep(wait)
+                        continue
+                    raise
+                except (urllib.error.URLError, TimeoutError, OSError) as e:
+                    tmp.unlink(missing_ok=True)
+                    if attempt < len(backoffs):
+                        wait = backoffs[attempt]
+                        print(f"[copernicus] 네트워크 오류 재시도 ({attempt + 1}/{len(backoffs)}, {wait}s 대기): {stem} ({e})")
+                        time.sleep(wait)
+                        continue
                     raise
     return paths
 
