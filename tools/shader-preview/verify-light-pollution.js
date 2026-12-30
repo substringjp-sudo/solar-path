@@ -31,11 +31,11 @@ const balancedBraces = (s) => {
   );
   fs.writeFileSync(entry, `
     import * as THREE from 'three';
-    import { decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/cityLightMap.ts'))};
+    import { decodeNightLightsBin, cityLightField, estimateLightPollution, CITY_REF_LOCAL } from ${JSON.stringify(path.join(ROOT, 'src/utils/buildings/cityLightMap.ts'))};
     import { effectiveMagLimit } from ${JSON.stringify(path.join(ROOT, 'src/utils/astronomy/moonlight.ts'))};
     import { createStarField, updateStarField } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/StarField.ts'))};
     import { createMilkyWayBand } from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/MilkyWayBand.ts'))};
-    (globalThis as any).__LP_MOD = { THREE, decodeGrayPng, cityLightField, estimateLightPollution, CITY_REF_LOCAL, effectiveMagLimit, createStarField, updateStarField, createMilkyWayBand };
+    (globalThis as any).__LP_MOD = { THREE, decodeNightLightsBin, cityLightField, estimateLightPollution, CITY_REF_LOCAL, effectiveMagLimit, createStarField, updateStarField, createMilkyWayBand };
   `);
   execFileSync(
     'npx',
@@ -49,9 +49,9 @@ const balancedBraces = (s) => {
   require(bundle);
   const M = globalThis.__LP_MOD;
 
-  console.log('\n[1] 실제 NASA Black Marble 밤 불빛 지도(lights_01deg.png) 광해/구름 반사 검증');
-  const pngBytes = fs.readFileSync(path.join(ROOT, 'assets/nightlights/lights_01deg.png'));
-  const map = M.decodeGrayPng(new Uint8Array(pngBytes.buffer, pngBytes.byteOffset, pngBytes.byteLength));
+  console.log('\n[1] 실제 NASA Black Marble 밤 불빛 지도(lights_v1.bin, NLB1) 광해/구름 반사 검증');
+  const binBytes = fs.readFileSync(path.join(ROOT, 'assets/nightlights/lights_v1.bin'));
+  const map = M.decodeNightLightsBin(new Uint8Array(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength));
   ok(map.w === 3600 && map.h === 1800, `밤 불빛 지도 디코드 크기 ${map.w}x${map.h}`);
 
   const pacific = M.cityLightField(map, 25.0, 160.0);

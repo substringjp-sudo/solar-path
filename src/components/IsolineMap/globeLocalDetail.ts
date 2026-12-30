@@ -12,6 +12,7 @@ import { loadTextureAsync } from 'expo-three';
 import { clearDemCache, loadDemPatch, type DemPatch } from '../../utils/terrain/demTiles';
 import { tileSpanMetres } from '../../utils/terrain/demGeometry';
 import { getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasNightLightData, sampleNightByte } from '../../utils/buildings/cityLightMap';
 import { getInterpolatedWeather, type CloudPathData } from '../../utils/weather/weather';
 import { totalCoverOf } from '../../utils/weather/derivedWeather';
 
@@ -55,7 +56,7 @@ function buildLocalNightCrop(
   spanLatDeg: number,
 ): { texture: THREE.DataTexture; bounds: [number, number, number, number] } | null {
   const nl = getCachedNightLights();
-  if (!nl || !nl.data || nl.data.length < nl.w * nl.h) return null;
+  if (!hasNightLightData(nl)) return null;
 
   const cosLat = Math.max(0.25, Math.cos(centerLat * RAD));
   const halfLat = clamp(spanLatDeg * 0.5, 1.2, 12.0);
@@ -70,7 +71,6 @@ function buildLocalNightCrop(
   const rgba = new Uint8Array(N * N * 4);
   const w = nl.w;
   const h = nl.h;
-  const data = nl.data;
 
   for (let y = 0; y < N; y++) {
     // v = 0 → latMin (남), v = 1 → latMax (북)
@@ -79,8 +79,6 @@ function buildLocalNightCrop(
     const y0 = Math.floor(sy);
     const y1 = Math.min(h - 1, y0 + 1);
     const fy = sy - y0;
-    const row0 = y0 * w;
-    const row1 = y1 * w;
 
     for (let x = 0; x < N; x++) {
       const lon = lonMin + ((x + 0.5) / N) * lonSpan;
@@ -91,10 +89,10 @@ function buildLocalNightCrop(
       const x1 = (x0 + 1) % w;
       const fx = sx - Math.floor(sx);
 
-      const v00 = data[row0 + x0];
-      const v10 = data[row0 + x1];
-      const v01 = data[row1 + x0];
-      const v11 = data[row1 + x1];
+      const v00 = sampleNightByte(nl, x0, y0);
+      const v10 = sampleNightByte(nl, x1, y0);
+      const v01 = sampleNightByte(nl, x0, y1);
+      const v11 = sampleNightByte(nl, x1, y1);
       // 이중선형 + 약간의 피크 보존으로 도시 중심 불빛이 흐려지지 않게 유지
       const avg = (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
       const peak = Math.max(v00, v10, v01, v11);

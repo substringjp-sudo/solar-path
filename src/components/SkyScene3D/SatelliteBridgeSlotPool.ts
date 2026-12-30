@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { loadTextureAsync } from 'expo-three';
 import { NetGate } from '../../utils/netGate';
 import { LAND_SDF_PNG_B64 } from '../../utils/terrain/landMaskData';
-import { decodeGrayPng, lightAt, type NightLights } from '../../utils/buildings/cityLightMap';
+import { decodeGrayPng, hasNightLightData, lightAt, sampleNightByte, type NightLights } from '../../utils/buildings/cityLightMap';
 import { fromBase64, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { getSatTileUri } from '../../utils/terrain/satTileCache';
 import {
@@ -63,7 +63,7 @@ function sampleGrayBilinear(m: NightLights, lat: number, lon: number): number {
   const y0 = Math.max(0, Math.min(m.h - 2, Math.floor(fy)));
   const u = fx - x0;
   const v = Math.min(1, Math.max(0, fy - y0));
-  const at = (x: number, y: number) => m.data[y * m.w + (((x % m.w) + m.w) % m.w)];
+  const at = (x: number, y: number) => sampleNightByte(m, x, y);
   const top = at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u;
   const bot = at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u;
   return top * (1 - v) + bot * v;
@@ -71,7 +71,7 @@ function sampleGrayBilinear(m: NightLights, lat: number, lon: number): number {
 
 function activeNightLights(): NightLights | null {
   const nl = getCachedNightLights();
-  return nl && nl.data.length > 0 ? nl : null;
+  return hasNightLightData(nl) ? nl : null;
 }
 
 /** 720×360 전역 육지/바다 SDF(R) + 도시 밀도(G) 텍스처 생성 (외곽 곡면 지구 지평선 스커트용). */

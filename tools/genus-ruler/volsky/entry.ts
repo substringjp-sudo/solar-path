@@ -5,7 +5,7 @@
  *
  * 묶기·돌리기: run.js 머리말.
  */
-import { decodeGrayPng, type NightLights } from '../../../src/utils/buildings/cityLightMap';
+import { decodeNightLightsBin, type NightLights } from '../../../src/utils/buildings/cityLightMap';
 import { DataTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, type Texture } from 'three';
 import { setExposureMeterGpu, isExposureMeterGpuActive } from '../../../src/engine/volumetric/exposureMeter';
 import { autoExposure, createVolumetricScene, getIlluminanceTable, type VolumetricOptions, type VolumetricQuality, type VolumetricSceneInput } from '../../../src/engine/volumetric/volumetricScene';
@@ -243,7 +243,7 @@ const show = (tex: Texture, mode: number) => {
       vol.setCityLight(job.cityLight ?? 0);
       if (job.cityMap) {
         const w = window as unknown as { __nightLights?: NightLights };
-        if (!w.__nightLights) w.__nightLights = decodeGrayPng(new Uint8Array(await (await fetch('assets/nightlights/lights_01deg.png')).arrayBuffer()));
+        if (!w.__nightLights) w.__nightLights = decodeNightLightsBin(new Uint8Array(await (await fetch('assets/nightlights/lights_v1.bin')).arrayBuffer()));
         vol.setCityMap(w.__nightLights);
       } else vol.setCityMap(null);
       // fast: 앱의 시간 막대 드래그 중 빠른 판(S=128)과 같은 길 — 'async' 면 손을 뗀 뒤의 판(S=256)과 같은 비동기 길.

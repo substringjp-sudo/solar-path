@@ -1,6 +1,6 @@
 /**
- * nightLightsAsset.ts — 앱에 담은 밤 불빛 지도(assets/nightlights/lights_01deg.png, 0.1° 세계, 약 730 KB)를 한 번 읽어 풉니다.
- * 3600×1800 을 푸는 데 기기에서 수백 ms — 한 번만, 비동기로. 실패하면 null(도시 불빛은 사방 고르게).
+ * nightLightsAsset.ts — 앱에 담은 고정 스파스 밤 불빛 바이너리(assets/nightlights/lights_v1.bin, NLB1)를 한 번 읽어 풉니다.
+ * PNG 디코딩 없이 gzip 해제만으로 O(1) 스파스 블록 색인을 구성해 지형·원거리·위성·천체 모드가 공통으로 씁니다.
  * 하네스(웹 묶기)는 react-native·expo 를 대체 모듈로 바꾸므로 이 파일은 앱(SkyScene3D)에서만 부릅니다.
  */
 import { Platform } from 'react-native';
@@ -8,7 +8,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { File as ExpoFile } from 'expo-file-system';
 import {
   cityLightField,
-  decodeGrayPng,
+  decodeNightLightsBin,
   getPrehydratedCityLightField,
   primeCityLightFieldCache,
   setCityLightFieldPersister,
@@ -17,7 +17,7 @@ import {
 } from './cityLightMap';
 import { setMvtDiskCacheAdapter } from '../cache/binaryCache';
 import { fromBase64, toBase64 } from '../base64';
-import { nativeDecodePngRgbaAsync } from '../../../modules/native-bake';
+import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';
 import { readWebBinaryCache, writeWebBinaryCache } from '../cache/webBinaryCache';
@@ -106,15 +106,18 @@ async function readBinaryFileAsync(path: string): Promise<Uint8Array | null> {
   }
 }
 
-const DISK_CACHE_ROOT = Platform.OS !== 'web' && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+const PLATFORM_OS: string = Platform?.OS ?? 'node';
+const IS_NATIVE = PLATFORM_OS !== 'web' && PLATFORM_OS !== 'node';
+
+const DISK_CACHE_ROOT = IS_NATIVE && typeof FileSystem?.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
   ? FileSystem.cacheDirectory
-  : (Platform.OS !== 'web' && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+  : (IS_NATIVE && typeof FileSystem?.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
       ? FileSystem.documentDirectory
       : null);
 
-const LEGACY_DOC_ROOT = Platform.OS !== 'web'
-  && typeof FileSystem.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
-  && typeof FileSystem.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
+const LEGACY_DOC_ROOT = IS_NATIVE
+  && typeof FileSystem?.cacheDirectory === 'string' && FileSystem.cacheDirectory.length > 0
+  && typeof FileSystem?.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
   ? FileSystem.documentDirectory
   : null;
 
@@ -152,7 +155,7 @@ if (STBN_BIN_FILE) {
       enqueueChunkedBinaryWrite(STBN_BIN_FILE, bytes);
     },
   });
-} else if (Platform.OS === 'web') {
+} else if (PLATFORM_OS === 'web') {
   setStbnDiskCacheAdapter({
     read: () => readWebGpuBakeCache('stbn_3d_v1.bin'),
     write: (bytes: Uint8Array) => writeWebGpuBakeCache('stbn_3d_v1.bin', bytes),
@@ -179,7 +182,7 @@ if (DISK_CACHE_ROOT) {
       enqueueChunkedBinaryWrite(dir + name, bytes, ensureNoiseDir);
     },
   });
-} else if (Platform.OS === 'web') {
+} else if (PLATFORM_OS === 'web') {
   setNoiseDiskCacheAdapter({
     read: readWebGpuBakeCache,
     write: writeWebGpuBakeCache,
@@ -267,7 +270,7 @@ if (MVT_CACHE_DIR) {
       }
     },
   });
-} else if (Platform.OS === 'web') {
+} else if (PLATFORM_OS === 'web') {
   setMvtDiskCacheAdapter({
     read: readWebBinaryCache,
     write: writeWebBinaryCache,
@@ -276,9 +279,6 @@ if (MVT_CACHE_DIR) {
 
 const FIELD_CACHE_FILE = DISK_CACHE_ROOT
   ? `${DISK_CACHE_ROOT}nightlights_field_v1.json`
-  : null;
-const RAW_BIN_CACHE_FILE = DISK_CACHE_ROOT
-  ? `${DISK_CACHE_ROOT}nightlights_3600x1800_v1.bin`
   : null;
 const MAX_PERSISTED_FIELDS = 24;
 
@@ -402,24 +402,12 @@ export function loadNightLights(): Promise<NightLights | null> {
     cache = (async () => {
       try {
         await hydrateNightLightsFieldCache();
-        if (RAW_BIN_CACHE_FILE) {
-          try {
-            const rf = new ExpoFile(RAW_BIN_CACHE_FILE);
-            if (rf.exists && rf.size === 3600 * 1800) {
-              const raw = await rf.bytes();
-              if (raw.length === 3600 * 1800) {
-                resolvedCache = { w: 3600, h: 1800, data: raw };
-                return resolvedCache;
-              }
-            }
-          } catch { /* fallback to PNG asset */ }
-        }
-        const tAsset = perfStart('NightLights', 'asset+readBin');
-        const asset = Asset.fromModule(require('../../../assets/nightlights/lights_01deg.png'));
+        const tAsset = perfStart('NightLights', 'asset+readNLB1');
+        const asset = Asset.fromModule(require('../../../assets/nightlights/lights_v1.bin'));
         await asset.downloadAsync();
         const uri = asset.localUri ?? asset.uri;
         let bytes: Uint8Array;
-        if (Platform.OS === 'web') {
+        if (PLATFORM_OS === 'web') {
           bytes = new Uint8Array(await (await fetch(uri)).arrayBuffer());
         } else {
           const af = new ExpoFile(uri);
@@ -428,26 +416,15 @@ export function loadNightLights(): Promise<NightLights | null> {
             : fromBase64(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
         }
         perfEnd(tAsset, `${Math.round(bytes.length / 1024)}KB`);
-        // 네이티브 BitmapFactory 비동기 디코드 우선, 실패 시 JS 디코더 폴백
         await new Promise(r => setTimeout(r, 0));
-        const tPng = perfStart('NightLights', 'decodeGrayPng(3600x1800)');
-        let decoded: NightLights | null = null;
-        if (Platform.OS !== 'web') {
-          const rgbaRes = await nativeDecodePngRgbaAsync(bytes);
-          if (rgbaRes && rgbaRes.w > 0 && rgbaRes.h > 0) {
-            const n = rgbaRes.w * rgbaRes.h;
-            const gray = new Uint8Array(n);
-            const rgba = rgbaRes.rgba;
-            for (let i = 0; i < n; i++) gray[i] = rgba[i * 4];
-            decoded = { w: rgbaRes.w, h: rgbaRes.h, data: gray };
-          }
-        }
-        if (!decoded) decoded = decodeGrayPng(bytes);
+        const tBin = perfStart('NightLights', 'decodeNLB1');
+        const raw =
+          IS_NATIVE && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
+            ? ((await nativeGunzipAsync(bytes)) ?? bytes)
+            : bytes;
+        const decoded = decodeNightLightsBin(raw);
         resolvedCache = decoded;
-        perfEnd(tPng);
-        if (RAW_BIN_CACHE_FILE && resolvedCache && resolvedCache.data.length === 3600 * 1800) {
-          enqueueChunkedBinaryWrite(RAW_BIN_CACHE_FILE, resolvedCache.data);
-        }
+        perfEnd(tBin, `${decoded.w}x${decoded.h} lit=${decoded.sparse?.litCount ?? 0}`);
         return resolvedCache;
       } catch (e) {
         if (__DEV__) console.warn('[nightLights] load failed', e);

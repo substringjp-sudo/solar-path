@@ -5,7 +5,7 @@ import { gzipSync, gunzipSync } from 'fflate';
 import { loadNightLights } from '../../utils/buildings/nightLightsAsset';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../../utils/cache/binaryCache';
 import { GLOBE_VERT_EXAG } from './globeScale';
-import type { NightLights } from '../../utils/buildings/cityLightMap';
+import { hasNightLightData, sampleNightByte, type NightLights } from '../../utils/buildings/cityLightMap';
 import { nativeBuildEarthTerrainMeshSync, nativeBuildEarthTerrainMeshAsync, nativeBuildNightTextureSync, nativeBuildNightTextureAsync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
 import { DecodedDem, DecodedLandMask, yieldFrame } from './EarthGlobeGLAssets';
@@ -321,12 +321,12 @@ export async function buildNightTextureAsync(m: NightLights): Promise<THREE.Data
   const dh = 1024;
   const diskTex = await readEarthNightTexDiskCache();
   if (diskTex) return diskTex;
-  if (!m.data || m.data.length === 0) {
+  if (!hasNightLightData(m)) {
     const full = await loadNightLights();
-    if (full && full.data.length > 0) m = full;
+    if (hasNightLightData(full)) m = full;
   }
-  const nativeRgba = await nativeBuildNightTextureAsync(m.w, m.h, dw, dh, m.data);
-  const rgba = nativeRgba ?? (buildNightTexture(m).image.data as Uint8Array);
+  const nativeRgba = m.data.length > 0 ? await nativeBuildNightTextureAsync(m.w, m.h, dw, dh, m.data) : null;
+  const rgba = nativeRgba ?? (await buildNightTextureSparseAsync(m, dw, dh));
   void (async () => {
     try {
       const total = dw * dh;
@@ -344,11 +344,60 @@ export async function buildNightTextureAsync(m: NightLights): Promise<THREE.Data
   return finishNightTexture(rgba, dw, dh);
 }
 
+async function buildNightTextureSparseAsync(m: NightLights, dw: number, dh: number): Promise<Uint8Array> {
+  const rgba = new Uint8Array(dw * dh * 4);
+  const sx = m.w / dw;
+  const sy = m.h / dh;
+  const sp = m.sparse;
+  for (let y = 0; y < dh; y++) {
+    const y0 = Math.min(m.h - 1, Math.floor(y * sy));
+    const y1 = Math.min(m.h - 1, Math.max(y0, Math.ceil((y + 1) * sy) - 1));
+    const by0 = sp ? Math.floor(y0 / sp.blockSize) : 0;
+    const by1 = sp ? Math.floor(y1 / sp.blockSize) : 0;
+    for (let x = 0; x < dw; x++) {
+      const dst = (y * dw + x) * 4;
+      const x0 = Math.min(m.w - 1, Math.floor(x * sx));
+      const x1 = Math.min(m.w - 1, Math.max(x0, Math.ceil((x + 1) * sx) - 1));
+      if (sp) {
+        const bx0 = Math.floor(x0 / sp.blockSize);
+        const bx1 = Math.floor(x1 / sp.blockSize);
+        let anyLit = false;
+        for (let byi = by0; byi <= by1 && !anyLit; byi++) {
+          const bRow = byi * sp.bx;
+          for (let bxi = bx0; bxi <= bx1; bxi++) {
+            if (sp.table[bRow + bxi] >= 0) { anyLit = true; break; }
+          }
+        }
+        if (!anyLit) {
+          rgba[dst + 3] = 255;
+          continue;
+        }
+      }
+      let mx = 0, sum = 0, n = 0;
+      for (let yy = y0; yy <= y1; yy++) {
+        for (let xx = x0; xx <= x1; xx++) {
+          const v = sampleNightByte(m, xx, yy);
+          if (v > mx) mx = v;
+          sum += v;
+          n++;
+        }
+      }
+      const v = n > 0 ? Math.round(0.6 * mx + 0.4 * (sum / n)) : 0;
+      rgba[dst] = v;
+      rgba[dst + 1] = v;
+      rgba[dst + 2] = v;
+      rgba[dst + 3] = 255;
+    }
+    if (y > 0 && (y & 63) === 0) await yieldFrame();
+  }
+  return rgba;
+}
+
 function buildNightTexture(m: NightLights): THREE.DataTexture {
   // 2048×1024, 칸 안 최댓값과 평균을 섞어 줄임 — 예전엔 900×450 에 4 칸마다 하나만 집어(최근접) 도시 불빛 점의 대부분이 빠졌고, 확대하면 불빛이 사라져 보였음.
   const dw = 2048;
   const dh = 1024;
-  const nativeRgba = nativeBuildNightTextureSync(m.w, m.h, dw, dh, m.data);
+  const nativeRgba = m.data.length > 0 ? nativeBuildNightTextureSync(m.w, m.h, dw, dh, m.data) : null;
   if (nativeRgba) return finishNightTexture(nativeRgba, dw, dh);
   const rgba = new Uint8Array(dw * dh * 4);
   const sx = m.w / dw;
@@ -361,8 +410,7 @@ function buildNightTexture(m: NightLights): THREE.DataTexture {
       const x1 = Math.min(m.w - 1, Math.max(x0, Math.ceil((x + 1) * sx) - 1));
       let mx = 0, sum = 0, n = 0;
       for (let yy = y0; yy <= y1; yy++) {
-        const row = yy * m.w;
-        for (let xx = x0; xx <= x1; xx++) { const v = m.data[row + xx]; if (v > mx) mx = v; sum += v; n++; }
+        for (let xx = x0; xx <= x1; xx++) { const v = sampleNightByte(m, xx, yy); if (v > mx) mx = v; sum += v; n++; }
       }
       const v = Math.round(0.6 * mx + 0.4 * (sum / n));
       const dst = (y * dw + x) * 4;

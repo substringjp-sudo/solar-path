@@ -40,6 +40,7 @@ import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import type { HeightSampler } from '../../utils/terrain/demPick';
 import { buildHorizonProfile } from '../../utils/terrain/horizon';
 import { ensureNightLightsForLocation, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasNightLightData } from '../../utils/buildings/cityLightMap';
 import { L3 } from '../../utils/ui/i18n';
 import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
 import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
@@ -547,7 +548,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           const cityField = nightPatch ?? (await nlFieldPromise);
           if (!active || !engineRef.current) return;
           const nl = getCachedNightLights();
-          const nightLights = nl && nl.data.length > 0 ? nl : null;
+          const nightLights = hasNightLightData(nl) ? nl : null;
           const { lights, lamps } = await buildFarLightsAndLampsAsync(res.tiles.values(), latDeg, lonDeg, {
             synthetic: nightLights || cityField
               ? { sample, eyeM, ground0, profile, nightLights, cityField }

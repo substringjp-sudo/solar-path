@@ -33,7 +33,7 @@ import { type SeaPlaneHandle } from '../../engine';
 import { type StarFieldHandle } from '../../engine';
 import { type MilkyWayHandle } from '../../engine';
 import { getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
-import { cityGlowDirection, cityLightField, estimateLightPollution, getPrehydratedCityLightField, getPrehydratedLightPollution, type CityLightField, type LightPollutionEstimate, type NightLights } from '../../utils/buildings/cityLightMap';
+import { cityGlowDirection, cityLightField, estimateLightPollution, getPrehydratedCityLightField, getPrehydratedLightPollution, hasNightLightData, type CityLightField, type LightPollutionEstimate, type NightLights } from '../../utils/buildings/cityLightMap';
 import type { VolumetricScene } from '../../engine';
 import { type ResolutionGovernor } from '../../utils/perf/volumetricGovernor';
 import { getVolumetricStatus } from '../../engine';
@@ -530,7 +530,7 @@ export function useSky3D0(c: C0) {
   const lightMapRef = useRef<NightLights | null>(null);
   const fullLightMap = (): NightLights | null => {
     const m = nightLightsRef.current;
-    return m && m.data.length > 0 ? m : lightMapRef.current;
+    return hasNightLightData(m) ? m : lightMapRef.current;
   };
   const lastCityPatchRef = useRef<{ field: TerrainFieldHandle; patch: Float32Array | null } | null>(null);
   const cachedCityFieldRef = useRef<{

@@ -1,5 +1,5 @@
 /**
- * cityLightMap.ts — 밤 불빛 지도(NASA Black Marble 2016, 0.1° 칸, `assets/nightlights/lights_01deg.png`, tools/nightlights/README.md)로
+ * cityLightMap.ts — 밤 불빛 지도(NASA Black Marble 2016, 0.1° 칸, `assets/nightlights/lights_v1.bin`, tools/nightlights/README.md)로
  * 관측점 둘레 도시 불빛의 방향·구름 반사 분포·별 광해 등급을 냅니다.
  *
  *  - azGain[36]: 방위 10° 칸마다 지평선 빛의 상대 세기(평균 1). 도시가 있는 쪽 지평선만 밝게.
@@ -10,9 +10,90 @@
  *  - pollution (0~1) · magLimit (3.0~6.5): Weber-Fechner 로그 감각으로 환산한 관측점 별 한계 등급·광해 계수.
  * 저장 값 v → 상대 밝기 L = (v/255)².
  */
-import { unzlibSync } from 'fflate';
+import { gunzipSync, unzlibSync } from 'fflate';
 
-export interface NightLights { w: number; h: number; data: Uint8Array }
+export interface SparseNightGrid {
+  w: number;
+  h: number;
+  blockSize: number;
+  bx: number;
+  by: number;
+  /** length = bx * by; -1 = 어두운 빈 블록, >=0 = blocks 내 블록 인덱스 */
+  table: Int32Array;
+  /** length = litCount * blockSize * blockSize */
+  blocks: Uint8Array;
+  litCount: number;
+}
+
+export interface NightLights {
+  w: number;
+  h: number;
+  /** 밀집(PNG/폴백) 버퍼 또는 스파스(NLB1) 사용 시 빈 배열 */
+  data: Uint8Array;
+  /** 고정 스파스 블록 바이너리(NLB1) 격자 */
+  sparse?: SparseNightGrid;
+}
+
+const NLB1_MAGIC = 0x31424c4e; // 'NLB1' (LE)
+
+/** 밤 불빛 지도가 실제 화소(밀집 또는 스파스)를 담고 있는지 반환합니다. */
+export function hasNightLightData(m: NightLights | null | undefined): m is NightLights {
+  if (!m) return false;
+  return Boolean((m.sparse && m.sparse.litCount > 0) || (m.data && m.data.length > 0));
+}
+
+/** 격자 좌표 (x, y) 의 8비트 밝기(0~255)를 O(1)로 읽습니다(스파스/밀집 공통). */
+export function sampleNightByte(m: NightLights, x: number, y: number): number {
+  const wx = ((x % m.w) + m.w) % m.w;
+  const wy = y < 0 ? 0 : y >= m.h ? m.h - 1 : y;
+  const sp = m.sparse;
+  if (sp) {
+    const bs = sp.blockSize;
+    const bi = Math.floor(wy / bs) * sp.bx + Math.floor(wx / bs);
+    const idx = sp.table[bi];
+    if (idx < 0) return 0;
+    return sp.blocks[idx * bs * bs + (wy % bs) * bs + (wx % bs)];
+  }
+  return m.data[wy * m.w + wx] ?? 0;
+}
+
+/** gzip 또는 raw `NLB1` 스파스 블록 바이너리를 `NightLights`로 복원합니다. */
+export function decodeNightLightsBin(bytes: Uint8Array): NightLights {
+  const raw =
+    bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
+      ? gunzipSync(bytes)
+      : bytes;
+  if (raw.byteLength < 16) throw new Error('NLB1: too short');
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (dv.getUint32(0, true) !== NLB1_MAGIC) throw new Error('NLB1: bad magic');
+  const version = dv.getUint16(4, true);
+  if (version !== 1) throw new Error(`NLB1: unsupported version ${version}`);
+  const blockSize = dv.getUint16(6, true);
+  const w = dv.getUint16(8, true);
+  const h = dv.getUint16(10, true);
+  const litCount = dv.getUint32(12, true);
+  const blockBytes = blockSize * blockSize;
+  const idsOff = 16;
+  const pixOff = idsOff + litCount * 4;
+  if (raw.byteLength < pixOff + litCount * blockBytes) {
+    throw new Error('NLB1: truncated payload');
+  }
+  const bx = Math.ceil(w / blockSize);
+  const by = Math.ceil(h / blockSize);
+  const table = new Int32Array(bx * by);
+  table.fill(-1);
+  for (let k = 0; k < litCount; k++) {
+    const bid = dv.getUint32(idsOff + k * 4, true);
+    if (bid < table.length) table[bid] = k;
+  }
+  const blocks = raw.subarray(pixOff, pixOff + litCount * blockBytes);
+  return {
+    w,
+    h,
+    data: new Uint8Array(0),
+    sparse: { w, h, blockSize, bx, by, table, blocks, litCount },
+  };
+}
 
 /** 표준 대도시 중심(서울/수도권 등)의 5km 가우스 흐림 땅 밝기 및 Walker 적분 기준치 */
 export const CITY_REF_LOCAL = 0.88;
@@ -64,9 +145,10 @@ export function decodeGrayPng(bytes: Uint8Array): NightLights {
 const R_KM = 6371;
 /** 위경도(°)의 상대 밝기 L(쌍선형). */
 export function lightAt(m: NightLights, lat: number, lon: number): number {
+  if (!hasNightLightData(m)) return 0;
   const fx = ((lon + 180) / 360) * m.w - 0.5, fy = ((90 - lat) / 180) * m.h - 0.5;
   const x0 = Math.floor(fx), y0 = Math.max(0, Math.min(m.h - 2, Math.floor(fy))), u = fx - x0, v = Math.min(1, Math.max(0, fy - y0));
-  const g = (x: number, y: number) => { const q = m.data[y * m.w + (((x % m.w) + m.w) % m.w)] / 255; return q * q; };
+  const g = (x: number, y: number) => { const q = sampleNightByte(m, x, y) / 255; return q * q; };
   return (g(x0, y0) * (1 - u) + g(x0 + 1, y0) * u) * (1 - v) + (g(x0, y0 + 1) * (1 - u) + g(x0 + 1, y0 + 1) * u) * v;
 }
 
@@ -232,7 +314,7 @@ function computeWalkerStats(m: NightLights, lat: number, lon: number): WalkerSta
 export function estimateLightPollution(m: NightLights, lat: number, lon: number): LightPollutionEstimate {
   const pre = getPrehydratedLightPollution(lat, lon);
   if (pre) return pre;
-  if (!m.data || m.data.length === 0) {
+  if (!hasNightLightData(m)) {
     return { local: 0, walker: 0, skyGlow: 0, pollution: 0, magLimit: 6.5 };
   }
   const { local, walker, skyGlow, pollution, magLimit } = computeWalkerStats(m, lat, lon);
@@ -243,7 +325,7 @@ export function cityLightField(m: NightLights, lat: number, lon: number, n = 48,
   const key = `${lat.toFixed(2)}|${lon.toFixed(2)}|${n}|${halfKm}`;
   const pre = prehydratedFieldCache.get(key);
   if (pre) return pre;
-  if (!m.data || m.data.length === 0) {
+  if (!hasNightLightData(m)) {
     return {
       azGain: new Float32Array(36).fill(1),
       patch: new Float32Array(n * n),

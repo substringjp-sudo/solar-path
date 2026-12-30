@@ -26,6 +26,7 @@ import { prefetchZoomNeighborBlocks } from '../../utils/terrain/satTileCache';
 import { createGlobalCloudUniforms, syncGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
 import { loadGlobalWindAtlasTexture, peekGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
 import { getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasNightLightData } from '../../utils/buildings/cityLightMap';
 import {
   REGIONAL_CLOUD_FRAG,
   REGIONAL_CLOUD_VERT,
@@ -290,9 +291,9 @@ export class SatelliteBridgeScene {
 
   private ensureNightLights(): void {
     const cached = getCachedNightLights();
-    if (cached && cached.data.length > 0) return;
+    if (hasNightLightData(cached)) return;
     void loadNightLights().then((nl) => {
-      if (this.disposed || !nl || nl.data.length === 0) return;
+      if (this.disposed || !hasNightLightData(nl)) return;
       updateGlobalMaskUrbanChannel(this.globalMaskTex);
       for (const s of this.allSlots()) refreshSlotUrbanChannel(s);
       this.requestRender();

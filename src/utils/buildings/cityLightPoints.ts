@@ -7,7 +7,7 @@
  * 눈에 닿는지는 정점 셰이더가 지구 곡률(수평선 거리)로 가릅니다.
  */
 import { lonLatToEastSouth } from './farBuildings';
-import { lightAt, type NightLights } from './cityLightMap';
+import { lightAt, sampleNightByte, type NightLights } from './cityLightMap';
 import { nativeBuildCityLightPointsAsync } from '../../../modules/native-bake';
 
 export interface CityLightPointData {
@@ -55,7 +55,7 @@ export function buildCityLightPoints(
     const lat = 90 - ((y + 0.5) / map.h) * 180;
     for (let x = col0; x <= col1; x++) {
       const xm = ((x % map.w) + map.w) % map.w;
-      const v = map.data[y * map.w + xm] / 255;
+      const v = sampleNightByte(map, xm, y) / 255;
       const L = v * v;
       if (L < minL) continue;
       const lon = (x + 0.5) / map.w * 360 - 180;
@@ -161,19 +161,21 @@ export async function buildCityLightPointsAsync(
     isCovered?: (eastM: number, southM: number) => boolean;
   } = {},
 ): Promise<CityLightPointData | null> {
-  const nativeRes = await nativeBuildCityLightPointsAsync({
-    mapW: map.w,
-    mapH: map.h,
-    mapData: map.data,
-    lat0,
-    lon0,
-    minDistKm: opts.minDistKm ?? 48,
-    maxDistKm: opts.maxDistKm,
-    maxPoints: opts.maxPoints ?? 22000,
-    minL: opts.minL,
-    occPts: opts.occPts ?? null,
-  });
-  if (nativeRes) return nativeRes;
+  if (map.data.length >= map.w * map.h) {
+    const nativeRes = await nativeBuildCityLightPointsAsync({
+      mapW: map.w,
+      mapH: map.h,
+      mapData: map.data,
+      lat0,
+      lon0,
+      minDistKm: opts.minDistKm ?? 48,
+      maxDistKm: opts.maxDistKm,
+      maxPoints: opts.maxPoints ?? 22000,
+      minL: opts.minL,
+      occPts: opts.occPts ?? null,
+    });
+    if (nativeRes) return nativeRes;
+  }
   if (opts.occPts && opts.occPts.length >= 2 && !opts.isCovered) {
     const occ = new Map<number, number>();
     for (let i = 0; i + 1 < opts.occPts.length; i += 2) {

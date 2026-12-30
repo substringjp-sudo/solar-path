@@ -36,7 +36,8 @@ import {
   type CityLightField,
   type NightLights,
 } from '../../utils/buildings/cityLightMap';
-import { ensureNightLightsForLocation } from '../../utils/buildings/nightLightsAsset';
+import { ensureNightLightsForLocation, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasCustomFarCityAt } from '../../utils/geo/geoTileRouter';
 import type { VolumetricScene } from '../../engine';
 import { autoExposure } from '../../engine';
 import type { MetarObs } from '../../utils/weather/metar';
@@ -425,7 +426,6 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   farLightLocKeyRef.current = lightLocKey;
   const cLat = center.lat;
   const cLng = center.lng;
-  const lightMap = fullLightMap();
   if ((farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) && farJumpDistM >= 4000) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
@@ -471,13 +471,17 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         }
       }
 
-      // DEM 도착 대기 동안 밤 불빛 지도 패치를 미리 병렬 시작해 직렬 지연을 제거합니다.
+      // DEM 도착 대기 동안 밤 불빛 지도(NLB1)·패치·FAR1 manifest를 병렬 사전 워밍해 직렬 지연을 제거합니다.
+      const lightMapPromise = fullLightMap() ? Promise.resolve(fullLightMap()) : loadNightLights().catch(() => null);
       const nightPatchPromise = ensureNightPatch(cLat, cLng).catch(() => null);
+      void hasCustomFarCityAt(cLat, cLng).catch(() => null);
       // 먼 땅 높이(60 km)가 오기 전에 타일을 고르면 가까운 자료 밖의 타일이 모두 '땅에 가림'으로 빠져 도시가 몇 km 에서 끊깁니다 — 올 때까지 기다립니다.
       // 저화질(도트) 모드는 먼 땅 높이를 받지 않으므로 기다리지 않습니다(저장도 안 함 — 보통 모드가 잘린 도시를 읽지 않게).
       const farDemWaitMs = (skySettingsRef.current.pixelArtRows ?? 0) > 0 ? 0 : FAR_DEM_WAIT_MS;
       const farDemReady = () => Boolean(demMaskPatchRef.current && blockCovers(demMaskPatchRef.current, cLat, cLng, 0, 0));
       for (let w = 0; w < farDemWaitMs && !farDemReady() && !ctl.signal.aborted; w += 80) await new Promise(r => setTimeout(r, 80));
+      if (ctl.signal.aborted || !buildingFieldRef.current || !rendererRef.current || !demPatchRef.current) return;
+      const lightMap = fullLightMap() ?? (await lightMapPromise);
       if (ctl.signal.aborted || !buildingFieldRef.current || !rendererRef.current || !demPatchRef.current) return;
       const planComplete = farDemReady();
       const patch = demPatchRef.current;
@@ -571,7 +575,15 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
       const nearExcludeM = nearBuildingDataRef.current ? (nearBuildingDataRef.current.detailEndM ?? BUILDING_RADIUS_M) : 0;
-      const promoted = await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearExcludeM);
+      let hasPromotableRings = farTilesRef.current.size > 0;
+      if (!hasPromotableRings) {
+        outer: for (const t of farLightTilesRef.current.values()) {
+          for (const p of t.picks) { if (p.item.ring.length >= 3) { hasPromotableRings = true; break outer; } }
+        }
+      }
+      const promoted = hasPromotableRings
+        ? await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearExcludeM)
+        : null;
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (promoted) applyPromoted(promoted);
       const nightPatch = await nightPatchPromise;   // 병렬로 미리 시작한 밤 불빛 패치 수거

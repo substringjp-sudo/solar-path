@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { setGlobeAsset, resetGlobeAssets, type GlobeAssetName } from './globeAssetStatus';
 import { perfMark } from '../../utils/perf/appPerf';
 import { getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
+import { hasNightLightData } from '../../utils/buildings/cityLightMap';
 import { GLOBE_VERT_EXAG } from './globeScale';
 import { computeEqToCamMatrix, createSpaceMilkyWay, createSpaceStarFieldAsync, updateSpacePlanets, type SpaceMilkyWayHandle, type SpaceStarFieldHandle } from './SpaceBackdropGL';
 import { peekGlobalWindAtlasTexture, loadGlobalWindAtlasTexture } from '../../utils/weather/globalWindCirculation';
@@ -626,7 +627,7 @@ export const EarthGlobeGL = React.memo(function EarthGlobeGL({
       }
     } else {
       const cached = getCachedNightLights();
-      const nl = (cached && cached.data.length > 0)
+      const nl = hasNightLightData(cached)
         ? cached
         : await loadNightLights().catch((e) => { setGlobeAsset('night', 'fail', String((e as Error)?.message ?? e).slice(0, 160)); return null; });
       if (nl) setGlobeAsset('night', matRef.current === mat ? 'ok' : 'dropped');

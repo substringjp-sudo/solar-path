@@ -344,38 +344,66 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
   const perTileCap = args.perTileCap ?? FAR_PER_TILE_CAP;
 
+  const waitIfPaused = async (maxWaitMs = 1500) => {
+    let waited = 0;
+    while (args.shouldPause?.() && !signal?.aborted && waited < maxWaitMs) {
+      await new Promise(r => setTimeout(r, 80));
+      waited += 80;
+    }
+  };
+
+  const withTileTimeout = async <T>(fn: (sig: AbortSignal) => Promise<T>, timeoutMs = 12000): Promise<T> => {
+    const tileCtl = new AbortController();
+    const onParentAbort = () => tileCtl.abort();
+    if (signal) {
+      if (signal.aborted) {
+        tileCtl.abort();
+      } else {
+        signal.addEventListener('abort', onParentAbort, { once: true });
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        fn(tileCtl.signal),
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => {
+            tileCtl.abort();
+            rej(new Error('far tile timeout'));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
+  };
+
   // 사전 베이킹된 원거리 야경빛/실루엣(FAR1) PMTiles가 등록된 권역이면 z=14 MVT 수십~백여 장 대신 z=12/13 FAR1을 먼저 사용합니다.
   if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {
     const farLayer = await hasCustomFarCityAt(lat, lon);
     if (farLayer && !signal?.aborted) {
       const farZ = farLayer.maxZoom;
       const farOuterM = args.outerM ?? FAR_OUTER_M;
-      const mPerDegLatF = 111320.0;
-      const mPerDegLonF = 111320.0 * Math.cos((lat * Math.PI) / 180);
-      const rawFarTiles = tileListForRadius(lat, lon, farOuterM, farZ).filter((tc) => {
-        if (!args.keepTile) return true;
-        const kt = args.keepTile;
-        const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
-        const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
-        const mLat = (nw.lat + se.lat) * 0.5;
-        const mLon = (nw.lon + se.lon) * 0.5;
-        return kt(mLat, mLon) || kt(nw.lat, nw.lon) || kt(nw.lat, se.lon) || kt(se.lat, nw.lon) || kt(se.lat, se.lon);
-      }).sort((a, b) => {
-        const ma = tilePointToLonLat(a.x, a.y, a.z, 0.5, 0.5, 1);
-        const mb = tilePointToLonLat(b.x, b.y, b.z, 0.5, 0.5, 1);
-        const da = Math.hypot((ma.lon - lon) * mPerDegLonF, (ma.lat - lat) * mPerDegLatF);
-        const db = Math.hypot((mb.lon - lon) * mPerDegLonF, (mb.lat - lat) * mPerDegLatF);
-        return da - db;
+      // 지평선 가림 + 빛지도 필터(keepTile)를 FAR1 타일 계획에도 적용해 산 뒤·어두운 타일 다운로드를 사전 차단합니다.
+      const farPlan = planFarTiles(profile, sample, lat, lon, {
+        zoom: farZ,
+        sector: args.sector,
+        outerM: farOuterM,
+        minVisibleDeg: args.minVisibleDeg,
+        keepTile: args.keepTile,
+        maxTiles: args.maxTiles ?? FAR_MAX_TILES,
       });
-      const farPlan: FarTilePlan = { tiles: rawFarTiles, considered: rawFarTiles.length, hidden: 0 };
+      const rawFarTiles = farPlan.tiles;
       const seq = ++farLoadSeq;
       const farKeyOf = (tc: TileCoord) => `far1:${tileKey(tc)}`;
+      const farDiskKeyOf = (tc: TileCoord) => `far1_v1_${tc.z}_${tc.x}_${tc.y}`;
       const farWanted = rawFarTiles.filter((t) => !tiles.has(farKeyOf(t)));
       const farReused = !args.forceRefresh ? farWanted.filter((t) => farDecoded.has(farKeyOf(t))) : [];
       for (const t of farReused) farDecoded.get(farKeyOf(t))!.load = seq;
       const farTodo = farReused.length ? farWanted.filter((t) => !farDecoded.has(farKeyOf(t))) : farWanted;
 
-      const pFar1 = perfBegin('원거리:FAR1전체', { total: rawFarTiles.length, todo: farTodo.length, reused: farReused.length });
+      const pFar1 = perfBegin('원거리:FAR1전체', { total: rawFarTiles.length, hidden: farPlan.hidden, todo: farTodo.length, reused: farReused.length });
       let fNext = 0;
       let fDone = 0;
       let fBytes = 0;
@@ -401,25 +429,40 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
 
       for (let i = 0; i < farReused.length && !signal?.aborted; i++) {
         applyFar1Decoded(farReused[i], farDecoded.get(farKeyOf(farReused[i]))!);
+        if (i % 8 === 7) await new Promise(r => setTimeout(r, 0));
       }
       if (farTodo.length) args.onProgress?.({ tilesDone: 0, tilesTotal: farTodo.length, bytes: 0 });
 
       const fConc = Math.max(1, Math.min(args.fetchConcurrency ?? args.concurrency ?? CONCURRENCY, Math.max(1, farTodo.length)));
       const fWorker = async () => {
         for (;;) {
+          await waitIfPaused();
           if (signal?.aborted) return;
           const idx = fNext++;
           if (idx >= farTodo.length) return;
           const tc = farTodo[idx];
           try {
-            const raw = await fetchCustomFarCityTile(tc.z, tc.x, tc.y, signal);
+            const diskKey = farDiskKeyOf(tc);
+            let raw: Uint8Array | null = !args.forceRefresh ? await readAuxBinaryCache(diskKey) : null;
+            const fromDisk = Boolean(raw && raw.byteLength > 0);
+            if (!fromDisk) {
+              raw = await withTileTimeout((sig) => fetchCustomFarCityTile(tc.z, tc.x, tc.y, sig), 10000);
+              if (raw && raw.byteLength > 0) {
+                writeAuxBinaryCache(diskKey, raw);
+              }
+            }
             if (!raw || raw.byteLength === 0) {
               fDone++;
               args.onProgress?.({ tilesDone: fDone, tilesTotal: farTodo.length, bytes: fBytes });
               continue;
             }
+            await waitIfPaused();
+            if (signal?.aborted) return;
             const tDec = Date.now();
-            const decoded = decodeFar1Tile(raw);
+            const unpacked = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b
+              ? ((await nativeGunzipAsync(raw)) ?? raw)
+              : raw;
+            const decoded = decodeFar1Tile(unpacked);
             fDecodeMs += Date.now() - tDec;
             if (decoded && !signal?.aborted) {
               const d = {
@@ -439,6 +482,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           }
           fDone++;
           args.onProgress?.({ tilesDone: fDone, tilesTotal: farTodo.length, bytes: fBytes });
+          await new Promise(r => setTimeout(r, 0));
         }
       };
       if (farTodo.length > 0) {
@@ -509,40 +553,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     keepTileResult(tc, d);
   };
 
-  const waitIfPaused = async (maxWaitMs = 1500) => {
-    let waited = 0;
-    while (args.shouldPause?.() && !signal?.aborted && waited < maxWaitMs) {
-      await new Promise(r => setTimeout(r, 80));
-      waited += 80;
-    }
-  };
 
-  const withTileTimeout = async <T>(fn: (sig: AbortSignal) => Promise<T>, timeoutMs = 12000): Promise<T> => {
-    const tileCtl = new AbortController();
-    const onParentAbort = () => tileCtl.abort();
-    if (signal) {
-      if (signal.aborted) {
-        tileCtl.abort();
-      } else {
-        signal.addEventListener('abort', onParentAbort, { once: true });
-      }
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        fn(tileCtl.signal),
-        new Promise<never>((_, rej) => {
-          timer = setTimeout(() => {
-            tileCtl.abort();
-            rej(new Error('far tile timeout'));
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', onParentAbort);
-    }
-  };
 
   for (let i = 0; i < reused.length && !signal?.aborted; i++) {
     keepTileResult(reused[i], farDecoded.get(decodedKey(reused[i]))!);
