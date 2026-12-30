@@ -296,6 +296,12 @@ export function glStage0(k: GK0) {
     terrainField.lampMesh.renderOrder = -0.47;
     scene.add(terrainField.lampMesh);
     assignLayer(terrainField.lampMesh, LAYER_MID);
+    // 숲 덮개: 지형보다 먼저 그려 가려진 땅의 칠을 아낌
+    for (const [m, layer] of [[terrainField.canopy.mesh, LAYER_MID], [terrainField.canopy.distMesh, LAYER_TERRAIN_DIST], [terrainField.canopy.litMesh, LAYER_TERRAIN_LIT]] as const) {
+      m.renderOrder = -0.485;
+      scene.add(m);
+      assignLayer(m, layer);
+    }
     terrainFieldRef.current = terrainField;
 
     // 원거리 적응형 지평선 실루엣 (52~400km, 도트 모드 3~400km) — TerrainField·SeaPlane 뒤, 하늘돔 앞.
@@ -431,6 +437,8 @@ export function glStage0(k: GK0) {
       { id: 'ter:lit', label: 'terrain:lit', object: terrainField.litMesh, camera, targetScene: scene, priority: 10 },
       { id: 'ter:dist', label: 'terrain:dist', object: terrainField.distMesh, camera, targetScene: scene, priority: 11 },
       { id: 'ter:mesh', label: 'terrain:mesh', object: terrainField.mesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:canopyLit', label: 'terrain:canopyLit', object: terrainField.canopy.litMesh, camera, targetScene: scene, priority: 12 },
+      { id: 'ter:canopy', label: 'terrain:canopy', object: terrainField.canopy.mesh, camera, targetScene: scene, priority: 13 },
       { id: 'ter:lamp', label: 'terrain:lamp', object: terrainField.lampMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:lit', label: 'farHorizon:lit', object: farHorizonField.litMesh, camera, targetScene: scene, priority: 13 },
       { id: 'farh:dist', label: 'farHorizon:dist', object: farHorizonField.distMesh, camera, targetScene: scene, priority: 13 },

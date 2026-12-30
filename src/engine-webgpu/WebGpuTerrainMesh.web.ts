@@ -6,6 +6,9 @@
  * 씬 좌표 규약: +X = 동(East), +Z = 남(South, -Z = 북).
  */
 
+import { pushVisibleSectors, sortGridBySector, type ViewWedge } from '../utils/terrain/viewCells';
+import type { MinimalGPURenderPassEncoder } from './webgpuTypes';
+
 export interface RadialTerrainMeshData {
   /** (eastM, southM) 쌍의 인터리브 정점 배열 */
   positionsXZ: Float32Array;
@@ -74,10 +77,18 @@ export function buildRadialTerrainMesh(
     }
   }
 
+  indices.set(sortGridBySector(indices.subarray(sectors * 3), sectors), sectors * 3);
   return {
     positionsXZ,
     indices,
     vertexCount,
     indexCount: indices.length,
   };
+}
+
+/** 가운데 부채꼴과 보이는 방위의 조각만 그립니다. */
+export function drawRadialMesh(pass: MinimalGPURenderPassEncoder, indexCount: number, sectors: number, wedge: ViewWedge): void {
+  const fan = sectors * 3, grid = indexCount - fan, ranges = [0, fan];
+  pushVisibleSectors(grid, sectors, 0, grid / (sectors * 6), wedge, ranges, fan);
+  for (let i = 0; i < ranges.length; i += 2) pass.drawIndexed(ranges[i + 1], 1, ranges[i], 0, 0);
 }

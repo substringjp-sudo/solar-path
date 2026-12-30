@@ -43,6 +43,7 @@ export function glStage4(k: GK4) {
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
+      if (terrainFieldRef.current) (terrainFieldRef.current.canopy.mesh.material as THREE.ShaderMaterial).colorWrite = !surfaceByVol;
       if (buildingFieldRef.current) {
         (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !surfaceByVol;
         const bU = buildingFieldRef.current.material.uniforms;

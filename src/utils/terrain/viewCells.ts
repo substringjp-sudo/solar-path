@@ -193,3 +193,26 @@ export function* sortTrianglesByCell(indices: Uint32Array, vertices: Float32Arra
   }
   return { indices: out, cells };
 }
+
+/** 눈을 가운데 둔 동심원 격자의 방위 조각 수 */
+const SECTORS = 32;
+
+/** 고리 → 살 차례인 동심원 격자 색인을 조각 → 고리 → 살 차례로 다시 놓습니다(살 수는 SECTORS 의 배수). */
+export function sortGridBySector(indices: Uint32Array, spokes: number): Uint32Array {
+  const k = (spokes / SECTORS) * 6, rings = indices.length / (spokes * 6), out = new Uint32Array(indices.length);
+  for (let s = 0, o = 0; s < SECTORS; s++) for (let r = 0; r < rings; r++, o += k) out.set(indices.subarray(r * spokes * 6 + s * k, r * spokes * 6 + (s + 1) * k), o);
+  return out;
+}
+
+/** `sortGridBySector` 격자에서 고리 [r0, r1) 의 보이는 조각을 이어 붙입니다. indexCount = 격자 전체 색인 수, base = 구간에 더할 값. */
+export function pushVisibleSectors(indexCount: number, spokes: number, r0: number, r1: number, w: ViewWedge, out: number[], base = 0): void {
+  const per = indexCount / SECTORS, k = (spokes / SECTORS) * 6, step = (Math.PI * 2) / SECTORS;
+  for (let s = 0; s < SECTORS; s++) {
+    if (w) {
+      const a = s * step, b = a + step, ax = Math.sin(a), az = -Math.cos(a), bx = Math.sin(b), bz = -Math.cos(b);
+      if ((ax * w[0] + az * w[1] < 0 && bx * w[0] + bz * w[1] < 0) || (ax * w[2] + az * w[3] < 0 && bx * w[2] + bz * w[3] < 0)) continue;
+    }
+    const at = base + s * per + r0 * k, n = (r1 - r0) * k, e = out.length - 2;
+    if (e >= 0 && out[e] + out[e + 1] === at) out[e + 1] += n; else out.push(at, n);
+  }
+}

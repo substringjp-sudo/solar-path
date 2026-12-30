@@ -25,7 +25,8 @@ import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
 import { buildingCells, chunkCells, pushVisibleCells, viewWedge, type ViewCells, type ViewWedge } from '../utils/terrain/viewCells';
 import { PIT_VEC4S } from '../utils/buildings/roadPits';
 import { WebGpuStreetLamps } from './WebGpuStreetLamps.web';
-import { buildRadialTerrainMesh } from './WebGpuTerrainMesh.web';
+import { WebGpuCanopy } from './WebGpuCanopy.web';
+import { buildRadialTerrainMesh, drawRadialMesh } from './WebGpuTerrainMesh.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_SHADER_STAGE,
@@ -50,6 +51,7 @@ const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
 const BLD_SHADOW_UNIFORM_FLOATS = 8;
 const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
 import { BUILDING_HEIGHT_HALF_M } from '../utils/buildings/buildingTiles';
+const TERRAIN_SPOKES = 160;
 const BLD_HEIGHT_SIZE = 512;
 const BLD_HEIGHT_HALF_M = BUILDING_HEIGHT_HALF_M;
 const NATURE_ATLAS_HEIGHT = NATURE_SIZE * NATURE_LEVELS.length;
@@ -289,6 +291,7 @@ export interface WorldFrameParams {
   dpr: number;
   /** [aridity, tropical, boreal, treelineM] */
   biomeMeta: readonly [number, number, number, number];
+  season: { seasonPhase: number; temperateFactor: number };
   /** [korea, japan, europe, naGlobal] 권역별 지붕 가중치 (합=1) */
   roofRegion: readonly [number, number, number, number];
 }
@@ -347,6 +350,7 @@ export class WebGpuSceneWorld {
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
   private readonly roads: WebGpuRoads;
+  private readonly canopy: WebGpuCanopy;
   private readonly streetLamps: WebGpuStreetLamps;
   private lampEyeHeightM = 0;
   private lampGlow = 0;
@@ -386,7 +390,7 @@ export class WebGpuSceneWorld {
     this.cloudHalfPlaceholderView = this.cloudHalfPlaceholderTex.createView();
 
     // 동심원 지형 메쉬 업로드
-    const mesh = buildRadialTerrainMesh(160, 110, 65000);
+    const mesh = buildRadialTerrainMesh(TERRAIN_SPOKES, 110, 65000);
     this.terrainIndexCount = mesh.indexCount;
     this.terrainVb = device.createBuffer({
       label: 'ForeScape.TerrainRadialVB',
@@ -459,6 +463,7 @@ export class WebGpuSceneWorld {
     });
 
     this.roads = new WebGpuRoads(device, format, terrainPipelineLayout);
+    this.canopy = new WebGpuCanopy(device, format, this.bindGroupLayout, this.terrainExtraUniformBuffer);
 
     // 1) 지형 + 해수면 + 하천 + 근거리 도로 파이프라인
     const terrainModule = device.createShaderModule({
@@ -713,6 +718,7 @@ export class WebGpuSceneWorld {
     const prevNature = this.natureTex;
 
     if (!mask || mask.size <= 0) {
+      this.canopy.setMask(null, null);
       this.urbanTex = createPlaceholderTexture(this.device, 0, 0, 0, 255, 'ForeScape.UrbanPlaceholder');
       this.paveTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.PavePlaceholder');
       this.landcoverTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.LandcoverPlaceholder');
@@ -811,6 +817,7 @@ export class WebGpuSceneWorld {
     };
     this.rebuildBindGroup();
     this.rebuildTerrainBindGroup();
+    this.canopy.setMask(mask, natureValid ? this.natureTex : null);
 
     try { prevUrban.destroy(); } catch { /* ignore */ }
     try { prevPave.destroy(); } catch { /* ignore */ }
@@ -1052,6 +1059,8 @@ export class WebGpuSceneWorld {
     te[9] = params.biomeMeta[1];
     te[10] = params.biomeMeta[2];
     te[11] = params.biomeMeta[3];
+    te[13] = params.season.seasonPhase;
+    te[14] = params.season.temperateFactor;
     this.device.queue.writeBuffer(this.terrainExtraUniformBuffer, 0, te);
 
     const bs = this.buildingShadowData;
@@ -1071,12 +1080,13 @@ export class WebGpuSceneWorld {
 
     // 1) DEM 지형 + 해수면 + 내륙 하천 + 근거리 도로/인도
     if (this.hasDem()) {
+      this.canopy.encode(pass, this.worldBindGroup, this.wedge);   // 숲 덮개를 먼저 — 가려진 땅의 칠을 아낌
       pass.setPipeline(this.terrainPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.terrainBindGroup);
       pass.setVertexBuffer(0, this.terrainVb);
       pass.setIndexBuffer(this.terrainIb, 'uint32');
-      pass.drawIndexed(this.terrainIndexCount, 1, 0, 0, 0);
+      drawRadialMesh(pass, this.terrainIndexCount, TERRAIN_SPOKES, this.wedge);
       this.roads.encode(pass, this.worldBindGroup, this.terrainBindGroup, this.wedge);
     }
 
@@ -1147,6 +1157,7 @@ export class WebGpuSceneWorld {
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();
     this.roads.dispose();
+    this.canopy.dispose();
     this.streetLamps.dispose();
     try { this.terrainVb.destroy(); } catch { /* ignore */ }
     try { this.terrainIb.destroy(); } catch { /* ignore */ }

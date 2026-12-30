@@ -48,13 +48,14 @@ export function useSky3D4(c: C4) {
   const syncRoads = useCallback((lat: number, lng: number) => {
     roadsRef.current ??= new RoadMeshLoader(mvtBridgeLoader, (road) => {
       terrainFieldRef.current?.setRoads(road);
+      urbanSerialRef.current += 1;   // 저장해 둔 땅 그림(terrainPassKey)을 버리게
       sceneDirtyRef.current = true;
       requestRender(6);
     });
     const patch = demPatchRef.current, cover = bldCoverRef.current;
     const solved = patch && cover && patch.flattenedBy === cover.cover && cover.lat === lat && cover.lng === lng;
     roadsRef.current.update(lat, lng, solved ? patch.solidRoads : null, urbanApronsRef.current);
-  }, [terrainFieldRef, demPatchRef, bldCoverRef, sceneDirtyRef, requestRender]);
+  }, [terrainFieldRef, demPatchRef, bldCoverRef, urbanSerialRef, sceneDirtyRef, requestRender]);
   const obsElevM = sim?.terrain?.observerElevation ?? 0;
   useEffect(() => {
     const dip = seaHorizonDipDeg(obsElevM);
@@ -399,7 +400,7 @@ export function useSky3D4(c: C4) {
             if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
           urbanApronsRef.current = apronInputFromUrbanMask(mask);
-          terrainFieldRef.current.setUrbanMask(mask);
+          terrainFieldRef.current.setUrbanMask(mask, () => { urbanSerialRef.current += 1; sceneDirtyRef.current = true; requestRender(6); });
           syncRoads(maskLat, maskLng);
           buildingFieldRef.current?.setStreetProps(mask, maskLat, maskLng);
           buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);

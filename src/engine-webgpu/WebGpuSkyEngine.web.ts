@@ -11,6 +11,7 @@ import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
+import { computeSeason } from '../engine/terrain/surfaceClimate';
 import { computeBiomeProfile } from '../engine/terrain/biomeProfile';
 import { smoothstep01 } from '../utils/math';
 import type { HazeInput } from '../engine/volumetric/hazeTypes';
@@ -440,6 +441,7 @@ export class WebGpuSkyEngine {
         const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
         return [b.aridity, b.tropical, b.boreal, treelineM] as const;
       })(),
+      season: computeSeason(new Date(input.dateMs), input.latitudeDeg),
       roofRegion: computeRoofRegion(input.latitudeDeg, input.longitudeDeg),
     });
 

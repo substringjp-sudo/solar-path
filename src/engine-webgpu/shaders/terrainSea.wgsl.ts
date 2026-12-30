@@ -13,6 +13,7 @@ import { PIT_VEC4S, PIT_WGSL } from '../../utils/buildings/roadPits';
 import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { FOREST_PALETTE_WGSL, FOREST_WGSL_GAIN } from '../../engine/scene/forestPaletteGlsl';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
@@ -24,10 +25,7 @@ const INV_MIN_CLOUD_T = (1 - OPTICS_RATIOS.surface.minGlobalCloudTrans).toFixed(
 const NAT_EDGE = (0.5 / NATURE_SIZE).toFixed(6);
 const [NAT_L0, NAT_L1, NAT_L2] = NATURE_LEVELS.map((l) => l.halfM.toFixed(1));
 
-export const TERRAIN_SEA_WGSL = /* wgsl */ `
-${WORLD_COMMON_WGSL}
-
-struct TerrainExtraUniforms {
+export const TERRAIN_EXTRA_WGSL = /* wgsl */ `struct TerrainExtraUniforms {
   // x: landcoverHalfM (3200.0), y: mvtLandcoverValid (0/1), z: natureAtlasValid (0/1), w: natureSize (512.0)
   landcoverMeta: vec4<f32>,
   // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: cloudHalfValid (0/1)
@@ -35,10 +33,33 @@ struct TerrainExtraUniforms {
   // x: aridity, y: tropical, z: boreal, w: treelineM
   biomeMeta: vec4<f32>,
   // 지하차도 구덩이(roadMask.ts PitList)
-  pitReach: vec4<f32>,
+  pitReach: vec4<f32>,   // y 계절 위상(0..1) · z 온대 정도(surfaceClimate.ts 와 같은 값)
   pits: array<vec4<f32>, ${PIT_VEC4S}>,
 };
 
+`;
+export const WGSL_VALUE_NOISE = /* wgsl */ `fn hash21(p: vec2<f32>) -> f32 {
+  var q = fract(p * vec2<f32>(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+fn valueNoise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`;
+
+export const TERRAIN_SEA_WGSL = /* wgsl */ `
+${WORLD_COMMON_WGSL}
+
+${TERRAIN_EXTRA_WGSL}
 @group(1) @binding(0) var<uniform> terrainExtra: TerrainExtraUniforms;
 ${PIT_WGSL}
 @group(1) @binding(1) var landcoverTex: texture_2d<f32>;
@@ -243,22 +264,8 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   return out;
 }
 
-fn hash21(p: vec2<f32>) -> f32 {
-  var q = fract(p * vec2<f32>(123.34, 456.21));
-  q += dot(q, q + 45.32);
-  return fract(q.x * q.y);
-}
-
-fn valueNoise2(p: vec2<f32>) -> f32 {
-  let i = floor(p);
-  let f = fract(p);
-  let u = f * f * (3.0 - 2.0 * f);
-  let a = hash21(i);
-  let b = hash21(i + vec2<f32>(1.0, 0.0));
-  let c = hash21(i + vec2<f32>(0.0, 1.0));
-  let d = hash21(i + vec2<f32>(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
+${WGSL_VALUE_NOISE}
+${FOREST_PALETTE_WGSL}
 
 fn terrainNormalMacro(groundXZ: vec2<f32>, distM: f32) -> vec3<f32> {
   // 근거리 능선·계곡 해상도를 살리고 원거리에서는 점진적으로 넓혀 앨리어싱 방지
@@ -585,7 +592,11 @@ fn computeLandcoverAlbedo(
       canopyStipple = mix(canopyStipple, clump, farGain * 0.65);
     }
   }
-  var forestCol = mix(vec3<f32>(0.048, 0.082, 0.044), vec3<f32>(0.072, 0.112, 0.056), standN);
+  var forestCol = vec3<f32>(0.0);
+  if (forestW > 0.01) {
+    forestCol = forestStandColor(groundXZ, elevM, terrainExtra.pitReach.y, terrainExtra.pitReach.z,
+                                 vec4<f32>(biomeArid, 0.0, terrainExtra.biomeMeta.y, terrainExtra.biomeMeta.z)) * (${FOREST_WGSL_GAIN} * (0.88 + 0.24 * standN));
+  }
   forestCol *= (0.86 + 0.28 * canopyStipple) * (0.93 + 0.14 * macroVar) * farClumpAo;
 
   // B) 초원·공원·습지(Grass/Meadow/Wetland): 부드러운 풀밭 군락 + 미시 잔디 결

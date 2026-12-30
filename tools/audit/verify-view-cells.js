@@ -7,7 +7,7 @@ let bad = 0;
 const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m ? ` — ${m}` : ''}`); } catch (e) { bad++; console.log(`FAIL ${name} — ${String(e.message).split('\n')[0]}`); } };
 const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cells-')), 'm.cjs');
 execFileSync('npx', ['esbuild', `${ROOT}/src/utils/terrain/viewCells.ts`, '--bundle', '--format=cjs', '--platform=node', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
-const { sortTrianglesByCell, buildingCells, chunkCells, cellKeyOf, viewWedge, pushVisibleCells } = require(out);
+const { sortTrianglesByCell, buildingCells, chunkCells, cellKeyOf, viewWedge, pushVisibleCells, sortGridBySector, pushVisibleSectors } = require(out);
 let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const D = Math.PI / 180;
@@ -45,4 +45,16 @@ check('건물: 화면 안의 정점은 모두, 한 번씩만', sweep(bCells, idx
 check('도로(색인): 화면 안의 정점은 모두, 한 번씩만', sweep(sorted.cells, sorted.indices));
 check('상판 조각: 화면 안의 정점은 모두, 한 번씩만', sweep(chunkCells(P, 0, nV), idx));
 check('정렬해도 삼각형이 그대로', () => { const key = (a) => Array.from({ length: a.length / 3 }, (_, t) => `${a[3 * t]},${a[3 * t + 1]},${a[3 * t + 2]}`).sort().join('|'); assert.equal(key(sorted.indices), key(idx)); });
+check('땅 격자: 보이는 방위의 조각은 모두, 한 번씩만', () => {
+  const S = 160, R = 20, g = new Uint32Array(S * R * 6), dirOf = (v) => { const a = ((v % S) / S) * 2 * Math.PI, d = 2 * 1.5 ** Math.floor(v / S); return [Math.sin(a) * d, -Math.cos(a) * d]; };
+  for (let r = 0, o = 0; r < R; r++) for (let s = 0; s < S; s++) { const a = r * S + s, b = r * S + ((s + 1) % S); for (const v of [a, a + S, b, b, a + S, b + S]) g[o++] = v; }
+  const m = sortGridBySector(g, S), tri = (a) => Array.from({ length: a.length / 3 }, (_, t) => a.slice(3 * t, 3 * t + 3).join()).sort().join('|');
+  assert.equal(tri(m), tri(g));
+  for (let q = 0; q < 1500; q++) {
+    const c = camera(), o = [], hit = new Uint8Array(m.length), h = (rnd() - 0.7) * 200;
+    pushVisibleSectors(m.length, S, 3, R, c.w, o);
+    for (let i = 0; i < o.length; i += 2) for (let v = o[i]; v < o[i] + o[i + 1]; v++) { assert.equal(hit[v], 0, '두 번 그림'); hit[v] = 1; assert(Math.floor(Math.min(...m.slice(v - (v % 6), v - (v % 6) + 6)) / S) >= 3, '고리 밖'); }
+    for (let v = 0; v < m.length; v++) if (!hit[v]) { const u = v - (v % 6); if (Math.floor(m[u] / S) < 3) continue; const [x, z] = dirOf(m[v]); assert(!seen(c, [x, h, z]), '화면 안의 정점이 빠짐'); }
+  }
+});
 process.exit(bad ? 1 : 0);

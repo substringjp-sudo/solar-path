@@ -23,16 +23,21 @@ export interface SurfaceClimate {
   biome: BiomeProfile;
 }
 
+/** 계절 위상(0 = 1월 1일, 남반구는 반년 밀림)과 사계절이 뚜렷한 정도(0..1). */
+export function computeSeason(date: Date, latitude: number): { seasonPhase: number; temperateFactor: number } {
+  const dayOfYear = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86_400_000;
+  return {
+    seasonPhase: (((dayOfYear / 365.25) + (latitude < 0 ? 0.5 : 0)) % 1 + 1) % 1,
+    temperateFactor: Math.max(0, Math.min(1, (Math.abs(latitude) - 18) / 20)),
+  };
+}
+
 export function computeSurfaceClimate(a: { date: Date; latitude: number; longitude: number; obsElevM: number; obs: SnowArgs['obs']; metar?: (NonNullable<SnowArgs['metar']> & { timeMs?: number }) | null }): SurfaceClimate {
   // 지금 보고를 다른 시각의 땅에 쓰지 않게 — 보고 시각에서 멀면(4 시간) 예보만.
   const metar = a.metar && metarTimeWeight((a.date.getTime() - (a.metar.timeMs ?? a.date.getTime())) / 60_000) > 0 ? a.metar : null;
   const snow = computeSeasonalSnowState({ date: a.date, latitude: a.latitude, longitude: a.longitude, obsElevM: a.obsElevM, obs: a.obs, metar });
   const rainWetness = computeSurfaceRainWetness({ obs: a.obs, metar, snowCover: snow.snowCover });
-  const startOfYear = Date.UTC(a.date.getUTCFullYear(), 0, 1);
-  const dayOfYear = (a.date.getTime() - startOfYear) / 86_400_000;
-  const seasonPhase = (((dayOfYear / 365.25) + (a.latitude < 0 ? 0.5 : 0)) % 1 + 1) % 1;
-  const temperateFactor = Math.max(0, Math.min(1, (Math.abs(a.latitude) - 18) / 20));
-  return { snow, rainWetness, seasonPhase, temperateFactor, biome: computeBiomeProfile(a.latitude, a.longitude) };
+  return { snow, rainWetness, ...computeSeason(a.date, a.latitude), biome: computeBiomeProfile(a.latitude, a.longitude) };
 }
 
 /** uniform 묶음에 지표 상태를 씁니다(없는 uniform 은 건너뜀). */

@@ -4,6 +4,7 @@
 
 | 문제 | 상태 | 쪽 |
 |---|---|---|
+| 숲 덮개(2026-12-30) 뒤 확인(새 앱 빌드 필요): 폰에서 모양 · 회전 프레임 · 발열. 서울 남산에서만 화면 확인, 다른 지역 미확인. WebGPU 는 숲 때문에 멈춘 화면 13 % 느려짐(보이는 쪽만 그리기 전 값) | 확인 대기 | [지형](terrain-ground.md) |
 | 보이는 쪽만 그리기(2026-12-30) 뒤 확인(새 앱 빌드 필요): 폰에서 회전 프레임, 위성 버튼 · 줌 중 건물이 비지 않는지 | 확인 대기 | [성능](performance.md) |
 | WebGL 시험 페이지에서 처음 불러올 때 N서울타워(먼 랜드마크)나 땅 종류가 가끔 빠짐. 땅 종류는 `landcoverTiles.ts` 의 8초 제한이 의심됨 | 열림(2026-12-30) | [지형](terrain-ground.md) |
 | `stage-esm.js` 가 멈춤: 앱 소스가 `src` 밖(`modules/` · `tools/`)을 불러와 tsc 출력 자리가 `.harness/esmbuild/src/…` 로 바뀜. 그래서 `verify-sandbox-dials` · `verify-zoom-continuum` · `verify-globe-transition` 은 낡은 사본을 읽음(고도 식은 `verify-altitude-stage` 가 새 소스로 봄) | 열림 | [하네스](harness-verification.md) |

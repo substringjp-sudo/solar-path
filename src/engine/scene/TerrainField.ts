@@ -48,7 +48,7 @@ import { NEAR_GROUND_ROWS } from '../../utils/buildings/nearGround';
 import { PIT_VEC4S } from '../../utils/buildings/roadPits';
 import { maskNearBuildingPaveChannel } from '../../utils/buildings/buildingAprons';
 import { ROAD_FLOATS, type RoadMesh } from '../../utils/buildings/roadSurfaceMesh';
-import { pushVisibleCells, type ViewCells } from '../../utils/terrain/viewCells';
+import { pushVisibleCells, pushVisibleSectors, sortGridBySector, type ViewCells } from '../../utils/terrain/viewCells';
 import { drawVisibleRanges } from './viewCulling';
 import { createTerrainBaker } from '../terrain/TerrainBaker';
 import {
@@ -107,6 +107,7 @@ export const FAR_FIELD_RINGS = 96;
 import {
   FIELD_VERT, FIELD_FRAG, FIELD_VERT_WEB, FIELD_VERT_WEB_DIST, FIELD_FRAG_DIST, FIELD_FRAG_MAIN_LITE, SUN_RIDGE_DECODE_GLSL,
 } from './TerrainFieldShaders';
+import { createCanopyShell, type CanopyShell } from './terrainCanopyShell';
 export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 
 export const VOLUMETRIC_TERRAIN_ALBEDO = { r: 0.048, g: 0.065, b: 0.048 };
@@ -189,6 +190,8 @@ export interface TerrainFieldHandle {
   litMesh: THREE.Mesh;
   /** 2026-11-18 가로등 빛 웅덩이(더하기). 부르는 쪽이 씬의 LAYER_MID 에 넣습니다. */
   lampMesh: THREE.Mesh;
+  /** 숲 덮개(terrainCanopyShell.ts) — 화면 · 거리 판 · 빛 판. */
+  canopy: CanopyShell;
   /** 가로등 밝기(0 = 낮·끔). 0 이면 메시를 숨깁니다. */
   setLampGlow: (glow: number) => void;
   /** §대기통합2 지형 공기원근을 Bruneton LUT 에서 구운 표(terrainAerialLut)로. tex=null 이거나 on=false 면 옛 식(A/B). */
@@ -212,8 +215,8 @@ export interface TerrainFieldHandle {
    * 패치가 아직 없으면 아무것도 안 합니다. 연속 이동 조이스틱이 프레임마다 부릅니다.
    */
   setObserver: (lat: number, lon: number) => void;
-  /** 도시·거주지 토지이용(MVT) 마스크를 적용합니다. null 이면 끄고 uFarUrban 으로 물러납니다. */
-  setUrbanMask: (mask: UrbanMaskResult | null) => void;
+  /** 도시·거주지 토지이용(MVT) 마스크를 적용합니다. null 이면 끄고 uFarUrban 으로 물러납니다. onCanopy = 숲 덮개가 나중에 다 구워졌을 때(다시 그려야 보임) */
+  setUrbanMask: (mask: UrbanMaskResult | null, onCanopy?: () => void) => void;
   /** 도시·도로 마스크 중심 대비 눈 오프셋(동, 남 m)을 맞춥니다. */
   setUrbanEyeOffset?: (eastM: number, southM: number) => void;
   /** 건물 및 고가도로·교각 높이맵 텍스처(지상 그림자 레이마칭용)와 반폭(m)을 전달합니다. */
@@ -502,11 +505,12 @@ export function createTerrainField(opts: {
   syncEyeGround();
 
   let roadCells: ViewCells | null = null;
-  const gridCount = mesh.geometry.getIndex()!.count;
+  const gridIndex = mesh.geometry.getIndex()!, gridCount = gridIndex.count, spokes = opts.spokes ?? FIELD_SPOKES;
+  (gridIndex.array as Uint32Array).set(sortGridBySector(gridIndex.array as Uint32Array, spokes));
   for (const m of [mesh, distMesh, litMesh, lampMesh]) {
     drawVisibleRanges(m, (w, out) => {
       const o = material.uniforms.uUrbanEyeOffset.value as THREE.Vector2;
-      out.push(0, gridCount);
+      pushVisibleSectors(gridCount, spokes, 0, gridCount / (spokes * 6), w, out);
       if (roadCells) pushVisibleCells(roadCells, w, o.x, o.y, gridCount, out);
     });
   }
@@ -519,9 +523,11 @@ export function createTerrainField(opts: {
     roadCells = road?.cells ?? null;
   };
   setRoads(null);
+  const canopy = createCanopyShell(gridGeo, spokes, material.uniforms);
 
   return {
     setRoads,
+    canopy,
     mesh,
     distMesh,
     litMesh,
@@ -578,7 +584,8 @@ export function createTerrainField(opts: {
       }
       syncEyeGround();
     },
-    setUrbanMask: (mask) => {
+    setUrbanMask: (mask, onCanopy) => {
+      canopy.setMask(mask, onCanopy);
       if (!mask) {
         material.uniforms.uUrbanTex.value = emptyUrbanTex;
         material.uniforms.uUrbanValid.value = 0;
@@ -820,6 +827,7 @@ export function createTerrainField(opts: {
       distMaterial.dispose();
       litMaterial.dispose();
       lampMaterial.dispose();
+      canopy.dispose();
       baker.dispose();
       emptyUrbanTex.dispose();
       activeUrbanTex?.dispose();
@@ -881,6 +889,7 @@ export function updateTerrainFieldEye(
     handle.litMesh.position.copy(camera.position);
     handle.litMesh.visible = handle.mesh.visible;
   }
+  handle.canopy?.follow(camera, handle.mesh.visible);
   if (handle.lampMesh) {
     handle.lampMesh.position.copy(camera.position);
     handle.lampMesh.visible = handle.mesh.visible && !!handle.lampMesh.userData.glowOn;
