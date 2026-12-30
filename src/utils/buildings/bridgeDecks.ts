@@ -8,6 +8,7 @@
  * - 높이는 CPU 에서 재지 않습니다. 정점마다 `aDeckAB`/`aDeckT` 를 주면 정점 셰이더(`DECK_ELEV_GLSL`)가 지형 높이를 읽습니다.
  */
 import * as THREE from 'three';
+import { ROAD_GLSL_COLOR } from '../../engine/scene/roadPalette';
 import { splitAtCrossings, type GroundRoadEdge } from './roadGraph';
 import {
   decodeRdn1Tile,
@@ -17,7 +18,7 @@ import {
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
-import { ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
+import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
 import { buildRoadGraphDeckMesh } from './roadGraphMesh';
 
 export interface BridgeMvtLoader {
@@ -1454,7 +1455,7 @@ export const DECK_MATERIAL_GLSL = /* glsl */ `
     outMatAlb = vec3(0.15, 0.148, 0.142);
     if (n.y > 0.5 && vWallCoord.z > 0.1) {
       float dkCode = floor(vWallCoord.w + 0.5), dkHalf = vWallCoord.z, dkX = vWallCoord.x, dkA = abs(dkX);
-      float dkLanes = mod(dkCode, 8.0);
+      float dkLaneBits = mod(dkCode, 8.0), dkLanes = ${LANES_OF_FIELD.glsl('dkLaneBits')};
       bool dkJoin = mod(floor(dkCode / (dkX < 0.0 ? 8.0 : 16.0)), 2.0) > 0.5;
       bool dkOneway = mod(floor(dkCode / 32.0), 2.0) > 0.5, dkYellow = mod(floor(dkCode / 64.0), 2.0) > 0.5;
       bool dkRail = mod(floor(dkCode / 512.0), 2.0) > 0.5;
@@ -1475,20 +1476,19 @@ export const DECK_MATERIAL_GLSL = /* glsl */ `
       }
       float dkWalk = dkJoin ? 0.0 : smoothstep(dkHalf - 0.5 * dkPx, dkHalf + 0.5 * dkPx, dkA);
       float dkEdge = dkJoin ? 0.0 : clamp((0.45 + dkPx * 0.5 - abs(dkA - dkHalf - 0.2)) / dkPx, 0.0, 1.0);
-      outMatAlb = mix(vec3(0.046, 0.047, 0.050), vec3(0.110, 0.108, 0.104), dkWalk);
+      outMatAlb = mix(${ROAD_GLSL_COLOR.asphalt}, vec3(0.110, 0.108, 0.104), dkWalk);
       outMatAlb = mix(outMatAlb, vec3(0.240, 0.245, 0.255), dkEdge * dkWalk);
 #ifdef NEAR_DETAIL
       if (dkLanes > 1.5) {
         #define DK_LINE(x, w) (clamp((0.5 * (w) + 0.5 * dkPx - abs(x)) / dkPx, 0.0, 1.0) * min(1.0, (w) / dkPx))
         float dkLaneW = (2.0 * dkHalf - 1.0) / dkLanes;
-        float dkFade = 1.0 - smoothstep(300.0, 390.0, vDistM);
         float dkK = dkOneway ? abs(fract(dkX / dkLaneW + 0.5 * dkLanes + 0.5) - 0.5) * dkLaneW : abs(fract(dkA / dkLaneW + 0.5) - 0.5) * dkLaneW;
         float dkIn = step(0.5 * dkLaneW, dkHalf - 0.5 - dkA) * (dkOneway ? 1.0 : step(0.5 * dkLaneW, dkA));
         float dkDash = mix(step(fract(vWallCoord.y / 8.0), 0.375), 0.375, smoothstep(4.0, 8.0, dkPy));
         float dkWhite = max(DK_LINE(dkA - dkHalf + 0.45, 0.15) * dkRim, DK_LINE(dkK, 0.15) * dkIn * dkDash);
         float dkCtr = dkOneway ? 0.0 : (dkLanes > 3.5 ? DK_LINE(dkA - 0.17, 0.14) : DK_LINE(dkX, 0.15));
-        outMatAlb = mix(outMatAlb, vec3(0.40, 0.40, 0.39), dkWhite * dkFade);
-        outMatAlb = mix(outMatAlb, dkYellow ? vec3(0.40, 0.25, 0.045) : vec3(0.40, 0.40, 0.39), dkCtr * dkFade);
+        outMatAlb = mix(outMatAlb, ${ROAD_GLSL_COLOR.white}, dkWhite);
+        outMatAlb = mix(outMatAlb, dkYellow ? ${ROAD_GLSL_COLOR.yellow} : ${ROAD_GLSL_COLOR.white}, dkCtr);
       }
 #endif
       outMatAlb = mix(outMatAlb, vec3(0.42, 0.45, 0.50), clamp(bldSnow * mix(0.22, 0.85, dkWalk), 0.0, 0.94));

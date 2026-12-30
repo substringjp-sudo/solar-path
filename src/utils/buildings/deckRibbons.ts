@@ -6,6 +6,7 @@
  * 2. 짝이 없는 도로(합류 램프)는 본선 속까지 그대로 들어가고, 겹치는 동안 본선 노면에 맞춥니다.
  * 3. 다른 도로의 차도가 지나가는 쪽 가장자리는 "열린" 마디 — 난간 · 옆벽 · 보도 · 갓길 선을 놓지 않습니다.
  *    높이를 아는 땅 도로도 같은 "다른 도로"로 봅니다.
+ *    제 차도 가장자리가 더 넓은 도로의 차도 안이면 보도도 놓지 않습니다(보도만 남아 본선 위로 솟지 않게).
  * 4. 갈라지고 합쳐지는 두 도로 사이의 좁은 틈(GORE_M)은 좁은 쪽이 넓혀 메웁니다 — 마주 선 두 난간과 틈이 생기지 않게.
  */
 import { ROAD_SIDEWALK_M } from './roadLampAlign';
@@ -295,7 +296,7 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
   };
   const matesOf = (di: number) => [ends[di][0]?.mate?.deck, ends[di][1]?.mate?.deck, ...nextOf[di]];
   const edgeAt = (r: DeckRibbon) => (k: number, off: number) => ({ x: r.pts[k].x + r.side[k].x * off, z: r.pts[k].z + r.side[k].z * off, y: height(r, k) + off * Math.sin(r.banksRad?.[k] ?? 0) });
-  // 갈라지는 두 차도 사이의 좁은 틈: 지는 쪽이 이기는 쪽 차도 가장자리까지 넓힘
+  // 더 넓은 차도 속으로 들어간 쪽은 보도를 걷음. 갈라지는 두 차도 사이의 좁은 틈: 지는 쪽이 이기는 쪽 차도 가장자리까지 넓힘
   ribbons.forEach((r, di) => {
     if (!r) return;
     const mates = matesOf(di), at = edgeAt(r);
@@ -303,6 +304,8 @@ export function buildDeckRibbons(decks: readonly BridgeDeck[], use: (d: BridgeDe
       if (r.half[q].joined) continue;
       const sg = q ? 1 : -1;
       for (let k = 0; k < r.n; k++) {
+        const e = at(k, sg * r.road[k]);
+        if (r.half[q].w[k] > r.road[k] && over(e.x, e.z, e.y, di, mates, true, 0).depth > 0) { r.half[q].w[k] = r.road[k]; continue; }
         const w = r.half[q].w[k], p = at(k, sg * w), hit = over(p.x, p.z, p.y, di, mates, true, -GORE_M);
         if (hit.depth <= -GORE_M || hit.depth >= 0 || Math.abs(hit.top - p.y) > GROUND_LEVEL_M) continue;
         const o = at(k, sg * (w + 0.2));

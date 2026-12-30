@@ -4,8 +4,10 @@
  * 높이 · 표면 판별 · 야간 빛웅덩이 식은 WebGL2 엔진(src/utils/buildings/bridgeDecks.ts)과 맞추고,
  * 도로/인도/연석 색은 terrainSea.wgsl.ts 와 맞춥니다.
  */
+import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M, UNDERPASS_CURB_H_M } from '../../utils/buildings/bridgeDecks';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 const BLD_SH_FADE = PIPELINE_THRESHOLDS.lod.buildingShadowFadeM;
@@ -220,7 +222,8 @@ fn deckTopAlbedo(wallCoord: vec4<f32>, distM: f32, dkPx: f32, dkPy: f32) -> vec3
   let dkHalf = wallCoord.z;
   let dkX = wallCoord.x;
   let dkA = abs(dkX);
-  let dkLanes = dkCode - 8.0 * floor(dkCode / 8.0);
+  let dkLaneBits = dkCode - 8.0 * floor(dkCode / 8.0);
+  let dkLanes = ${LANES_OF_FIELD.wgsl('dkLaneBits')};
   let joinDiv = select(16.0, 8.0, dkX < 0.0);
   let joinVal = floor(dkCode / joinDiv);
   let dkJoin = (joinVal - 2.0 * floor(joinVal / 2.0)) > 0.5;
@@ -250,12 +253,11 @@ fn deckTopAlbedo(wallCoord: vec4<f32>, distM: f32, dkPx: f32, dkPy: f32) -> vec3
   let dkWalk = select(smoothstep(dkHalf - 0.5 * dkPx, dkHalf + 0.5 * dkPx, dkA), 0.0, dkJoin);
   let dkEdge = select(clamp((0.45 + dkPx * 0.5 - abs(dkA - dkHalf - 0.2)) / dkPx, 0.0, 1.0), 0.0, dkJoin);
 
-  var albedo = mix(vec3<f32>(0.048, 0.050, 0.054), vec3<f32>(0.21, 0.212, 0.208), dkWalk);
+  var albedo = mix(${ROAD_WGSL_COLOR.asphalt}, vec3<f32>(0.21, 0.212, 0.208), dkWalk);
   albedo = mix(albedo, vec3<f32>(0.29, 0.295, 0.302), dkEdge * dkWalk);
 
   if (dkLanes > 1.5) {
     let dkLaneW = (2.0 * dkHalf - 1.0) / dkLanes;
-    let dkFade = 1.0 - smoothstep(300.0, 390.0, distM);
     let dkK = select(
       abs(fract(dkA / dkLaneW + 0.5) - 0.5) * dkLaneW,
       abs(fract(dkX / dkLaneW + 0.5 * dkLanes + 0.5) - 0.5) * dkLaneW,
@@ -269,10 +271,10 @@ fn deckTopAlbedo(wallCoord: vec4<f32>, distM: f32, dkPx: f32, dkPy: f32) -> vec3
       0.0,
       dkOneway,
     );
-    let whiteCol = vec3<f32>(0.40, 0.40, 0.39);
-    let ctrCol = select(whiteCol, vec3<f32>(0.40, 0.25, 0.045), dkYellow);
-    albedo = mix(albedo, whiteCol, dkWhite * dkFade);
-    albedo = mix(albedo, ctrCol, dkCtr * dkFade);
+    let whiteCol = ${ROAD_WGSL_COLOR.white};
+    let ctrCol = select(whiteCol, ${ROAD_WGSL_COLOR.yellow}, dkYellow);
+    albedo = mix(albedo, whiteCol, dkWhite * 0.88);
+    albedo = mix(albedo, ctrCol, dkCtr * 0.85);
   }
   return albedo;
 }

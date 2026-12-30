@@ -7,6 +7,7 @@
  * aRoad = (높이, 조각 크기 + 층 × ROAD_LAYER) · 조각 크기 0 = 땅 격자. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
  * vIsRoad = 이 화소에서 도로가 차지하는 몫(0 = 땅, 1 = 가까운 도로, 사이 = 화소보다 가는 먼 도로).
  */
+import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
 import { RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 
@@ -92,7 +93,7 @@ vec3 rs_marks(vec2 fw) {
   float off = vRoadAttr.x, d = vRoadAttr.y, half_ = vRoadAttr.z, ao = abs(off);
   if (${bit(ROAD_CODE.WALK)}) return vec3(0.0, 0.0, half_ - ao);
   if (${bit(ROAD_CODE.JUNCTION)}) return vec3(0.0, 0.0, 100.0);
-  float lanes = floor(mod(c, 64.0) / 8.0), fo = max(fw.x, 0.01), fa = max(fw.y, 0.01);
+  float laneBits = floor(mod(c, 64.0) / 8.0), lanes = ${LANES_OF_FIELD.glsl('laneBits')}, fo = max(fw.x, 0.01), fa = max(fw.y, 0.01);
   bool oneway = ${bit(ROAD_CODE.ONEWAY)}, cross_ = ${bit(ROAD_CODE.CROSS)}, stop = ${bit(ROAD_CODE.STOP)}, warm = ${bit(ROAD_CODE.YELLOW)};
   bool open = off > 0.0 ? ${bit(ROAD_CODE.OPEN_POS)} : ${bit(ROAD_CODE.OPEN_NEG)};
   float white = 0.0, yellow = 0.0;

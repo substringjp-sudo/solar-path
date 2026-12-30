@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';\nexport { laneField, LANES_OF_FIELD } from '${ROOT}/src/utils/buildings/roadLampAlign';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals, buildDeckRibbons } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals, buildDeckRibbons, laneField, LANES_OF_FIELD } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -140,6 +140,15 @@ const N = 256, T = 15, C = N / 2;
     assert(mergeSidePortals([p(0, 0, 1, 20), p(20, 0, 1, 20)]).length === 2, '떨어진 입구를 합침');
     assert(mergeSidePortals([p(0, 0, 1, 20), p(5, 0, -1, 20)]).length === 2, '마주 보는 입구를 합침');
     assert(mergeSidePortals([p(0, 0, 1, 20), p(11, 0, 1, 26)]).length === 2, '높이가 다른 입구를 합침');
+  });
+  await check('넓은 차도에 묻힌 길은 보도 · 난간도 없음 · 차로 수는 8까지 그대로 셰이더로 감', () => {
+    const xs = Array.from({ length: 11 }, (_, k) => k * 10);
+    const deck = (z, widthM) => ({ pts: xs.map((x) => ({ x, z })), t: xs.map((x) => x / 100), widthM, noSidewalk: false, lifts: xs.map(() => 7), absElevM: xs.map(() => 20) });
+    // 노량진 현충로: 폭 27 m 다리 안쪽 6 m 옆에 폭 10.8 m 길. 차도(11.4 m)는 묻히고 보도(14.9 m)만 삐져나오던 자리
+    const bare = (z) => buildDeckRibbons([deck(0, 27), deck(z, 10.8)], () => true, () => [0, 0])[1].buried.reduce((a, b) => a + b, 0) / 10;
+    assert(bare(6) === 1, `묻힌 길이 ${bare(6)} 만 숨음`); assert(bare(12) === 0, '걸쳐 있는 길까지 숨김');
+    const back = [2, 3, 4, 5, 6, 7, 8].map((n) => { const v = laneField(n); assert(v >= 0 && v < 8, `3비트를 넘음 ${v}`); return Function(`return ${LANES_OF_FIELD.glsl(String(v)).replace('abs', 'Math.abs')}`)(); });
+    assert(back.join() === '2,3,4,5,6,7,8', `차로 수가 바뀜 ${back}`); assert(laneField(1) === 0, '1차로에 차선이 생김');
   });
   await check('같은 높이의 땅 도로 위에는 난간을 세우지 않음 · 아래로 지나는 길 위에는 세움', () => {
     const xs = Array.from({ length: 11 }, (_, k) => k * 10), line = (z) => xs.map((x) => ({ x, z }));

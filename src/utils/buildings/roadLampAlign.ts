@@ -59,6 +59,15 @@ export function isYellowCentre(lat: number, lon: number): boolean {
 }
 
 /** 도로 폭(m) → 차로 수(두 방향 합). 0 이면 선 없음. */
+/** 셰이더로 보내는 3비트 차로 수. 1차로는 차선이 없어 0 과 같으므로, 빈 값 1 을 8차로(이상)로 씁니다. 셰이더에서는 `LANES_OF_FIELD` 로 풉니다. */
+export function laneField(lanes: number): number {
+  return lanes >= 8 ? 1 : lanes >= 2 ? lanes : 0;
+}
+export const LANES_OF_FIELD = {
+  glsl: (v: string) => `(abs(${v} - 1.0) < 0.5 ? 8.0 : ${v})`,
+  wgsl: (v: string) => `select(${v}, 8.0, abs(${v} - 1.0) < 0.5)`,
+};
+
 export function laneCountFor(widthM: number): number {
   if (widthM >= 20) return 6;
   if (widthM >= 12) return 4;

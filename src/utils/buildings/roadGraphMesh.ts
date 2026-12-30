@@ -4,6 +4,7 @@
  * - 고가 · 다리 · 램프는 노드를 넘어 이어지는 리본(단면 계산은 deckRibbons.ts). 난간과 옆벽은 다른 차도로 열린 마디에는 세우지 않습니다.
  * - 평지 지하차도(layer < 0)는 땅 아래로 내려가는 U자형 박스(바닥 + 옹벽 + 어두운 입구).
  */
+import { laneField } from './roadLampAlign';
 import { buildDeckRibbons } from './deckRibbons';
 import {
   DECK_ABS_T_BASE,
@@ -125,7 +126,7 @@ export function buildRoadGraphDeckMesh(
         const p = pts[Math.max(0, k - 1)], q = pts[Math.min(n - 1, k + 1)], l = dist(p, q) || 1;
         return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
       });
-      const code = rawDeck.lanes + 8 + 16 + (rawDeck.oneway ? 32 : 0) + (rawDeck.yellow ? 64 : 0);
+      const code = laneField(rawDeck.lanes) + 8 + 16 + (rawDeck.oneway ? 32 : 0) + (rawDeck.yellow ? 64 : 0);
 
       const putU = (x: number, y: number, z: number, nx: number, ny: number, nz: number, w4: number[], center: XZ, depthM: number, floorZ?: number, wallTop = false) => {
         pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(center.x, center.z); wall.push(...w4);
@@ -219,7 +220,7 @@ export function buildRoadGraphDeckMesh(
     const len = along[n - 1];
     const thick = isViaduct ? 1.4 : Math.min(2.4, Math.max(0.8, len / 120));
     const h = rawDeck.widthM * 0.5;
-    const code = rawDeck.lanes
+    const code = laneField(rawDeck.lanes)
       + ((half[0].joined || rawDeck.noSidewalk) ? 8 : 0)
       + ((half[1].joined || rawDeck.noSidewalk) ? 16 : 0)
       + (rawDeck.oneway ? 32 : 0)

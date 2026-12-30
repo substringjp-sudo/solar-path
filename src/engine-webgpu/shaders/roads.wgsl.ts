@@ -1,9 +1,11 @@
 /**
  * roads.wgsl.ts — 도로 메시(`roadSurfaceMesh.ts` · `farRoads.ts`)의 WGSL. 넓히기 · 덮는 몫 · 차선 규칙은 `engine/scene/roadSurfaceGlsl.ts` 와 같습니다.
  */
+import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
+import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
 import { TERRAIN_SEA_WGSL } from './terrainSea.wgsl';
 
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
@@ -87,7 +89,8 @@ fn rsMarks(c: u32, at: vec3<f32>, fw: vec2<f32>) -> vec2<f32> {
   let d = at.y;
   let halfW = at.z;
   let ao = abs(off);
-  let lanes = f32((c / ${ROAD_CODE.LANES}u) % 8u);
+  let laneBits = f32((c / ${ROAD_CODE.LANES}u) % 8u);
+  let lanes = ${LANES_OF_FIELD.wgsl('laneBits')};
   let fo = max(fw.x, 0.01);
   let fa = max(fw.y, 0.01);
   let oneway = ${bit(ROAD_CODE.ONEWAY)};
@@ -154,7 +157,7 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let isRail = (in.code & ${ROAD_CODE.RAIL}u) != 0u;
   let part = rsCover(in.code & (${ROAD_CODE.RAIL - 1}u), in.roadAttr, fw.x);
   let asphaltW = select(part.x, 0.0, isRail);
-  var albedo = (vec3<f32>(0.048, 0.050, 0.054) * part.x + vec3<f32>(0.21, 0.212, 0.208) * part.y + vec3<f32>(0.29, 0.295, 0.302) * part.z) * paveGrain;
+  var albedo = (${ROAD_WGSL_COLOR.asphalt} * part.x + vec3<f32>(0.21, 0.212, 0.208) * part.y + vec3<f32>(0.29, 0.295, 0.302) * part.z) * paveGrain;
   if (isRail) {
     let bCell = floor(vec2<f32>(in.roadAttr.x * 5.0, in.roadAttr.y * 5.0));
     let bNoise = fract(sin(dot(bCell, vec2<f32>(127.1, 311.7))) * 43758.5453);
@@ -167,12 +170,11 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
     let railFade = 1.0 - smoothstep(260.0, 480.0, distM);
     albedo = mix(railCol, vec3<f32>(0.36, 0.37, 0.39), railLine * railFade);
   }
-  let markFade = select(1.0 - smoothstep(600.0, 1000.0, distM), 0.0, isRail);
-  if (markFade > 0.0) {
-    let marks = rsMarks(in.code, in.roadAttr, fw) * markFade;
+  if (!isRail) {
+    let marks = rsMarks(in.code, in.roadAttr, fw);   // 거리로 지우지 않음 — 화소보다 가늘어지면 rsLine 이 덮은 몫만큼 옅게 함
     let paintGrain = 0.90 + 0.18 * valueNoise2(in.groundXZ * 0.85);
-    albedo = mix(albedo, vec3<f32>(0.58, 0.58, 0.56) * paintGrain, marks.x * 0.88);
-    albedo = mix(albedo, vec3<f32>(0.54, 0.42, 0.12) * paintGrain, marks.y * 0.85);
+    albedo = mix(albedo, ${ROAD_WGSL_COLOR.white} * paintGrain, marks.x * 0.88);
+    albedo = mix(albedo, ${ROAD_WGSL_COLOR.yellow} * paintGrain, marks.y * 0.85);
   }
 
   let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);

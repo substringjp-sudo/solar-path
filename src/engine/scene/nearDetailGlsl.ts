@@ -21,6 +21,7 @@ import {
   NEAR_GROUND_ROWS,
   NEAR_PLAZA_SDF_HALF_M,
 } from '../../utils/buildings/nearGround';
+import { ROAD_GLSL_COLOR } from './roadPalette';
 import { PAVE_SIZE } from '../../utils/buildings/mvtTiles';
 
 /** `NEAR_DETAIL` 정의가 있을 때 near, 없으면 old 를 쓰는 GLSL 조각. */
@@ -406,7 +407,7 @@ export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
     float w = paveA;
     // 차도 아스팔트 + 연석 바로 안쪽(0~0.34 m) 단차 그림자(접촉 AO)
     float ndGutterShade = onRoad && roadMk.z > -0.05 ? (1.0 - smoothstep(0.0, 0.34, max(0.0, roadMk.z))) * 0.24 * vIsRoad : 0.0;
-    outLitAlb = mix(outLitAlb, vec3(0.046, 0.047, 0.050) * paveGrain * (1.0 - ndGutterShade), w);
+    outLitAlb = mix(outLitAlb, ${ROAD_GLSL_COLOR.asphalt} * paveGrain * (1.0 - ndGutterShade), w);
     amb *= 1.0 - ndGutterShade * w * 0.65;
 
     // ── ① 차도 옆 인도(연석 + 도로 정렬 보도블록) ── 자리는 도로 메시의 보도 면

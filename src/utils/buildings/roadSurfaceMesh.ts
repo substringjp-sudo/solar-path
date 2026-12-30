@@ -5,6 +5,7 @@
  *    높이는 땅 다듬기(`road_grade_bake.h`)가 정한 노면 줄에서 읽고, 줄이 없으면 그 자리 땅에 붙입니다.
  * 2. 차선 · 정지선 · 횡단보도는 정점에 실은 자료(가로 자리, 교차로까지 거리, 차로 수, 일방통행)로 셰이더가 그립니다 — 칠한 그림은 없습니다.
  */
+import { laneField } from './roadLampAlign';
 import { buildRoadGraph, type GroundRoadEdge, type RoadChain, type RoadGraph, type RoadXZ } from './roadGraph';
 import { isRailClass } from '../terrain/rdn1TileCodec';
 
@@ -392,7 +393,7 @@ export function* buildNearRoadMesh(input: RoadSurfaceInput, w: RoadMeshWriter): 
     const isRail = isRailClass(c.cls);
     const base0 = isRail
       ? ROAD_CODE.TOP + ROAD_CODE.RAIL
-      : ROAD_CODE.TOP + ROAD_CODE.LANES * Math.min(7, c.lanes) + (c.oneway ? ROAD_CODE.ONEWAY : 0) + (input.yellow ? ROAD_CODE.YELLOW : 0);
+      : ROAD_CODE.TOP + ROAD_CODE.LANES * laneField(c.lanes) + (c.oneway ? ROAD_CODE.ONEWAY : 0) + (input.yellow ? ROAD_CODE.YELLOW : 0);
     const far1 = (m1?.stop || m1?.cross) ?? false, far0 = (m0?.stop || m0?.cross) ?? false;
     const midS = far0 && far1 ? (s0 + s1) / 2 : far0 ? s1 + 1 : s0 - 1;
     /** 지난 칸의 끝 정점(같은 코드면 이어 씀) */
