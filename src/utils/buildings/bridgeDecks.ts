@@ -709,7 +709,9 @@ export interface BridgeSet {
   propPoints?: RoadPropPoint[];
 }
 const cache = new Map<string, Promise<BridgeSet>>();
-const deckPropsMap = new WeakMap<readonly BridgeDeck[], { propLines: RoadPropLine[]; propPoints: RoadPropPoint[] }>();
+/** 상판 메시가 함께 봐야 하는 것: 부속 구조물과, 높이를 아는 땅 도로(그 차도 위에는 난간 · 옆벽을 세우지 않음) */
+export interface DeckSurroundings { propLines: RoadPropLine[]; propPoints: RoadPropPoint[]; ground: readonly GroundRoadEdge[] }
+const deckPropsMap = new WeakMap<readonly BridgeDeck[], DeckSurroundings>();
 
 interface OpenEndpoint { pt: XZ; elevM?: number }
 
@@ -1113,7 +1115,8 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       continue;
     }
     // RDN1/MVT 구분 없이 고가 끝점에 직접 연결되는 진출입 램프(layer=0)를 통합 그래프에서 3D 접속 램프로 승격
-    const isApproachRamp = e.ramp && e.widthM >= MIN_RAMP_WIDTH_M && (
+    // (땅 도로와 함께 높이를 푼 자료는 램프도 이미 제 높이가 있으므로 올리지 않음 — 올리면 같은 길이 땅과 다리로 두 번 그려짐)
+    const isApproachRamp = !e.ownZ && e.ramp && e.widthM >= MIN_RAMP_WIDTH_M && (
       (e.uNodeKey !== undefined && elevatedNodeKeys.has(e.uNodeKey)) ||
       (e.vNodeKey !== undefined && elevatedNodeKeys.has(e.vNodeKey)) ||
       nearElevEnd(p0) || nearElevEnd(p1)
@@ -1196,10 +1199,8 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   }
   const decks = anchorDecks.length > 0 ? [...anchorDecks, ...dynamicDecks] : dynamicDecks;
   const portals = detectTunnelPortals(tunnels, openEndpoints);
-  if (propLines.length > 0 || propPoints.length > 0) {
-    deckPropsMap.set(decks, { propLines, propPoints });
-  }
   const groundEdges = mvtGround.length > 0 ? [...ownGround, ...splitAtCrossings(mvtGround)] : ownGround;
+  deckPropsMap.set(decks, { propLines, propPoints, ground: ownGround.filter((e) => e.elevM) });
   return { decks, groundEdges, complete: failed === 0, groundRoad: (x, z) => ground.at(x, z), portals, propLines, propPoints };
 }
 
@@ -1241,12 +1242,11 @@ export async function loadBridgeSet(lat: number, lon: number, mvt: BridgeMvtLoad
   const shiftedDecks = set.decks.map((d) => ({ ...d, pts: d.pts.map(mv), a: mv(d.a), b: mv(d.b) }));
   const shiftedPropLines = set.propLines?.map((pl) => ({ ...pl, pts: pl.pts.map(mv) }));
   const shiftedPropPoints = set.propPoints?.map((pp) => ({ ...pp, x: pp.x + dx, z: pp.z + dz }));
-  if ((shiftedPropLines && shiftedPropLines.length > 0) || (shiftedPropPoints && shiftedPropPoints.length > 0)) {
-    deckPropsMap.set(shiftedDecks, { propLines: shiftedPropLines ?? [], propPoints: shiftedPropPoints ?? [] });
-  }
+  const groundEdges = set.groundEdges.map((e) => ({ ...e, pts: e.pts.map(mv) }));
+  deckPropsMap.set(shiftedDecks, { propLines: shiftedPropLines ?? [], propPoints: shiftedPropPoints ?? [], ground: groundEdges.filter((e) => e.elevM) });
   return {
     decks: shiftedDecks,
-    groundEdges: set.groundEdges.map((e) => ({ ...e, pts: e.pts.map(mv) })),
+    groundEdges,
     complete: set.complete,
     groundRoad: (x, z) => set.groundRoad(x - dx, z - dz),
     portals: set.portals?.map((p) => ({ ...p, x: p.x + dx, z: p.z + dz })),
@@ -1318,7 +1318,7 @@ export type DeckMesh = {
 };
 
 /** 상판 및 터널 포탈 메시. 그래프 기반 통합 3D 도로 메시 빌더(`roadGraphMesh.ts`)에 위임합니다. */
-export function buildDeckMesh(decks: BridgeDeck[], portals?: readonly TunnelPortal[]): DeckMesh | null {
+export function buildDeckMesh(decks: readonly BridgeDeck[], portals?: readonly TunnelPortal[]): DeckMesh | null {
   return buildRoadGraphDeckMesh(decks, portals, deckPropsMap.get(decks));
 }
 

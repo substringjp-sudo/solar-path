@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals, buildDeckRibbons } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -140,6 +140,15 @@ const N = 256, T = 15, C = N / 2;
     assert(mergeSidePortals([p(0, 0, 1, 20), p(20, 0, 1, 20)]).length === 2, '떨어진 입구를 합침');
     assert(mergeSidePortals([p(0, 0, 1, 20), p(5, 0, -1, 20)]).length === 2, '마주 보는 입구를 합침');
     assert(mergeSidePortals([p(0, 0, 1, 20), p(11, 0, 1, 26)]).length === 2, '높이가 다른 입구를 합침');
+  });
+  await check('같은 높이의 땅 도로 위에는 난간을 세우지 않음 · 아래로 지나는 길 위에는 세움', () => {
+    const xs = Array.from({ length: 11 }, (_, k) => k * 10), line = (z) => xs.map((x) => ({ x, z }));
+    const deck = { pts: line(0), t: xs.map((x) => x / 100), widthM: 6, noSidewalk: true, lifts: xs.map(() => 1), absElevM: xs.map(() => 20) };
+    const open = (z, y) => { const r = buildDeckRibbons([deck], () => true, () => [0, 0], [{ pts: line(z), elevM: xs.map(() => y), widthM: 20 }])[0]; return [0, 1].map((q) => r.open[q].reduce((a, b) => a + b, 0) / (r.n - 1)); };
+    const side = open(11, 20), gore = open(14.5, 20), far = open(17, 20), below = open(11, 15);
+    assert(Math.max(...side) > 0.95 && Math.min(...side) === 0, `붙은 길 쪽만 열려야 함 ${side}`);
+    assert(Math.max(...gore) > 0.95, `좁은 틈이 메워지지 않음 ${gore}`);
+    assert(Math.max(...far) === 0 && Math.max(...below) === 0, `떨어진 길 ${far} · 아래 길 ${below} 때문에 난간이 사라짐`);
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

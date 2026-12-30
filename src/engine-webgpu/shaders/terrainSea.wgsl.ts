@@ -90,7 +90,12 @@ fn evalDeckGroundOcc(
     return 0.0;
   }
   let tc = clamp(vec2<i32>(uv * deckSize), vec2<i32>(0), vec2<i32>(deckMaxIdx));
-  let dk = textureLoad(deckHeightTex, tc, 0).rgb * ${DECK_HEIGHT_MAX_M.toFixed(1)};
+  let dk = textureLoad(deckHeightTex, tc, 0) * ${DECK_HEIGHT_MAX_M.toFixed(1)};
+  // 해발을 아는 상판이 이 땅과 같은 높이면 가리지 않음(TerrainFieldShaders 와 같은 규칙)
+  let lvl = dk.a - surfaceElevM + 63.75;
+  if (dk.a < 127.25 && lvl - 127.5 * floor(lvl / 127.5) - 63.75 - 0.6 < 1.0) {
+    return 0.0;
+  }
   if (dk.r <= 0.4 && dk.b <= 0.4) {
     return 0.0;
   }

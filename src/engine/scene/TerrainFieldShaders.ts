@@ -607,8 +607,10 @@ vec2 encodeBldHz(float hz) {
 }
 
 float evalDeckGroundHz(vec2 uv, vec2 g, float t, float hGround0, bool hasDem0, float lightAltRad, float tanAlt) {
-  vec3 dk = texture2D(uDeckHeightTex, uv).rgb * 127.5;
+  vec4 dk = texture2D(uDeckHeightTex, uv) * 127.5;
   if (dk.r < 0.25 && dk.b < 0.5) return -0.05;
+  // 해발을 아는 상판이 이 땅과 같은 높이면 가리지 않음 — 땅 도로에 나란히 붙은 램프가 네모 그늘을 던지지 않게(127.5 m 마다 되풀이, 0.6 m = 칸 안의 경사)
+  if (hasDem0 && dk.a < 127.25 && mod(dk.a - hGround0 + 63.75, 127.5) - 63.75 - 0.6 < 1.0) return -0.05;
   float dh = 0.0;
   if (hasDem0 && dem_inside(g) > 0.5) dh = dem_elevationAt(g) - hGround0;
   float hz = -0.05;

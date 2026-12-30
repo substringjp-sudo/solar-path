@@ -137,7 +137,7 @@ export class WebGpuBridgeDecks {
       return;
     }
     this.decks = hasDecks ? [...decks!] : [];
-    const mesh = buildDeckMesh(this.decks, portals ?? undefined);
+    const mesh = buildDeckMesh(decks ?? [], portals ?? undefined);   // 사본이 아니라 원본을 — 딸린 부속 구조물 · 땅 도로를 이 목록으로 찾음
     if (mesh && mesh.vertexCount > 0) {
       const interleaved = interleaveDeckVertices(mesh);
       const buf = this.device.createBuffer({

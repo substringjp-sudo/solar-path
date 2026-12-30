@@ -12,6 +12,7 @@ import {
   DECK_LIFT_M,
   DECK_STYLE,
   type BridgeDeck,
+  type DeckSurroundings,
   type DeckMesh,
   type RoadPropLine,
   type RoadPropPoint,
@@ -86,7 +87,7 @@ function sideGap(decks: readonly BridgeDeck[], aabbs: DeckAABB[], self: BridgeDe
 export function buildRoadGraphDeckMesh(
   decks: readonly BridgeDeck[],
   portals?: readonly TunnelPortal[],
-  attachedProps?: { propLines: RoadPropLine[]; propPoints: RoadPropPoint[] },
+  attachedProps?: DeckSurroundings,
 ): DeckMesh | null {
   const pos: number[] = [];
   const nor: number[] = [];
@@ -101,7 +102,7 @@ export function buildRoadGraphDeckMesh(
   const darkOpening = [-1, -1, -2, 0];
 
   // ── 1) 고가 · 다리 · 램프의 이어진 단면(deckRibbons.ts) ───────────────────────
-  const ribbons = buildDeckRibbons(decks, (d) => !d.depressed && (d.layer ?? 0) >= 0, (di, p, m, y) => sideGap(decks, aabbs, decks[di], p, m, y));
+  const ribbons = buildDeckRibbons(decks, (d) => !d.depressed && (d.layer ?? 0) >= 0, (di, p, m, y) => sideGap(decks, aabbs, decks[di], p, m, y), attachedProps?.ground);
 
   // ── 2) 도로 리본 · 지하차도 박스컷 · 교량 상부구조 · 교각 생성 ──────
   for (let di = 0; di < decks.length; di++) {

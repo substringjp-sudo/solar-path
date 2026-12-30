@@ -57,9 +57,11 @@ fn evalDeckSelfOrUpperOcc(
   var occ: f32 = 0.0;
   if (known && dk.a < 127.25) {
     // 상판이 받는 상판 그림자: 해발로 견줌(127.5 m 마다 되풀이되는 값을 광선 높이에 가장 가까운 쪽으로 풂)
-    let dz = dk.a - (surfaceElevM + t * tanSun) + 63.75;
-    let top = dz - 127.5 * floor(dz / 127.5) - 63.75 - 0.6;   // 광선에서 잰 윗면. 0.6 m = 지도 칸 안의 경사 · 기울임 여유
-    if (top + t * tanSun < 2.0) {
+    // 되풀이되는 해발은 광선이 아니라 이 상판 높이에 가까운 쪽으로 풂 — 먼 칸의 같은 높이 다리가 127 m 위로 읽히지 않게
+    let dz = dk.a - surfaceElevM + 63.75;
+    let rise = dz - 127.5 * floor(dz / 127.5) - 63.75 - 0.6;   // 이 상판에서 잰 윗면. 0.6 m = 지도 칸 안의 경사 · 기울임 여유
+    let top = rise - t * tanSun;   // 광선에서 잰 윗면
+    if (rise < 2.0) {
       return 0.0;   // 같은 높이의 상판(제 상판 포함)은 가리지 않음 — 지도 칸(4.7 m)이 난간 밖까지 번져 있음
     }
     if (dk.b > 0.4 && t >= 3.0 && top > 2.5) {

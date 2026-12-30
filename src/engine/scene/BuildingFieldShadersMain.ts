@@ -96,11 +96,12 @@ float bf_evalDeckShadow(vec2 g, float t, float hLocal0, float tanAlt, float sec2
     sh = max(sh, smoothstep(-penTan, penTan, slopeDiff));
   }
   if (byElev) {
-    // 상판이 받는 상판 그림자: 해발로 견줌(127.5 m 마다 되풀이되는 값을 광선 높이에 가장 가까운 쪽으로 풂)
-    float rz = vDeckElev + t * tanAlt;
-    float top = mod(dk.a - rz + 63.75, 127.5) - 63.75 - 0.6;   // 광선에서 잰 윗면. 0.6 m = 지도 칸 안의 경사 · 기울임 여유
+    // 상판이 받는 상판 그림자: 해발로 견줌. 127.5 m 마다 되풀이되는 값은 이 상판 높이에 가장 가까운 쪽으로 풂
+    // (광선 높이로 풀면 광선이 64 m 넘게 오른 먼 칸의 같은 높이 다리가 127 m 위에 뜬 것으로 읽혀 네모 그늘이 짐)
+    float rise = mod(dk.a - vDeckElev + 63.75, 127.5) - 63.75 - 0.6;   // 이 상판에서 잰 윗면. 0.6 m = 지도 칸 안의 경사 · 기울임 여유
+    float top = rise - t * tanAlt;   // 광선에서 잰 윗면
     float bot = top + 0.6 - (dk.r - dk.g), pm = max(0.35, (0.006 + 0.000035 * t) * t * sec2);
-    if (top + t * tanAlt < 2.0) return 0.0;   // 같은 높이의 상판(제 상판 포함)은 가리지 않음 — 지도 칸(4.7 m)이 난간 밖까지 번져 있음
+    if (rise < 2.0) return 0.0;   // 같은 높이의 상판(제 상판 포함)은 가리지 않음 — 지도 칸(4.7 m)이 난간 밖까지 번져 있음
     if (dk.r > dk.g + 0.25) sh = smoothstep(-pm, pm * 0.4, -bot) * smoothstep(-pm, pm * 0.4, top);
     if (dk.b > 0.4 && t >= 3.0 && top > 2.5) sh = max(sh, smoothstep(-pm, pm * 0.4, top - (dk.r - dk.b)));   // 윗길의 교각(제 교각은 상판 밑이라 제외)
     return sh;
