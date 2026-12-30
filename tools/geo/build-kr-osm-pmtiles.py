@@ -165,6 +165,15 @@ def close_ring(coords: List[List[float]]) -> Optional[List[List[float]]]:
 
 UNTAGGED_SENTINEL_HEIGHT_M = 5.0
 MAN_MADE_TOWER_TYPES = {"tower", "chimney", "lighthouse"}
+KR_HEIGHT_MAX_M = 600.0
+# 이 높이 이상에서 한 층이 이보다 높으면 입력 오타(소수점 빠짐 등)로 본다
+KR_TYPO_MIN_HEIGHT_M = 30.0
+KR_TYPO_M_PER_FLOOR = 10.0
+# 층수가 적어도 실제로 높을 수 있는 용도(AL_D010 A9): 첨탑 · 큰 홀 · 굴뚝 · 탑
+KR_TALL_SINGLE_VOLUME_USES = {
+    "종교시설", "문화및집회시설", "운동시설", "관광휴게시설",
+    "발전시설", "방송통신시설", "분뇨.쓰레기처리시설",
+}
 
 
 def is_building_part_tags(tags: Dict[str, Any]) -> bool:
@@ -185,6 +194,18 @@ def extract_overture_primary_name(names_val: Any) -> Optional[str]:
         except Exception:
             pass
     return None
+
+
+def is_implausible_kr_height(h: float, tags: Dict[str, Any]) -> bool:
+    """A16(높이)이 A26(지상층수)에 견줘 말이 안 되는지. 층수가 없으면 600m 초과만 거른다."""
+    if h > KR_HEIGHT_MAX_M:
+        return True
+    floors = parse_float(tags.get("A26"))
+    if not floors or floors <= 0 or h < KR_TYPO_MIN_HEIGHT_M:
+        return False
+    if str(tags.get("A9") or "").strip() in KR_TALL_SINGLE_VOLUME_USES:
+        return False
+    return h / floors > KR_TYPO_M_PER_FLOOR
 
 
 def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
@@ -223,8 +244,8 @@ def normalize_building_props(tags: Dict[str, Any]) -> Dict[str, Any]:
             if top_v is not None and base_v is not None and top_v > base_v:
                 h = top_v - base_v
                 break
-    # 한국 GIS건물통합정보(AL_D010) A16에 9999m 같은 입력 오타가 섞여 있으면 지상층수(A26)로 폴백
-    if h is not None and h > 600.0 and parse_float(tags.get("A16")) == h:
+    # 한국 GIS건물통합정보(AL_D010) A16 입력 오타(9999m, 1층 404m 등)는 지상층수(A26)로 폴백
+    if h is not None and parse_float(tags.get("A16")) == h and is_implausible_kr_height(h, tags):
         h = None
     if h is None or h <= 0:
         floors = (
