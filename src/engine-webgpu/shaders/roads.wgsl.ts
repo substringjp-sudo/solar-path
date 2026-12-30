@@ -202,12 +202,13 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   }
 
   let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);
-  let roadWetness = select(
-    0.0,
-    clamp((1.0 - cloudSunTransRoad) * smoothstep(0.0, 0.3, max(world.haze.y, 0.0)), 0.0, 1.0) * asphaltW,
-    asphaltW > 0.01,
-  );
-  albedo *= mix(1.0, 0.65, roadWetness);
+  let roadSnowCover = clamp(terrainExtra.climateSnow.x, 0.0, 1.0);
+  if (roadSnowCover > 0.01 && isTop) {
+    let snowRoadW = roadSnowCover * mix(0.75, 0.22, asphaltW);
+    albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.54), snowRoadW * 0.80);
+  }
+  let roadWetness = clamp(terrainExtra.climateSeason.x, 0.0, 1.0) * (1.0 - roadSnowCover * 0.85) * max(asphaltW, part.y * 0.40);
+  albedo *= mix(1.0, 0.62, roadWetness);
 
   // 상판은 수평에 가깝고, 옆면은 수직에 가깝도록 기하 법선 추정
   let nGeom = normalize(cross(dpdyPos, dpdxPos));

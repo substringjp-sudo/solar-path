@@ -10,16 +10,19 @@ import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
 import { ensureNightPatch } from '../../utils/buildings/nightRadiance';
 import { loadGroundAlbedo } from '../../utils/terrain/groundAlbedoAsset';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import * as THREE from 'three';
 import SunCalc from 'suncalc';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
+import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
+import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain/surfaceClimate';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
-import type { WebGpuCloudWeatherData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
+import type { WebGpuCloudWeatherData, WebGpuDemPatchData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
 import { computePrecipitationState } from '../../engine/scene/precipitationState';
 import { hazeFromObs } from '../../engine/volumetric/liveSceneHaze';
 import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
@@ -27,6 +30,8 @@ import type { LiveSceneArgs } from '../../engine/volumetric/liveSceneBase';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
 import { fetchNearbyBuildings } from '../../utils/buildings/buildingTiles';
+import type { BuildingPickIndex } from '../../utils/buildings/buildingPick';
+import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import {
   loadFarBuildings,
   readFarLightDiskCache,
@@ -39,20 +44,40 @@ import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/bu
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
-import type { HeightSampler } from '../../utils/terrain/demPick';
-import { buildHorizonProfile } from '../../utils/terrain/horizon';
+import { targetPointAt, type HeightSampler } from '../../utils/terrain/demPick';
+import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
 import { ensureNightLightsForLocation, getCachedNightLights } from '../../utils/buildings/nightLightsAsset';
 import { hasNightLightData } from '../../utils/buildings/cityLightMap';
 import { L3 } from '../../utils/ui/i18n';
-import { makeAtmosphereParams } from '../../utils/weather/atmosphere';
-import { aerosolOpticsFromObs } from '../../utils/weather/sunVisibility';
 import { getForecastWeather } from '../../utils/weather/weather';
 import { nearestStationLatest, type MetarObs } from '../../utils/weather/metar';
 import { observationsFor } from '../../utils/weather/observationStore';
 import { subscribeScrubTime } from '../../utils/time/liveClock';
 import type { CloudData, CloudPathData } from '../../utils/weather/weatherTypes';
+import { BottomCompassRuler, type BottomCompassRulerHandle } from './BottomCompassRuler';
+import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
+import { ViewfinderOverlay } from './ViewfinderOverlay';
+import { SatelliteBridge, type SatelliteBridgeHandle } from './SatelliteBridge';
+import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
+import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
+import { GlassSurface } from '../glass/GlassSurface';
+import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
+import {
+  azElToScreenPoint,
+  fovForTelephoto,
+  makeToLatLon,
+  pickWebGpuTarget,
+  syncHudPerspectiveCamera,
+} from './skySceneWebGpuHelpers';
 import { setPrimarySky } from './primarySky';
-import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkyScene3DProps } from './SkyScene3DTypes';
+import {
+  DEFAULT_LAYERS,
+  DEFAULT_SKY_SETTINGS,
+  TELE_MAX,
+  TELE_MIN,
+  type SkyScene3DHandle,
+  type SkyScene3DProps,
+} from './SkyScene3DTypes';
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -116,8 +141,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     sunAzimuth,
     location,
     interpolatedWeather,
+    theme,
     layers = DEFAULT_LAYERS,
     skySettings = DEFAULT_SKY_SETTINGS,
+    trackingTarget = null,
     fullScreen = true,
     isActive = true,
     cameraAzimuthProp,
@@ -125,9 +152,22 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fovProp,
     disableGestures = false,
     hideHudOverlay = false,
+    hideCompassBar = false,
+    onAscendedChange,
+    onSpaceModeChange,
+    telephotoX = 1,
+    onChangeTelephoto,
+    onZoomMinLimit,
+    showLensInfo = false,
     topInset = 0,
+    bottomInset = 0,
     eyeHeightM = 1.6,
+    onChangeEyeHeight,
     exposureScale = 1,
+    pickEnabled = false,
+    onPickTarget,
+    onContextMenuPick,
+    pickedTarget = null,
     registerPrimary = false,
     onFallbackToWebGL,
   } = props;
@@ -140,12 +180,34 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const cityReloadNonce = useCelestialStore((s) => s.cityReloadNonce);
   const setWebRenderBackend = useCelestialStore((s) => s.setWebRenderBackend);
   const setAppReady = useCelestialStore((s) => s.setAppReady);
+  const setLocation = useCelestialStore((s) => s.setLocation);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<WebGpuSkyEngine | null>(null);
   const fallbackRef = useRef(onFallbackToWebGL);
   fallbackRef.current = onFallbackToWebGL;
   const longExpAbortRef = useRef<AbortController | null>(null);
+  const hudCameraRef = useRef<THREE.PerspectiveCamera>(new THREE.PerspectiveCamera(60, 1.5, 0.1, 1000));
+  const compassRulerRef = useRef<BottomCompassRulerHandle | null>(null);
+  const sunEdgeRef = useRef<OffscreenSunEdgeIndicatorHandle | null>(null);
+  const satelliteBridgeRef = useRef<SatelliteBridgeHandle | null>(null);
+  const mapGlobeRef = useRef<MapGlobeHandle | null>(null);
+  const demBundleRef = useRef<{ near: WebGpuDemPatchData | null; far: WebGpuDemPatchData | null }>({ near: null, far: null });
+  const bldPickRef = useRef<BuildingPickIndex | null>(null);
+  const horizonCacheRef = useRef<{ key: string; prof: HorizonProfile } | null>(null);
+  const bridgeOpacityRef = useRef(new Animated.Value(1));
+  const [spaceStage, setSpaceStage] = useState<'ground' | 'satellite' | 'globe'>('ground');
+  const spaceStageRef = useRef<'ground' | 'satellite' | 'globe'>('ground');
+  spaceStageRef.current = spaceStage;
+  const [hudPose, setHudPose] = useState<{ az: number; el: number; fov: number }>({
+    az: cameraAzimuthProp ?? sunAzimuth ?? 180,
+    el: cameraElevationProp ?? 14,
+    fov: fovProp ?? fovForTelephoto(telephotoX),
+  });
+  const [viewAdjusting, setViewAdjusting] = useState(false);
+  const viewAdjustTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pickedScreenPos, setPickedScreenPos] = useState<{ x: number; y: number } | null>(null);
+  const prewarmMinuteRef = useRef(Math.floor(Date.now() / 60000));
   const canvasSizeRef = useRef<{ w: number; h: number }>({
     w: typeof window !== 'undefined' ? Math.max(2, window.innerWidth) : 800,
     h: typeof window !== 'undefined' ? Math.max(2, window.innerHeight) : 600,
@@ -180,8 +242,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const camRef = useRef({
     az: cameraAzimuthProp ?? sunAzimuth ?? 180,
     el: cameraElevationProp ?? 14,
-    fov: fovProp ?? 60,
+    fov: fovProp ?? fovForTelephoto(telephotoX),
   });
+  const teleRef = useRef<number>(telephotoX);
+  teleRef.current = telephotoX;
 
   const latDeg = location?.coords?.latitude ?? 37.5665;
   const lonDeg = location?.coords?.longitude ?? 126.978;
@@ -189,6 +253,23 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const fallbackElevM = Number(location?.coords?.altitude) || 35;
   const groundElevRef = useRef<number>(fallbackElevM);
   const wx = extractWeatherSnapshot(interpolatedWeather, latDeg, groundElevRef.current, eyeHeightM);
+  const climateCacheRef = useRef<{ key: string; value: SurfaceClimate } | null>(null);
+  const getSurfaceClimate = useCallback((ms: number, obs: CloudData | undefined): SurfaceClimate => {
+    const key = `${Math.floor(ms / 300_000)}_${latDeg.toFixed(2)}_${lonDeg.toFixed(2)}_${Math.round(groundElevRef.current / 10)}_${obs?.t2mC ?? ''}_${obs?.precipitation ?? ''}_${obs?.snowDepthCm ?? ''}`;
+    if (climateCacheRef.current?.key === key) return climateCacheRef.current.value;
+    const metars = observationsFor(latDeg, lonDeg) as MetarObs[];
+    const metar = metars.length ? nearestStationLatest(metars) : null;
+    const value = computeSurfaceClimate({
+      date: new Date(ms),
+      latitude: latDeg,
+      longitude: lonDeg,
+      obsElevM: groundElevRef.current,
+      obs: obs ?? null,
+      metar,
+    });
+    climateCacheRef.current = { key, value };
+    return value;
+  }, [latDeg, lonDeg]);
 
   const liveRef = useRef({
     sunAltitude,
@@ -210,7 +291,17 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     highQuality: graphicsQuality === 'high',
     simResolution,
     isActive,
+    hideHudOverlay,
+    bottomInset,
+    trackingTarget,
+    pickEnabled,
+    pickedTarget,
+    obs: (Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined) as CloudData | undefined,
     wx,
+    onPickTarget,
+    onContextMenuPick,
+    onChangeTelephoto,
+    onZoomMinLimit,
   });
   liveRef.current = {
     sunAltitude,
@@ -232,15 +323,51 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     highQuality: graphicsQuality === 'high',
     simResolution,
     isActive,
+    hideHudOverlay,
+    bottomInset,
+    trackingTarget,
+    pickEnabled,
+    pickedTarget,
+    obs: (Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined) as CloudData | undefined,
     wx,
+    onPickTarget,
+    onContextMenuPick,
+    onChangeTelephoto,
+    onZoomMinLimit,
   };
 
   useEffect(() => {
     if (typeof cameraAzimuthProp === 'number') camRef.current.az = cameraAzimuthProp;
     if (typeof cameraElevationProp === 'number') camRef.current.el = cameraElevationProp;
-    if (typeof fovProp === 'number') camRef.current.fov = fovProp;
+    if (typeof fovProp === 'number') {
+      camRef.current.fov = fovProp;
+    } else {
+      camRef.current.fov = fovForTelephoto(telephotoX);
+    }
     wakeFullRate(800);
-  }, [cameraAzimuthProp, cameraElevationProp, fovProp, wakeFullRate]);
+  }, [cameraAzimuthProp, cameraElevationProp, fovProp, telephotoX, wakeFullRate]);
+
+  // 위성/지구본 단계 변경 시 호스트 콜백 동기화
+  const enterSpaceStage = useCallback((next: 'ground' | 'satellite' | 'globe') => {
+    setSpaceStage(next);
+    onAscendedChange?.(next !== 'ground');
+    onSpaceModeChange?.(next === 'globe');
+    if (next === 'ground') {
+      onChangeEyeHeight?.(1.6);
+      wakeFullRate(1500);
+    }
+  }, [onAscendedChange, onSpaceModeChange, onChangeEyeHeight, wakeFullRate]);
+
+  const { globeCelestialData, allTerminators, cloudRing, cloudRingCenter } = useSkyGlobeOverlays({
+    isActive: isActive && spaceStage === 'globe',
+    overlayLive: spaceStage === 'globe',
+    overlayPrewarm: false,
+    overlayWarm: spaceStage === 'globe',
+    zoomProgressState: spaceStage === 'globe' ? P_MAP_MOUNT + 0.5 : 0,
+    currentTime: currentTime instanceof Date ? currentTime : new Date(dateMs),
+    location,
+    prewarmMinuteRef,
+  });
 
   useEffect(() => {
     wakeFullRate(1200);
@@ -371,6 +498,18 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const baseDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
     const gov = governorRef.current!;
     const dpr = gov.effectiveDpr(w, h, baseDpr, L.simResolution);
+    const climate = getSurfaceClimate(targetMs, L.obs);
+
+    // 천체 추적 모드(태양/달) 시 시선을 부드럽게 맞춤
+    if (!overrides?.camAzDeg && !isDraggingRef.current && L.trackingTarget) {
+      if (L.trackingTarget === 'sun') {
+        camRef.current.az = sunAz;
+        camRef.current.el = Math.max(-85, Math.min(85, sunAlt));
+      } else if (L.trackingTarget === 'moon') {
+        camRef.current.az = moonCacheRef.current.azDeg;
+        camRef.current.el = Math.max(-85, Math.min(85, moonCacheRef.current.altDeg));
+      }
+    }
 
     return {
       width: w,
@@ -414,15 +553,61 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       toneChroma: L.toneChroma,
       interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
       cloudScale: gov.cloudScale,
+      snowCover: climate.snow.snowCover,
+      snowLineM: climate.snow.snowLineM,
+      snowBeltM: climate.snow.snowBeltM,
+      snowLatSign: climate.snow.latSign,
+      rainWetness: climate.rainWetness,
+      seasonPhase: climate.seasonPhase,
+      temperateFactor: climate.temperateFactor,
+      stylizedGround: TERRAIN_LOOK.stylized > 0.5,
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };
-  }, []);
+  }, [getSurfaceClimate]);
 
   const drawNow = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
     const input = buildFrameInput();
-    if (input) engine.render(input);
+    if (!input) return;
+    engine.render(input);
+
+    // HUD(방위 눈금자 · 화면 밖 해/달 인디케이터 · 피킹 고리) 동기화
+    const L = liveRef.current;
+    const hudVisible = !L.hideHudOverlay && spaceStageRef.current === 'ground';
+    const hudCam = hudCameraRef.current;
+    syncHudPerspectiveCamera(hudCam, camRef.current, input.width, input.height);
+    compassRulerRef.current?.updateFromCamera({
+      camera: hudCam,
+      vw: input.width,
+      vh: input.height,
+      bottomInset: L.bottomInset,
+      visible: hudVisible,
+    });
+    sunEdgeRef.current?.updateFromCamera({
+      camera: hudCam,
+      vw: input.width,
+      vh: input.height,
+      bottomInset: L.bottomInset,
+      sunAltDeg: input.sunAltDeg,
+      sunAzDeg: input.sunAzDeg,
+      moonAltDeg: input.moonAltDeg,
+      moonAzDeg: input.moonAzDeg,
+      sunVisible: input.showSun,
+      moonVisible: input.showMoon,
+      visible: hudVisible,
+      isInteracting: Boolean(input.interacting),
+    });
+    if (L.pickedTarget && hudVisible) {
+      const pt = azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, camRef.current);
+      setPickedScreenPos((prev) => {
+        if (!pt && !prev) return prev;
+        if (pt && prev && Math.abs(pt.x - prev.x) < 0.8 && Math.abs(pt.y - prev.y) < 0.8) return prev;
+        return pt;
+      });
+    } else {
+      setPickedScreenPos((prev) => (prev === null ? prev : null));
+    }
   }, [buildFrameInput]);
 
   // 1) WebGPU 엔진 초기화 · 백그라운드 탭 절전 정지 · 롤링 FPS 측정
@@ -481,7 +666,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
       const loop = (now: number) => {
         if (cancelled) return;
-        if (liveRef.current.isActive && !tabHidden) {
+        if (liveRef.current.isActive && !tabHidden && spaceStageRef.current === 'ground') {
           const needFullRate =
             isDraggingRef.current ||
             isScrubbingRef.current ||
@@ -546,6 +731,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     void demJob
       .then(async ({ near, far }) => {
         if (!active || !engineRef.current) return;
+        demBundleRef.current = { near, far };
+        horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
         const sampled = sampleWebGpuDemElevM(near, 0, 0) ?? sampleWebGpuDemElevM(far, 0, 0);
         if (sampled != null && Number.isFinite(sampled)) {
@@ -553,6 +740,18 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         }
         setDemReady(Boolean(near || far));
         wakeFullRate(1500);
+
+        // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드
+        void ensureNightLightsForLocation(latDeg, lonDeg)
+          .then(() => {
+            if (!active || !engineRef.current) return;
+            const nl = getCachedNightLights();
+            if (hasNightLightData(nl)) {
+              const pts = buildCityLightPoints(nl, latDeg, lonDeg, { minDistKm: 24, maxDistKm: 330 });
+              engineRef.current.setFarCityLightPoints(pts);
+            }
+          })
+          .catch(() => {});
 
         // 원거리 건물·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT 타일 비동기 로드
         if (!forceRefresh) {
@@ -641,6 +840,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         const shaped = await shapeTerrainRgba(near.rgba, near, cover, () => !active);
         if (!active || !engineRef.current || !shaped || shaped.stats.touched === 0) return;
         near.rgba = shaped.rgba;
+        demBundleRef.current = { near, far };
+        horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
         latestSolidRoads = shaped.solidRoads ?? null;
         roads.update(latDeg, lonDeg, latestSolidRoads, latestAprons);
@@ -655,6 +856,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     })
       .then((mesh) => {
         if (!active || !engineRef.current) return;
+        bldPickRef.current = mesh?.pick ?? null;
         engineRef.current.setBuildings(mesh);
         setBldCount(mesh?.buildingCount ?? 0);
         wakeFullRate(1500);
@@ -727,22 +929,74 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     return () => clearTimeout(timer);
   }, [ready, cloudMinuteMs, applyCloudMinute]);
 
-  // 3) 포인터 드래그(방위/고도 회전) 및 휠 줌(FOV)
+  // 3) 포인터 드래그(방위/고도 회전) · 짧은 클릭 3D 피킹 · 우클릭 컨텍스트 메뉴 · 휠 줌(telephotoX)/Shift+휠 시간 스크럽 · 키보드
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || disableGestures) return undefined;
 
     let dragging = false;
+    let downX = 0;
+    let downY = 0;
+    let downAt = 0;
     let lastX = 0;
     let lastY = 0;
 
+    const markAdjusting = () => {
+      setViewAdjusting(true);
+      setHudPose({ ...camRef.current });
+      if (viewAdjustTimerRef.current) clearTimeout(viewAdjustTimerRef.current);
+      viewAdjustTimerRef.current = setTimeout(() => {
+        viewAdjustTimerRef.current = null;
+        setViewAdjusting(false);
+      }, 650);
+    };
+
+    const applyZoomDelta = (deltaZoom: number) => {
+      const factor = Math.pow(1.12, deltaZoom);
+      const rawTele = teleRef.current * factor;
+      if (rawTele < TELE_MIN - 0.015 && deltaZoom < 0) liveRef.current.onZoomMinLimit?.();
+      const nextTele = Math.max(TELE_MIN, Math.min(TELE_MAX, rawTele));
+      teleRef.current = nextTele;
+      camRef.current.fov = fovForTelephoto(nextTele);
+      liveRef.current.onChangeTelephoto?.(Math.round(nextTele * 10) / 10);
+      wakeFullRate(1200);
+      markAdjusting();
+    };
+
+    const runPickAtClient = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const { near, far } = demBundleRef.current;
+      const sample: HeightSampler = (eastM, southM) =>
+        sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+      const eyeM = groundElevRef.current + Math.max(0.5, liveRef.current.eyeHeightM);
+      const target = pickWebGpuTarget({
+        x,
+        y,
+        width: rect.width || canvasSizeRef.current.w,
+        height: rect.height || canvasSizeRef.current.h,
+        cam: camRef.current,
+        sample,
+        eyeM,
+        latDeg: liveRef.current.latDeg,
+        lonDeg: liveRef.current.lonDeg,
+        buildings: bldPickRef.current,
+      });
+      return { x, y, w: rect.width || canvasSizeRef.current.w, h: rect.height || canvasSizeRef.current.h, target };
+    };
+
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || spaceStageRef.current !== 'ground') return;
       dragging = true;
       isDraggingRef.current = true;
       wakeFullRate(1500);
+      downX = e.clientX;
+      downY = e.clientY;
+      downAt = performance.now();
       lastX = e.clientX;
       lastY = e.clientY;
+      canvas.style.cursor = 'grabbing';
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     };
 
@@ -756,36 +1010,115 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       const scale = camRef.current.fov / Math.max(300, canvasSizeRef.current.h || 600);
       camRef.current.az = ((camRef.current.az - dx * scale) % 360 + 360) % 360;
       camRef.current.el = Math.max(-85, Math.min(85, camRef.current.el + dy * scale));
+      markAdjusting();
     };
 
     const onPointerUp = (e: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
       isDraggingRef.current = false;
+      canvas.style.cursor = 'grab';
       wakeFullRate(1200);
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (moved < 6 && performance.now() - downAt < 320 && liveRef.current.pickEnabled && liveRef.current.onPickTarget) {
+        const picked = runPickAtClient(e.clientX, e.clientY);
+        liveRef.current.onPickTarget(picked.target);
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (spaceStageRef.current !== 'ground' || !liveRef.current.onContextMenuPick) return;
+      e.preventDefault();
+      const picked = runPickAtClient(e.clientX, e.clientY);
+      liveRef.current.onContextMenuPick({
+        x: picked.x,
+        y: picked.y,
+        containerW: picked.w,
+        containerH: picked.h,
+        target: picked.target,
+      });
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (spaceStageRef.current !== 'ground') return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const pinchStep = Math.max(-2.5, Math.min(2.5, -e.deltaY / 35));
+        if (Math.abs(pinchStep) > 0.005) applyZoomDelta(pinchStep);
+        return;
+      }
       e.preventDefault();
-      wakeFullRate(1200);
-      const next = camRef.current.fov * (1 + Math.sign(e.deltaY) * 0.08);
-      camRef.current.fov = Math.max(15, Math.min(120, next));
+      if (e.shiftKey) {
+        const dir = e.deltaY > 0 ? -1 : 1;
+        window.dispatchEvent(new CustomEvent('forescape:time-scrub', { detail: { deltaMinutes: dir * 10 } }));
+        return;
+      }
+      const step = -Math.sign(e.deltaY) * Math.min(2, Math.max(0.35, Math.abs(e.deltaY) / 120));
+      applyZoomDelta(step);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!liveRef.current.isActive || spaceStageRef.current !== 'ground') return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA' || targetEl.isContentEditable)) return;
+      if (e.altKey) return;
+      const k = e.key;
+      if ((e.ctrlKey || e.metaKey) && (k === '=' || k === '+' || k === '-' || k === '0')) {
+        e.preventDefault();
+        if (k === '0') {
+          teleRef.current = 1;
+          camRef.current.fov = fovForTelephoto(1);
+          liveRef.current.onChangeTelephoto?.(1);
+          wakeFullRate(1000);
+          markAdjusting();
+        } else {
+          applyZoomDelta(k === '-' ? -1 : 1);
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) return;
+      const stepDeg = Math.max(0.4, (camRef.current.fov / 60) * 3.5);
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        camRef.current.az = ((camRef.current.az - stepDeg) % 360 + 360) % 360;
+        wakeFullRate(1000); markAdjusting();
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        camRef.current.az = (camRef.current.az + stepDeg) % 360;
+        wakeFullRate(1000); markAdjusting();
+      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        camRef.current.el = Math.min(85, camRef.current.el + stepDeg);
+        wakeFullRate(1000); markAdjusting();
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        camRef.current.el = Math.max(-85, camRef.current.el - stepDeg);
+        wakeFullRate(1000); markAdjusting();
+      } else if (k === '=' || k === '+') {
+        applyZoomDelta(1);
+      } else if (k === '-' || k === '_') {
+        applyZoomDelta(-1);
+      }
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
 
     return () => {
       isDraggingRef.current = false;
+      if (viewAdjustTimerRef.current) {
+        clearTimeout(viewAdjustTimerRef.current);
+        viewAdjustTimerRef.current = null;
+      }
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [disableGestures, wakeFullRate]);
 
@@ -871,12 +1204,63 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     setCameraView: (azDeg, elDeg, fovDeg) => {
       camRef.current.az = ((azDeg % 360) + 360) % 360;
       camRef.current.el = Math.max(-85, Math.min(85, elDeg));
-      if (typeof fovDeg === 'number') camRef.current.fov = Math.max(15, Math.min(120, fovDeg));
+      if (typeof fovDeg === 'number') camRef.current.fov = Math.max(1.5, Math.min(120, fovDeg));
+      wakeFullRate(800);
       drawNow();
+    },
+    getHorizonProfile: () => {
+      const { near, far } = demBundleRef.current;
+      if (!near && !far) return null;
+      const eyeM = groundElevRef.current + Math.max(0.5, liveRef.current.eyeHeightM);
+      const key = `${latDeg.toFixed(3)}_${lonDeg.toFixed(3)}_${Math.round(eyeM)}`;
+      if (horizonCacheRef.current?.key === key) return horizonCacheRef.current.prof;
+      const sample: HeightSampler = (eastM, southM) =>
+        sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+      const prof = buildHorizonProfile(sample, eyeM, { maxDistM: 40000 });
+      horizonCacheRef.current = { key, prof };
+      return prof;
+    },
+    getSkyline: () => {
+      const prof = handleObj.getHorizonProfile?.();
+      return prof ? (azDeg: number) => skylineAngleDeg(prof, azDeg) : null;
+    },
+    targetFromLatLon: (latitude, longitude, elevM) => {
+      const { near, far } = demBundleRef.current;
+      const sample: HeightSampler = (eastM, southM) =>
+        sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+      const cosLat = Math.max(0.05, Math.cos((liveRef.current.latDeg * Math.PI) / 180));
+      const eastM = (longitude - liveRef.current.lonDeg) * 111_320 * cosLat;
+      const southM = -(latitude - liveRef.current.latDeg) * 111_320;
+      const eyeElevM = groundElevRef.current + Math.max(0.5, liveRef.current.eyeHeightM);
+      return { ...targetPointAt(sample, eyeElevM, eastM, southM, elevM, makeToLatLon(liveRef.current.latDeg, liveRef.current.lonDeg)), eyeElevM };
+    },
+    enterSpace: () => enterSpaceStage('satellite'),
+    enterSpaceFromSatellite: () => enterSpaceStage('globe'),
+    landToGround: () => enterSpaceStage('ground'),
+    setSatelliteDial: (patch) => {
+      satelliteBridgeRef.current?.setDialView?.(patch);
+    },
+    setGlobeDial: (patch) => {
+      const latIn = patch.latDeg ?? patch.lat;
+      const lonIn = patch.lonDeg ?? patch.lon;
+      if (latIn !== undefined || lonIn !== undefined) {
+        const nextLat = latIn !== undefined ? Math.max(-85, Math.min(85, latIn)) : liveRef.current.latDeg;
+        const nextLon = lonIn !== undefined ? ((((lonIn + 180) % 360) + 360) % 360) - 180 : liveRef.current.lonDeg;
+        mapGlobeRef.current?.setView({ center: { latitude: nextLat, longitude: nextLon } });
+        useCelestialStore.getState().patchStageTelemetry({ globeLat: nextLat, globeLon: nextLon });
+      }
+      if (patch.fovZoom !== undefined && Number.isFinite(patch.fovZoom)) {
+        const fz = Math.max(0.5, Math.min(3.0, patch.fovZoom));
+        mapGlobeRef.current?.setView({ fovZoom: fz });
+        useCelestialStore.getState().patchStageTelemetry({ globeZoomX: fz });
+      }
+      if (patch.distKm !== undefined && Number.isFinite(patch.distKm)) {
+        useCelestialStore.getState().patchStageTelemetry({ globeDistKm: patch.distKm });
+      }
     },
   };
 
-  useImperativeHandle(ref, () => handleObj, [ready, drawNow, buildFrameInput]);
+  useImperativeHandle(ref, () => handleObj, [ready, drawNow, buildFrameInput, enterSpaceStage, latDeg, lonDeg]);
 
   useEffect(() => {
     if (!registerPrimary) return undefined;
@@ -897,6 +1281,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     adapterLabel,
   ].filter(Boolean).join(' · ');
 
+  const { w: sceneW, h: sceneH } = canvasSizeRef.current;
+
   return (
     <View style={[styles.container, fullScreen ? StyleSheet.absoluteFill : { flex: 1 }]}>
       <canvas
@@ -909,7 +1295,117 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           cursor: disableGestures ? 'default' : 'grab',
         }}
       />
-      {showDiagnosticBadge && (
+
+      {/* 지상 HUD 오버레이 (방위 눈금 · 화면 밖 태양/달 인디케이터 · 하단 방위 눈금자 · 피킹 대상 고리) */}
+      {!hideHudOverlay && !hideCompassBar && spaceStage === 'ground' && (
+        <ViewfinderOverlay
+          cameraAzimuth={hudPose.az}
+          cameraElevation={hudPose.el}
+          cameraFov={hudPose.fov}
+          theme={theme}
+          adjusting={viewAdjusting}
+          lensAspect={showLensInfo ? sceneW / Math.max(1, sceneH) : undefined}
+          topInset={topInset}
+        />
+      )}
+      {!hideHudOverlay && spaceStage === 'ground' && (
+        <>
+          <OffscreenSunEdgeIndicator ref={sunEdgeRef} />
+          <BottomCompassRuler ref={compassRulerRef} />
+        </>
+      )}
+      {pickedScreenPos && spaceStage === 'ground' && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+          onPress={() => onPickTarget?.(null)}
+          style={[styles.pickRing, { left: pickedScreenPos.x - 15, top: pickedScreenPos.y - 15 }]}
+        >
+          <View style={styles.pickDot} />
+        </TouchableOpacity>
+      )}
+
+      {/* 위성 브릿지 · 우주 지구본 전환 오버레이 */}
+      {spaceStage === 'satellite' && (
+        <SatelliteBridge
+          ref={satelliteBridgeRef}
+          homeLat={latDeg}
+          homeLon={lonDeg}
+          width={sceneW}
+          height={sceneH}
+          sunAltitude={sunAltitude}
+          sunAzimuth={sunAzimuth}
+          selectedDateMs={dateMs}
+          opacity={bridgeOpacityRef.current}
+          initialLat={latDeg}
+          initialLon={lonDeg}
+          initialLonDelta={0.35}
+          initialYawDeg={camRef.current.az}
+          interactive
+          onSelectLocation={(coord) => {
+            setLocation({
+              coords: { latitude: coord.latitude, longitude: coord.longitude, altitude: null, accuracy: null, altitudeAccuracy: null, heading: null, speed: null },
+              timestamp: Date.now(),
+            } as any);
+            enterSpaceStage('ground');
+          }}
+        />
+      )}
+      {spaceStage === 'globe' && globeCelestialData && (
+        <View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#02040A' }]}>
+          <MapGlobe
+            ref={mapGlobeRef}
+            subsolar={globeCelestialData.subsolar}
+            terminator={globeCelestialData.terminator}
+            allTerminators={allTerminators}
+            sublunar={globeCelestialData.sublunar}
+            moonFraction={globeCelestialData.moonFraction}
+            visible
+            lat={latDeg}
+            lon={lonDeg}
+            hasLocation={!!location}
+            theme={theme}
+            isActive={isActive}
+            interactive
+            width={sceneW}
+            height={sceneH}
+            initialCenter={{ latitude: latDeg, longitude: lonDeg }}
+            initialRadius={Math.min(sceneW, sceneH) * 0.42}
+            minRadius={40}
+            maxRadius={1e7}
+            cloudRing={cloudRing}
+            cloudRingCenter={cloudRingCenter}
+            selectedDate={globeCelestialData.date}
+            onSelectLocation={(coord) => {
+              setLocation({
+                coords: { latitude: coord.latitude, longitude: coord.longitude, altitude: null, accuracy: null, altitudeAccuracy: null, heading: null, speed: null },
+                timestamp: Date.now(),
+              } as any);
+              enterSpaceStage('ground');
+            }}
+          />
+        </View>
+      )}
+      {spaceStage !== 'ground' && (
+        <GlassSurface blurred style={[styles.spaceHudPill, { bottom: Math.max(16, bottomInset + 12) }]}>
+          <View style={[styles.badgeDot, spaceStage === 'globe' && { backgroundColor: '#F59E0B' }]} />
+          <Text style={styles.badgeText}>
+            {spaceStage === 'globe'
+              ? L3(language, '지구본 · 노을 등시선', 'Globe · sunset isolines', '地球儀 · 夕焼け等時線')
+              : L3(language, '위성 지도', 'Satellite view', '衛星マップ')}
+          </Text>
+          {spaceStage === 'satellite' && (
+            <TouchableOpacity style={styles.switchBtn} onPress={() => enterSpaceStage('globe')}>
+              <Text style={styles.switchBtnText}>{L3(language, '우주', 'Space', '宇宙')}</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.switchBtn} onPress={() => enterSpaceStage('ground')}>
+            <Text style={styles.switchBtnText}>{L3(language, '착륙', 'Land', '着陸')}</Text>
+          </TouchableOpacity>
+        </GlassSurface>
+      )}
+
+      {showDiagnosticBadge && spaceStage === 'ground' && (
         <View style={[styles.badge, { top: Math.max(12, topInset + 12) }]}>
           <View style={styles.badgeDot} />
           <Text style={styles.badgeText} numberOfLines={1}>
@@ -975,5 +1471,34 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     color: '#7DD3FC',
+  },
+  pickRing: {
+    position: 'absolute',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: '#38BDF8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    zIndex: 35,
+  },
+  pickDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#F8FAFC',
+  },
+  spaceHudPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 45,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
   },
 });

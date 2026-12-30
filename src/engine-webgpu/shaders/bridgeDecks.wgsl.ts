@@ -26,6 +26,8 @@ struct DeckShadowUniforms {
   // x: bldHeightHalfM (1200.0), y: bldShadowActive (0/1), z: bldHeightSize (512.0), w: deckShadowActive (0/1)
   shadowMeta: vec4<f32>,
   roofRegion: vec4<f32>,
+  // x: snowCover, y: snowLineM, z: snowBeltM, w: rainWetness
+  climateSnow: vec4<f32>,
 };
 @group(2) @binding(0) var<uniform> deckShadowExtra: DeckShadowUniforms;
 @group(2) @binding(1) var bldHeightTex: texture_2d<f32>;
@@ -296,6 +298,12 @@ fn fsMain(in: DeckVsOut) -> @location(0) vec4<f32> {
     albedo = mix(vec3<f32>(0.004), vec3<f32>(0.15, 0.148, 0.142), clamp(in.wallCoord.w, 0.0, 1.0));   // 터널 안: w = 남은 빛
   } else if (isRoadTop) {
     albedo = deckTopAlbedo(in.wallCoord, in.distM, dkPx, dkPy);
+    let dkSnow = clamp(deckShadowExtra.climateSnow.x, 0.0, 1.0);
+    if (dkSnow > 0.01) {
+      albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.54), dkSnow * 0.28);
+    }
+    let dkWet = clamp(deckShadowExtra.climateSnow.w, 0.0, 1.0) * (1.0 - dkSnow * 0.85);
+    albedo *= mix(1.0, 0.64, dkWet);
   } else if (n.y < -0.5) {
     albedo *= 0.35;
   }

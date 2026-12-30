@@ -8,6 +8,7 @@
 import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
 import { groundBounceOf, newGroundBounce } from '../engine/volumetric/groundBounce';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import type { CityLightPointData } from '../utils/buildings/cityLightPoints';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { RAIN_FALL_MPS, SNOW_FALL_MPS } from '../engine/scene/precipitationState';
@@ -105,7 +106,7 @@ export class WebGpuSkyEngine {
   private lastPixelW = 0;
   private lastPixelH = 0;
   private cachedGeoKey = '';
-  private cachedBiomeMeta: readonly [number, number, number, number] = [0, 0, 0, 2500];
+  private cachedBiomeMeta: readonly [number, number, number, number] = [0, 0, 0, 0];
   private cachedRoofRegion: readonly [number, number, number, number] = [0, 0, 0, 1];
   private uncapturedErrorCount = 0;
   private readonly uncapturedErrorHandler: ((ev: { error?: { message?: string } }) => void) | null = null;
@@ -276,6 +277,11 @@ export class WebGpuSkyEngine {
     this.world.setFarLamps(xz);
   }
 
+  setFarCityLightPoints(data: CityLightPointData | null): void {
+    if (this.disposed) return;
+    this.world.setFarCityLightPoints(data);
+  }
+
   setCloudWeather(weather: WebGpuCloudWeatherData | null): void {
     if (this.disposed) return;
     this.effects.setCloudWeather(weather);
@@ -420,8 +426,7 @@ export class WebGpuSkyEngine {
     if (geoKey !== this.cachedGeoKey) {
       this.cachedGeoKey = geoKey;
       const b = computeBiomeProfile(input.latitudeDeg, input.longitudeDeg);
-      const treelineM = Math.max(650, Math.min(3200, 3200 - Math.max(0, Math.abs(input.latitudeDeg) - 22) * 58));
-      this.cachedBiomeMeta = [b.aridity, b.tropical, b.boreal, treelineM];
+      this.cachedBiomeMeta = [b.aridity, b.volcanic, b.tropical, b.boreal];
       this.cachedRoofRegion = computeRoofRegion(input.latitudeDeg, input.longitudeDeg);
     }
 
@@ -452,6 +457,18 @@ export class WebGpuSkyEngine {
       dpr: input.dpr,
       biomeMeta: this.cachedBiomeMeta,
       roofRegion: this.cachedRoofRegion,
+      climateSnow: [
+        input.snowCover ?? 0,
+        input.snowLineM ?? 6000,
+        input.snowBeltM ?? 180,
+        input.snowLatSign ?? (input.latitudeDeg >= 0 ? 1 : -1),
+      ],
+      climateSeason: [
+        input.rainWetness ?? 0,
+        input.seasonPhase ?? 0.5,
+        input.temperateFactor ?? Math.max(0, Math.min(1, (Math.abs(input.latitudeDeg) - 18) / 20)),
+        input.stylizedGround ? 1 : 0,
+      ],
     });
 
     // 2.5) 지형 그림자·하늘 차폐·접지 AO 사전 베이크 (DEM·건물·해 이동 시에만 실행)

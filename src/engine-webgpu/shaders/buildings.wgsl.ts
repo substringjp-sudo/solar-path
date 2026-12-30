@@ -25,6 +25,8 @@ struct BuildingExtraUniforms {
   shadowMeta: vec4<f32>,
   // (한국, 일본, 유럽, 북미/기타) 건축 지붕 권역 가중치 합=1
   roofRegion: vec4<f32>,
+  // x: snowCover, y: snowLineM, z: snowBeltM, w: rainWetness
+  climateSnow: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> bldExtra: BuildingExtraUniforms;
 @group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
@@ -857,6 +859,20 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
   var diffuseIrr: vec3<f32>;
   if (isRoof) {
+    let surfaceElevM = in.baseElevM + localH;
+    let snowCover = bldExtra.climateSnow.x;
+    let snowLineM = bldExtra.climateSnow.y;
+    let snowBeltM = max(bldExtra.climateSnow.z, 20.0);
+    let rainWet = bldExtra.climateSnow.w;
+    let elevSnow = smoothstep(snowLineM - snowBeltM, snowLineM + snowBeltM, surfaceElevM);
+    let rawRoofSnow = clamp(max(snowCover, elevSnow), 0.0, 0.95);
+    if (rawRoofSnow > 0.005 && N.y > 0.35 && !isPontoon) {
+      let sp = smoothstep(1.0 - rawRoofSnow * 1.15, 1.0 - rawRoofSnow * 0.45, h0 * 0.55 + h2 * 0.45);
+      let roofSnow = rawRoofSnow * mix(sp, 1.0, smoothstep(0.45, 0.85, rawRoofSnow)) * smoothstep(0.35, 0.80, N.y);
+      albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.54) * (0.94 + 0.12 * h1), roofSnow * 0.92);
+    } else if (rainWet > 0.01) {
+      albedo *= mix(1.0, 0.72, rainWet * smoothstep(0.35, 0.85, N.y));
+    }
     let roofAo = 0.92 + 0.08 * smoothstep(0.0, 10.0, localH);
     let roofHemi = mix(0.46, 0.94 + 0.06 * max(N.y, 0.0), step(0.0, N.y));
     diffuseIrr = (directSun + light.skyIrr * roofHemi) * roofAo;

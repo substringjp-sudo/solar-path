@@ -173,12 +173,13 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let singleMie = sampleScattering3D(atm, singleMieTex, linearSamp, r, mu, muS, nu, hitsGround);
   var skyRad = (scat * rayleighPhase(nu) + singleMie * miePhase(atm.radiiAndMieG.z, nu)) * atm.skyRadToLum.xyz;
 
+  // 야간 별빛/대기광·달빛 하늘색을 WebGL2 STARLIGHT_SKY_COLOR(0.76, 0.88, 1.16) 색비와 밝기에 정합
   let nightW = 1.0 - smoothstep(${NIGHT_W[0].toFixed(2)}, ${NIGHT_W[1].toFixed(2)}, sunAlt);
-  let airglow = vec3<f32>(0.00045, 0.00068, 0.00115) * (0.4 + 0.6 * pow(1.0 - abs(mu), 3.0)) * nightW;
+  let airglow = vec3<f32>(0.00080, 0.00092, 0.00122) * (0.42 + 0.58 * pow(1.0 - abs(mu), 3.0)) * nightW;
   let moonAlt = asin(clamp(moonDir.y, -1.0, 1.0));
   let moonUp = smoothstep(-0.02, 0.08, moonAlt) * frame.moon.w;
   let moonMu = max(dot(rd, moonDir), 0.0);
-  let moonSky = vec3<f32>(0.00095, 0.00130, 0.00200) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
+  let moonSky = vec3<f32>(0.00130, 0.00146, 0.00174) * moonUp * (0.35 + 0.65 * pow(moonMu, 6.0) + 0.4 * pow(1.0 - max(mu, 0.0), 3.0));
   skyRad += airglow + moonSky;
 
   // 경계층 연무·안개 기반 지평선 베일 (태양 직달 경로 감쇠 + 두터운 안개 등방성 전환)

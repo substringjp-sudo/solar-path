@@ -90,6 +90,16 @@ export interface WebGpuSkyFrameInput {
   interacting?: boolean;
   /** 구름 반해상도 타깃 배율 (기본 0.5, 가버너가 0.35..0.50 사이로 조절) */
   cloudScale?: number;
+  /** 지표 기후(적설·설선·강수 젖음·계절·생물군계, computeSurfaceClimate) */
+  snowCover?: number;
+  snowLineM?: number;
+  snowBeltM?: number;
+  snowLatSign?: number;
+  rainWetness?: number;
+  seasonPhase?: number;
+  temperateFactor?: number;
+  /** 스타일라이즈드 바닥(단색 면 + IGN 디더 경계 + 셀 셰이딩, TERRAIN_LOOK.stylized) */
+  stylizedGround?: boolean;
   timeSec: number;
 }
 
