@@ -417,7 +417,9 @@ async function fetchFromArchive(
   const checkTransport = kind === 'mvt' && candidates.length > 1;
   for (const entry of candidates) {
     try {
-      const res = await getArchive(entry.url).getZxy(z, x, y, safeSignal);
+      const read = () => getArchive(entry.url).getZxy(z, x, y, safeSignal);
+      // 여러 곳이 같은 타일을 같은 순간에 부르면 한쪽 응답이 깨지기도 함 → 아래 층으로 넘어가기 전에 한 번 더
+      const res = await read().catch((err) => { if (signal?.aborted) throw err; return read(); });
       if (res?.data && res.data.byteLength > 0) {
         const bytes = new Uint8Array(res.data);
         if (!checkTransport) return bytes;
@@ -434,14 +436,15 @@ async function fetchFromArchive(
   return fallback;
 }
 
-/** 등록된 자체 MVT PMTiles에서 `{z}/{x}/{y}` PBF 바이트를 읽습니다. 없거나 실패 시 `null`. */
+/** 등록된 자체 MVT PMTiles에서 `{z}/{x}/{y}` PBF 바이트를 읽습니다. 없거나 실패 시 `null`. miss.failed = 더 자세한 층을 못 받아 다른 층으로 대신함(저장하면 안 됨). */
 export async function fetchCustomMvtTile(
   z: number,
   x: number,
   y: number,
   signal?: AbortSignal,
+  miss?: { failed: boolean },
 ): Promise<Uint8Array | null> {
-  return fetchFromArchive('mvt', z, x, y, signal);
+  return fetchFromArchive('mvt', z, x, y, signal, miss);
 }
 
 /**

@@ -437,7 +437,7 @@ export async function fetchMvtTileRaw(
   opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
 ): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
-  const diskKey = `sea3/${key}`;   // 권역 경계 겹침에서 도로(transportation)가 빠진 이전 캐시 타일을 읽지 않게
+  const diskKey = `sea4/${key}`;   // 권역 경계 겹침에서 도로(transportation)가 빠진 이전 캐시 타일을 읽지 않게
   if (!opts.forceRefresh) {
     const hit = rawTileCache.get(key);
     if (hit) {
@@ -483,7 +483,8 @@ export async function fetchMvtTileRaw(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    let rawBytes: Uint8Array | null = await fetchCustomMvtTile(tile.z, tile.x, tile.y, ctl.signal);
+    const miss = { failed: false };
+    let rawBytes: Uint8Array | null = await fetchCustomMvtTile(tile.z, tile.x, tile.y, ctl.signal, miss);
     if (!rawBytes) {
       let tpl = await getTileUrlTemplate();
       try {
@@ -505,6 +506,7 @@ export async function fetchMvtTileRaw(
       }
     }
     const bytes = await maybeGunzipAsync(rawBytes);
+    if (miss.failed) return bytes;   // 자세한 층 대신 받은 타일은 남기지 않음(남산타워처럼 형태가 빠진 채 굳음)
     if (opts.cache !== false) {
       rawTileCache.set(key, bytes);
       while (rawTileCache.size > RAW_CACHE_MAX) {
