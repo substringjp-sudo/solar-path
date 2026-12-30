@@ -344,7 +344,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let baseStyle = floor(in.style + 0.001);
   let st = i32(baseStyle + 0.5);
   let isPontoon = st == 4;
-  let isRoof = select(in.wallCoord.x < -0.5, N.y > 0.5, isPontoon);
+  let isRoof = select((in.wallCoord.x < -0.5), (N.y > 0.5), isPontoon);
   let wallMode = max(0.0, in.style - baseStyle);
   let isRoadFace = !isPontoon && !isRoof && wallMode > 0.12 && wallMode < 0.30;
   let isOccludedFace = !isPontoon && !isRoof && wallMode >= 0.30;
