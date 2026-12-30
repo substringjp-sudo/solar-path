@@ -10,6 +10,7 @@
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
+import { buildWaterPontoonMesh } from '../utils/buildings/waterPontoons';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
@@ -336,6 +337,8 @@ export class WebGpuSceneWorld {
   private buildingShadowBindGroup: unknown;
 
   // 3D 건물 · 원거리 건물 실루엣 · 원거리 도로 버퍼
+  private rawBuildingMesh: BuildingMeshData | null = null;
+  private rawUrbanMask: UrbanMaskResult | null = null;
   private buildingBuffers: BuildingGpuBuffers | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
@@ -692,9 +695,13 @@ export class WebGpuSceneWorld {
 
   setUrbanMask(mask: UrbanMaskResult | null): void {
     if (this.disposed) return;
+    this.rawUrbanMask = mask;
     this.streetLamps.setNear(mask?.lamps, mask?.lampDirs);
     this.streetLamps.setProps(mask);
     this.bridgeDecks.setNearLamps(mask?.lamps, mask?.lampDirs);
+    if (this.rawBuildingMesh) {
+      this.rebuildBuildingVertexBuffers(this.rawBuildingMesh);
+    }
 
     const prevUrban = this.urbanTex;
     const prevPave = this.paveTex;
@@ -806,8 +813,53 @@ export class WebGpuSceneWorld {
     try { prevNature.destroy(); } catch { /* ignore */ }
   }
 
+  private rebuildBuildingVertexBuffers(mesh: BuildingMeshData): void {
+    this.destroyBuildingBuffers();
+    const baseStyles = mesh.styles && mesh.styles.length === mesh.vertexCount
+      ? mesh.styles
+      : new Float32Array(mesh.vertexCount);
+    const pontoon = mesh.pick && this.rawUrbanMask
+      ? buildWaterPontoonMesh(mesh.pick, this.rawUrbanMask, 0, 0)
+      : null;
+    const joinF32 = (a: Float32Array, b: Float32Array | undefined): Float32Array => {
+      if (!b || b.length === 0) return a;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a, 0);
+      out.set(b, a.length);
+      return out;
+    };
+    const positions = pontoon ? joinF32(mesh.positions, pontoon.positions) : mesh.positions;
+    const normals = pontoon ? joinF32(mesh.normals, pontoon.normals) : mesh.normals;
+    const groundPos = pontoon ? joinF32(mesh.groundPos, pontoon.groundPos) : mesh.groundPos;
+    const wallCoords = pontoon ? joinF32(mesh.wallCoords, pontoon.wallCoords) : mesh.wallCoords;
+    const styles = pontoon ? joinF32(baseStyles, pontoon.styles) : baseStyles;
+    const totalVerts = mesh.vertexCount + (pontoon?.vertexCount ?? 0);
+
+    const makeVb = (data: Float32Array, label: string): MinimalGPUBuffer => {
+      const size = Math.max(4, Math.ceil(data.byteLength / 4) * 4);
+      const buf = this.device.createBuffer({
+        label,
+        size,
+        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.device.queue.writeBuffer(buf, 0, data);
+      return buf;
+    };
+
+    this.buildingBuffers = {
+      positions: makeVb(positions, 'ForeScape.BldPosVB'),
+      normals: makeVb(normals, 'ForeScape.BldNormVB'),
+      groundPos: makeVb(groundPos, 'ForeScape.BldGroundVB'),
+      wallCoords: makeVb(wallCoords, 'ForeScape.BldWallVB'),
+      styles: makeVb(styles, 'ForeScape.BldStyleVB'),
+      vertexCount: totalVerts,
+      buildingCount: mesh.buildingCount,
+    };
+  }
+
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
+    this.rawBuildingMesh = mesh;
     this.destroyBuildingBuffers();
     this.bridgeDecks.setDecks(mesh?.bridges, mesh?.tunnelPortals);
     this.streetLamps.setDecks(mesh?.bridges);
@@ -848,30 +900,7 @@ export class WebGpuSceneWorld {
     try { prevBldHeight.destroy(); } catch { /* ignore */ }
     try { prevDeckHeight.destroy(); } catch { /* ignore */ }
 
-    const styles = mesh.styles && mesh.styles.length === mesh.vertexCount
-      ? mesh.styles
-      : new Float32Array(mesh.vertexCount);
-
-    const makeVb = (data: Float32Array, label: string): MinimalGPUBuffer => {
-      const size = Math.max(4, Math.ceil(data.byteLength / 4) * 4);
-      const buf = this.device.createBuffer({
-        label,
-        size,
-        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
-      });
-      this.device.queue.writeBuffer(buf, 0, data);
-      return buf;
-    };
-
-    this.buildingBuffers = {
-      positions: makeVb(mesh.positions, 'ForeScape.BldPosVB'),
-      normals: makeVb(mesh.normals, 'ForeScape.BldNormVB'),
-      groundPos: makeVb(mesh.groundPos, 'ForeScape.BldGroundVB'),
-      wallCoords: makeVb(mesh.wallCoords, 'ForeScape.BldWallVB'),
-      styles: makeVb(styles, 'ForeScape.BldStyleVB'),
-      vertexCount: mesh.vertexCount,
-      buildingCount: mesh.buildingCount,
-    };
+    this.rebuildBuildingVertexBuffers(mesh);
   }
 
   setFarCity(lights: FarBuildingLightData | null): void {

@@ -4,7 +4,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityGlsl';
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
-import { BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
+import { BF_DETAIL_OCC_VERT_GLSL, BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
@@ -15,7 +15,7 @@ const F_BLD_OUT1 = LOD.farCityBuildingFadeOutM[1].toFixed(1);
 /**
  * 원거리(900 m ~ 30 km) 건물의 세로 실루엣 띠 — 낮에는 밝은 대기광·연무에 자연스럽게 묻히고, 밤에는 아주 어두운 암회색/검은색으로 어둠에 묻히며 불빛 점 뒤 배경을 가립니다.
  */
-export const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + /* glsl */ `
+export const FAR_BLD_SIL_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + BF_DETAIL_OCC_VERT_GLSL + /* glsl */ `
 attribute float aSide;
 uniform float uWinGlow;
 uniform float uFarCityInnerM;
@@ -26,7 +26,7 @@ varying float vLocalY;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (d < uFarCityInnerM || d > ${F_BLD_MAX}) {
+  if (d < uFarCityInnerM || d > ${F_BLD_MAX} || bf_hasDetailBuildingAt(vec2(position.x, position.z))) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -376,7 +376,7 @@ void main() {
  * DEM 경사면 보정 투영(y / tan(alt))하고, LAYER_TERRAIN_LIT MRT 의 Attachment 0 알파(litDirect)만
  * CustomBlending(dstA *= 1 - shadow)으로 감쇠해 하늘 확산광·구름 그림자·Bruneton 공기원근이 지형과 1:1로 유지됩니다.
  */
-export const FAR_BLD_SHADOW_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + /* glsl */ `
+export const FAR_BLD_SHADOW_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + SIL_SIDE_VERT_GLSL + BF_DETAIL_OCC_VERT_GLSL + /* glsl */ `
 attribute float aSide;
 uniform float uSunAzRad;
 uniform float uSunAltRad;
@@ -393,7 +393,7 @@ varying float vShadowVis;
 void main() {
   vec2 g0 = vec2(position.x, position.z) - uBldEyeOffset;
   float d0 = max(length(g0), 0.1);
-  if (d0 < uFarCityInnerM || d0 > ${F_BLD_OUT0}) {
+  if (d0 < uFarCityInnerM || d0 > ${F_BLD_OUT0} || bf_hasDetailBuildingAt(vec2(position.x, position.z))) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vDistM = 0.0; vSide = 0.0; vShLen = 0.0; vShadowVis = 0.0;
     return;

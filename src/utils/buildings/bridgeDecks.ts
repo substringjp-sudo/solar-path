@@ -1416,6 +1416,29 @@ float bf_deckCity(vec2 g, float pool) {
 /** 겉칠: 윗면은 칠한 도로(TerrainFieldFrag3 · nearDetailGlsl)와 같은 색 · 폭 · 차선, 옆 · 밑 · 교각은 콘크리트, 터널 개구부는 암흑. `bf_facadeMaterial` 에서 눈 · 비 값이 정해진 뒤에 끼웁니다. */
 export const DECK_MATERIAL_GLSL = /* glsl */ `
   if (vStyle > 3.5) {
+    if (vWallCoord.z < -5.5) {
+      // 수면 건물 부유 폰툰 하부 선체/스커트 (어두운 해양 콘크리트·강재 + 흘수선 젖음)
+      float wetBand = 1.0 - smoothstep(-0.35, 0.28, vWallCoord.y);
+      outMatAlb = mix(vec3(0.082, 0.088, 0.096), vec3(0.044, 0.049, 0.056), wetBand);
+      if (n.y < -0.5) outMatAlb *= 0.55;
+      return;
+    }
+    if (vWallCoord.z < -4.5) {
+      // 수면 건물 부유 콘크리트 데크 상판·외곽 연석 (밝은 콘크리트 + 신축 줄눈 + 눈/비 대응)
+      float rimW = clamp(vWallCoord.x, 0.0, 1.0);
+      vec3 deckBase = mix(vec3(0.225, 0.222, 0.214), vec3(0.278, 0.275, 0.266), rimW);
+      if (n.y > 0.5) {
+        vec2 pWorld = vGroundRel + uBldEyeOffset;
+        vec2 jCell = abs(fract(pWorld / 4.0 + 0.5) - 0.5) * 4.0;
+        float jSeam = (1.0 - smoothstep(0.03, 0.09, min(jCell.x, jCell.y))) * (1.0 - smoothstep(220.0, 620.0, vDistM));
+        deckBase *= 1.0 - 0.14 * jSeam * (1.0 - rimW);
+        deckBase = mix(deckBase, vec3(0.42, 0.45, 0.50), clamp(bldSnow * 0.82, 0.0, 0.92));
+      } else {
+        deckBase *= 0.86;
+      }
+      outMatAlb = deckBase * mix(1.0, 0.68, bldRainWet);
+      return;
+    }
     if (vWallCoord.z < -3.5) {
       outMatAlb = vec3(0.32, 0.34, 0.37);
       return;

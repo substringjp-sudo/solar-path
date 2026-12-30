@@ -313,16 +313,45 @@ vec3 bf_lightTint(float tone) {
 `;
 
 /**
+ * 3D 정밀 건물 높이장(uBldHeightTex) 기반 원거리 실루엣/그림자/불빛 중복 제거:
+ * 모바일 상한·사각형 z14 타일 경계·부분 실패로 비어 있는 방향은 실루엣으로 채우고,
+ * 이미 정밀 3D 건물(또는 승격 랜드마크)이 그려진 자리만 정점에서 깔끔히 제외합니다.
+ */
+export const BF_DETAIL_OCC_VERT_GLSL = /* glsl */ `
+uniform sampler2D uBldHeightTex;
+uniform float uBldHeightValid;
+uniform float uBldHeightHalfM;
+
+float bf_detailBldHeightAt(vec2 uv) {
+  vec4 t = texture2D(uBldHeightTex, uv);
+  return (t.r + t.g) * 255.0 + t.b;
+}
+
+bool bf_hasDetailBuildingAt(vec2 bldXZ) {
+  if (uBldHeightValid < 0.5) return false;
+  vec2 bUv = (bldXZ + uBldHeightHalfM) / max(1.0, 2.0 * uBldHeightHalfM);
+  if (bUv.x <= 0.004 || bUv.x >= 0.996 || bUv.y <= 0.004 || bUv.y >= 0.996) return false;
+  if (bf_detailBldHeightAt(bUv) > 1.0) return true;
+  float s = 1.0 / 512.0;
+  float h = max(
+    max(bf_detailBldHeightAt(bUv + vec2(s, 0.0)), bf_detailBldHeightAt(bUv - vec2(s, 0.0))),
+    max(bf_detailBldHeightAt(bUv + vec2(0.0, s)), bf_detailBldHeightAt(bUv - vec2(0.0, s)))
+  );
+  return h > 1.0;
+}
+`;
+
+/**
  * 원거리(900 m ~ 30 km) 건물들의 층별 야간 불빛 점 스프라이트(낮에는 정점 셰이더에서 즉시 폐기).
  */
-export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + /* glsl */ `
+export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + BF_DETAIL_OCC_VERT_GLSL + /* glsl */ `
 attribute vec2 aLightSeed;
 uniform float uLampPx, uWinRate, uWinGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell, uFarCityInnerM;
 varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
 void main() {
   vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
   float d = max(length(g), 0.1);
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < uFarCityInnerM || d > ${F_BLD_MAX}) {
+  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < uFarCityInnerM || d > ${F_BLD_MAX} || bf_hasDetailBuildingAt(vec2(position.x, position.z))) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vSlantM = 0.0;

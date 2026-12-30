@@ -18,6 +18,7 @@ import {
   type BuildingMeshData,
 } from '../../utils/buildings/buildingTiles';
 import { appendDeckMesh, buildDeckHeightTexture, buildDeckMesh, createEmptyDeckHeightTexture, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { buildWaterPontoonMesh, concatDeckMeshes } from '../../utils/buildings/waterPontoons';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
@@ -485,8 +486,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   let currentGeo = emptyGeo;
   let rawBuildingData: BuildingMeshData | null = null;
-  let deckMesh: DeckMesh | null = null;   // 물길 시험판의 다리 상판
-  let deckLampDx = 0, deckLampDz = 0;     // 가로등 좌표(포장 지도 기준) → 건물 좌표
+  let deckMesh: DeckMesh | null = null;      // 다리 · 고가 상판
+  let pontoonMesh: DeckMesh | null = null;   // 수면 위 건물 부유 콘크리트 폰툰
+  let deckLampDx = 0, deckLampDz = 0;        // 가로등 좌표(포장 지도 기준) → 건물 좌표
+  let pontoonDx = Number.NaN, pontoonDz = Number.NaN;
   const decksNow = () => rawBuildingData?.bridges ?? [];
   const LAMP_DECK_PAD_M = 5.5;
   /** 수면(waterHi) 위 좌표 판정: 상판에 걸리지 않은 가로등이 강물 속으로 떨어지는 현상을 방지합니다. */
@@ -535,13 +538,23 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let enabled = false;
   let serial = 0;
 
+  const rebuildPontoonMesh = () => {
+    const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2;
+    const b = uniforms.uBldEyeOffset.value as THREE.Vector2;
+    pontoonDx = b.x - u.x;
+    pontoonDz = b.y - u.y;
+    pontoonMesh = rawBuildingData?.pick && rawUrbanMask
+      ? buildWaterPontoonMesh(rawBuildingData.pick, rawUrbanMask, pontoonDx, pontoonDz)
+      : null;
+  };
+
   const rebuildBuildingGeometry = (eastM: number, southM: number) => {
     lastRefineEastM = eastM;
     lastRefineSouthM = southM;
     const nextGeo = rawBuildingData
       ? createBuildingThreeGeometry(refineNearWalls(rawBuildingData, { eyeEastM: eastM, eyeSouthM: southM, nearDetail: nearDetailOn() }))
       : new THREE.BufferGeometry();
-    if (rawBuildingData) appendDeckMesh(nextGeo, deckMesh);
+    if (rawBuildingData) appendDeckMesh(nextGeo, concatDeckMeshes(deckMesh, pontoonMesh));
     mesh.geometry = nextGeo;
     distMesh.geometry = nextGeo;
     litMesh.geometry = nextGeo;
@@ -733,6 +746,13 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const refreshDeckLamps = (force: boolean) => {
     const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2, b = uniforms.uBldEyeOffset.value as THREE.Vector2;
     const dx = b.x - u.x, dz = b.y - u.y;
+    if (rawBuildingData && rawUrbanMask && (!Number.isFinite(pontoonDx) || Math.hypot(dx - pontoonDx, dz - pontoonDz) >= 12)) {
+      const prevCount = pontoonMesh?.vertexCount ?? 0;
+      rebuildPontoonMesh();
+      if (prevCount !== (pontoonMesh?.vertexCount ?? 0) || (pontoonMesh?.vertexCount ?? 0) > 0) {
+        rebuildBuildingGeometry(b.x, b.y);
+      }
+    }
     if (!force && Math.hypot(dx - deckLampDx, dz - deckLampDz) < 1) { syncDeckLampLights(false); return; }
     deckLampDx = dx; deckLampDz = dz;
     syncDeckLampLights(true);
@@ -842,6 +862,14 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       rawSignalProps = mask?.signals ?? null;
       const curOff = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildNearStreetProps(curOff?.x ?? 0, curOff?.y ?? 0, true);
+      if (rawBuildingData) {
+        const prevVerts = pontoonMesh?.vertexCount ?? 0;
+        rebuildPontoonMesh();
+        if (prevVerts !== (pontoonMesh?.vertexCount ?? 0) || (pontoonMesh?.vertexCount ?? 0) > 0) {
+          const bOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
+          rebuildBuildingGeometry(bOff?.x ?? 0, bOff?.y ?? 0);
+        }
+      }
       if (hasLamps) {
         rebuildLampPointsGeometry();
         rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
@@ -854,9 +882,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const portalsBefore = rawBuildingData?.tunnelPortals;
       rawBuildingData = data;
       {
-        const endM = (data?.detailEndM != null && Number.isFinite(data.detailEndM))
+        let endM = (data?.detailEndM != null && Number.isFinite(data.detailEndM))
           ? Math.max(1000, Math.min(BUILDING_HEIGHT_HALF_M, data.detailEndM))
           : PIPELINE_THRESHOLDS.lod.farCityBuildingFadeInM[1];
+        if (data?.partial) endM = Math.min(endM, 1100);
         const fade0 = Math.max(900, endM - 250);
         const fade1 = Math.max(1050, endM + 50);
         uniforms.uFarCityInnerM.value = fade0;
@@ -866,6 +895,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
         refreshDeckLamps(true);
       }
+      rebuildPontoonMesh();
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildBuildingGeometry(curOff?.x ?? 0, curOff?.y ?? 0);
       hasData = !!data && data.vertexCount > 0;

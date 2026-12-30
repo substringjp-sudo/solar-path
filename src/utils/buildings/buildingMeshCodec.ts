@@ -16,6 +16,7 @@ export interface BuildingMeshPayload {
   styles?: Float32Array;
   buildingCount: number;
   vertexCount: number;
+  detailEndM?: number;
 }
 
 export const BLM2_MAGIC = 0x324d4c42; // 'BLM2' (quantized SoA + byte-plane split)
@@ -196,14 +197,16 @@ export function packBuildingMeshData(data: BuildingMeshPayload): Uint8Array {
     minMaxStrided(data.wallCoords, 4, 3, vCount),
   ];
 
+  const hasDetailEnd = data.detailEndM != null && Number.isFinite(data.detailEndM) && data.detailEndM > 0;
   const meshBytes = vCount * (6 + 3 + 4 + 8 + (hasStyles ? 1 : 0));
   const pickBytes = pickCount > 0 ? 24 + pickCount * 12 + ringPairs * 4 : 0;
-  const out = new Uint8Array(BLM2_HDR_BYTES + meshBytes + pickBytes);
+  const extraBytes = hasDetailEnd ? 4 : 0;
+  const out = new Uint8Array(BLM2_HDR_BYTES + meshBytes + pickBytes + extraBytes);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, BLM2_MAGIC, true);
   dv.setUint32(4, data.buildingCount >>> 0, true);
   dv.setUint32(8, vCount >>> 0, true);
-  dv.setUint32(12, (hasStyles ? 1 : 0) | (pickCount > 0 ? 2 : 0), true);
+  dv.setUint32(12, (hasStyles ? 1 : 0) | (pickCount > 0 ? 2 : 0) | (hasDetailEnd ? 4 : 0), true);
   dv.setUint32(16, pickCount >>> 0, true);
   dv.setUint32(20, ringPairs >>> 0, true);
   const meta = [minX, spanX, minY, spanY, minZ, spanZ, wcRanges[0][0], wcRanges[0][1], wcRanges[1][0], wcRanges[1][1], wcRanges[2][0], wcRanges[2][1], wcRanges[3][0], wcRanges[3][1]];
@@ -229,7 +232,8 @@ export function packBuildingMeshData(data: BuildingMeshPayload): Uint8Array {
     for (let i = 0; i < vCount; i++) out[off + i] = Math.max(0, Math.min(255, Math.round(data.styles[i])));
     off += vCount;
   }
-  if (pick && pickCount > 0) packPickSection(out, off, pick, minX, spanX, minZ, spanZ);
+  if (pick && pickCount > 0) off = packPickSection(out, off, pick, minX, spanX, minZ, spanZ);
+  if (hasDetailEnd) new DataView(out.buffer, out.byteOffset + off, 4).setFloat32(0, data.detailEndM!, true);
   return out;
 }
 
@@ -275,8 +279,14 @@ export function unpackBuildingMeshData(raw: Uint8Array): BuildingMeshPayload | n
       const p = unpackPickSection(raw, off, pickCount, ringPairs, minX, spanX, minZ, spanZ);
       if (!p) return null;
       pick = p;
+      off += 24 + pickCount * 12 + ringPairs * 4;
     }
-    return { pick, positions, normals, groundPos, wallCoords, styles, buildingCount, vertexCount: vCount };
+    let detailEndM: number | undefined;
+    if ((flags & 4) !== 0 && raw.byteLength >= off + 4) {
+      const v = new DataView(raw.buffer, raw.byteOffset + off, 4).getFloat32(0, true);
+      if (Number.isFinite(v) && v > 0) detailEndM = v;
+    }
+    return { pick, positions, normals, groundPos, wallCoords, styles, buildingCount, vertexCount: vCount, detailEndM };
   } catch {
     return null;
   }

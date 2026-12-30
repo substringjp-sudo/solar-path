@@ -1473,7 +1473,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v11_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v12_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1484,7 +1484,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v11_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v12_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1527,9 +1527,20 @@ async function fetchBuildingsFromMvt(
     const mid = tilePointToLonLat(tc.x, tc.y, tc.z, 0.5, 0.5, 1);
     return Math.hypot((mid.lon - lon) * mPerDegLonR, (mid.lat - lat) * mPerDegLatR);
   };
+  const tileMinDistM = (tc: { x: number; y: number; z: number }) => {
+    const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
+    const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+    const minX = Math.min((nw.lon - lon) * mPerDegLonR, (se.lon - lon) * mPerDegLonR);
+    const maxX = Math.max((nw.lon - lon) * mPerDegLonR, (se.lon - lon) * mPerDegLonR);
+    const minZ = Math.min(-(nw.lat - lat) * mPerDegLatR, -(se.lat - lat) * mPerDegLatR);
+    const maxZ = Math.max(-(nw.lat - lat) * mPerDegLatR, -(se.lat - lat) * mPerDegLatR);
+    const dx = 0 < minX ? minX : 0 > maxX ? -maxX : 0;
+    const dz = 0 < minZ ? minZ : 0 > maxZ ? -maxZ : 0;
+    return Math.hypot(dx, dz);
+  };
   const tiles = tileListForRadius(lat, lon, radiusM, 14)
-    .map((tc) => ({ tc, distM: tileDistM(tc) }))
-    .sort((a, b) => a.distM - b.distM);
+    .map((tc) => ({ tc, distM: tileDistM(tc), minDistM: tileMinDistM(tc) }))
+    .sort((a, b) => a.minDistM - b.minDistM || a.distM - b.distM);
 
   const centerCutoffM = 1800;
   let centerTotal = 0;
@@ -1537,7 +1548,7 @@ async function fetchBuildingsFromMvt(
   let centerDone = 0;
   let centerFired = false;
   let centerExtractPromise: Promise<void> | null = null;
-  const centerOk: { tc: { x: number; y: number; z: number }; distM: number; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
+  const centerOk: { tc: { x: number; y: number; z: number }; distM: number; minDistM: number; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
 
   let stoppedAtDistM: number | undefined;
   const extractTiles = async (
@@ -1545,12 +1556,12 @@ async function fetchBuildingsFromMvt(
     outElements: OsmBuildingElement[],
     outRoads: MajorRoadSeg[],
   ) => {
-    const sorted = [...list].sort((a, b) => a.distM - b.distM);
+    const sorted = [...list].sort((a, b) => a.minDistM - b.minDistM || a.distM - b.distM);
     let lastYield = Date.now();
-    for (const { tc, distM: tileDist, bld, tr } of sorted) {
+    for (const { tc, minDistM: tileEdgeDist, bld, tr } of sorted) {
       if (signal.aborted) throw new Error('aborted');
       if (!IS_WEB && outElements.length >= MOBILE_MAX_BUILDINGS) {
-        stoppedAtDistM = stoppedAtDistM == null ? tileDist : Math.min(stoppedAtDistM, tileDist);
+        stoppedAtDistM = stoppedAtDistM == null ? tileEdgeDist : Math.min(stoppedAtDistM, tileEdgeDist);
         break;
       }
       if (tr) {
@@ -1632,13 +1643,13 @@ async function fetchBuildingsFromMvt(
   const centerElements: OsmBuildingElement[] = [];
   const majorRoads: MajorRoadSeg[] = [];
   const results = await Promise.all(
-    tiles.map(async ({ tc, distM }) => {
+    tiles.map(async ({ tc, distM, minDistM }) => {
       const isCenter = distM <= centerCutoffM;
       try {
         const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
         // 큰 길가 판정이 필요한 근거리 타일만 transportation을 디코딩해 외곽 25~30장 디코딩 시간을 대폭 절감
         const layers = decodeMvtTile(raw, isCenter ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
-        const item = { tc, distM, bld: layers.building ?? null, tr: layers.transportation ?? null };
+        const item = { tc, distM, minDistM, bld: layers.building ?? null, tr: layers.transportation ?? null };
         if (isCenter) centerOk.push(item);
         return { ...item, isCenter };
       } catch {
