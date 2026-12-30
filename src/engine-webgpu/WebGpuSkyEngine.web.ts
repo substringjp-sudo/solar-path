@@ -381,8 +381,12 @@ export class WebGpuSkyEngine {
     const light = this.light.frame(input, [sunX, sunY, sunZ], [moonX, moonY, moonZ], [fwdX, fwdY, fwdZ], hold);
     const cloudSunTrans = 1 - light.sky.shade;
 
-    const eyeY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
-    const eyeAltitudeKm = Math.max(0.002, eyeY * 0.001);
+    const eyeX = input.eyeEastM ?? 0;
+    const eyeZ = input.eyeSouthM ?? 0;
+    const eyeCurvDropM = (eyeX * eyeX + eyeZ * eyeZ) / (2 * 6_360_000);
+    const eyeGroundY = Math.max(0.5, input.observerGroundElevM + Math.max(0.5, input.eyeHeightM));
+    const eyeY = eyeGroundY - eyeCurvDropM;
+    const eyeAltitudeKm = Math.max(0.002, eyeGroundY * 0.001);
     const lstRad = computeLstRad(input.dateMs, input.longitudeDeg);
     const flagBits =
       (input.showSun ? 1 : 0) |
@@ -443,7 +447,7 @@ export class WebGpuSkyEngine {
 
     // 2) 지형·바다·건물·원거리 도시 월드 유니폼 갱신
     this.world.updateUniforms({
-      eyePosM: [0, eyeY, 0],
+      eyePosM: [eyeX, eyeY, eyeZ],
       eyeAltitudeKm,
       camRight: [rightX, rightY, rightZ],
       camUp: [upX, upY, upZ],

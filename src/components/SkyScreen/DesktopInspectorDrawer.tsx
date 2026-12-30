@@ -208,9 +208,9 @@ const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
         <Text style={styles.shortcutLine}>
           {L3(
             language,
-            '드래그 / WASD / 방향키: 시선 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 · I: 시점 · C: 촬영 · O: 광학 · M: 지도',
-            'Drag / WASD / Arrows: Look around\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data · I: View · C: Shoot · O: Optics · M: Map',
-            'ドラッグ / WASD / 矢印: 視点移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: 視点 · C: 撮影 · O: 光学 · M: 地図',
+            '드래그 / 방향키: 시선 · WASD(Shift): 위치 이동\n휠: 줌 · Shift+휠 / [ ]: 시간 이동\n, . : 날짜 이동 · Space: 재생 · N: 지금\nB: 데이터 · I: 시점 · C: 촬영 · O: 광학 · M: 지도',
+            'Drag / Arrows: Look · WASD(Shift): Move\nWheel: Zoom · Shift+Wheel / [ ]: Time\n, . : Prev/Next day · Space: Play · N: Now\nB: Data · I: View · C: Shoot · O: Optics · M: Map',
+            'ドラッグ / 矢印: 視点 · WASD(Shift): 位置移動\nホイール: ズーム · Shift+ホイール / [ ]: 時刻\n, . : 日付 · Space: 再生 · N: 現在\nB: データ · I: 視点 · C: 撮影 · O: 光学 · M: 地図',
           )}
         </Text>
       </View>

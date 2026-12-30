@@ -102,6 +102,9 @@ export interface WebGpuSkyFrameInput {
   temperateFactor?: number;
   /** 스타일라이즈드 바닥(단색 면 + IGN 디더 경계 + 셀 셰이딩, TERRAIN_LOOK.stylized) */
   stylizedGround?: boolean;
+  /** 로드된 씬 원점 기준 눈 수평 이동 오프셋(동쪽 +X, 남쪽 +Z, m) */
+  eyeEastM?: number;
+  eyeSouthM?: number;
   timeSec: number;
 }
 

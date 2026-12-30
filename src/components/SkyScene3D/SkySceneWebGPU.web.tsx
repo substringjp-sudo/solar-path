@@ -46,6 +46,7 @@ import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/bu
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
+import { localOffsetM } from '../../utils/terrain/geoMove';
 import { targetPointAt, type HeightSampler } from '../../utils/terrain/demPick';
 import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
 import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
@@ -250,6 +251,28 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const dateMs = currentTime instanceof Date ? currentTime.getTime() : Date.now();
   const fallbackElevM = Number(location?.coords?.altitude) || 35;
   const groundElevRef = useRef<number>(fallbackElevM);
+  /** 현재 로드된 DEM·건물·도로 원점 좌표 및 WASD/조이스틱 이동에 따른 눈 오프셋(m) */
+  const loadedOriginRef = useRef<{ lat: number; lon: number } | null>(null);
+  const eyeCoordRef = useRef<{ lat: number; lon: number } | null>(null);
+  const eyeOffsetRef = useRef<{ eastM: number; southM: number }>({ eastM: 0, southM: 0 });
+  const eyeMovingRef = useRef<boolean>(false);
+  const lastReloadNonceRef = useRef<number>(cityReloadNonce);
+  const syncEyeOffset = useCallback((eyeLat: number, eyeLon: number) => {
+    const orig = loadedOriginRef.current;
+    if (!orig) {
+      eyeOffsetRef.current = { eastM: 0, southM: 0 };
+      return;
+    }
+    const off = localOffsetM({ latitude: orig.lat, longitude: orig.lon }, eyeLat, eyeLon);
+    const eastM = off.eastM;
+    const southM = -off.northM;
+    eyeOffsetRef.current = { eastM, southM };
+    const { near, far } = demBundleRef.current;
+    const sampled = sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+    if (sampled != null && Number.isFinite(sampled)) {
+      groundElevRef.current = Math.max(0, sampled);
+    }
+  }, []);
   const wx = extractWeatherSnapshot(interpolatedWeather, latDeg, groundElevRef.current, eyeHeightM);
   const climateCacheRef = useRef<{ key: string; value: SurfaceClimate } | null>(null);
   const getSurfaceClimate = useCallback((ms: number, obs: CloudData | undefined): SurfaceClimate => {
@@ -513,6 +536,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       }
     }
 
+    const curEye = eyeCoordRef.current ?? { lat: L.latDeg, lon: L.lonDeg };
     return {
       width: w,
       height: h,
@@ -528,8 +552,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       moonDistKm: moonCacheRef.current.distKm,
       eyeHeightM: L.eyeHeightM,
       observerGroundElevM: groundElevRef.current,
-      latitudeDeg: L.latDeg,
-      longitudeDeg: L.lonDeg,
+      latitudeDeg: curEye.lat,
+      longitudeDeg: curEye.lon,
       dateMs: targetMs,
       cloudDateMs: overrides?.dateMs ?? advanceCloudClock(cloudClockRef.current, targetMs, performance.now(), isScrubbingRef.current),
       exposureScale: L.exposureScale,
@@ -554,7 +578,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       haze: L.wx.haze,
       shadowLift: overrides?.shadowLift ?? 0,
       toneChroma: L.toneChroma,
-      interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current),
+      interacting: overrides?.dateMs == null && (isScrubbingRef.current || isDraggingRef.current || eyeMovingRef.current),
       cloudScale: L.highQuality ? gov.cloudScale : Math.min(gov.cloudScale, 0.75),
       snowCover: climate.snow.snowCover,
       snowLineM: climate.snow.snowLineM,
@@ -564,6 +588,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       seasonPhase: climate.seasonPhase,
       temperateFactor: climate.temperateFactor,
       stylizedGround: TERRAIN_LOOK.stylized > 0.5,
+      eyeEastM: eyeOffsetRef.current.eastM,
+      eyeSouthM: eyeOffsetRef.current.southM,
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
     };
   }, [getSurfaceClimate]);
@@ -678,6 +704,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           const needFullRate =
             isDraggingRef.current ||
             isScrubbingRef.current ||
+            eyeMovingRef.current ||
             liveRef.current.wx.precip.active ||
             now < fullRateUntilRef.current;
 
@@ -728,9 +755,28 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   useEffect(() => {
     const engine = engineRef.current;
     if (!ready || !engine) return undefined;
+    const forceRefresh = cityReloadNonce !== lastReloadNonceRef.current;
+    lastReloadNonceRef.current = cityReloadNonce;
+
+    // 850 m 이내 위치 이동(WASD/조이스틱 이동 커밋)은 이미 로드된 DEM·건물·도로를 유지하고 눈 위치만 갱신
+    const prevOrig = loadedOriginRef.current;
+    if (!forceRefresh && prevOrig) {
+      const off = localOffsetM({ latitude: prevOrig.lat, longitude: prevOrig.lon }, latDeg, lonDeg);
+      if (Math.hypot(off.eastM, off.northM) < 850) {
+        eyeCoordRef.current = null;
+        eyeMovingRef.current = false;
+        syncEyeOffset(latDeg, lonDeg);
+        wakeFullRate(800);
+        return undefined;
+      }
+    }
+
     const ctl = new AbortController();
     let active = true;
-    const forceRefresh = cityReloadNonce > 0;
+    loadedOriginRef.current = { lat: latDeg, lon: lonDeg };
+    eyeCoordRef.current = null;
+    eyeMovingRef.current = false;
+    eyeOffsetRef.current = { eastM: 0, southM: 0 };
 
     // 이전 위치의 지형·건물·도로·불빛·캐시를 정리해 새 위치 로드 중 잔상 방지
     demBundleRef.current = { near: null, far: null };
@@ -779,7 +825,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         demBundleRef.current = { near, far };
         horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
-        const sampled = sampleWebGpuDemElevM(near, 0, 0) ?? sampleWebGpuDemElevM(far, 0, 0);
+        const { eastM: ex, southM: ez } = eyeOffsetRef.current;
+        const sampled = sampleWebGpuDemElevM(near, ex, ez) ?? sampleWebGpuDemElevM(far, ex, ez);
         if (sampled != null && Number.isFinite(sampled)) {
           groundElevRef.current = Math.max(0, sampled);
         }
@@ -955,7 +1002,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         engineRef.current.setDemPatches(near, far);
         latestSolidRoads = shaped.solidRoads ?? null;
         roads.update(latDeg, lonDeg, latestSolidRoads, latestAprons);
-        const ground = sampleWebGpuDemElevM(near, 0, 0);
+        const ground = sampleWebGpuDemElevM(near, eyeOffsetRef.current.eastM, eyeOffsetRef.current.southM);
         if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
       })
       .catch((err) => console.warn('[SkySceneWebGPU] 땅 다듬기 실패:', err));
@@ -1082,8 +1129,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       const x = clientX - rect.left;
       const y = clientY - rect.top;
       const { near, far } = demBundleRef.current;
+      const { eastM: eyeE, southM: eyeS } = eyeOffsetRef.current;
+      const curEye = eyeCoordRef.current ?? { lat: liveRef.current.latDeg, lon: liveRef.current.lonDeg };
       const sample: HeightSampler = (eastM, southM) =>
-        sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+        sampleWebGpuDemElevM(near, eastM + eyeE, southM + eyeS) ?? sampleWebGpuDemElevM(far, eastM + eyeE, southM + eyeS);
       const eyeM = groundElevRef.current + Math.max(0.5, liveRef.current.eyeHeightM);
       const target = pickWebGpuTarget({
         x,
@@ -1093,9 +1142,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         cam: camRef.current,
         sample,
         eyeM,
-        latDeg: liveRef.current.latDeg,
-        lonDeg: liveRef.current.lonDeg,
-        buildings: bldPickRef.current,
+        latDeg: curEye.lat,
+        lonDeg: curEye.lon,
+        buildings: Math.hypot(eyeE, eyeS) < 1 ? bldPickRef.current : null,
       });
       return { x, y, w: rect.width || canvasSizeRef.current.w, h: rect.height || canvasSizeRef.current.h, target };
     };
@@ -1193,16 +1242,21 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       }
       if (e.ctrlKey || e.metaKey) return;
       const stepDeg = Math.max(0.4, (camRef.current.fov / 60) * 3.5);
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+      // 방향키는 시선 회전, WASD는 DesktopSkyHud(useDesktopWasdMove)가 위치 이동(setEyeLocation)을 담당
+      if (k === 'ArrowLeft') {
+        e.preventDefault();
         camRef.current.az = ((camRef.current.az - stepDeg) % 360 + 360) % 360;
         wakeFullRate(1000); markAdjusting();
-      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+      } else if (k === 'ArrowRight') {
+        e.preventDefault();
         camRef.current.az = (camRef.current.az + stepDeg) % 360;
         wakeFullRate(1000); markAdjusting();
-      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+      } else if (k === 'ArrowUp') {
+        e.preventDefault();
         camRef.current.el = Math.min(85, camRef.current.el + stepDeg);
         wakeFullRate(1000); markAdjusting();
-      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+      } else if (k === 'ArrowDown') {
+        e.preventDefault();
         camRef.current.el = Math.max(-85, camRef.current.el - stepDeg);
         wakeFullRate(1000); markAdjusting();
       } else if (k === '=' || k === '+') {
@@ -1243,7 +1297,31 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     },
     getLastSnapshotError: () => null,
     getLastBufferMean: () => 0,
-    getRenderState: () => null,
+    getRenderState: () => ({
+      view: {
+        az: camRef.current.az,
+        el: camRef.current.el,
+        roll: 0,
+        fov: camRef.current.fov,
+        aspect: canvasSizeRef.current.w / Math.max(1, canvasSizeRef.current.h),
+      },
+      slab: null,
+      volPhase: ready ? 'running' : 'creating',
+      scene: null,
+    }),
+    setEyeLocation: (latitude, longitude) => {
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+      eyeCoordRef.current = { lat: latitude, lon: longitude };
+      eyeMovingRef.current = true;
+      syncEyeOffset(latitude, longitude);
+      wakeFullRate(800);
+    },
+    clearEyeLocation: () => {
+      eyeCoordRef.current = null;
+      eyeMovingRef.current = false;
+      syncEyeOffset(liveRef.current.latDeg, liveRef.current.lonDeg);
+      wakeFullRate(600);
+    },
     isVolumetricReady: () => ready,
     renderRemote: async (view, opts) => {
       const prev = { ...camRef.current };

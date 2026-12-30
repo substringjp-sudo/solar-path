@@ -266,16 +266,17 @@ struct TerrainVsOut {
 
 @vertex
 fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
-  let elevM = sampleDemElevM(groundXZ);
-  let seaMask = sampleSeaMask(groundXZ);
+  let g = groundXZ + world.eye.xz;
+  let elevM = sampleDemElevM(g);
+  let seaMask = sampleSeaMask(g);
   let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5));
   let surfaceElev = select(elevM, 0.0, isSea > 0.5);
-  let worldY = surfaceElev - earthCurvatureDrop(groundXZ);
-  let worldPos = vec3<f32>(groundXZ.x, worldY, groundXZ.y);
+  let worldY = surfaceElev - earthCurvatureDrop(g);
+  let worldPos = vec3<f32>(g.x, worldY, g.y);
 
   var out: TerrainVsOut;
   out.pos = projectWorld(worldPos);
-  out.groundXZ = groundXZ;
+  out.groundXZ = g;
   out.worldPos = worldPos;
   out.elevM = elevM;
   return out;
