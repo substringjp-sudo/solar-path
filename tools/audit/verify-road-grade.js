@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -132,6 +132,14 @@ const N = 256, T = 15, C = N / 2;
     }
     assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(raised < 0.01, `상판 밑을 ${raised.toFixed(2)} m 돋움`); assert(land < 1, `지하차도 둘레 땅이 ${land.toFixed(2)} m 어긋남`);
     return `높이 차 ${off.toFixed(3)} m, 땅 - 노면 최대 ${over.toFixed(2)} m, 지하차도 둘레 ${land.toFixed(2)} m`;
+  });
+  await check('나란한 터널 입구는 하나로 · 떨어진 입구와 마주 보는 입구는 그대로', () => {
+    const p = (x, z, dz, absElevM, widthM = 10) => ({ x, z, dx: 0, dz, widthM, absElevM });
+    const [m, ...rest] = mergeSidePortals([p(0, 0, 1, 20), p(11, 3, 1, 20.5), p(22, 0, 1, 20)]);
+    assert(rest.length === 0 && Math.abs(m.x - 11) < 0.01 && Math.abs(m.widthM - 32) < 0.01 && Math.abs(m.z - 3) < 0.01, `세 입구 → ${rest.length + 1}개, 가운데 ${m.x} 폭 ${m.widthM}`);
+    assert(mergeSidePortals([p(0, 0, 1, 20), p(20, 0, 1, 20)]).length === 2, '떨어진 입구를 합침');
+    assert(mergeSidePortals([p(0, 0, 1, 20), p(5, 0, -1, 20)]).length === 2, '마주 보는 입구를 합침');
+    assert(mergeSidePortals([p(0, 0, 1, 20), p(11, 0, 1, 26)]).length === 2, '높이가 다른 입구를 합침');
   });
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

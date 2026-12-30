@@ -719,7 +719,8 @@ function detectTunnelPortals(
 ): TunnelPortal[] {
   if (tunnels.length === 0 || openEndpoints.length === 0) return [];
   const MATCH_TOL = 12;
-  const DEDUPE_TOL = 8;
+  const DEDUPE_TOL = 8;      // 마주 보는 입구끼리
+  const SAME_TOL = 1;        // 이웃 타일에서 두 번 온 같은 입구
   const CELL = 16;
   const gGrid = new Map<number, OpenEndpoint[]>();
   for (let i = 0; i < openEndpoints.length; i++) {
@@ -768,7 +769,8 @@ function detectTunnelPortals(
           const bucket = pGrid.get((cx + dx) * 65536 + (cz + dz));
           if (!bucket) continue;
           for (let i = 0; i < bucket.length; i++) {
-            if (dist(bucket[i], end) < DEDUPE_TOL) { dup = true; break outerDup; }
+            const facing = bucket[i].dx * dirX + bucket[i].dz * dirZ;
+            if (dist(bucket[i], end) < (facing > 0.8 ? SAME_TOL : DEDUPE_TOL)) { dup = true; break outerDup; }
           }
         }
       }
@@ -782,7 +784,34 @@ function detectTunnelPortals(
       }
     }
   }
-  return portals;
+  return mergeSidePortals(portals);
+}
+
+/** 나란한 터널의 입구 모형이 서로 파고들면 하나의 넓은 입구로 합칩니다. */
+export function mergeSidePortals(portals: readonly TunnelPortal[]): TunnelPortal[] {
+  const MAX_STEP_M = 8, MAX_DROP_M = 1.5;      // 앞뒤 · 위아래로 이보다 어긋나면 따로 선 입구
+  const out = portals.map((p) => ({ ...p }));
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      const a = out[i], b = out[j];
+      if (a.dx * b.dx + a.dz * b.dz < 0.9) continue;
+      const l = Math.hypot(a.dx + b.dx, a.dz + b.dz), fx = (a.dx + b.dx) / l, fz = (a.dz + b.dz) / l;
+      const ox = b.x - a.x, oz = b.z - a.z;
+      const along = ox * fx + oz * fz, side = ox * fz - oz * fx;
+      if (Math.abs(along) > MAX_STEP_M || Math.abs(side) > (a.widthM + b.widthM) * 0.5 + 2 * PORTAL_WING_W_M) continue;
+      if (a.absElevM !== undefined && b.absElevM !== undefined && Math.abs(a.absElevM - b.absElevM) > MAX_DROP_M) continue;
+      const lo = Math.min(-a.widthM * 0.5, side - b.widthM * 0.5), hi = Math.max(a.widthM * 0.5, side + b.widthM * 0.5);
+      const mid = (lo + hi) * 0.5, fwd = Math.max(0, along);
+      const z = [a.absElevM, b.absElevM].filter((v): v is number => v !== undefined);
+      out[i] = {
+        x: a.x + fz * mid + fx * fwd, z: a.z - fx * mid + fz * fwd, dx: fx, dz: fz, widthM: hi - lo,
+        absElevM: z.length ? Math.min(...z) : undefined,
+      };
+      out.splice(j, 1);
+      j = i;      // 넓어진 입구로 처음부터 다시 견줌
+    }
+  }
+  return out;
 }
 
 /** RDN1과 MVT를 구분 없이 하나의 런타임 도로 그래프로 합치기 위한 단일 엣지 표현. */

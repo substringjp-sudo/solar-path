@@ -1245,6 +1245,7 @@ def _solve_network_pass(
     UNDERPASS_RAMP_LEN_M = 90.0   # 가장 가파른 곳이 8 % (= 1.5 · 깊이 / 길이). 갈림길까지가 더 짧으면 거기까지
     RAIL_RAMP_LEN_M = 180.0       # 철도는 가장 가파른 곳이 4 %
     UNDERPASS_MIN_LEN_M = 14.0
+    RAIL_SHORT_M = 120.0          # 철도에서 같은 길이(가장 가파른 곳 6 %)
     UNDERPASS_SHORT_M = 60.0      # 땅 위에 자리가 모자라면 입구를 터널 쪽으로 옮겨서라도 확보하는 길이(가장 가파른 곳 12 %)
     UNDERPASS_RESAMPLE_M = 6.0
     UNDERPASS_MOUNTAIN_RISE_M = 4.5
@@ -1480,7 +1481,7 @@ def _solve_network_pass(
                     no_room.add(t_ei)
                 continue
             # 입구 자리 = -inner. 밖에 자리가 넉넉하면 그대로 0
-            inner = -min(0.0, max(spot[0], -room, spot[1] - UNDERPASS_SHORT_M))
+            inner = -min(0.0, max(spot[0], -room, spot[1] - (RAIL_SHORT_M if t_is_rail else UNDERPASS_SHORT_M)))
             if inner < 2.0:
                 inner = 0.0
             ramp = min(full_len, spot[1] + inner)
