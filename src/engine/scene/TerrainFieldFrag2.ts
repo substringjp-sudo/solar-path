@@ -115,12 +115,13 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float paveN = paveAny;
   // 도심 고도 자료(SRTM 계열)에는 건물 높이가 섞여 평지가 기울어 나오지만 도로·인도 노면은 수평에 가깝습니다.
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.95 * paveAny));
+  float styOn = step(0.5, uLookStylized);
 #ifdef TERRAIN_LIT_OUT
   // §157 **미세 기복 + 초근접(cm~dm) 지표 디테일** — 자료(15m)가 모르는 요철과 발밑(0.6~95m)의 풀·자갈·암반 질감.
   //
   // 95m 밖 원거리 산에서는 nearW = 0 이 되어 기존과 동일한 법선·색감을 유지하고, 발밑 구간에서만 회전/워핑된
   // C2 Gradient Noise + 3x3 Cellular 자갈/풀 뭉치 노이즈를 pixG 발자국에 맞춰 안티에일리어싱 페이드 인 합니다.
-  float nearW = (uLookMicro > 0.001 || uLookMottle > 0.001) ? (1.0 - smoothstep(25.0, 95.0, vDistM)) : 0.0;
+  float nearW = (styOn < 0.5 && (uLookMicro > 0.001 || uLookMottle > 0.001)) ? (1.0 - smoothstep(25.0, 95.0, vDistM)) : 0.0;
   float wetM = (uDemValid > 0.5 && isSeaZone) ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0;
   float detailH = 0.5;
   float detailRockH = 0.5;
@@ -128,7 +129,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float detailCellId = 0.5;
   float rockCrack = 0.0;
   vec2 nearWarp = vec2(0.0);
-  if (uLookMicro > 0.001) {
+  if (styOn < 0.5 && uLookMicro > 0.001) {
     float pmm = max(0.05, vDistM * 0.0015);
     vec2 wp = wGround;
     if (nearW > 0.001) {
@@ -215,7 +216,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float cliffStrataRelief = 0.5;
   { float wetTri = (uDemValid > 0.5 && isSeaZone) ? (1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF)) : 0.0;
     float cliffTriVis = smoothstep(1.0, 3.0, 26.0 / pixG) * (1.0 - smoothstep(1800.0, 6500.0, vDistM));
-    float cliffTriW = smoothstep(0.58, 1.15, slope) * (1.0 - paveAny) * (1.0 - wetTri) * cliffTriVis;
+    float cliffTriW = (1.0 - styOn) * smoothstep(0.58, 1.15, slope) * (1.0 - paveAny) * (1.0 - wetTri) * cliffTriVis;
     if (cliffTriW > 0.001) {
       vec2 wXZ = abs(nMacro.xz);
       wXZ /= max(wXZ.x + wXZ.y, 1e-4);
@@ -374,12 +375,12 @@ export const FIELD_FRAG_2 = /* glsl */ `
     ? 1.0 - smoothstep(0.0, max(0.05, uWetBandM), elevF) : 0.0;
   alb = mix(alb, alb * 0.52, wet);
 
-  // ── 정적 지형 속성맵(해안선 SDF·모래사장·절벽·계곡 습윤도) + MVT 4채널 토지피복 ──
+  // ── 정적 지형 속성맵(uAmbTex 3번 슬롯: 해안선 SDF·모래사장·절벽·계곡 습윤도) + MVT 4채널 토지피복 ──
   vec4 terrainAttr = vec4(0.0, 0.0, 0.0, 0.5);
-  if (uTerrainAttrValid > 0.5 && fineW > 0.5 && dem_inside(vGround) > 0.5) {
+  if (hasAmbSample && fineW > 0.5 && dem_inside(vGround) > 0.5) {
     float rpAttr = dem_probeRadiusM();
     float fadeAttr = 1.0 - smoothstep(rpAttr * 0.6, rpAttr * 0.97, length(vGround));
-    terrainAttr = mix(vec4(0.0, 0.0, 0.0, 0.5), texture2D(uTerrainAttrTex, dem_uv(vGround)), fadeAttr);
+    terrainAttr = mix(vec4(0.0, 0.0, 0.0, 0.5), texture2D(uAmbTex, ambTileUv(dem_uv(vGround), 3.0)), fadeAttr);
   }
   vec4 lcWeights = vec4(0.0); // R: 숲, G: 초원/공원, B: 논밭, A: 모래/해변
 
@@ -388,6 +389,7 @@ export const FIELD_FRAG_2 = /* glsl */ `
   float urbanRaw = clamp(uFarUrban * 0.65, 0.0, 1.0);
   float urbanMapW = 0.0;   // 토지이용 지도가 이 자리를 덮는 정도
   float bldSurroundRaw = 0.0;
+  float urbanZoneCode = 0.0; // 세분 구역 코드(1상업·2주거·3공업·4캠퍼스·5공사·6철도·7공항·8농로·9수로)
   if (uUrbanValid > 0.5) {
     vec2 uUv = (vGround + uUrbanEyeOffset + uUrbanHalfM) / max(1.0, 2.0 * uUrbanHalfM);
     float inBox = step(0.0, uUv.x) * step(uUv.x, 1.0) * step(0.0, uUv.y) * step(uUv.y, 1.0);
@@ -398,6 +400,13 @@ export const FIELD_FRAG_2 = /* glsl */ `
       urbanRaw = mix(urbanRaw, mapUrban, edgeFade);
       bldSurroundRaw = uTex.b * edgeFade;
       urbanMapW = edgeFade;
+      // LinearFilter 보간 번짐 방지: 256×256 텍셀 중심(±0.45 텍셀 화면 디더 지터)으로 정확한 정수 구역 코드 복원
+      vec2 zJit = styOn > 0.5
+        ? (vec2(tf_ditherNoise(gl_FragCoord.xy), tf_ditherNoise(gl_FragCoord.xy + vec2(5.588238, 2.314159))) - 0.5) * 0.90
+        : vec2(0.0);
+      vec2 zUv = (floor(uUv * 256.0 + zJit) + 0.5) / 256.0;
+      float zRaw = texture2D(uUrbanTex, clamp(zUv, 0.002, 0.998)).a;
+      urbanZoneCode = edgeFade > 0.25 ? floor(zRaw * 255.0 / 20.0 + 0.5) : 0.0;
 #ifndef NATURE
       if (uLandcoverValid > 0.5) {
         lcWeights = texture2D(uLandcoverTex, uUv) * edgeFade;
@@ -464,7 +473,7 @@ ${NATURE_URBAN_GLSL}  vec3 albUrbanBase = vec3(dot(uAlbedo, vec3(0.30, 0.59, 0.1
   // ⚠ 칸 크기는 0.5 m 밑으로 내려가지 않습니다(lodCont 하한). 눈높이가 낮고 땅이 가까우면(화소 ≈ 0.4 cm) 칸 하나가 화면 100 화소 넘게 커져
   //   밝고 어두운 네모 바둑판으로 보였습니다(2026-12-05 기기 확인, 눈높이 8.2 m 에서 아래를 볼 때). 칸이 화소의 8 배를 넘으면 사라지게 합니다.
   float grainNear = 1.0 - smoothstep(8.0, 24.0, dotCell0 / pixG);
-  float dotDistFade = (1.0 - smoothstep(2200.0, 5500.0, vDistM)) * (1.0 - 0.85 * waterMix) * grainNear * (1.0 - uFlatGround);
+  float dotDistFade = (1.0 - smoothstep(2200.0, 5500.0, vDistM)) * (1.0 - 0.85 * waterMix) * grainNear * (1.0 - uFlatGround) * (1.0 - styOn);
   float voxelGrain = crossWeave * dotDistFade;
   float voxelPaveScale = mix(1.0, 0.25, paveAny);
   alb *= 1.0 + voxelGrain * 0.055 * voxelPaveScale;

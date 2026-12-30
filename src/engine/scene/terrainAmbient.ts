@@ -27,14 +27,14 @@
  */
 import { isBrowserRuntime } from '../../utils/browserRuntime';
 import * as THREE from 'three';
-import { DEM_GLSL } from '../../utils/terrain/demTiles';
+import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 
 /** 맵 한 변의 화소 수. DEM 블록(768²)의 절반 — AO 는 저주파라 충분합니다. */
 export const AMBIENT_MAP_SIZE = 384;
 /** 지평선을 훑는 가장 먼 거리(m). */
 export const AMBIENT_REACH_M = 1500;
-/** 가로 칸 수 — 2026-12-17 방위별 지평선 앙각(칸 1·2)을 같은 텍스처에 담음(폰 텍스처 단위 16개 한도라 새 샘플러를 늘리지 않음). */
-export const AMBIENT_TILES = 3;
+/** 가로 칸 수 — 칸 0: AO·볼록도·기울기, 칸 1·2: 8방위 지평선 앙각, 칸 3: 해안선 SDF·모래사장·절벽·계곡 습윤도(uTerrainAttrTex 흡수, 샘플러 -1). */
+export const AMBIENT_TILES = 4;
 /** 아틀라스 칸 k 의 uv(0 = 원래 맵). 칸 경계 너머를 선형 보간으로 섞지 않게 반 텍셀 안쪽으로 묶습니다. */
 export const AMB_TILE_GLSL = /* glsl */ `
 vec2 ambTileUv(vec2 uv, float k) { return vec2((clamp(uv.x, ${(0.5 / AMBIENT_MAP_SIZE).toFixed(6)}, ${(1 - 0.5 / AMBIENT_MAP_SIZE).toFixed(6)}) + k) / ${AMBIENT_TILES.toFixed(1)}, uv.y); }
@@ -47,6 +47,7 @@ void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
 const BAKE_FRAG = /* glsl */ `
 precision highp float;
 ${DEM_GLSL}
+${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
 uniform float uMapN;
 
 float ambHorizonTan(vec2 g, float h0, float a) {
@@ -59,13 +60,61 @@ float ambHorizonTan(vec2 g, float h0, float a) {
   return best;
 }
 
+bool ambIsSeaPoint(vec2 g) {
+  float sFar = demFar_seaAt(g);
+  float sNear = dem_seaAt(g);
+  bool seaZone = (uDemFarSeaValid > 0.5 ? sFar : (uDemSeaValid > 0.5 ? sNear : 0.0)) > 0.5;
+  if (!seaZone) return false;
+  float h = 10.0;
+  if (dem_inside(g) > 0.5) h = dem_elevationAt(g);
+  else if (uDemFarValid > 0.5) h = demFar_elevationAt(g);
+  return h <= 0.55;
+}
+
 void main() {
-  // 가로 세 칸(AMBIENT_TILES): 0 = 하늘 보임 · 볼록도 · 기울기, 1 = 방위 0~3 지평선 앙각, 2 = 방위 4~7(앙각/90°).
+  // 가로 네 칸(AMBIENT_TILES): 0 = 하늘 보임 · 볼록도 · 기울기, 1~2 = 방위 0~7 지평선 앙각, 3 = 지형 속성(해안선 SDF·모래사장·절벽·계곡 습윤도).
   float tile = floor(gl_FragCoord.x / uMapN);
   // 이 화소가 덮는 지상 좌표(동, 남 m, 관측자 원점) — dem_uv 의 역.
   vec2 uv = vec2(gl_FragCoord.x - tile * uMapN, gl_FragCoord.y) / uMapN;
   vec2 g = (uv * uDemBlock - uDemObs) * uDemSpanM;
   float h0 = dem_elevationAt(g);
+  if (tile > 2.5) {
+    // 칸 3: 기존 uTerrainAttrTex (R: 해안선 SDF, G: 모래사장, B: 절벽/암반, A: 광역 계곡 습윤도)
+    vec2 grad = dem_gradientBicubic(g);
+    float slope = length(grad);
+    float m60 = 0.25 * (dem_elevationAt(g + vec2(60.0, 0.0)) + dem_elevationAt(g - vec2(60.0, 0.0))
+                      + dem_elevationAt(g + vec2(0.0, 60.0)) + dem_elevationAt(g - vec2(0.0, 60.0)));
+    float convex = clamp(0.5 + 0.5 * (h0 - m60) / 6.0, 0.0, 1.0);
+    float minSeaD = 260.0;
+    if (ambIsSeaPoint(g)) {
+      minSeaD = 0.0;
+    } else if (h0 < 85.0 && (uDemSeaValid > 0.5 || uDemFarSeaValid > 0.5)) {
+      for (int i = 0; i < 8; i++) {
+        float a = (float(i) + 0.25) * 0.7853982;
+        vec2 dir = vec2(cos(a), sin(a));
+        for (int s = 0; s < 5; s++) {
+          float d = s == 0 ? 14.0 : (s == 1 ? 34.0 : (s == 2 ? 72.0 : (s == 3 ? 135.0 : 240.0)));
+          if (d >= minSeaD) break;
+          if (ambIsSeaPoint(g + dir * d)) {
+            minSeaD = d;
+            break;
+          }
+        }
+      }
+    }
+    float coastProx = 1.0 - smoothstep(0.0, 240.0, minSeaD);
+    float beachSuit = coastProx * smoothstep(14.0, 1.5, h0) * smoothstep(-0.5, 0.3, h0) * (1.0 - smoothstep(0.07, 0.22, slope));
+    float coastCliff = coastProx * smoothstep(0.46, 0.88, slope);
+    float ridgeCliff = smoothstep(0.60, 0.78, convex) * smoothstep(0.52, 0.92, slope) * 0.55;
+    float cliffSuit = clamp(max(coastCliff, max(smoothstep(0.68, 1.32, slope), ridgeCliff)), 0.0, 1.0);
+    float mMacro = 0.25 * (
+      dem_elevationAt(g + vec2(240.0, 0.0)) + dem_elevationAt(g - vec2(240.0, 0.0)) +
+      dem_elevationAt(g + vec2(0.0, 240.0)) + dem_elevationAt(g - vec2(0.0, 240.0))
+    );
+    float valleyMoisture = clamp(0.5 + 0.5 * (mMacro - h0) / 18.0, 0.0, 1.0);
+    gl_FragColor = vec4(coastProx, beachSuit, cliffSuit, valleyMoisture);
+    return;
+  }
   if (tile > 0.5) {
     float k0 = tile < 1.5 ? 0.0 : 4.0;
     vec4 e;
@@ -115,7 +164,9 @@ export interface TerrainAmbientBake {
 export function createTerrainAmbientBake(): TerrainAmbientBake {
   let rt: THREE.WebGLRenderTarget | null = null;
   let bakedFor: THREE.Texture | null = null;
+  let bakedSeaKey = '';
   let pendingFor: THREE.Texture | null = null;
+  let pendingSeaKey = '';
   let nextTile = 0;
   let lastBakeDidWork = false;
   let mat: THREE.ShaderMaterial | null = null;
@@ -158,20 +209,25 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
       const valid = (demUniforms.uDemValid?.value as number) > 0.5;
       if (!tex || !valid) {
         bakedFor = null;
+        bakedSeaKey = '';
         pendingFor = null;
+        pendingSeaKey = '';
         nextTile = 0;
         return false;
       }
-      if (bakedFor === tex) return true;
+      const seaKey = `${(demUniforms.uDemFarSeaValid?.value as number) > 0.5 ? 1 : 0}|${(demUniforms.uDemSeaValid?.value as number) > 0.5 ? 1 : 0}`;
+      if (bakedFor === tex && bakedSeaKey === seaKey) return true;
       ensure(demUniforms);
       const prev = renderer.getRenderTarget();
       const prevAuto = renderer.autoClear;
       renderer.autoClear = false;
       if (isBrowserRuntime()) {
-        // Windows ANGLE/D3D11 TDR 방지: 1152×384(3칸) 전체를 한 번에 굽지 않고 프레임당 1칸(384×384)씩 scissor 분할 굽기.
-        if (pendingFor !== tex) {
+        // Windows ANGLE/D3D11 TDR 방지: 1536×384(4칸) 전체를 한 번에 굽지 않고 프레임당 1칸(384×384)씩 scissor 분할 굽기.
+        if (pendingFor !== tex || pendingSeaKey !== seaKey) {
+          // DEM 은 같고 해안 마스크만 늦게 도착한 경우 3번 슬롯(지형 속성)만 갱신합니다.
+          nextTile = (bakedFor === tex && bakedSeaKey !== seaKey) ? 3 : 0;
           pendingFor = tex;
-          nextTile = 0;
+          pendingSeaKey = seaKey;
         }
         const tileIdx = nextTile;
         rt!.scissor.set(tileIdx * AMBIENT_MAP_SIZE, 0, AMBIENT_MAP_SIZE, AMBIENT_MAP_SIZE);
@@ -185,7 +241,9 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
         nextTile = tileIdx + 1;
         if (nextTile >= AMBIENT_TILES) {
           bakedFor = tex;
+          bakedSeaKey = seaKey;
           pendingFor = null;
+          pendingSeaKey = '';
           return true;
         }
         return false;
@@ -197,13 +255,15 @@ export function createTerrainAmbientBake(): TerrainAmbientBake {
       renderer.autoClear = prevAuto;
       lastBakeDidWork = true;
       bakedFor = tex;
+      bakedSeaKey = seaKey;
       pendingFor = null;
+      pendingSeaKey = '';
       nextTile = AMBIENT_TILES;
       return true;
     },
     dispose: () => {
       rt?.dispose(); mat?.dispose(); quad?.geometry.dispose();
-      rt = null; mat = null; quad = null; scene = null; bakedFor = null; pendingFor = null; nextTile = 0; lastBakeDidWork = false;
+      rt = null; mat = null; quad = null; scene = null; bakedFor = null; bakedSeaKey = ''; pendingFor = null; pendingSeaKey = ''; nextTile = 0; lastBakeDidWork = false;
     },
   };
 }

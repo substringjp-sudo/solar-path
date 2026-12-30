@@ -114,8 +114,8 @@ export interface DemPatch {
   observerV: number;
   /** 받아 온 타일 수 / 요청한 타일 수 — 1 이 아니면 구멍이 있습니다 */
   coverage: number;
-  /** 광역 패치(zoom ≤ 10)에서 외해와 연결된 바다 구역 마스크 (R>0.5 = 바다, 0 = 내륙) */
-  seaTexture?: THREE.DataTexture | null;
+  /** 광역 패치(zoom ≤ 10)의 외해 연결 바다 마스크가 `texture.a`에 패킹됐는지 여부 (0=결측, 160=내륙, 255=외해) */
+  hasSeaMask?: boolean;
   /** CPU/네이티브에서 직접 디코드·스티칭한 원본 Terrarium RGBA 버퍼(GPU readRenderTargetPixels 회피용). */
   rawRgba?: Uint8Array;
   /** 합친 높이장의 렌더 타깃(읽기용, WebGL 폴백 경로 전용). */
@@ -188,14 +188,26 @@ export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): stri
   const includeShore = !seaOnly && opts.shore !== false;
   const includeExtended = !seaOnly && opts.extended !== false;
 
-  const seaDecl = includeSea ? /* glsl */ `uniform sampler2D u${U}SeaTex; // 외해 연결 바다 마스크 (R>0.5 = 바다, 0 = 내륙)
-uniform float u${U}SeaValid;   // 0 이면 마스크 없음 — 기존처럼 고도만으로 판정
+  const seaDecl = includeSea ? /* glsl */ `uniform float u${U}SeaValid;   // 1 이면 u${U}Tex.a 에 외해 마스크가 패킹됨 (0=결측, ~0.63=내륙, 1.0=외해)
 ` : '';
   const seaFn = includeSea ? /* glsl */ `
-/** 외해와 연결된 해역 가중치 (0..1 연속, LinearFilter 경계 보간). 마스크 없으면 1. */
+/** 화소 하나의 외해 연결 바다 여부 (1 = 바다, 0 = 내륙). */
+float ${p}_seaTexel(vec2 t) {
+  float n = u${U}Block * 256.0;
+  vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
+  return step(0.8, texture2D(u${U}Tex, (tc + 0.5) / n).a);
+}
+/** 외해와 연결된 해역 가중치 (0..1 연속, 4화소 쌍선형 보간). 마스크 없으면 1. */
 float ${p}_seaSoft(vec2 groundM) {
-  float s = texture2D(u${U}SeaTex, clamp(${p}_uv(groundM), 0.0, 1.0)).r;
-  return mix(1.0, s, step(0.5, u${U}SeaValid));
+  if (u${U}SeaValid < 0.5) return 1.0;
+  vec2 t = clamp(${p}_uv(groundM), 0.0, 1.0) * (u${U}Block * 256.0) - 0.5;
+  vec2 i = floor(t);
+  vec2 f = t - i;
+  float s00 = ${p}_seaTexel(i);
+  float s10 = ${p}_seaTexel(i + vec2(1.0, 0.0));
+  float s01 = ${p}_seaTexel(i + vec2(0.0, 1.0));
+  float s11 = ${p}_seaTexel(i + vec2(1.0, 1.0));
+  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
 }
 /** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
 float ${p}_seaAt(vec2 groundM) {
@@ -204,7 +216,8 @@ float ${p}_seaAt(vec2 groundM) {
 ` : '';
 
   const header = /* glsl */ `
-${seaOnly ? '' : `uniform sampler2D u${U}Tex;\n`}uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
+uniform sampler2D u${U}Tex;
+uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
 uniform float u${U}SpanM;    // 타일 한 장의 지상 거리 (m)
 uniform float u${U}Block;    // 블록 한 변의 타일 수
 uniform float u${U}Valid;    // 0 이면 자료 없음 — 호출부가 물러날 수 있게
@@ -521,12 +534,13 @@ export async function loadDemPatch(
     if (deps.signal?.aborted) return null;
     if (stitched && stitched.got > 0) {
       perfEnd(tFetch, `${canNativeStitch ? 'nativeStitch' : 'webCanvas'} got=${stitched.got}/${block * block}`);
+      const hasSeaMask = Boolean(stitched.seaMask);
+      if (stitched.seaMask) packSeaMaskIntoDemAlpha(stitched.rgba, stitched.seaMask, size);
       const dataTex = createTerrariumDataTexture(stitched.rgba, size);
-      const seaTexture = stitched.seaMask ? createSeaDataTexture(stitched.seaMask, size) : null;
       const patch: DemPatch = {
         texture: dataTex, originTileX: originX, originTileY: originY, zoom, blockTiles: block, tileSpanM,
-        observerU: t.x - originX, observerV: t.y - originY, coverage: stitched.got / (block * block), seaTexture, rawRgba: stitched.rgba,
-        dispose: () => { if (cache.get(key) === patch) cache.delete(key); seaTexture?.dispose(); patch.flattenedTexture?.dispose(); dataTex.dispose(); },
+        observerU: t.x - originX, observerV: t.y - originY, coverage: stitched.got / (block * block), hasSeaMask, rawRgba: stitched.rgba,
+        dispose: () => { if (cache.get(key) === patch) cache.delete(key); patch.flattenedTexture?.dispose(); dataTex.dispose(); },
       };
       if (patch.coverage >= 1) {
         cache.set(key, patch);
@@ -617,7 +631,7 @@ export async function loadDemPatch(
   const prevTarget = deps.renderer.getRenderTarget(), prevCol = new THREE.Color(), prevA = deps.renderer.getClearAlpha();
   deps.renderer.getClearColor(prevCol); deps.renderer.setRenderTarget(target);
   deps.renderer.setClearColor(new THREE.Color(128 / 255, 0, 0), 0); deps.renderer.clear(true, false, false); deps.renderer.render(scene, cam); deps.renderer.setClearColor(prevCol, prevA);
-  const seaRes = buildConnectedSeaTexture(deps.renderer, target, size, zoom);
+  const seaRes = buildConnectedSeaAlpha(deps.renderer, target, size, zoom);
   deps.renderer.setRenderTarget(prevTarget);
 
   scene.traverse((o) => {
@@ -625,11 +639,12 @@ export async function loadDemPatch(
     if (m.geometry) m.geometry.dispose();
     if (m.material) (m.material as THREE.Material).dispose();
   });
-  // 합치고 나면 원본 타일은 필요 없습니다 — 화소는 렌더 타깃에 들어갔습니다.
+  // 합치고 나면 원본 타일은 필요 없습니다 — 화소는 렌더 타깃(또는 알파 패킹 DataTexture)에 들어갔습니다.
   tiles.forEach((x) => x?.dispose());
+  if (seaRes.dataTex) target.dispose();
 
   const patch: DemPatch = {
-    texture: target.texture,
+    texture: seaRes.dataTex ?? target.texture,
     originTileX: originX,
     originTileY: originY,
     zoom,
@@ -638,14 +653,14 @@ export async function loadDemPatch(
     observerU: t.x - originX,
     observerV: t.y - originY,
     coverage: got / (block * block),
-    seaTexture: seaRes.seaTexture,
+    hasSeaMask: seaRes.hasSeaMask,
     rawRgba: seaRes.rawRgba,
-    target,
+    target: seaRes.dataTex ? undefined : target,
     dispose: () => {
       if (cache.get(key) === patch) cache.delete(key);
-      seaRes.seaTexture?.dispose();
       patch.flattenedTexture?.dispose();
-      target.dispose();
+      if (seaRes.dataTex) seaRes.dataTex.dispose();
+      else target.dispose();
     },
   };
   if (patch.coverage >= 1) {
@@ -777,40 +792,31 @@ export function computeConnectedSeaMask(rgba: Uint8Array, size: number): Uint8Ar
   return hasAnySea ? dilateMask3x3(sea, size) : sea;
 }
 
-function createSeaDataTexture(mask: Uint8Array, size: number): THREE.DataTexture {
-  // 좁은 연안 만·항구가 저줌(z=9, ~243m) 텍셀 경계에서 네모로 잘리지 않게 1칸 추가 팽창하고
-  // LinearFilter 로 올려 강 하구·내만 전환부에서 부드럽게 이어지게 합니다.
+/**
+ * 외해 연결 바다 마스크(1칸 추가 팽창)를 Terrarium RGBA 버퍼의 알파 채널에 패킹합니다.
+ *   0   = 결측 타일(invalid)
+ *   160 = 유효·내륙 (0.627: step(0.5, a)=1 유지, step(0.8, a)=0)
+ *   255 = 유효·외해 바다 (1.0: step(0.5, a)=1, step(0.8, a)=1)
+ */
+function packSeaMaskIntoDemAlpha(rgba: Uint8Array, mask: Uint8Array, size: number): void {
   const expanded = dilateMask3x3(mask, size);
   const total = size * size;
-  const texBytes = new Uint8Array(total * 4);
   for (let i = 0; i < total; i++) {
-    const v = expanded[i];
     const o = i * 4;
-    texBytes[o] = v;
-    texBytes[o + 1] = v;
-    texBytes[o + 2] = v;
-    texBytes[o + 3] = 255;
+    if (rgba[o + 3] >= 128) {
+      rgba[o + 3] = expanded[i] > 0 ? 255 : 160;
+    }
   }
-  const tex = new THREE.DataTexture(texBytes, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.generateMipmaps = false;
-  tex.flipY = false;
-  tex.needsUpdate = true;
-  return tex;
 }
 
-function buildConnectedSeaTexture(
+function buildConnectedSeaAlpha(
   renderer: THREE.WebGLRenderer,
   target: THREE.WebGLRenderTarget,
   size: number,
   zoom: number,
-): { seaTexture: THREE.DataTexture | null; rawRgba?: Uint8Array } {
+): { hasSeaMask: boolean; dataTex?: THREE.DataTexture; rawRgba?: Uint8Array } {
   if (zoom > SEA_MASK_MAX_ZOOM || typeof renderer.readRenderTargetPixels !== 'function') {
-    return { seaTexture: null };
+    return { hasSeaMask: false };
   }
   const tSea = perfStart('DEM', `readPixels+seaBFS(z=${zoom}, ${size}x${size})`);
   const rgba = new Uint8Array(size * size * 4);
@@ -818,12 +824,13 @@ function buildConnectedSeaTexture(
     renderer.readRenderTargetPixels(target, 0, 0, size, size, rgba);
   } catch {
     perfEnd(tSea, 'readFailed');
-    return { seaTexture: null };
+    return { hasSeaMask: false };
   }
   const mask = computeConnectedSeaMask(rgba, size);
   perfEnd(tSea, mask ? 'ok' : 'null');
-  if (!mask) return { seaTexture: null, rawRgba: rgba };
-  return { seaTexture: createSeaDataTexture(mask, size), rawRgba: rgba };
+  if (!mask) return { hasSeaMask: false, rawRgba: rgba };
+  packSeaMaskIntoDemAlpha(rgba, mask, size);
+  return { hasSeaMask: true, dataTex: createTerrariumDataTexture(rgba, size), rawRgba: rgba };
 }
 
 /**
@@ -864,7 +871,6 @@ export function makeDemUniforms(
     [`u${U}Block`]: { value: block },
     [`u${U}Valid`]: { value: patch ? 1 : 0 },
     [`u${U}Despike`]: { value: 0 },
-    [`u${U}SeaTex`]: { value: patch?.seaTexture ?? null },
-    [`u${U}SeaValid`]: { value: patch?.seaTexture ? 1 : 0 },
+    [`u${U}SeaValid`]: { value: patch?.hasSeaMask ? 1 : 0 },
   };
 }

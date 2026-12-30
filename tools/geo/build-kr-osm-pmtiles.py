@@ -100,6 +100,7 @@ ROAD_CLASS_MAP: Dict[str, str] = {
     "living_street": "minor",
     "road": "minor",
     "service": "service",
+    "track": "track",
     # 국토정보 도로 등급 매핑
     "고속도로": "motorway",
     "도시고속도로": "trunk",
@@ -112,12 +113,22 @@ ROAD_CLASS_MAP: Dict[str, str] = {
     "길": "minor",
 }
 
+AEROWAY_POLY_CLASSES = {"runway", "taxiway", "apron", "aerodrome", "helipad"}
+AEROWAY_LINE_CLASSES = {"runway", "taxiway"}
 WATERWAY_CLASSES = {"river", "canal", "stream", "drain", "ditch"}
-LANDCOVER_CLASSES = {"wood", "forest", "grass", "meadow", "farmland", "sand", "heath", "scrub", "wetland"}
-PARK_CLASSES = {"park", "garden", "nature_reserve", "recreation_ground", "playground"}
+LANDCOVER_CLASSES = {
+    "wood", "forest", "grass", "grassland", "meadow", "farmland", "paddy",
+    "orchard", "vineyard", "allotments", "farmyard",
+    "sand", "beach", "dune", "shingle", "mud", "bare_rock", "cliff", "scree",
+    "heath", "scrub", "wetland",
+}
+PARK_CLASSES = {"park", "garden", "nature_reserve", "recreation_ground", "playground", "golf_course"}
+SPORTS_PITCH_CLASSES = {"pitch", "track", "stadium"}
 LANDUSE_CLASSES = {
     "residential", "commercial", "industrial", "retail", "institutional",
-    "education", "school", "university", "hospital", "cemetery", "military", "construction",
+    "education", "school", "university", "hospital", "cemetery", "military",
+    "construction", "brownfield", "quarry", "railway", "harbour", "port",
+    "garages", "greenhouse_horticulture",
 }
 
 
@@ -421,12 +432,20 @@ def classify_osm_feature(
             props["name"] = str(tags["name"])
         return "transportation", props
 
+    # 2-c) aeroway (활주로·유도로·계류장·공항부지)
+    aeroway = str(tags.get("aeroway") or "").strip().lower()
+    if is_poly and aeroway in AEROWAY_POLY_CLASSES:
+        return "aeroway", {"class": aeroway}
+    if is_line and aeroway in AEROWAY_LINE_CLASSES:
+        return "aeroway", {"class": aeroway}
+
     # 3) water / waterway (수계)
     natural = str(tags.get("natural") or "").strip().lower()
     waterway = str(tags.get("waterway") or "").strip().lower()
     water = str(tags.get("water") or "").strip().lower()
     landuse = str(tags.get("landuse") or "").strip().lower()
     leisure = str(tags.get("leisure") or "").strip().lower()
+    amenity = str(tags.get("amenity") or "").strip().lower()
 
     if is_poly and (natural == "water" or waterway == "riverbank" or water or landuse == "reservoir"):
         cls = water or ("river" if waterway == "riverbank" else ("reservoir" if landuse == "reservoir" else "water"))
@@ -444,11 +463,21 @@ def classify_osm_feature(
             props["name"] = str(tags["name"])
         return "waterway", props
 
-    # 4) park / landcover / landuse
+    # 4) park / landcover / landuse (노상주차장·운동장·비닐하우스·논·갯벌·암반 포함)
     if is_poly:
+        if amenity == "parking":
+            parking_type = str(tags.get("parking") or "").strip().lower()
+            if parking_type not in ("underground", "multi-storey", "rooftop"):
+                return "landuse", {"class": "parking"}
+        if leisure in SPORTS_PITCH_CLASSES:
+            return "landuse", {"class": leisure}
         if leisure in PARK_CLASSES or tags.get("boundary") == "national_park":
             cls = leisure if leisure in PARK_CLASSES else "park"
             return "park", {"class": cls}
+        if landuse == "farmland" and str(tags.get("crop") or "").strip().lower() == "rice":
+            return "landcover", {"class": "paddy"}
+        if landuse == "salt_pond":
+            return "landcover", {"class": "wetland"}
         if natural in LANDCOVER_CLASSES:
             return "landcover", {"class": natural}
         if landuse in LANDCOVER_CLASSES:
@@ -488,16 +517,20 @@ def build_overpass_query(
     return (
         f"[out:json][timeout:90];("
         f"{bldg_part}"
-        f'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street|service)$"]({b});'
+        f'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street|service|track)$"]({b});'
+        f'way["aeroway"~"^(runway|taxiway|apron|aerodrome|helipad)$"]({b});'
+        f'relation["aeroway"="aerodrome"]({b});'
+        f'way["amenity"="parking"]({b});'
+        f'relation["amenity"="parking"]({b});'
         f'way["natural"="water"]({b});'
         f'relation["natural"="water"]({b});'
         f'way["waterway"~"^(river|canal|stream|drain|ditch|riverbank)$"]({b});'
-        f'way["leisure"~"^(park|garden|nature_reserve|recreation_ground)$"]({b});'
-        f'relation["leisure"~"^(park|garden|nature_reserve)$"]({b});'
-        f'way["natural"~"^(wood|grass|sand|heath|scrub|wetland)$"]({b});'
-        f'relation["natural"~"^(wood|wetland)$"]({b});'
-        f'way["landuse"~"^(forest|grass|meadow|farmland|residential|commercial|industrial|retail|reservoir|recreation_ground)$"]({b});'
-        f'relation["landuse"~"^(forest|residential|commercial|industrial|reservoir)$"]({b});'
+        f'way["leisure"~"^(park|garden|nature_reserve|recreation_ground|golf_course|pitch|track|stadium)$"]({b});'
+        f'relation["leisure"~"^(park|garden|nature_reserve|golf_course|stadium)$"]({b});'
+        f'way["natural"~"^(wood|grass|grassland|sand|beach|dune|shingle|mud|bare_rock|cliff|scree|heath|scrub|wetland)$"]({b});'
+        f'relation["natural"~"^(wood|grassland|sand|beach|mud|bare_rock|heath|scrub|wetland)$"]({b});'
+        f'way["landuse"~"^(forest|grass|meadow|farmland|paddy|orchard|vineyard|allotments|farmyard|greenhouse_horticulture|quarry|brownfield|construction|railway|harbour|port|garages|institutional|education|school|university|hospital|military|salt_pond|residential|commercial|industrial|retail|reservoir|recreation_ground)$"]({b});'
+        f'relation["landuse"~"^(forest|farmland|paddy|orchard|greenhouse_horticulture|quarry|railway|harbour|port|institutional|military|salt_pond|residential|commercial|industrial|reservoir)$"]({b});'
         f");out body geom;"
     )
 
@@ -597,6 +630,7 @@ def overpass_elements_to_features(
     out: Dict[str, List[Dict[str, Any]]] = {
         "building": [],
         "transportation": [],
+        "aeroway": [],
         "water": [],
         "waterway": [],
         "park": [],
@@ -624,11 +658,20 @@ def overpass_elements_to_features(
             if len(coords) < 2:
                 continue
             is_closed = len(coords) >= 4 and coords[0] == coords[-1]
-            # 도로·철도·waterway는 라인 우선, 건물·수면·공원·토지는 폴리곤
-            wants_line = bool(tags.get("highway")) or bool(tags.get("railway")) or (str(tags.get("waterway") or "").lower() in WATERWAY_CLASSES)
+            # 도로·철도·waterway는 라인 우선, 건물·수면·공원·토지·노상주차장·공항면은 폴리곤
+            aw = str(tags.get("aeroway") or "").lower()
+            wants_line = (
+                bool(tags.get("highway"))
+                or bool(tags.get("railway"))
+                or (str(tags.get("waterway") or "").lower() in WATERWAY_CLASSES)
+                or (aw in AEROWAY_LINE_CLASSES and not is_closed)
+            )
             if is_closed and not wants_line:
                 geom = {"type": "Polygon", "coordinates": [coords]}
-            elif not wants_line and (tags.get("building") or tags.get("natural") == "water" or tags.get("leisure") or tags.get("landuse")):
+            elif not wants_line and (
+                tags.get("building") or tags.get("natural") == "water" or tags.get("leisure")
+                or tags.get("landuse") or tags.get("amenity") == "parking" or aw in AEROWAY_POLY_CLASSES
+            ):
                 ring = close_ring(coords)
                 if ring:
                     geom = {"type": "Polygon", "coordinates": [ring]}
@@ -1075,8 +1118,12 @@ def extract_from_pbf(
     filter_exprs.extend([
         "w/highway",
         "w/railway=rail,subway,light_rail,monorail,tram,narrow_gauge",
-        "w/natural=water", "r/natural=water", "w/waterway",
-        "w/leisure", "r/leisure", "w/landuse", "r/landuse", "w/natural=wood", "r/natural=wood",
+        "w/aeroway", "r/aeroway",
+        "w/amenity=parking", "r/amenity=parking",
+        "w/natural=water,wood,grass,grassland,sand,beach,dune,shingle,mud,bare_rock,cliff,scree,heath,scrub,wetland",
+        "r/natural=water,wood,grassland,sand,beach,mud,bare_rock,heath,scrub,wetland",
+        "w/waterway",
+        "w/leisure", "r/leisure", "w/landuse", "r/landuse",
     ])
     subprocess.run(
         [osmium, "tags-filter", "--overwrite", str(src_pbf), *filter_exprs, "-o", str(filtered_pbf)],
@@ -1578,7 +1625,7 @@ def main() -> int:
         print("ERROR: tippecanoe가 필요합니다. (macOS: brew install tippecanoe)", file=sys.stderr)
         return 1
 
-    layer_names = ("building", "transportation", "water", "waterway", "park", "landuse", "landcover")
+    layer_names = ("building", "transportation", "aeroway", "water", "waterway", "park", "landuse", "landcover")
     counts: Dict[str, int] = {k: 0 for k in layer_names}
     bbox_acc = [180.0, 90.0, -180.0, -90.0]
     source_preset = infer_source_preset(args.region, args.source_preset)

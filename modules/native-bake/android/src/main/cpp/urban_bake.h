@@ -12,7 +12,7 @@
 
 namespace bake {
 
-static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x334b4d55u; // 'UMK3' (UMK2 + 4ch RGBA landcover)
+static constexpr uint32_t URBAN_MASK_MAGIC_CPP = 0x344b4d55u; // 'UMK4' (UMK3 + 1ch zoneGrid)
 static constexpr double PAVE_BUILDING_APRON_M_CPP = 3.5;
 static constexpr double ROAD_SIDEWALK_M_CPP = 3.5;
 static constexpr double LAMP_CURB_OFFSET_M_CPP = 0.65;
@@ -361,6 +361,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     const CancelToken& cancel = CancelToken::none()) {
   if (cancel.isCancelled()) return {};
   std::vector<uint8_t> grid((size_t)size * size, 0);
+  std::vector<uint8_t> zoneGrid((size_t)size * size, 0);
   std::vector<uint8_t> landcover((size_t)size * size * 4, 0);
   std::vector<uint8_t> bldCover((size_t)bldSize * bldSize, 0);
   std::vector<uint8_t> bGrid((size_t)pSize * pSize, 0);
@@ -400,9 +401,17 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     if (n < 3 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
     const float* pts = cmdCoords + cmdOff[c];
     if (op == 0) {
-      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
+      int zc = (int)cmdMeta[c * 4 + 1];
+      // 운동장(11)·비닐하우스(12)는 시골에도 단독으로 많으므로 콘크리트 도시 마스크(grid)를 덮지 않고 zoneGrid 만 기록
+      if (zc != 11 && zc != 12) {
+        fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
+      }
+      if (zc >= 1 && zc <= 12) {
+        fillPolygonXZCpp(zoneGrid.data(), size, halfM, pts, n, (uint8_t)(zc * 20), xs);
+      }
     } else if (op == 1) {
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 0, xs);
+      fillPolygonXZCpp(zoneGrid.data(), size, halfM, pts, n, 0, xs);
       int lc = (int)cmdMeta[c * 4 + 1];
       if (lc >= 1 && lc <= 4) {
         fillPolygonRgbaChannelCpp(landcover.data(), size, halfM, lc - 1, pts, n, 255, xs);
@@ -583,6 +592,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     } else if (op == 4) {
       int sub = (int)cmdMeta[c * 4 + 1];
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 235, xs);
+      fillPolygonXZCpp(zoneGrid.data(), size, halfM, pts, n, 7 * 20, xs);
       fillPolygonXZCpp(waterGrid.data(), size, halfM, pts, n, 0, xs);
       fillPolygonXZCpp(waterMask.data(), pSize, pHalf, pts, n, 0, xs);
       if (sub == 1 || sub == 2) {
@@ -622,21 +632,45 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }, cancel)) return {};
   }
 
-  // Pass 3b: 선형 하천(6), 공항 선(7) — SDF waterHi 위에 덮어씀
+  // Pass 3b: 선형 하천(6), 공항 선(7), 비포장 농로/임도(8) — SDF waterHi 및 zoneGrid 에 기록
+  auto stampZoneHardLine = [&](double axM, double azM, double bxM, double bzM, double rM, uint8_t zVal) {
+    double sc = (double)size / (2.0 * halfM);
+    double ax = (axM + halfM) * sc, az = (azM + halfM) * sc;
+    double bx = (bxM + halfM) * sc, bz = (bzM + halfM) * sc;
+    double r = std::max(0.55, rM * sc);
+    double r2 = r * r;
+    int x0 = std::max(0, (int)std::floor(std::min(ax, bx) - r - 1.0));
+    int x1 = std::min(size - 1, (int)std::ceil(std::max(ax, bx) + r + 1.0));
+    int z0 = std::max(0, (int)std::floor(std::min(az, bz) - r - 1.0));
+    int z1 = std::min(size - 1, (int)std::ceil(std::max(az, bz) + r + 1.0));
+    double dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+    double invL2 = L2 > 1e-9 ? 1.0 / L2 : 0.0;
+    for (int zz = z0; zz <= z1; zz++) {
+      double pz = zz + 0.5;
+      size_t row = (size_t)zz * size;
+      for (int xx = x0; xx <= x1; xx++) {
+        double px = xx + 0.5;
+        double t = L2 > 1e-9 ? std::max(0.0, std::min(1.0, ((px - ax) * dx + (pz - az) * dz) * invL2)) : 0.0;
+        double ex = px - (ax + t * dx), ez = pz - (az + t * dz);
+        if (ex * ex + ez * ez <= r2) zoneGrid[row + xx] = zVal;
+      }
+    }
+  };
   for (int c = 0; c < cmdCount; c++) {
     if ((c & 31) == 0 && cancel.isCancelled()) return {};
     int op = (int)cmdMeta[c * 4];
-    if (op != 6 && op != 7) continue;
+    if (op != 6 && op != 7 && op != 8) continue;
     int n = (int)cmdMeta[c * 4 + 3];
     if (n < 2 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
     const float* pts = cmdCoords + cmdOff[c];
     if (op == 6) {
-      // 선형 하천(개울·상류 하천)은 고해상도 waterHi(3.125 m/px)에만 SDF(1.5 px)로 기록합니다.
+      // 선형 하천(개울·상류 하천)은 고해상도 waterHi(3.125 m/px) + 실개천/농수로(rM<=2.6)는 zoneGrid(9) 에도 기록
       double rM = (double)cmdMeta[c * 4 + 1];
       for (int i = 1; i < n; i++) {
         double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
         double bx = pts[i * 2], bz = pts[i * 2 + 1];
         stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 255, 1.5);
+        if (rM <= 2.6) stampZoneHardLine(ax, az, bx, bz, 10.0, 9 * 20);
       }
     } else if (op == 7) {
       double rM = (double)cmdMeta[c * 4 + 1];
@@ -646,6 +680,14 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
         double bx = pts[i * 2], bz = pts[i * 2 + 1];
         stampSegmentCpp(pave.data(), pSize, pHalf, ch, ax, az, bx, bz, rM, 255);
         stampSegmentMonoCpp(waterHi.data(), pSize, pHalf, ax, az, bx, bz, rM, 0);
+        stampZoneHardLine(ax, az, bx, bz, std::max(12.0, rM), 7 * 20);
+      }
+    } else if (op == 8) {
+      double rM = (double)cmdMeta[c * 4 + 1];
+      for (int i = 1; i < n; i++) {
+        double ax = pts[(i - 1) * 2], az = pts[(i - 1) * 2 + 1];
+        double bx = pts[i * 2], bz = pts[i * 2 + 1];
+        stampZoneHardLine(ax, az, bx, bz, rM, 8 * 20);
       }
     }
   }
@@ -682,12 +724,12 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
     }
   }, cancel)) return {};
 
-  // UMK3 포맷으로 단일 바이트 버퍼 패킹 (UMK2 + waterHi 뒤 4채널 RGBA 토지피복 추가)
+  // UMK4 포맷으로 단일 바이트 버퍼 패킹 (UMK3 + 1채널 비블러 zoneGrid 추가)
   uint32_t lampsLen = (uint32_t)lampXZ.size();
   uint32_t fpCount = (uint32_t)fpLens.size();
   size_t totalFpFloats = fpData.size();
   size_t headerBytes = 32;
-  size_t u8Bytes = smooth.size() + pave.size() + lampPool.size() + bldCover.size() + waterGrid.size() + waterHi.size() + landcoverSmooth.size();
+  size_t u8Bytes = smooth.size() + pave.size() + lampPool.size() + bldCover.size() + waterGrid.size() + waterHi.size() + landcoverSmooth.size() + zoneGrid.size();
   size_t alignedFloatOff = (headerBytes + u8Bytes + 3) & ~size_t(3);
   size_t floatBytes = ((size_t)lampsLen * 2 + fpCount + totalFpFloats) * 4;
   std::vector<uint8_t> packed(alignedFloatOff + floatBytes, 0);
@@ -726,6 +768,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
   putBytes(waterGrid);
   putBytes(waterHi);
   putBytes(landcoverSmooth);
+  putBytes(zoneGrid);
 
   size_t fOff = alignedFloatOff;
   if (!lampXZ.empty()) {

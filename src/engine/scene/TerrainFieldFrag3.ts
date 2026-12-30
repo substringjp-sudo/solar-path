@@ -153,7 +153,7 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
   float canopyCrownTop = 0.5;
   vec3 viewToEye = -normalize(vViewDir);
   {
-    float canopyDetailW = forestMask * (1.0 - snowMask * 0.75) * smoothstep(1.0, 3.0, 12.0 / pixG) * (1.0 - smoothstep(1600.0, 4800.0, vDistM));
+    float canopyDetailW = (1.0 - styOn) * forestMask * (1.0 - snowMask * 0.75) * smoothstep(1.0, 3.0, 12.0 / pixG) * (1.0 - smoothstep(1600.0, 4800.0, vDistM));
     if (canopyDetailW > 0.001) {
       vec3 crownNormDelta = vec3(0.0);
       tc_evalCanopy(
@@ -170,7 +170,7 @@ ${NATURE_FARM_GLSL}    vec2 plotUv = farmP / farmSz;
       ndlMoon = ndlMoonRaw * moonVis;
     }
     // 중·원거리(1.0 km ~ 34 km) 3옥타브 산림 거시 수관 텍스처(16 m / 42 m / 115 m): 4배 줌 원경에서도 민둥산 느낌을 없애고 수목 군락 결·음영·혼효림 색조 변주를 유지합니다.
-    float farForestW = forestMask * (1.0 - snowMask * 0.75)
+    float farForestW = (1.0 - styOn) * forestMask * (1.0 - snowMask * 0.75)
                      * smoothstep(650.0, 1900.0, vDistM)
                      * (1.0 - smoothstep(20000.0, 35000.0, vDistM));
     if (farForestW > 0.001) {
@@ -528,6 +528,64 @@ ${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShore
   // 볼륨 수면 셰이더(volSurfaceCloudGlsl)가 이미 vtSunH(sin(sunAlt))를 곱하므로,
   // 수면 픽셀의 litOut 은 ndl 대신 그림자 투과율(1 - shade)로 맞춰 SeaPlane(1.0)과 밝기 단차를 없앱니다.
   float waterDirectVis = clamp(mix(1.0 - shade, 1.0 - moonShade, moonShare), 0.0, 1.0);
+  if (styOn > 0.5) {
+    // ── 단색 면 + 화면 공간 디더 경계 + 젤다식 계조 음영 지터링 ────────────────
+    float styD0 = tf_ditherNoise(gl_FragCoord.xy);
+    float styD1 = tf_ditherNoise(gl_FragCoord.xy + vec2(5.588238, 2.314159));
+    vec3 styAlb = grassSeasonCol * mix(1.03, 0.94, valleyMoist);
+    vec3 styForestCol = forestSeasonCol * mix(vec3(1.0), vec3(0.90, 0.96, 1.05), elevTint) * mix(0.94, 1.06, smoothstep(0.35, 0.65, convex));
+    styAlb = mix(styAlb, styForestCol, tf_ditherCut(forestMaskHi, styD0, 0.24, 0.76));
+    styAlb = mix(styAlb, farmPlotColor, tf_ditherCut(farmMask, styD0, 0.26, 0.74));
+    vec3 stySandCol = sandBaseCol * mix(1.0, 0.68, tf_ditherCut(dampBeach, styD1, 0.25, 0.75));
+    styAlb = mix(styAlb, stySandCol, tf_ditherCut(sandMask, styD0, 0.24, 0.76));
+    float styRockMask = clamp(rockMaskHi * (1.0 - snowMask) * (1.0 - nonNat) * (1.0 - sandMask * 0.8), 0.0, 1.0);
+    float strataBand = step(0.5, fract(elevF * 0.11 + styD1 * 0.14));
+    vec3 styRockCol = rockBaseCol * mix(1.0, mix(0.91, 1.07, strataBand), smoothstep(0.55, 1.05, slope)) * mix(1.0, 0.55, tf_ditherCut(coastCliffWet, styD1, 0.25, 0.75));
+    styAlb = mix(styAlb, styRockCol, tf_ditherCut(styRockMask, styD0, 0.24, 0.76));
+    // 도심 세분 구역별 단색 팔레트 (1상업·2주거·3공업·4캠퍼스·5공사/채석·6철도·7공항·10주차장) + 디더 경계
+    vec3 styUrbanCol = vec3(0.064, 0.066, 0.071);
+    if (abs(urbanZoneCode - 1.0) < 0.5) styUrbanCol = vec3(0.054, 0.060, 0.074);      // 상업·업무: 쿨 슬레이트
+    else if (abs(urbanZoneCode - 2.0) < 0.5) styUrbanCol = vec3(0.080, 0.076, 0.068); // 주거·단지: 따뜻한 스톤
+    else if (abs(urbanZoneCode - 3.0) < 0.5) styUrbanCol = vec3(0.044, 0.048, 0.055); // 공업·항만: 짙은 블루차콜
+    else if (abs(urbanZoneCode - 4.0) < 0.5) styUrbanCol = vec3(0.094, 0.089, 0.076); // 캠퍼스·병원: 밝은 샌드스톤
+    else if (abs(urbanZoneCode - 5.0) < 0.5) styUrbanCol = vec3(0.114, 0.088, 0.058); // 공사장·나대지·채석장: 황토
+    else if (abs(urbanZoneCode - 6.0) < 0.5) styUrbanCol = vec3(0.068, 0.061, 0.056); // 철도부지: 자갈 갈회색
+    else if (abs(urbanZoneCode - 7.0) < 0.5) styUrbanCol = vec3(0.098, 0.100, 0.105); // 공항·계류장: 밝은 콘크리트
+    else if (abs(urbanZoneCode - 10.0) < 0.5) styUrbanCol = vec3(0.036, 0.038, 0.044);// 노외 주차장: 어두운 아스팔트
+    styAlb = mix(styAlb, styUrbanCol, tf_ditherCut(urbanMask, styD0, 0.26, 0.74));
+    // 비포장 농로(8) · 실개천/농수로(9) · 운동장/구장(11) · 비닐하우스(12) 단색 오버레이
+    if (abs(urbanZoneCode - 8.0) < 0.5 && paveAny < 0.35 && waterMix < 0.35) {
+      styAlb = mix(styAlb, vec3(0.118, 0.096, 0.066), (1.0 - smoothstep(0.35, 0.75, slope)) * (1.0 - snowMask * 0.85));
+    } else if (abs(urbanZoneCode - 9.0) < 0.5 && paveAny < 0.35 && waterMix < 0.35) {
+      styAlb = mix(styAlb, vec3(0.022, 0.054, 0.062), (1.0 - smoothstep(0.18, 0.36, slope)) * (1.0 - snowMask * 0.75));
+    } else if (abs(urbanZoneCode - 11.0) < 0.5 && paveAny < 0.35 && waterMix < 0.35) {
+      styAlb = mix(styAlb, vec3(0.112, 0.072, 0.048), (1.0 - smoothstep(0.22, 0.48, slope)) * (1.0 - snowMask * 0.85));
+    } else if (abs(urbanZoneCode - 12.0) < 0.5 && paveAny < 0.35 && waterMix < 0.35) {
+      styAlb = mix(styAlb, vec3(0.235, 0.248, 0.258), (1.0 - smoothstep(0.25, 0.52, slope)) * (1.0 - snowMask * 0.65));
+    }
+    // 포장 도로 · 인도 · 차선 · 철도는 SDF 경계 그대로 선명한 단색 유지
+    styAlb = mix(mix(mix(styAlb, vec3(0.096, 0.095, 0.092), paveC), vec3(0.240, 0.245, 0.255), roadEdgeLine), vec3(0.017, 0.019, 0.024), paveA);
+    styAlb = mix(mix(styAlb, vec3(0.40, 0.40, 0.39), roadMk.x), vec3(0.40, 0.25, 0.045), roadMk.y);
+    if (onRail) {
+      float rTrackOffS = vRoadAttr.z >= 2.8 ? abs(abs(vRoadAttr.x) - 1.9) : abs(vRoadAttr.x);
+      float rLineS = 1.0 - smoothstep(0.06, 0.11 + roadFw.x * 0.5, abs(rTrackOffS - 0.7175));
+      styAlb = mix(vec3(0.125, 0.118, 0.110), vec3(0.36, 0.37, 0.39), rLineS * (1.0 - smoothstep(260.0, 480.0, vDistM)));
+    }
+    if (snowMask > 0.001) {
+      styAlb = mix(styAlb, vec3(0.46, 0.50, 0.57), tf_ditherCut(snowMask, styD0, 0.26, 0.74));
+    }
+    if (rainWet > 0.001) {
+      styAlb *= mix(1.0, mix(0.72, 0.58, paveAny), rainWet);
+    }
+    styAlb *= mix(1.0, 0.64, tf_ditherCut(lakeShoreWet, styD1, 0.24, 0.76));
+    styAlb = mix(styAlb, inlandWaterAlb, waterMix);
+    outLitAlb = styAlb;
+    // 직달(4단) · 하늘빛 AO(5단) 음영을 화면 픽셀 디더로 계조화(수면 제외)
+    float celLit = tf_celDither(litOut, 4.0, styD0, 0.28);
+    float celAmb = tf_celDither(amb / 1.25, 5.0, styD1, 0.30) * 1.25;
+    litOut = mix(celLit, litOut, waterMix);
+    amb = mix(celAmb, amb, waterMix);
+  }
   litOut = mix(litOut, waterDirectVis, waterMix);
   amb = mix(amb, 1.0, waterMix);
   fill = mix(fill, uLookFill, waterMix * (1.0 - nightW));

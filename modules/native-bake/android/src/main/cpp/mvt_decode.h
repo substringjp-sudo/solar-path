@@ -170,27 +170,43 @@ static inline UrbanLayerKind classifyUrbanLayer(std::string_view name) {
   return UrbanLayerKind::None;
 }
 
-static inline bool isUrbanLanduseClass(std::string_view cls) {
+// 도시·시설 세분 구역 코드 (uUrbanTex.a 에 code*20 으로 패킹, 1..12)
+// 1=상업/소매, 2=주거, 3=공업/항만/군사, 4=교육/병원/캠퍼스, 5=공사/나대지/채석장,
+// 6=철도부지, 7=공항, 8=비포장농로, 9=실개천/수로, 10=주차장, 11=운동장/구장, 12=비닐하우스
+static inline int classifyUrbanZoneCode(std::string_view cls) {
+  if (iequalsAscii(cls, "commercial") || iequalsAscii(cls, "retail")) return 1;
+  if (iequalsAscii(cls, "residential")) return 2;
+  if (iequalsAscii(cls, "industrial") || iequalsAscii(cls, "harbour") ||
+      iequalsAscii(cls, "port") || iequalsAscii(cls, "garages") || iequalsAscii(cls, "military")) return 3;
+  if (iequalsAscii(cls, "education") || iequalsAscii(cls, "school") ||
+      iequalsAscii(cls, "university") || iequalsAscii(cls, "hospital") || iequalsAscii(cls, "institutional")) return 4;
+  if (iequalsAscii(cls, "construction") || iequalsAscii(cls, "brownfield") || iequalsAscii(cls, "quarry")) return 5;
+  if (iequalsAscii(cls, "railway")) return 6;
+  if (iequalsAscii(cls, "parking")) return 10;
+  if (iequalsAscii(cls, "pitch") || iequalsAscii(cls, "stadium") || iequalsAscii(cls, "track")) return 11;
+  if (iequalsAscii(cls, "greenhouse") || iequalsAscii(cls, "greenhouse_horticulture")) return 12;
+  return 0;
+}
+
+static inline bool isUnpavedSurface(std::string_view surf) {
   static constexpr std::string_view kList[] = {
-    "residential", "commercial", "industrial", "retail", "railway",
-    "construction", "education", "hospital", "university", "school",
-    "military", "harbour", "port", "garages", "brownfield",
+    "unpaved", "gravel", "dirt", "earth", "ground", "sand", "mud", "compacted", "fine_gravel",
   };
-  for (auto s : kList) if (iequalsAscii(cls, s)) return true;
+  for (auto s : kList) if (iequalsAscii(surf, s)) return true;
   return false;
 }
 
-// 자연 토지피복 채널 코드 (RGBA: 1=R 숲, 2=G 초원/공원, 3=B 논밭, 4=A 모래/해변, 0=미분류 자연)
+// 자연 토지피복 채널 코드 (RGBA: 1=R 숲, 2=G 초원/공원, 3=B 논밭, 4=A 모래/해변/갯벌, 0=암반/미분류)
 static inline int classifyNaturalLanduseCode(std::string_view cls) {
   static constexpr std::string_view kForest[] = { "forest", "wood", "conservation", "nature_reserve" };
   for (auto s : kForest) if (iequalsAscii(cls, s)) return 1;
   static constexpr std::string_view kGrass[] = {
-    "park", "grass", "meadow", "cemetery", "recreation_ground", "village_green", "allotments", "wetland",
+    "park", "grass", "grassland", "meadow", "cemetery", "recreation_ground", "village_green", "allotments", "wetland", "golf_course",
   };
   for (auto s : kGrass) if (iequalsAscii(cls, s)) return 2;
-  static constexpr std::string_view kFarm[] = { "farmland", "farmyard", "orchard", "vineyard" };
+  static constexpr std::string_view kFarm[] = { "farmland", "farmyard", "paddy", "orchard", "vineyard" };
   for (auto s : kFarm) if (iequalsAscii(cls, s)) return 3;
-  static constexpr std::string_view kSand[] = { "sand", "beach", "dune" };
+  static constexpr std::string_view kSand[] = { "sand", "beach", "dune", "mud", "shingle" };
   for (auto s : kSand) if (iequalsAscii(cls, s)) return 4;
   static constexpr std::string_view kOtherNat[] = { "reservoir", "basin" };
   for (auto s : kOtherNat) if (iequalsAscii(cls, s)) return 2;
@@ -200,13 +216,13 @@ static inline int classifyNaturalLanduseCode(std::string_view cls) {
 static inline int classifyNaturalLandcoverCode(std::string_view cls) {
   static constexpr std::string_view kForest[] = { "wood", "forest" };
   for (auto s : kForest) if (iequalsAscii(cls, s)) return 1;
-  static constexpr std::string_view kGrass[] = { "grass", "wetland", "scrub", "heath" };
+  static constexpr std::string_view kGrass[] = { "grass", "grassland", "meadow", "wetland", "scrub", "heath", "allotments" };
   for (auto s : kGrass) if (iequalsAscii(cls, s)) return 2;
-  static constexpr std::string_view kFarm[] = { "farmland", "orchard", "vineyard" };
+  static constexpr std::string_view kFarm[] = { "farmland", "farmyard", "paddy", "orchard", "vineyard" };
   for (auto s : kFarm) if (iequalsAscii(cls, s)) return 3;
-  static constexpr std::string_view kSand[] = { "sand", "beach", "dune" };
+  static constexpr std::string_view kSand[] = { "sand", "beach", "dune", "mud", "shingle" };
   for (auto s : kSand) if (iequalsAscii(cls, s)) return 4;
-  static constexpr std::string_view kBare[] = { "glacier", "ice", "rock", "scree" };
+  static constexpr std::string_view kBare[] = { "glacier", "ice", "rock", "bare_rock", "cliff", "scree" };
   for (auto s : kBare) if (iequalsAscii(cls, s)) return 0;
   return -1;
 }
@@ -423,12 +439,14 @@ static inline void extractUrbanCommandsFromPbfTile(
       }
     }
 
-    // 관심 키 인덱스 미리 찾기 ("class", "brunnel")
+    // 관심 키 인덱스 미리 찾기 ("class", "brunnel", "surface")
     int keyClass = -1;
     int keyBrunnel = -1;
+    int keySurface = -1;
     for (int i = 0; i < (int)keys.size(); i++) {
       if (keys[i] == "class") keyClass = i;
       else if (keys[i] == "brunnel") keyBrunnel = i;
+      else if (keys[i] == "surface") keySurface = i;
     }
 
     for (const auto& fs : featSlices) {
@@ -472,13 +490,15 @@ static inline void extractUrbanCommandsFromPbfTile(
 
       std::string_view cls{};
       std::string_view brunnel{};
-      if (keyClass >= 0 || keyBrunnel >= 0) {
+      std::string_view surface{};
+      if (keyClass >= 0 || keyBrunnel >= 0 || keySurface >= 0) {
         for (size_t i = 0; i + 1 < tags.size(); i += 2) {
           int kIdx = (int)tags[i];
           uint32_t vIdx = tags[i + 1];
           if (vIdx >= values.size()) continue;
           if (kIdx == keyClass && values[vIdx].isString) cls = values[vIdx].str;
           else if (kIdx == keyBrunnel && values[vIdx].isString) brunnel = values[vIdx].str;
+          else if (kIdx == keySurface && values[vIdx].isString) surface = values[vIdx].str;
         }
       }
 
@@ -487,8 +507,9 @@ static inline void extractUrbanCommandsFromPbfTile(
       float p0 = 0.0f, p1 = 0.0f;
       bool isPoly = (fType == 3);
       if (kind == UrbanLayerKind::Landuse) {
-        if (isUrbanLanduseClass(cls)) {
-          op = 0;
+        int zc = classifyUrbanZoneCode(cls);
+        if (zc > 0) {
+          op = 0; p0 = (float)zc;
         } else {
           int lc = classifyNaturalLanduseCode(cls);
           if (lc < 0) continue;
@@ -503,13 +524,20 @@ static inline void extractUrbanCommandsFromPbfTile(
       } else if (kind == UrbanLayerKind::Building) {
         op = 2;
       } else if (kind == UrbanLayerKind::Transportation) {
+        if (brunnel == "tunnel") continue;
         bool lit = false;
         bool isCement = false;
         bool noSidewalk = false;
         double w = roadWidthM(cls, lit, isCement, noSidewalk);
-        if (w <= 0.0 || brunnel == "tunnel") continue;
-        int rFlags = (lit ? 1 : 0) | (isCement ? 2 : 0) | (noSidewalk ? 4 : 0);
-        op = 5; p0 = (float)w; p1 = (float)rFlags;
+        if (w > 0.0) {
+          int rFlags = (lit ? 1 : 0) | (isCement ? 2 : 0) | (noSidewalk ? 4 : 0);
+          op = 5; p0 = (float)w; p1 = (float)rFlags;
+        } else if (iequalsAscii(cls, "track") || isUnpavedSurface(surface)) {
+          // 비포장 농로·임도(track/unpaved) → zoneGrid 코드 8 로 스탬핑
+          op = 8; p0 = iequalsAscii(cls, "track") ? 11.0f : 9.0f;
+        } else {
+          continue;
+        }
       } else if (kind == UrbanLayerKind::Water) {
         op = 3;
       } else if (kind == UrbanLayerKind::Waterway) {

@@ -693,8 +693,6 @@ ${demGlsl('dem', { despike: false, shore: false, extended: false })}
 ${TERRAIN_NOISE_GLSL}
 uniform sampler2D uAmbTex;
 uniform float uAmbValid;${AMB_TILE_GLSL}
-uniform sampler2D uTerrainAttrTex;
-uniform float uTerrainAttrValid;
 uniform sampler2D uBakedShadeTex;
 uniform float uBakedShadeValid;
 uniform float uSunAltRad;
@@ -725,7 +723,7 @@ void main() {
   } else {
     grad = dem_gradientBicubic(g0);
   }
-  vec4 attrS = uTerrainAttrValid > 0.5 ? texture2D(uTerrainAttrTex, vUv) : vec4(0.0, 0.0, 0.0, 0.5);
+  vec4 attrS = uAmbValid > 0.5 ? texture2D(uAmbTex, ambTileUv(vUv, 3.0)) : vec4(0.0, 0.0, 0.0, 0.5);
   float macroValley = (attrS.a - 0.5) * 2.0; // >0 깊은 계곡, <0 바람 맞는 능선
   vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
   float ny = max(n.y, 1e-3);

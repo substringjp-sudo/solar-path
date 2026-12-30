@@ -43,7 +43,7 @@ import {
 } from '../../utils/weather/skyTuning';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { riversOn, setRiversOverride } from '../../utils/terrain/riverTrial';
-import { natureOn, nearDetailOn, setNatureOverride, setNearOverride } from '../../engine/scene/terrainLook';
+import { TERRAIN_LOOK, natureOn, nearDetailOn, setNatureOverride, setNearOverride, setTerrainLook } from '../../engine/scene/terrainLook';
 import { volumetricStats } from '../../utils/perf/volumetricGovernor';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -294,6 +294,9 @@ const VolumetricPerfRow: React.FC = () => {
         </TouchableOpacity>
         <TouchableOpacity onPress={() => { setNatureOverride(!natureOn()); tick(n => n + 1); }} style={chip(natureOn())}>
           <Text style={styles.volChipText}>nature</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setTerrainLook({ stylized: TERRAIN_LOOK.stylized > 0.5 ? 0 : 1 }); tick(n => n + 1); }} style={chip(TERRAIN_LOOK.stylized > 0.5)}>
+          <Text style={styles.volChipText}>단색디더</Text>
         </TouchableOpacity>
       </View>
 

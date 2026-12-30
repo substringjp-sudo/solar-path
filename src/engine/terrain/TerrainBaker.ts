@@ -2,7 +2,7 @@
  * TerrainBaker.ts — TerrainEngine Layer 2 GPU FBO 패스 매니저.
  *
  * 지형·건물 렌더링 전에 의존성 순서대로 5개의 GPU 사전 굽기(FBO) 패스를 관리합니다:
- *   1. `uAmbTex` (384×384 ×3칸)     — 하늘 보임(AO) · 볼록도 · 16-tap B-스플라인 기울기 + 8방위 지평선 앙각 (DEM 변경 시)
+ *   1. `uAmbTex` (384×384 ×4칸)     — 하늘 보임(AO) · 볼록도 · 16-tap B-스플라인 기울기 + 8방위 지평선 앙각 + 정적 지형 속성맵 (DEM 변경 시)
  *   2. `uSunShadowTex` (1×1)        — 해 방위 지평선 능선 (z, D) (해 방위·눈 위치 변경 시)
  *   3. `uBakedShadeTex` (256×256)   — 산 그림자 지평선각(해 RG · 달 BA) (해/달 방위 변경 시)
  *   4. `uBldShadeTex` (512×512)     — 건물 그림자 지평선각(해 RG · 달 BA) (건물/광원 변경 시)
@@ -24,21 +24,17 @@ import {
   TERRAIN_BLD_SHADE_BAKE_FRAG,
   WEATHER_MAP_SIZE,
   TERRAIN_WEATHER_BAKE_FRAG,
-  TERRAIN_ATTR_MAP_SIZE,
-  TERRAIN_ATTR_BAKE_FRAG,
 } from '../scene/TerrainFieldShaders';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 
 export interface TerrainBakerHandle {
-  /** 1) DEM → 하늘 보임(AO)·볼록도·B-스플라인 기울기 (384×384) */
+  /** 1) DEM → 하늘 보임(AO)·볼록도·B-스플라인 기울기 + 정적 지형 속성맵 (384×384 ×4칸) */
   bakeAmbient: (renderer: THREE.WebGLRenderer) => void;
-  /** 1b) DEM → 해안선 근접도(SDF)·모래사장 적합도·절벽/암반 노출도·광역 계곡 습윤도 (384×384, 위치 변경 시 1회) */
-  bakeTerrainAttr: (renderer: THREE.WebGLRenderer) => void;
   /** 2~4) 해 능선(1×1) · 산 그림자(256×256) · 건물 그림자(512×512) */
   bakeSunShadow: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
   /** 5) 지표 기상(적설·비 젖음·눈드리프트·지붕 적설, 512×512) */
   bakeSurfaceWeather: (renderer: THREE.WebGLRenderer) => void;
-  /** 의존성 순서대로 전체 FBO 패스를 갱신합니다 (ambient → terrainAttr → sunShadow → surfaceWeather). */
+  /** 의존성 순서대로 전체 FBO 패스를 갱신합니다 (ambient → sunShadow → surfaceWeather). */
   bakeAll: (renderer: THREE.WebGLRenderer, skipShadeBake?: boolean) => void;
   /** 웹 분할 베이크에서 아직 남은 지형 FBO 패스가 있는지 반환합니다. */
   hasPendingBake: () => boolean;
@@ -101,18 +97,8 @@ export function createTerrainBaker(
     };
   };
 
-  // 1) DEM 환경광(AO)·볼록도·기울기 (384×384)
+  // 1) DEM 환경광(AO)·볼록도·기울기·지평선 앙각 + 정적 지형 속성맵 (384×384 ×4칸 아틀라스)
   const ambientBake = createTerrainAmbientBake();
-
-  // 1b) 정적 지형 속성맵: 해안선 근접도(R)·모래사장 적합도(G)·해안절벽/암반(B)·광역 계곡 습윤도(A) (384×384)
-  const attrPass = makePass(
-    TERRAIN_ATTR_MAP_SIZE,
-    TERRAIN_ATTR_MAP_SIZE,
-    THREE.LinearFilter,
-    TERRAIN_SHADE_BAKE_VERT,
-    TERRAIN_ATTR_BAKE_FRAG,
-  );
-  uniforms.uTerrainAttrTex.value = attrPass.rt.texture;
 
   // 2) 해 방위 지평선 능선 (1×1)
   const ridgePass = makePass(
@@ -156,7 +142,6 @@ export function createTerrainBaker(
 
   let patchSerial = 0;
   let bldHeightSerial = 0;
-  let bakedAttrKey = '';
   let bakedRidgeKey = '';
   let bakedShadeKey = '';
   let bakedBldShadeKey = '';
@@ -168,34 +153,6 @@ export function createTerrainBaker(
     const ok = ambientBake.bake(renderer, uniforms);
     uniforms.uAmbTex.value = ok ? ambientBake.texture() : null;
     uniforms.uAmbValid.value = ok ? 1 : 0;
-  };
-
-  const runTerrainAttr = (renderer: THREE.WebGLRenderer): boolean => {
-    const u = uniforms;
-    if (u.uDemValid?.value <= 0.5) {
-      u.uTerrainAttrValid.value = 0;
-      bakedAttrKey = '';
-      return false;
-    }
-    const seaKey = `${u.uDemFarSeaValid?.value > 0.5 ? 1 : 0}|${u.uDemSeaValid?.value > 0.5 ? 1 : 0}`;
-    const attrKey = `${patchSerial}|${u.uAmbValid?.value > 0.5 ? 1 : 0}|${seaKey}`;
-    if (attrKey === bakedAttrKey) return false;
-
-    const prev = renderer.getRenderTarget();
-    const prevAuto = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.setRenderTarget(attrPass.rt);
-    renderer.render(attrPass.scene, bakeCam);
-    renderer.setRenderTarget(prev);
-    renderer.autoClear = prevAuto;
-
-    u.uTerrainAttrValid.value = 1;
-    bakedAttrKey = attrKey;
-    return true;
-  };
-
-  const bakeTerrainAttr = (renderer: THREE.WebGLRenderer) => {
-    runTerrainAttr(renderer);
   };
 
   const runSunShadow = (
@@ -318,7 +275,8 @@ export function createTerrainBaker(
       ? `${shadeValid}|${bakedShadeKey}|${Math.round(Number(u.uSunAltRad?.value ?? 0) / 0.05)}`
       : 'dry';
 
-    const weatherKey = `${patchSerial}|${ambValid}|${bakedAttrKey}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;
+    const seaKey = `${u.uDemFarSeaValid?.value > 0.5 ? 1 : 0}|${u.uDemSeaValid?.value > 0.5 ? 1 : 0}`;
+    const weatherKey = `${patchSerial}|${ambValid}|${seaKey}|${qOff}|${Math.round(snowCover / 0.005)}|${Math.round(snowLineM / 5)}|${Math.round(snowBeltM / 5)}|${snowLatSign}|${Math.round(rainWetness / 0.02)}|${shadePart}`;
     if (weatherKey === bakedWeatherKey) return false;
 
     const prev = renderer.getRenderTarget();
@@ -341,14 +299,10 @@ export function createTerrainBaker(
 
   const bakeAll = (renderer: THREE.WebGLRenderer, skipShadeBake = false) => {
     if (isBrowserRuntime()) {
-      // Windows ANGLE/D3D11 TDR 방지: DEM 도착 시 6개 FBO 굽기(+셰이더 컴파일)가 한 프레임에 몰리지 않도록
-      // 프레임당 최대 1개 패스(ambient는 3칸 중 1칸)만 실행하고, 남은 패스는 다음 프레임으로 이어갑니다.
+      // Windows ANGLE/D3D11 TDR 방지: DEM 도착 시 FBO 굽기(+셰이더 컴파일)가 한 프레임에 몰리지 않도록
+      // 프레임당 최대 1개 패스(ambient는 4칸 중 1칸)만 실행하고, 남은 패스는 다음 프레임으로 이어갑니다.
       bakeAmbient(renderer);
       if (ambientBake.didWorkLastBake() || ambientBake.isPending()) {
-        pendingWebBake = true;
-        return;
-      }
-      if (runTerrainAttr(renderer)) {
         pendingWebBake = true;
         return;
       }
@@ -364,14 +318,12 @@ export function createTerrainBaker(
       return;
     }
     bakeAmbient(renderer);
-    bakeTerrainAttr(renderer);
     bakeSunShadow(renderer, skipShadeBake);
     bakeSurfaceWeather(renderer);
   };
 
   return {
     bakeAmbient,
-    bakeTerrainAttr,
     bakeSunShadow,
     bakeSurfaceWeather,
     bakeAll,
@@ -395,7 +347,6 @@ export function createTerrainBaker(
       valid: uniforms.uSurfaceWeatherValid.value > 0.5,
     }),
     dispose: () => {
-      attrPass.dispose();
       ridgePass.dispose();
       shadePass.dispose();
       bldShadePass.dispose();

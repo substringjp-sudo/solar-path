@@ -528,14 +528,29 @@ const URBAN_LANDUSE = new Set([
   'construction', 'education', 'hospital', 'university', 'school',
   'military', 'harbour', 'port', 'garages', 'brownfield',
 ]);
+const UNPAVED_SURFACES = new Set([
+  'unpaved', 'gravel', 'dirt', 'earth', 'ground', 'sand', 'mud', 'compacted', 'fine_gravel',
+]);
+function classifyUrbanZoneCode(cls: string): number {
+  if (cls === 'commercial' || cls === 'retail') return 1;
+  if (cls === 'residential') return 2;
+  if (cls === 'industrial' || cls === 'harbour' || cls === 'port' || cls === 'garages' || cls === 'military') return 3;
+  if (cls === 'education' || cls === 'school' || cls === 'university' || cls === 'hospital' || cls === 'institutional') return 4;
+  if (cls === 'construction' || cls === 'brownfield' || cls === 'quarry') return 5;
+  if (cls === 'railway') return 6;
+  if (cls === 'parking') return 10;
+  if (cls === 'pitch' || cls === 'stadium' || cls === 'track') return 11;
+  if (cls === 'greenhouse' || cls === 'greenhouse_horticulture') return 12;
+  return 0;
+}
 const LANDCOVER_FOREST = new Set(['forest', 'wood', 'conservation', 'nature_reserve']);
 const LANDCOVER_GRASS = new Set([
-  'park', 'grass', 'meadow', 'cemetery', 'recreation_ground', 'village_green',
-  'allotments', 'wetland', 'scrub', 'heath', 'reservoir', 'basin',
+  'park', 'grass', 'grassland', 'meadow', 'cemetery', 'recreation_ground', 'village_green',
+  'allotments', 'wetland', 'scrub', 'heath', 'reservoir', 'basin', 'golf_course',
 ]);
-const LANDCOVER_FARM = new Set(['farmland', 'farmyard', 'orchard', 'vineyard']);
-const LANDCOVER_SAND = new Set(['sand', 'beach', 'dune']);
-const LANDCOVER_BARE = new Set(['glacier', 'ice', 'rock', 'scree']);
+const LANDCOVER_FARM = new Set(['farmland', 'farmyard', 'paddy', 'orchard', 'vineyard']);
+const LANDCOVER_SAND = new Set(['sand', 'beach', 'dune', 'mud', 'shingle']);
+const LANDCOVER_BARE = new Set(['glacier', 'ice', 'rock', 'bare_rock', 'cliff', 'scree']);
 
 function classifyNaturalLandcoverCode(cls: string): number {
   if (LANDCOVER_FOREST.has(cls)) return 1;
@@ -578,6 +593,8 @@ export interface UrbanMaskResult {
   roadWide?: RoadMask;
   /** 4채널 토지피복 RGBA8 (size²×4: R=숲, G=초원·공원, B=논밭, A=모래·해변). 구버전 UMK2 캐시/네이티브에서는 undefined. */
   landcover?: Uint8Array;
+  /** 세분 구역 코드(size², code*25: 1상업·2주거·3공업·4캠퍼스·5공사·6철도·7공항·8농로·9수로). UMK4 에서 제공. */
+  zone?: Uint8Array;
   /** 교차로 3D 신호등 배치 (동 x, 남 z, m + 도로 안쪽 단위 방향). 캐시된 z=13 MVT 에서 계산. */
   signals?: StreetPropInstances;
   /**
@@ -615,6 +632,7 @@ export const FOOTPRINT_MAX_M = 1700;
 const URBAN_LAYERS = new Set(['landuse', 'landcover', 'park', 'building', 'transportation', 'water', 'waterway', 'aeroway']);
 const URBAN_MASK_MAGIC_V2 = 0x324b4d55; // 'UMK2'
 const URBAN_MASK_MAGIC_V3 = 0x334b4d55; // 'UMK3' (UMK2 + 4ch RGBA landcover)
+const URBAN_MASK_MAGIC_V4 = 0x344b4d55; // 'UMK4' (UMK3 + 1ch zoneGrid)
 const URBAN_MEM_CACHE_MAX = 4;
 const urbanMaskMemCache = new Map<string, UrbanMaskResult>();
 
@@ -627,7 +645,7 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
     const u32Header = new Uint32Array(aligned, 0, 8);
     const f32Header = new Float32Array(aligned, 0, 8);
     const magic = u32Header[0];
-    if (magic !== URBAN_MASK_MAGIC_V2 && magic !== URBAN_MASK_MAGIC_V3) return null;
+    if (magic !== URBAN_MASK_MAGIC_V2 && magic !== URBAN_MASK_MAGIC_V3 && magic !== URBAN_MASK_MAGIC_V4) return null;
     const size = u32Header[1];
     const halfM = f32Header[2];
     const pSize = u32Header[3];
@@ -648,7 +666,8 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
     const bldCover = sliceU8(bldSize * bldSize);
     const waterGrid = sliceU8(size * size);
     const waterHi = sliceU8(pSize * pSize);
-    const landcover = magic === URBAN_MASK_MAGIC_V3 ? sliceU8(size * size * 4) : undefined;
+    const landcover = (magic === URBAN_MASK_MAGIC_V3 || magic === URBAN_MASK_MAGIC_V4) ? sliceU8(size * size * 4) : undefined;
+    const zone = magic === URBAN_MASK_MAGIC_V4 ? sliceU8(size * size) : undefined;
 
     let fOff = (off + 3) & ~3;
     const lamps = new Float32Array(aligned, fOff, lampsLen);
@@ -675,6 +694,7 @@ function unpackUrbanMaskRaw(raw: Uint8Array, failedTiles = 0): UrbanMaskResult |
       water: waterGrid,
       waterHi: { size: pSize, halfM: pHalf, data: waterHi },
       landcover,
+      zone,
       failedTiles,
     };
   } catch {
@@ -727,7 +747,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v12_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v13_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {
@@ -823,8 +843,9 @@ async function buildUrbanMask(
         for (const f of lu.features) {
           if (f.type !== 3) continue;
           const cls = String(f.props.class ?? '').toLowerCase();
-          if (URBAN_LANDUSE.has(cls)) {
-            for (const r of extractOuterRings(f.rings)) pushCmd(0, 0, 0, tc, lu.extent, r);
+          const zc = classifyUrbanZoneCode(cls);
+          if (zc > 0) {
+            for (const r of extractOuterRings(f.rings)) pushCmd(0, zc, 0, tc, lu.extent, r);
           } else {
             const lcCode = classifyNaturalLandcoverCode(cls);
             if (lcCode >= 0) {
@@ -861,13 +882,21 @@ async function buildUrbanMask(
       if (tr) {
         for (const f of tr.features) {
           if (f.type !== 2) continue;
+          if (String(f.props.brunnel ?? '') === 'tunnel') continue;
           const cls = String(f.props.class ?? '').toLowerCase();
           const w = ROAD_WIDTH_M[cls];
-          if (!w || String(f.props.brunnel ?? '') === 'tunnel') continue;
-          const lit = LAMP_ROAD_CLASSES.has(cls) ? 1 : 0;
-          const isCement = cls === 'service' ? 2 : 0;
-          const noSidewalk = (cls === 'motorway' || cls === 'trunk' || Number(f.props.ramp) === 1) ? 4 : 0;
-          for (const line of f.rings) pushCmd(5, w, lit | isCement | noSidewalk, tc, tr.extent, line);
+          if (w) {
+            const lit = LAMP_ROAD_CLASSES.has(cls) ? 1 : 0;
+            const isCement = cls === 'service' ? 2 : 0;
+            const noSidewalk = (cls === 'motorway' || cls === 'trunk' || Number(f.props.ramp) === 1) ? 4 : 0;
+            for (const line of f.rings) pushCmd(5, w, lit | isCement | noSidewalk, tc, tr.extent, line);
+          } else {
+            const surf = String(f.props.surface ?? '').toLowerCase();
+            if (cls === 'track' || UNPAVED_SURFACES.has(surf)) {
+              const rM = cls === 'track' ? 11 : 9;
+              for (const line of f.rings) pushCmd(8, rM, 0, tc, tr.extent, line);
+            }
+          }
         }
       }
       const wt = layers.water;

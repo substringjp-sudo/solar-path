@@ -109,7 +109,7 @@ export { FIELD_VERT, FIELD_FRAG, SUN_RIDGE_DECODE_GLSL };
 export const VOLUMETRIC_TERRAIN_ALBEDO = { r: 0.048, g: 0.065, b: 0.048 };
 
 function createEmptyUrbanTexture(): THREE.DataTexture {
-  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -370,8 +370,6 @@ export function createTerrainField(opts: {
       // §157 볼륨 하늘 경로의 땅 보임새 — 값은 terrainLook.ts 한 곳에서(손잡이), 맵은 bakeAmbient 가 채웁니다.
       uAmbTex: { value: null as THREE.Texture | null },
       uAmbValid: { value: 0 }, uSkyAzL: { value: Array.from({ length: 6 }, () => new THREE.Vector4(1, 1, 1, 1)) }, uSkyAzT: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0.5, 0.5, 0.5, 0.5)) }, uSkyTFlat: { value: 0.5 }, // 방위별 하늘 휘도(terrainSkyDir.ts)
-      uTerrainAttrTex: { value: null as THREE.Texture | null },
-      uTerrainAttrValid: { value: 0 },
       uUrbanTex: { value: emptyUrbanTex },
       uUrbanValid: { value: 0 },
       uMvtWaterValid: { value: 0 },
@@ -654,13 +652,14 @@ export function createTerrainField(opts: {
       } else {
         bldSurround.set(mask.data);
       }
+      const zData = mask.zone;
       for (let i = 0; i < n * n; i++) {
         const v = mask.data[i];
         const o = i * 4;
         rgba[o] = v;
         rgba[o + 1] = wData ? wData[i] : 0;
         rgba[o + 2] = bldSurround[i];
-        rgba[o + 3] = mask.roadWide?.data[i] ?? 0;   // A = 차도 거리(숲을 비움)
+        rgba[o + 3] = zData ? zData[i] : 0;   // A = 세분 구역 코드(×25: 1상업·2주거·3공업·4캠퍼스·5공사·6철도·7공항·8농로·9수로)
       }
       if (!activeUrbanTex || (activeUrbanTex.image as { width?: number })?.width !== n) {
         activeUrbanTex?.dispose();

@@ -110,8 +110,7 @@ uniform float uLookFill;
 uniform float uLookSheen;
 uniform float uLookMottle;
 uniform float uLookMicro;
-uniform sampler2D uTerrainAttrTex; // R: 해안선 근접도, G: 모래사장 적합도, B: 해안절벽/암반, A: 광역 계곡 습윤도
-uniform float uTerrainAttrValid;
+uniform float uLookStylized;
 #endif
 uniform sampler2D uUrbanTex;
 uniform float uUrbanValid;
@@ -342,6 +341,26 @@ float splatHeightBlend(float mask, float hA, float hB, float sharpness) {
 float seasonBell(float phase, float center, float width) {
   float d = abs(fract(phase - center + 0.5) - 0.5);
   return 1.0 - smoothstep(width * 0.35, width, d);
+}
+
+/** 하늘/구름(SceneComposerShaders)과 동일한 비주기 Interleaved Gradient Noise 디더. */
+float tf_ditherNoise(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+/** 넓은 블러 대신 화면 픽셀 디더로 경계를 흩어 줌·근접에서도 깨지지 않는 지형 경계 컷. */
+float tf_ditherCut(float mask, float dither, float lo, float hi) {
+  float t = clamp((mask - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
+  return step(dither, t);
+}
+
+/** 연속 음영을 N단 계조 + 화면 공간 디더 그라데이션으로 변환 (젤다식 단색 음영 지터링). */
+float tf_celDither(float v, float bands, float dither, float softWidth) {
+  float scaled = clamp(v, 0.0, 1.0) * bands;
+  float lo = floor(scaled);
+  float f = fract(scaled);
+  float stepUp = step(dither, smoothstep(0.5 - softWidth, 0.5 + softWidth, f));
+  return clamp((lo + stepUp) / bands, 0.0, 1.0);
 }
 #endif
 

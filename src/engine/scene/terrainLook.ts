@@ -45,6 +45,12 @@ export interface TerrainLook {
    * near 처럼 재질을 만들 때 한 번 읽음. 웹 `?nature=1`, 앱 시험판 `EXPO_PUBLIC_NATURE=1`. 구운 지역 밖은 예전 그대로.
    */
   nature: number;
+  /**
+   * 단색 면 + 디더 경계 + 계조 음영 지터링(젤다 스타일, 기본 1).
+   * 근접 노이즈·텍스처 매핑을 끄고 화면 공간 `ditherNoise`로 지형 경계와 음영 그라데이션을 흩어
+   * 줌·근접 품질 저하 없이 하늘과 같은 공기로 통일합니다.
+   */
+  stylized: number;
 }
 
 // 근경 정밀·자연 지형은 기본 켬(고성능 모드). 끄려면 웹 `?near=0`/`?nature=0`, 개발자 옵션(`localStorage`), 앱 빌드 `EXPO_PUBLIC_NEAR_DETAIL=0`/`EXPO_PUBLIC_NATURE=0` 또는 설정에서 최적화 모드 선택.
@@ -80,6 +86,7 @@ export const TERRAIN_LOOK: TerrainLook = {
   micro: 0.0,
   near: nearDefault,
   nature: natureDefault,
+  stylized: 1.0,
 };
 
 /** 설정의 그래픽 품질(고성능 / 최적화)에 맞춰 근경 정밀과 자연 지형 플래그를 동기화합니다. */
@@ -126,6 +133,7 @@ function apply(u: Uniforms): void {
   put('uLookSheen', TERRAIN_LOOK.sheen);
   put('uLookMottle', TERRAIN_LOOK.mottle);
   put('uLookMicro', TERRAIN_LOOK.micro);
+  put('uLookStylized', TERRAIN_LOOK.stylized);
 }
 
 /** 재질의 균일변수 객체를 등록합니다. 돌려주는 함수로 등록을 풉니다(재질을 버릴 때). */
@@ -151,6 +159,7 @@ export function makeTerrainLookUniforms(): Uniforms {
     uLookSheen: { value: TERRAIN_LOOK.sheen },
     uLookMottle: { value: TERRAIN_LOOK.mottle },
     uLookMicro: { value: TERRAIN_LOOK.micro },
+    uLookStylized: { value: TERRAIN_LOOK.stylized },
   };
 }
 
