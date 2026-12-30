@@ -1464,7 +1464,7 @@ def _solve_network_pass(
             free, hi = [], min(limit, full_len)
             # 입구에서 땅 도로가 함께 갈라지면 갈림점은 땅 높이여야 하므로 진입로를 모두 터널 쪽에 둠
             mine = {t_ei, *(g for g, _ in matched_ground)}
-            if any(x not in mine and _can_sink(x) for g, st in todo for x, _ in node_arms[edges[g].u_node if st else edges[g].v_node]):
+            if any(x not in mine and (_can_sink(x) or baked_deck[x]) for g, st in todo for x, _ in node_arms[edges[g].u_node if st else edges[g].v_node]):
                 hi = min(hi, 0.0)
             for b0, b1 in sorted(blocks, key=lambda b: -b[1]):
                 if b1 < hi:
