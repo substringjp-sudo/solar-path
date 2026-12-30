@@ -720,8 +720,10 @@ export class WebGpuAtmosphereEffects {
     weight: number,
     lighten: boolean,
     isFirst: boolean,
+    overrideCurrView?: unknown,
   ): void {
-    if (this.disposed || !this.sceneHdrView || !this.accumPipeline) return;
+    const currView = overrideCurrView ?? this.sceneHdrView;
+    if (this.disposed || !currView || !this.accumPipeline) return;
 
     this.accumData[0] = weight;
     this.accumData[1] = lighten ? 1 : 0;
@@ -735,7 +737,7 @@ export class WebGpuAtmosphereEffects {
       entries: [
         { binding: 0, resource: { buffer: this.accumUniformBuffer } },
         { binding: 1, resource: prevView },
-        { binding: 2, resource: this.sceneHdrView },
+        { binding: 2, resource: currView },
         { binding: 3, resource: this.atmLut.linearSampler },
       ],
     });

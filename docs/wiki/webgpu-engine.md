@@ -5,6 +5,9 @@ Windows 웹이 기본으로 쓰는 순수 WebGPU 렌더러. 앱 · 맥 웹은 We
 갱신: 2026-12-30
 
 ## 지금 상태
+- **수면 스크린 공간 반사(SSR) 패스 추가(2026-12-30)**:
+  - `WebGpuWaterSsr.web.ts`: `HdrScenePass` 직후 선형 HDR(`sceneHdrTex`) + Reverse-Z 깊이(`depth32float`, `TEXTURE_BINDING`)를 읽어 수면 픽셀(`hdr.a < 0.996`)에 한해 24스텝 지수 레이마치(1.4 m→28 km) + 4스텝 이진 탐색으로 지형(산·능선)·3D 건물(야간 창문 포함)·교각·다리·상판·원거리 실루엣을 실제 HDR 휘도 그대로 수면에 반사.
+  - `terrainSea.wgsl.ts`가 수면 픽셀 알파에 `1 - ssrStrength`를 기록하고 `WebGpuRoads.web.ts` 알파 블렌드를 `one / one-minus-src-alpha`로 정합해 수면 위 교각·상판이 비수면(`a = 1`)으로 정상 마스킹되도록 보장. 비수면 픽셀은 첫 `textureLoad` 직후 즉시 통과.
 - **하늘·구름 해상도 대폭 개선 및 60Hz 가버너 고착 수정(2026-12-30)**:
   - `WebGpuGovernor.ts`: 60Hz 모니터(`16.67 ms`)에서 `UP_EMA_MS = 13.8 ms` 조건이 수학적으로 도달 불가해 로딩 중 1회 스파이크(`DOWN_SPIKE_MS = 85 ms`)만 발생해도 `resScale = 0.60 × cloudScale = 0.35`(구름 `0.21×` 선형 해상도)에 영구 고착되던 원웨이 래칫 버그를 수정. `DOWN_SPIKE_MS` 제거, `WARMUP_FRAMES = 45`, `DOWN_EMA_MS = 32.0`, `UP_EMA_MS = 18.5`(60Hz VSync 정상 복구)로 조정하고 티어를 `resScale 1.0/1.0/0.92/0.80` · `cloudScale 1.0/0.80/0.68/0.58`(고화질 원해상도 구름, 기존 대비 최대 4×~22× 픽셀)로 상향.
   - `volumetricClouds.wgsl.ts` `CLOUD_COMPOSITE_WGSL`: 기존 `±0.75` 텍셀 4-tap 박스 블러(구름 경계 7~14px 뭉개짐)를 `±0.5` 텍셀 5-tap 투과율 보존 양방향 필터(`exp(-abs(ci.a - c0.a) * 14.0)`)로 교체해 구름 윤곽을 선명하게 유지하면서 내부 IGN 지터 잡음만 정돈.

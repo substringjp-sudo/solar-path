@@ -23,6 +23,7 @@ import { WebGpuAtmosphereLut } from './WebGpuAtmosphereLut.web';
 import { WebGpuCelestialPaths } from './WebGpuCelestialPaths.web';
 import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
+import { WebGpuWaterSsr } from './WebGpuWaterSsr.web';
 import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
@@ -96,6 +97,7 @@ export class WebGpuSkyEngine {
   private readonly effects: WebGpuAtmosphereEffects;
   private readonly light: WebGpuSkyLight;
   private readonly celestialPaths: WebGpuCelestialPaths;
+  private readonly waterSsr: WebGpuWaterSsr;
   private readonly skyPipeline: unknown;
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
@@ -164,6 +166,7 @@ export class WebGpuSkyEngine {
     this.world = new WebGpuSceneWorld(this.device, 'rgba16float', this.atmLut, this.effects.cloudShadowView);
     this.light = light;
     this.celestialPaths = new WebGpuCelestialPaths(this.device, 'rgba16float');
+    this.waterSsr = new WebGpuWaterSsr(this.device, this.atmLut.linearSampler);
 
     if (typeof this.device.addEventListener === 'function') {
       this.uncapturedErrorHandler = (ev) => {
@@ -324,7 +327,7 @@ export class WebGpuSkyEngine {
         label: 'ForeScape.Depth32Float',
         size: [pixelW, pixelH, 1],
         format: 'depth32float',
-        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
       });
       this.depthView = this.depthTexture.createView();
     }
@@ -344,7 +347,7 @@ export class WebGpuSkyEngine {
     depthView: unknown,
     hdrView: unknown,
     hold?: SkyLightFrame,
-  ): { sunAltRad: number; light: SkyLightFrame } {
+  ): { sunAltRad: number; light: SkyLightFrame; finalHdrView: unknown } {
     const camAzRad = input.cameraAzDeg * DEG2RAD;
     const camElRad = Math.max(-89, Math.min(89, input.cameraElDeg)) * DEG2RAD;
     const tanHalfFovY = Math.tan(Math.max(1, Math.min(140, input.fovDeg)) * 0.5 * DEG2RAD);
@@ -588,7 +591,23 @@ export class WebGpuSkyEngine {
     }
 
     pass.end();
-    return { sunAltRad, light };
+
+    // 5) 수면 스크린 공간 반사(SSR): 지형·건물·교각·다리 상판·원거리 실루엣을 수면에 합성
+    const finalHdrView = this.waterSsr.encode(encoder, hdrView, depthView, {
+      eyePosM: [eyeX, eyeY, eyeZ],
+      timeSec: input.timeSec,
+      camRight: [rightX, rightY, rightZ],
+      camUp: [upX, upY, upZ],
+      camFwd: [fwdX, fwdY, fwdZ],
+      aspect,
+      tanHalfFovY,
+      hazeExt: horizonHazeExt,
+      highQuality: input.highQuality && !input.interacting,
+      sunAltRad,
+      width: pixelW,
+      height: pixelH,
+    });
+    return { sunAltRad, light, finalHdrView };
   }
 
   render(input: WebGpuSkyFrameInput): void {
@@ -605,8 +624,8 @@ export class WebGpuSkyEngine {
     }
 
     const encoder = this.device.createCommandEncoder({ label: 'ForeScape.FrameEncoder' });
-    const { sunAltRad, light } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthView, hdrView);
-    this.light.encodeMeter(encoder, hdrView, light, input.exposureScale);
+    const { sunAltRad, light, finalHdrView } = this.encodeHdrScene(encoder, input, pixelW, pixelH, depthView, hdrView);
+    this.light.encodeMeter(encoder, finalHdrView, light, input.exposureScale);
 
     this.effects.encodePostProcess(encoder, swapView, {
       sunAltRad,
@@ -617,7 +636,7 @@ export class WebGpuSkyEngine {
       bloomStrength: input.highQuality ? 0.24 : 0.12,
       width: pixelW,
       height: pixelH,
-    });
+    }, finalHdrView);
 
     this.device.queue.submit([encoder.finish()]);
   }
@@ -645,10 +664,10 @@ export class WebGpuSkyEngine {
       const dstView = step % 2 === 0 ? viewA : viewB;
 
       const encoder = this.device.createCommandEncoder({ label: `ForeScape.LongExpStep${step}` });
-      const { sunAltRad, light } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthView, hdrView, held);
+      const { sunAltRad, light, finalHdrView } = this.encodeHdrScene(encoder, frameInput, pixelW, pixelH, depthView, hdrView, held);
       held ??= light;
       lastSunAltRad = sunAltRad;
-      this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0);
+      this.effects.encodeAccumStep(encoder, prevView, dstView, 1 / (step + 1), req.lighten, step === 0, finalHdrView);
       this.device.queue.submit([encoder.finish()]);
       finalAccumView = dstView;
 
@@ -704,6 +723,7 @@ export class WebGpuSkyEngine {
     this.effects.dispose();
     this.light.dispose();
     this.celestialPaths.dispose();
+    this.waterSsr.dispose();
     this.world.dispose();
     this.atmLut.dispose();
     if (this.depthTexture) {

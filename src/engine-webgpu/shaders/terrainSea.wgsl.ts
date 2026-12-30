@@ -969,7 +969,7 @@ fn shadeWaterSurface(
   shoreProx: f32,
   foamW: f32,
   highQ: bool,
-) -> vec3<f32> {
+) -> vec4<f32> {
   let t = world.render.z;
   // 파봉이 끝없는 직선이 되지 않게 위상을 느리게 흔듦
   let n1 = valueNoise2(groundXZ * 0.006);
@@ -1060,7 +1060,9 @@ fn shadeWaterSurface(
 
   let foamRad = vec3<f32>(0.65, 0.70, 0.74) * (light.skyIrr + directSunIrr * max(sunDir.y, 0.0)) * (1.0 / PI) * foamW;
 
-  return mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad;
+  // alpha = 수면 SSR 강도(강·호수에서는 완만한 시야각에서도 다리·건물·산 반사가 자연스럽게 보이도록 하한 확보)
+  let ssrStrength = clamp(max(fresnel, 0.16 * riverW + 0.06 * (1.0 - riverW)) * (1.0 - 0.85 * foamW), 0.0, 0.94);
+  return vec4<f32>(mix(waterDiffuse, skyRefl, fresnel) + sunGlint + foamRad, ssrStrength);
 }
 
 @fragment
@@ -1126,6 +1128,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let riverW = riverElev * (1.0 - 0.85 * coastZone) * (1.0 - openSea);
 
   var waterRad = vec3<f32>(0.0);
+  var waterSsrW: f32 = 0.0;
   if (waterW > 0.01) {
     // DEM 의 바다는 대부분 0 m(수심 모름) — 얕은 바다로 보지 않고 연안 평균 수심으로 봄
     let depthM = max(-elevPx, mix(12.0, 4.0, riverW));
@@ -1136,7 +1139,9 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let shore = shoreBand * paveIn * smoothstep(-0.35, 0.10, elevPx) * (1.0 - smoothstep(1.2, 2.6, elevPx));
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
     let foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
-    waterRad = shadeWaterSurface(in.groundXZ, max(elevPx, 0.0), footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
+    let wRes = shadeWaterSurface(in.groundXZ, max(elevPx, 0.0), footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
+    waterRad = wRes.rgb;
+    waterSsrW = wRes.a;
   }
 
   var surfaceRad: vec3<f32>;
@@ -1339,6 +1344,7 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   }
 
   let finalRad = applyAerialPerspective(surfaceRad, in.worldPos);
-  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0);
+  // 비수면 = 1.0, 수면 = 1.0 - ssrStrength (WebGpuWaterSsr가 지형·건물·교각·상판 반사에 사용)
+  return vec4<f32>(max(finalRad, vec3<f32>(0.0)), 1.0 - clamp(waterSsrW * waterW, 0.0, 0.94));
 }
 `;

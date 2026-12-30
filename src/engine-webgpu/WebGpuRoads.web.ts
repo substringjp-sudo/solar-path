@@ -52,7 +52,8 @@ export class WebGpuRoads {
           format: this.format,
           blend: {
             color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-            alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+            // 교각·상판·도로가 수면 위에 그려질 때 알파를 1.0으로 덮어써 수면 SSR 오탐을 차단
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
           },
         }],
       },
