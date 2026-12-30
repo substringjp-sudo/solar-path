@@ -50,8 +50,8 @@ def region_config(a) -> dict:
     return {
         "bbox": tuple(bbox),
         "pbf": ROOT / ".cache/osm-extract" / src["pbfFilename"], "pbf_url": src["pbfUrl"],
-        "buildings": ROOT / reg["outDir"] / src["filename"],
-        "bare": ROOT / ".cache/dem-bare" / t.get("bareCache", src_key.split("-")[0]),
+        "buildings": Path(a.buildings) if a.buildings else ROOT / reg["outDir"] / src["filename"],
+        "bare": Path(a.bare) if a.bare else ROOT / ".cache/dem-bare" / t.get("bareCache", src_key.split("-")[0]),
         "id": f"{a.region}-terrain", "file": f"{a.region.replace('-', '_')}_terrain_v1.pmtiles",
     }
 
@@ -78,6 +78,8 @@ def main() -> int:
     ap.add_argument("--from", dest="source", help="지도 · 건물 자료를 빌릴 권역 키(kr, hk, tw, jp-kanto …)")
     ap.add_argument("--steps", default="buildings,roads,rivers")
     ap.add_argument("--out", default=".cache/geo-trial", help="PMTiles 와 manifest.json 을 둘 폴더")
+    ap.add_argument("--buildings", help="건물 층이 든 지도 타일(기본: regions.json 의 파일)")
+    ap.add_argument("--bare", help="'건물 지운 타일'을 둘 폴더(기본: .cache/dem-bare/<나라>)")
     ap.add_argument("--debug", help="단계별 높이 격자(npz)")
     a = ap.parse_args()
     steps = set(a.steps.split(","))

@@ -99,6 +99,22 @@ uv run --with numpy --with scipy --with pillow python tools/geo/shape_terrain.py
 - 한 번에 도시권 하나(서울권 1.0°×0.6° 의 두 배 남짓까지). 결과는 `.cache/geo-trial/`, R2 업로드는 따로.
 - `--steps buildings,roads,rivers` 로 단계를 고릅니다.
 
+## 3-2. 한국 · 일본 한 번에 갱신 (`update-all.py`)
+
+건물 · 도로 · 수계 · 지형 · 철도 · 교량을 있는 도구를 차례로 불러 갱신합니다. 한 번에 한 단계씩 돌고, 단계마다 메모리와 디스크를 먼저 봅니다.
+
+```bash
+python3 tools/geo/update-all.py --dry-run               # 계획과 단계별 필요 디스크(어림값)
+python3 tools/geo/update-all.py --only kr-seoul         # 한 곳만
+python3 tools/geo/update-all.py                         # 전부. 멈추면 같은 명령으로 이어서
+python3 tools/geo/update-all.py --upload                # 굽고 publish-r2.py 로 올림
+```
+
+- 한국 건물은 `~/Downloads/download` 의 `AL_D010` 압축 파일이 있어야 합니다(`--kr-buildings`).
+- 새 결과는 판 번호를 올려 `dist/r2-geo` 에 둡니다. 끝낸 단계는 7일 동안 건너뜁니다(`--max-age 0` 이면 다시).
+- 디스크가 모자라면 `.cache` 의 중간 · 내려받은 자료, R2 에 이미 있는 옛 판을 지웁니다.
+- 기록은 `.cache/update/update.log`. 위성사진 · 토지피복은 다루지 않습니다.
+
 ## 4. Firebase로 테스트하기
 
 ### 방법 A: Firebase Hosting (`dist/web/geo/`)으로 빠르게 테스트
