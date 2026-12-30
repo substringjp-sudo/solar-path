@@ -1642,18 +1642,30 @@ async function fetchBuildingsFromMvt(
   onProgress?.({ done, total: tiles.length });
   const centerElements: OsmBuildingElement[] = [];
   const majorRoads: MajorRoadSeg[] = [];
-  const results = await Promise.all(
-    tiles.map(async ({ tc, distM, minDistM }) => {
+  const fetchConcurrency = Math.min(tiles.length, IS_WEB ? 10 : 8);
+  const results: Array<(typeof centerOk[number] & { isCenter: boolean }) | null> = new Array(tiles.length).fill(null);
+  let nextTileIdx = 0;
+  let lastDecodeYield = Date.now();
+  const runWorker = async () => {
+    while (nextTileIdx < tiles.length && !signal.aborted) {
+      const idx = nextTileIdx++;
+      const { tc, distM, minDistM } = tiles[idx];
       const isCenter = distM <= centerCutoffM;
       try {
         const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
+        if (signal.aborted) return;
+        if (Date.now() - lastDecodeYield >= 12) {
+          await new Promise<void>((r) => setTimeout(r, 0));
+          lastDecodeYield = Date.now();
+          if (signal.aborted) return;
+        }
         // 큰 길가 판정이 필요한 근거리 타일만 transportation을 디코딩해 외곽 25~30장 디코딩 시간을 대폭 절감
         const layers = decodeMvtTile(raw, isCenter ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
         const item = { tc, distM, minDistM, bld: layers.building ?? null, tr: layers.transportation ?? null };
         if (isCenter) centerOk.push(item);
-        return { ...item, isCenter };
+        results[idx] = { ...item, isCenter };
       } catch {
-        return null;
+        results[idx] = null;
       } finally {
         done += 1;
         onProgress?.({ done, total: tiles.length });
@@ -1669,8 +1681,9 @@ async function fetchBuildingsFromMvt(
           }
         }
       }
-    }),
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: fetchConcurrency }, () => runWorker()));
   const okTiles = results.filter((r): r is NonNullable<typeof r> => r !== null);
   if (okTiles.length === 0) throw new Error('MVT building tiles unavailable');
 
@@ -2080,8 +2093,8 @@ async function fetchBuildingMesh(
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) {
-        // 99% 직후 packBuildingMeshData 동기 직렬화가 화면 반영을 막지 않도록 유휴 시점으로 지연
-        setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 1500);
+        // 로딩 직후 packBuildingMeshData 동기 직렬화가 첫 조작을 막지 않도록 충분한 유휴 시점으로 지연
+        setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 4500);
       }
     } else {
       if (data && data.vertexCount > 0) data.partial = true;

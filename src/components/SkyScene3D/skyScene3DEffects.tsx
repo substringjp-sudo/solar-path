@@ -5,6 +5,7 @@
  * 뒤 단계가 쓸 이름은 돌려줍니다. 렌더 고정 시험: tools/audit/golden-sky-screen.js --real3d (GL 그리기 경로는 못 봄 — tsc 와 글자 그대로 옮김이 보증).
  */
 import { useRef, useCallback, useEffect, useState, useMemo } from 'react';
+import { Platform } from 'react-native';
 import { loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
@@ -122,7 +123,9 @@ export function useSky3D4(c: C4) {
     demAbortRef.current?.abort();
     const demCtl = new AbortController();
     demAbortRef.current = demCtl;
-    setVolumetricStatus({ demBaking: true });
+    // 기존 DEM 패치가 새 위치를 이미 덮는 근거리 이동(블록 중심 재정렬)이면 화면을 가리는 demBaking 오버레이를 띄우지 않고 백그라운드로 교체합니다.
+    const silentDemRefresh = curCoversNew;
+    if (!silentDemRefresh) setVolumetricStatus({ demBaking: true });
     try {
       const tDemTotal = perfStart('Location', `loadDemForRef(${key})`);
       watchJsStall('LocationChange', 8000);
@@ -240,12 +243,19 @@ export function useSky3D4(c: C4) {
 
   // 원거리 적응형 지평선 실루엣 & 중첩 클립맵 링(L2/L3 + 망원 FOV 섹터 보강)
   const terrainClipmapRef = useRef<TerrainClipmapManager | null>(null);
+  const farHorizonCenterRef = useRef<{ lat: number; lng: number; lowSpec: boolean } | null>(null);
   useEffect(() => {
     const lat = location?.coords?.latitude;
     const lng = location?.coords?.longitude;
     if (typeof lat !== 'number' || typeof lng !== 'number') return;
     const key = `${lat.toFixed(3)},${lng.toFixed(3)}|${isLowSpecMode ? 'dot' : 'std'}`;
     if (farHorizonKeyRef.current === key) return;
+    // 원거리 능선(15~150km)은 2km 이내 근거리 이동에서 거의 변하지 않으므로 불필요한 DEM 디코드·프레임 정체를 건너뜁니다.
+    const prevFh = farHorizonCenterRef.current;
+    if (prevFh && prevFh.lowSpec === isLowSpecMode && farHorizonKeyRef.current) {
+      const fhOff = localOffsetM({ latitude: prevFh.lat, longitude: prevFh.lng }, lat, lng);
+      if (Math.hypot(fhOff.eastM, fhOff.northM) < 2000) return;
+    }
 
     if (!terrainClipmapRef.current) {
       terrainClipmapRef.current = createTerrainClipmapManager({
@@ -267,7 +277,10 @@ export function useSky3D4(c: C4) {
       if (!farHorizonFieldRef.current) return;
       farHorizonFieldRef.current.setCameraObserver(onCameraTickCb);
       farHorizonFieldRef.current.setProfile(profile);
-      if (!fromTelephoto) farHorizonKeyRef.current = key;
+      if (!fromTelephoto) {
+        farHorizonKeyRef.current = key;
+        farHorizonCenterRef.current = { lat, lng, lowSpec: isLowSpecMode };
+      }
       demSerialRef.current += 1;
       volSettleRef.current = Math.max(volSettleRef.current, 18);
       sceneDirtyRef.current = true;
@@ -282,7 +295,7 @@ export function useSky3D4(c: C4) {
       lon: lng,
       observerGroundElevM: typeof obsElev === 'number' && Number.isFinite(obsElev) ? obsElev : undefined,
       isLowSpecMode,
-      delayMs: isStartupPrewarmBoost() ? 0 : 350,
+      delayMs: isStartupPrewarmBoost() ? 0 : 120,
       onProfile: (profile, fromTelephoto) => applyHorizonProfile(profile, fromTelephoto),
       onError: (e) => {
         if (__DEV__) console.warn('[FarHorizon] 원거리 지평선 스캔 실패', e);
@@ -388,8 +401,8 @@ export function useSky3D4(c: C4) {
           urbanApronsRef.current = apronInputFromUrbanMask(mask);
           terrainFieldRef.current.setUrbanMask(mask);
           syncRoads(maskLat, maskLng);
-          buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
           buildingFieldRef.current?.setStreetProps(mask, maskLat, maskLng);
+          buildingFieldRef.current?.setLamps(mask.lamps, mask.lampDirs);
           seaPlaneRef.current?.setWaterMask?.(
             isPartial ? null : terrainFieldRef.current.waterMaskTex(),
             mask.halfM,
@@ -425,7 +438,7 @@ export function useSky3D4(c: C4) {
           if (controller.signal.aborted) return;
           scheduleUrbanRetry();
         });
-    }, isStartupPrewarmBoost() ? 0 : 400);
+    }, isStartupPrewarmBoost() ? 0 : 100);
 
     return () => {
       clearTimeout(timer);
@@ -487,25 +500,30 @@ export function useSky3D4(c: C4) {
     const forceRefresh = bldForceRefreshRef.current;
     bldForceRefreshRef.current = false;
     const isSilentPartialRetry = bldPartialRetryRef.current;
+    // 기존 건물이 화면에 남아 있는 근거리 갱신(1.5~2.5km)이면 HeavyWorkOverlay를 띄우지 않고 백그라운드에서 조용히 교체합니다.
+    const isSilentNearbyRefresh = !forceRefresh && buildingLoadedKeyRef.current !== null && bldDistM < 2500 && buildingFieldRef.current.hasGeometry();
+    const isSilentBuildingLoad = isSilentPartialRetry || isSilentNearbyRefresh;
     const controller = new AbortController();
-    if (!isSilentPartialRetry) buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
+    if (!isSilentBuildingLoad) buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
     const bldTimer = setTimeout(() => {
       if (controller.signal.aborted) return;
-      if (!isSilentPartialRetry) setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
+      if (!isSilentBuildingLoad) setVolumetricStatus({ buildingBaking: { done: 0, total: 0 } });
       const tBld = perfStart('Location', `fetchNearbyBuildings(${key})`);
       let pendingBridges: { bridges: any[]; tunnelPortals?: any[] } | null = null;
       let nearReady = false;
+      // 초기 스플래시·모바일 HeavyWorkOverlay 또는 백그라운드 근거리 교체 중에는 1차 근거리 중간 GPU 업로드를 생략해 프레임 정체를 줄입니다.
+      const skipNearPreview = isStartupPrewarmBoost() || isSilentNearbyRefresh || (Platform.OS !== 'web' && !isSilentPartialRetry);
       fetchNearbyBuildings(bldLat, bldLng, {
         radiusM: BUILDING_RADIUS_M,
         signal: controller.signal,
         forceRefresh: forceRefresh || isSilentPartialRetry,
         onProgress: (p) => {
-          if (!controller.signal.aborted && !isSilentPartialRetry) {
+          if (!controller.signal.aborted && !isSilentBuildingLoad) {
             buildingProgressRef.current = { phase: 'loading', done: p.done, total: p.total };
             setVolumetricStatus({ buildingBaking: { done: p.done, total: p.total } });
           }
         },
-        onNearReady: (nearMesh) => {
+        onNearReady: skipNearPreview ? undefined : (nearMesh) => {
           if (controller.signal.aborted || !buildingFieldRef.current || nearReady) return;
           const pNearApply = perfBegin('건물:1차GPU반영', { blds: nearMesh.buildingCount, verts: nearMesh.vertexCount });
           bldCenterRef.current = { lat: bldLat, lng: bldLng };
@@ -535,14 +553,23 @@ export function useSky3D4(c: C4) {
           if ((!bridges || bridges.length === 0) && (!tunnelPortals || tunnelPortals.length === 0)) return;
           const updated = { ...nearBuildingDataRef.current, bridges, tunnelPortals };
           nearBuildingDataRef.current = updated;
-          const merged = mergeBuildings(updated, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
-          mergedBuildingRef.current = merged;
-          buildingFieldRef.current.setBuildings(merged);
-          const hm = buildingFieldRef.current.heightMap();
-          terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
-          demSerialRef.current += 1;
-          sceneDirtyRef.current = true;
-          requestRender(4);
+          const applyBridged = (merged: typeof nearBuildingDataRef.current | null) => {
+            if (controller.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== updated) return;
+            mergedBuildingRef.current = merged;
+            buildingFieldRef.current.setBuildings(merged);
+            const hm = buildingFieldRef.current.heightMap();
+            terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
+            demSerialRef.current += 1;
+            sceneDirtyRef.current = true;
+            requestRender(4);
+          };
+          if (farTilesRef.current.size > 0 || farLightTilesRef.current.size > 0 || farLightCachedDataRef.current?.promoted) {
+            void mergeBuildingsAsync(updated, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted)
+              .then((merged) => applyBridged(merged))
+              .catch(() => {});
+          } else {
+            applyBridged(updated);
+          }
         },
       })
         .then((meshData) => {
@@ -573,9 +600,11 @@ export function useSky3D4(c: C4) {
           if (demPatchRef.current) {
             publishBuildingPatch(buildingFieldRef.current, demPatchRef.current, demMaskPatchRef.current);
           }
-          // 먼 건물은 위치마다 따로입니다 — 자리가 바뀌었으면(이전 위치 로딩 중 포함) 비우고, 같은 자리에서 다시 읽었으면 이어 붙입니다.
+          // 먼 건물은 위치마다 따로입니다 — 자리가 크게 바뀌었으면(≥ 2.5km 또는 강제 새로고침) 비우고, 근거리 이동은 기존 원거리 불빛을 유지합니다.
           if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
-          clearFarLightsIfStale(c, key, bldDistM < 4000);
+          if (forceRefresh || bldDistM >= 2500) {
+            clearFarLightsIfStale(c, key, bldDistM < 4000);
+          }
           const pFinalApply = perfBegin('건물:최종GPU반영', { blds: withBridges?.buildingCount ?? 0, verts: withBridges?.vertexCount ?? 0, partial: isPartial });
           nearBuildingDataRef.current = withBridges;
           // 100% 직후에는 이미 C++로 구워진 근거리 건물만 즉시 화면에 띄우고, 원거리 승격·랜드마크는 C++ 비동기 병합으로 넘겨 정지 제거
@@ -624,7 +653,7 @@ export function useSky3D4(c: C4) {
             setBuildingRetryTick((t) => t + 1);
           }, waitMs);
         });
-    }, isStartupPrewarmBoost() ? 0 : 900);
+    }, isStartupPrewarmBoost() ? 0 : 100);
 
     return () => { clearTimeout(bldTimer); controller.abort(); setVolumetricStatus({ buildingBaking: null }); };
   }, [bldLat, bldLng, bldEnabled, requestRender, buildingSyncTick, buildingRetryTick]);

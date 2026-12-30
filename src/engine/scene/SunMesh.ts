@@ -209,11 +209,25 @@ void main() {
 
   vec3 dispCol = atm_displayCore(radiance, uSaturation, uSunAltDeg, false);
   // 태양은 대기(연무·미세먼지) 너머에 있으므로 직달광이 약해져도 하늘보다 어두운 검은 원반이 될 수 없습니다.
-  // 기본은 순수 가산(outAlpha = 0)으로 하늘빛 위에 더해지고, 고배율 줌(uZoomDetail)으로 밝은 광구를 볼 때만
-  // 배경 하늘을 눌러 흑점·주연감광 대비를 유지합니다.
+  // 기본은 순수 가산(outAlpha = 0)으로 하늘빛 위에 더해지고,
+  // 1) 고배율 줌(uZoomDetail)으로 밝은 광구를 볼 때,
+  // 2) 일출·일몰 저고도(< 14°)에서 지평선 하늘이 흰색으로 포화된 위에서도 태양 원반 형태가 묻히지 않도록
+  //    맑게 드러난 밝은 원반(T > 0.2, uPeak > 1.5)에 한해 주연부의 따뜻한 분광 색(uColor)과 부드러운 블렌딩을 유지합니다.
   float brightEnough = uPeak > 0.0 ? smoothstep(0.5, 2.2, uPeak) : 1.0;
-  float outAlpha = disc * vis * uZoomDetail * brightEnough;
-  vec3 outRgb = dispCol * alpha;
+  float lowSun = 1.0 - smoothstep(2.0, 14.0, uSunAltDeg);
+  float discClear = smoothstep(0.20, 0.65, T) * brightEnough;
+  float lowSunShape = lowSun * discClear * (1.0 - uZoomDetail);
+
+  float limbZone = smoothstep(0.22, 0.98, r);
+  vec3 warmSpec = mix(vec3(1.0), clamp(uColor * 1.15 + vec3(0.08, 0.06, 0.0), 0.0, 1.0), 0.72);
+  vec3 rimTarget = mix(vec3(1.0, 0.97, 0.90), warmSpec, limbZone * 0.84);
+  vec3 shapedCol = mix(dispCol, max(dispCol * 0.55, rimTarget), lowSunShape * 0.74);
+
+  float zoomBlend = disc * vis * uZoomDetail * brightEnough;
+  float lowSunBlend = disc * vis * lowSunShape * 0.90;
+  float coronaBlend = (1.0 - disc) * exp(-max(r - 1.0, 0.0) * 4.2) * 0.20 * lowSunShape * Tcenter * vis;
+  float outAlpha = clamp(max(zoomBlend, lowSunBlend + coronaBlend), 0.0, 1.0);
+  vec3 outRgb = shapedCol * outAlpha + dispCol * max(0.0, alpha - outAlpha) * (1.0 - lowSunShape);
   if (max(outRgb.r, max(outRgb.g, outRgb.b)) <= 0.0005 && outAlpha <= 0.001) discard;
 
   gl_FragColor = vec4(outRgb, outAlpha);

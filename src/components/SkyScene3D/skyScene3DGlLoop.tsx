@@ -186,12 +186,12 @@ export function glStage5(k: GK5) {
           // volBusyRef 진행 중에는 씬 셰이더 사전 컴파일을 잠시 미루고, 프레임당 1개씩만 링크합니다.
           const startupFast = isStartupPrewarmBoost();
           const terrainBakePending = Boolean(k.terrainFieldRef.current?.hasPendingBake?.());
-          const volTexPendingOnWeb = Platform.OS === 'web' && Boolean(volRef.current) && !volRes.volTex;
+          const volTexPendingOnWeb = Platform.OS === 'web' && Boolean(volRef.current) && (!volRes.volTex || Boolean(volRef.current?.surfaceWaiting?.()));
           if (terrainBakePending || volTexPendingOnWeb) {
             if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
           }
-          const webBakeBusy = Platform.OS === 'web' && (k.volBusyRef.current || terrainBakePending);
-          if (!webBakeBusy && liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
+          const bakeBusy = terrainBakePending || (Platform.OS === 'web' && k.volBusyRef.current);
+          if (!bakeBusy && liveStaggerOk && (startupFast || (!isInteractingFrame && performance.now() - k.lastInteractionEndPerfRef.current >= (Platform.OS === 'web' ? 120 : 400)))) {
             const threeR = renderer as unknown as THREE.WebGLRenderer;
             const webAsyncOk = Platform.OS === 'web' && typeof (threeR as unknown as { compileAsync?: unknown }).compileAsync === 'function';
             const maxPerFrame = Platform.OS === 'web' ? 1 : (startupFast ? 4 : 1);
@@ -218,7 +218,7 @@ export function glStage5(k: GK5) {
             if (morePending) {
               if (framesToRenderRef.current < 2) framesToRenderRef.current = 2;
               // 남은 것이 구름 셰이더뿐이면 로딩 화면을 닫고 구름 없는 하늘부터 보여 줍니다.
-              if (volRes.volTex && volRef.current?.cloudsWaiting?.() && !terrainBakePending && !composerNow.wasDeferredForCompile?.() && (!cStep || cStep.done) && !sceneShaderCompiler.hasPending()) {
+              if (volRes.volTex && volRef.current?.cloudsWaiting?.() && !volRef.current?.surfaceWaiting?.() && !terrainBakePending && !composerNow.wasDeferredForCompile?.() && (!cStep || cStep.done) && !sceneShaderCompiler.hasPending()) {
                 setVolumetricStatus({ shadersReady: true });
               }
               if (Platform.OS === 'web' && now - lastWebPendingLogMs >= 3000 && webPendingLogCount < 6) {

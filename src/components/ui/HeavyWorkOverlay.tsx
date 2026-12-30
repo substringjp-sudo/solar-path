@@ -69,38 +69,8 @@ export function detectHeavyTask(vol: VolumetricStatus, lang: Language): HeavyTas
       expectedMs: 6000,
     };
   }
-  const pre = vol.prewarm;
-  if (pre && pre.active && pre.total > 0 && pre.done < pre.total) {
-    const frac = Math.max(0, Math.min(1, (pre.done + (pre.bucketProgress ?? 0)) / pre.total));
-    return {
-      key: 'prewarm',
-      label: L3(lang, '주변 시간대 하늘 준비 중', 'Preparing nearby hours', '前後の時間帯の空を準備中'),
-      progress: frac,
-      detail: `${pre.done}/${pre.total}`,
-      expectedMs: 8000,
-    };
-  }
-  if (vol.farLightsLoading) {
-    const fp = vol.farLightsProgress;
-    const hasTotal = fp != null && fp.total > 0;
-    const p = hasTotal ? Math.max(0, Math.min(1, fp.done / fp.total)) : null;
-    return {
-      key: 'far-lights',
-      label: L3(lang, '원거리 야간 불빛 준비 중', 'Preparing distant city lights', '遠方の夜景を準備中'),
-      progress: p,
-      detail: hasTotal ? `${fp.done}/${fp.total}` : null,
-      expectedMs: 5000,
-    };
-  }
-  if (vol.globePrewarming) {
-    return {
-      key: 'globe',
-      label: L3(lang, '우주 지구본 준비 중', 'Preparing Earth globe', '宇宙の地球儀を準備中'),
-      progress: null,
-      detail: null,
-      expectedMs: 4000,
-    };
-  }
+  // 주변 시간대 프리워밍(prewarm)·원거리 야간 불빛(farLightsLoading)·우주 지구본 프리워밍(globePrewarming)은
+  // 시뮬레이션 화면이 이미 보이는 상태에서 백그라운드로 점진 처리되므로 화면 전체를 가리는 모달을 띄우지 않습니다.
   return null;
 }
 

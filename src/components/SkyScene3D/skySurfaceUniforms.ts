@@ -7,7 +7,7 @@ import { TONE_CHROMA_ON } from '../../engine/volumetric/skyLight';
 import {
   computeSeasonalSnowState,
   computeSurfaceRainWetness,
-  mergeBuildings, promotedFarMeshAsync,
+  mergeBuildingsAsync, promotedFarMeshAsync,
   sceneHeightSampler,
   type LayerState,
   type SkySettings,
@@ -419,6 +419,16 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const farJumpDistM = Number.isFinite(prevLat) && Number.isFinite(prevLng)
     ? Math.hypot((center.lat - prevLat) * 111320, (center.lng - prevLng) * 111320 * Math.cos((center.lat * Math.PI) / 180))
     : Infinity;
+  const forceRefresh = farLightForceRefreshKey === '*' || farLightForceRefreshKey === lightLocKey;
+  if (forceRefresh) farLightForceRefreshKey = null;
+  // 원거리 야간 불빛·건물 실루엣은 반경 3~40km 범위이므로 2.5km 이내 근거리 이동에서는 기존 데이터를 재사용합니다.
+  if (
+    !forceRefresh &&
+    farJumpDistM < 2500 &&
+    (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null)
+  ) {
+    return;
+  }
   farLightAbortRef.current?.abort();
   const ctl = new AbortController();
   farLightAbortRef.current = ctl;
@@ -433,20 +443,22 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   } else if (farLightCachedDataRef.current !== null) {
     farLightCachedDataRef.current = null;
   }
-  /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 반영합니다. */
+  /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 비동기로 반영합니다. */
   const applyPromoted = (promoted: FarPromoted) => {
-    if (!buildingFieldRef.current) return;
-    const merged = mergeBuildings(nearBuildingDataRef.current, farTilesRef.current, cLat, cLng, undefined, promoted);
-    mergedBuildingRef.current = merged;
-    buildingFieldRef.current.setBuildings(merged);
-    const hm = buildingFieldRef.current.heightMap();
-    terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
-    demSerialRef.current += 1;
-    volSettleRef.current = Math.max(volSettleRef.current, 18);
-    sceneDirtyRef.current = true;
+    if (ctl.signal.aborted || !buildingFieldRef.current) return;
+    const nearSnap = nearBuildingDataRef.current;
+    void mergeBuildingsAsync(nearSnap, farTilesRef.current, cLat, cLng, undefined, promoted).then((merged) => {
+      if (ctl.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== nearSnap) return;
+      mergedBuildingRef.current = merged;
+      buildingFieldRef.current.setBuildings(merged);
+      const hm = buildingFieldRef.current.heightMap();
+      terrainFieldRef.current?.setBuildingHeightMap?.(hm.texture, hm.halfM, hm.deckTexture);
+      demSerialRef.current += 1;
+      volSettleRef.current = Math.max(volSettleRef.current, 18);
+      sceneDirtyRef.current = true;
+      requestRender(6);
+    }).catch(() => {});
   };
-  const forceRefresh = farLightForceRefreshKey === '*' || farLightForceRefreshKey === lightLocKey;
-  if (forceRefresh) farLightForceRefreshKey = null;
   void (async () => {
     let showedStatus = false;
     const pTotal = perfBegin('원거리불빛:전체');

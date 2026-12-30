@@ -60,6 +60,7 @@ export async function createVolumetricScene(
     const m = exposureMeter.gpuMirror(renderer);
     if (m) vst.meterGain = m.gain;
   };
+  let surfaceWaitingNow = false;
 
   return {
     debug: { clouds, toneMapping, cloudPass: customCloudPass },
@@ -366,19 +367,23 @@ export async function createVolumetricScene(
       if (vst.staggeredVolCompile && (vst.lastVolOutTex || getDefaultEngineProfile().capabilities.useAsyncCompile)) {
         const targets = collectVolPassTargets();
         const pending = targets.filter(t => !isMaterialCompiled(renderer, t.material));
-        // 구름을 한 번도 안 그렸으면 구름 셰이더만 남았을 때 구름 없는 하늘부터 그립니다.
-        const cloudsWait = !customCloudPass.marched && pending.some(t => t.deferrable);
+        const surfaceMat = volSurfacePass?.getCompileTarget().material ?? null;
+        const surfaceWait = Boolean(surfaceMat && pending.some(t => t.material === surfaceMat));
+        const cloudTargets = customCloudPass.getCompileTargets();
+        const cloudsWait = !customCloudPass.marched && cloudTargets.some(ct => pending.some(p => p.material === ct.material));
+        surfaceWaitingNow = surfaceWait;
         customCloudPass.setWaiting(cloudsWait);
         if (pending.length > 0) {
           const stepRes = precompileVolStep(1);
-          const blocked = !cloudsWait || pending.some(t => !t.deferrable);
-          if (blocked && (stepRes.compiled > 0 || !stepRes.done)) return vst.lastVolOutTex;
+          const hasNonDeferrable = pending.some(t => !t.deferrable);
+          if (hasNonDeferrable && (stepRes.compiled > 0 || !stepRes.done)) return vst.lastVolOutTex;
         }
       } else {
+        surfaceWaitingNow = false;
         customCloudPass.setWaiting(false);
       }
       const dgT0 = performance.now();
-      stepUnifiedFrame(dt);
+      stepUnifiedFrame(dt, surfaceWaitingNow);
       if (volDiag.on) volDiag.acc['해굽기·해점'] = performance.now() - dgT0;
       const meterActive =
         vst.exposureMode === 'metered' &&
@@ -434,13 +439,23 @@ export async function createVolumetricScene(
     auNow.get('groundGrainCell')!.value = 1.0;
     (auNow.get('jitterGrid')!.value as { copy(v: typeof uFrame.jitterGrid): void }).copy(uFrame.jitterGrid);
       const meterEvery = vst.isInteracting ? 6 : undefined;
-      const needSplitTone = Boolean(meterActive && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
+      const webToneReady = !volWebComposer || volWebComposer.getCompileTargets().every(t => t.label !== 'vol:webTonePass' || isMaterialCompiled(renderer, t.material));
+      const needSplitTone = Boolean(meterActive && webToneReady && (exposureMeter.gpu || exposureMeter.willCapture(meterEvery)));
       const prevAutoClear = renderer.autoClear;
       let outTex: Texture;
       let hdrTex: Texture;
       if (volWebComposer) {
-        setCloudAlphaOut(true);
-        volWebComposer.render(dt, needSplitTone, false);
+        const surfOnU = auNow.get('surfaceShadingOn');
+        const terLitU = auNow.get('terrainLitOn');
+        const prevTerLit = terLitU ? terLitU.value : 0;
+        if (surfOnU) surfOnU.value = surfaceWaitingNow ? 0 : 1;
+        if (surfaceWaitingNow && terLitU) terLitU.value = 0;
+        try {
+          setCloudAlphaOut(true);
+          volWebComposer.render(dt, needSplitTone, false);
+        } finally {
+          if (surfaceWaitingNow && terLitU) terLitU.value = prevTerLit;
+        }
         if (needSplitTone) uFrame.splitToneFrames++;
         else uFrame.mergedToneFrames++;
         outTex = volWebComposer.getOutputTexture(needSplitTone);
@@ -484,6 +499,7 @@ export async function createVolumetricScene(
     },
     getLastOutputTexture: () => vst.lastVolOutTex,
     cloudsWaiting: () => customCloudPass.waiting,
+    surfaceWaiting: () => surfaceWaitingNow,
     getCloudDepthTexture: () => (opt.cloudEngine === 'custom' ? customCloudPass.depthTexture : null),
     setCustomCloudFx: fx => { Object.assign(vst.customFx, fx); },
     triggerLightning: opts => { triggerLightningImpl(opts); },

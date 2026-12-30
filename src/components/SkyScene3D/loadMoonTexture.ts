@@ -1,117 +1,134 @@
 /**
- * NASA LRO 달 표면 텍스처(assets/moon/moon_lro_1024.png: RGB=LROC 알베도, A=LOLA 고도) 비동기 로더.
- * EarthGlobeGLAssets 와 같은 2단 경로(expo-three 네이티브 → Asset+FileSystem+PNG 디코딩 DataTexture 폴백)로
- * iOS · Android · 웹 하네스 모두에서 안전하게 읽으며, 실패 시 null 을 돌려 절차적 달 셰이더로 자연 폴백합니다.
+ * NASA LRO 달 앞면 바이너리(assets/moon/moon_v1.bin: MOON1, 256×256 2채널 LROC 밝기 + LOLA 고도, gzip) 비동기 로더.
+ * PNG 디코딩과 expo-three 없이 lights_v1.bin 과 동일한 바이너리 파이프라인으로 iOS·Android·웹에서 디코딩하며,
+ * 실패 시 null 을 돌려 절차적 달 셰이더로 자연 폴백합니다.
  */
-import { loadTextureAsync } from 'expo-three';
+import { Platform } from 'react-native';
 import * as THREE from 'three';
-import { unzlibSync } from 'fflate';
+import { gunzipSync } from 'fflate';
 import { fromBase64 } from '../../utils/buildings/nightLightsAsset';
-import { nativeDecodePngRgbaAsync } from '../../../modules/native-bake';
+import { nativeGunzipAsync } from '../../../modules/native-bake';
 
-const MOON_ASSET = require('../../../assets/moon/moon_lro_1024.png');
+const MOON_ASSET = require('../../../assets/moon/moon_v1.bin');
 const LOAD_TIMEOUT_MS = 12000;
+const MOON_HEADER_BYTES = 12;
 
-function configureMoonTexture(tex: THREE.Texture): THREE.Texture {
+export interface MoonSurfaceData {
+  texture: THREE.DataTexture;
+  lonSpanRad: number;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`moon binary timeout (${ms}ms)`)), ms);
+    p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
+  });
+}
+
+/**
+ * MOON1 비압축 바이너리(12B 헤더 + 밝기 평면 + 고도 평면)를 RGBA8 픽셀 버퍼로 복원합니다.
+ * 헤더: 'MOON'(4B) + version(u8=1) + flags(u8, bit0=가로 델타) + width(u16LE) + height(u16LE) + lonSpanDeg100(u16LE)
+ */
+export function decodeMoonBin(raw: Uint8Array): {
+  w: number;
+  h: number;
+  lonSpanRad: number;
+  rgba: Uint8Array;
+} | null {
+  if (raw.byteLength < MOON_HEADER_BYTES) return null;
+  if (raw[0] !== 0x4d || raw[1] !== 0x4f || raw[2] !== 0x4f || raw[3] !== 0x4e) return null;
+  const ver = raw[4];
+  if (ver !== 1) return null;
+  const flags = raw[5];
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const w = dv.getUint16(6, true);
+  const h = dv.getUint16(8, true);
+  const lonSpanDeg100 = dv.getUint16(10, true);
+  const planeLen = w * h;
+  if (!w || !h || raw.byteLength < MOON_HEADER_BYTES + planeLen * 2) return null;
+
+  const isDelta = (flags & 1) !== 0;
+  const rgba = new Uint8Array(planeLen * 4);
+  const lOff = MOON_HEADER_BYTES;
+  const hOff = MOON_HEADER_BYTES + planeLen;
+
+  for (let y = 0; y < h; y++) {
+    let accL = 0;
+    let accH = 0;
+    const rowIdx = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = rowIdx + x;
+      const lum = isDelta ? (accL = (accL + raw[lOff + i]) & 0xff) : raw[lOff + i];
+      const hgt = isDelta ? (accH = (accH + raw[hOff + i]) & 0xff) : raw[hOff + i];
+      const dst = i * 4;
+      // LROC 평균 광물 색조(미세한 난백색: R×1.014, G×1.000, B×0.960) 복원
+      rgba[dst] = lum < 252 ? Math.round(lum * 1.014) : 255;
+      rgba[dst + 1] = lum;
+      rgba[dst + 2] = Math.round(lum * 0.96);
+      rgba[dst + 3] = hgt;
+    }
+  }
+
+  const lonSpanDeg = lonSpanDeg100 > 0 ? lonSpanDeg100 / 100 : 360;
+  return { w, h, lonSpanRad: (lonSpanDeg * Math.PI) / 180, rgba };
+}
+
+function configureMoonTexture(tex: THREE.DataTexture, isFullSphere: boolean): THREE.DataTexture {
   tex.flipY = false;
   tex.colorSpace = THREE.NoColorSpace;
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapS = isFullSphere ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`moon texture timeout (${ms}ms)`)), ms);
-    p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
-  });
-}
-
-function decodePngRgbaJs(bytes: Uint8Array): { w: number; h: number; rgba: Uint8Array } {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let p = 8, w = 0, h = 0, ct = 6;
-  const idat: Uint8Array[] = [];
-  while (p < bytes.length) {
-    const len = dv.getUint32(p);
-    const type = String.fromCharCode(bytes[p + 4], bytes[p + 5], bytes[p + 6], bytes[p + 7]);
-    const body = bytes.subarray(p + 8, p + 8 + len);
-    if (type === 'IHDR') { w = dv.getUint32(p + 8); h = dv.getUint32(p + 12); ct = body[9]; }
-    else if (type === 'IDAT') idat.push(body);
-    else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  const bpp = ct === 6 ? 4 : ct === 2 ? 3 : ct === 4 ? 2 : 1;
-  const z = new Uint8Array(idat.reduce((a, b) => a + b.length, 0));
-  let o = 0;
-  for (const b of idat) { z.set(b, o); o += b.length; }
-  const raw = unzlibSync(z);
-  const stride = w * bpp;
-  const rgba = new Uint8Array(w * h * 4);
-  let prev = new Uint8Array(stride);
-  let cur = new Uint8Array(stride);
-  for (let y = 0; y < h; y++) {
-    const f = raw[y * (stride + 1)];
-    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? cur[x - bpp] : 0;
-      const b = prev[x];
-      const c = x >= bpp ? prev[x - bpp] : 0;
-      let v = row[x];
-      if (f === 1) v += a;
-      else if (f === 2) v += b;
-      else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) {
-        const pp = a + b - c;
-        const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      cur[x] = v & 255;
-    }
-    for (let x = 0; x < w; x++) {
-      const dst = (y * w + x) * 4;
-      if (bpp === 4) {
-        rgba[dst] = cur[x * 4]; rgba[dst + 1] = cur[x * 4 + 1];
-        rgba[dst + 2] = cur[x * 4 + 2]; rgba[dst + 3] = cur[x * 4 + 3];
-      } else {
-        const g = bpp === 3 ? x * 3 : x * bpp;
-        rgba[dst] = cur[g]; rgba[dst + 1] = bpp === 3 ? cur[g + 1] : cur[g];
-        rgba[dst + 2] = bpp === 3 ? cur[g + 2] : cur[g]; rgba[dst + 3] = 255;
-      }
-    }
-    const tmp = prev; prev = cur; cur = tmp;
-  }
-  return { w, h, rgba };
-}
-
-export async function loadMoonSurfaceTexture(): Promise<THREE.Texture | null> {
-  try {
-    const tex = (await withTimeout(
-      loadTextureAsync({ asset: MOON_ASSET as never }) as Promise<THREE.Texture>,
-      LOAD_TIMEOUT_MS,
-    )) as THREE.Texture;
-    return configureMoonTexture(tex);
-  } catch {
-    // 네이티브 경로 실패 시 JS PNG 폴백
-  }
+export async function loadMoonSurfaceTexture(): Promise<MoonSurfaceData | null> {
   try {
     const { Asset } = require('expo-asset') as {
       Asset: { fromModule: (m: number) => { downloadAsync: () => Promise<unknown>; localUri: string | null; uri: string } };
     };
-    const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
     const a = Asset.fromModule(MOON_ASSET as number);
     await withTimeout(a.downloadAsync(), LOAD_TIMEOUT_MS);
     const uri = a.localUri ?? a.uri;
-    const b64 = await withTimeout(
-      FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }),
-      LOAD_TIMEOUT_MS,
+
+    const platformOs: string = Platform?.OS ?? 'node';
+    const isNative = platformOs !== 'web' && platformOs !== 'node';
+    let bytes: Uint8Array;
+    if (platformOs === 'web') {
+      const resp = await withTimeout(fetch(uri), LOAD_TIMEOUT_MS);
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    } else {
+      const { File: ExpoFile } = require('expo-file-system') as typeof import('expo-file-system');
+      const af = new ExpoFile(uri);
+      if (af.exists) {
+        bytes = await withTimeout(af.bytes(), LOAD_TIMEOUT_MS);
+      } else {
+        const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+        const b64 = await withTimeout(
+          FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }),
+          LOAD_TIMEOUT_MS,
+        );
+        bytes = fromBase64(b64);
+      }
+    }
+
+    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+    let raw = bytes;
+    if (isGzip) {
+      raw = (isNative ? await nativeGunzipAsync(bytes) : null) ?? gunzipSync(bytes);
+    }
+
+    const decoded = decodeMoonBin(raw);
+    if (!decoded) return null;
+    const isFullSphere = decoded.lonSpanRad > Math.PI * 1.99;
+    const texture = configureMoonTexture(
+      new THREE.DataTexture(decoded.rgba, decoded.w, decoded.h, THREE.RGBAFormat),
+      isFullSphere,
     );
-    const pngBytes = fromBase64(b64);
-    const decoded = (await nativeDecodePngRgbaAsync(pngBytes)) ?? decodePngRgbaJs(pngBytes);
-    return configureMoonTexture(new THREE.DataTexture(decoded.rgba, decoded.w, decoded.h, THREE.RGBAFormat));
+    return { texture, lonSpanRad: decoded.lonSpanRad };
   } catch {
     return null;
   }
@@ -120,11 +137,11 @@ export async function loadMoonSurfaceTexture(): Promise<THREE.Texture | null> {
 export function attachMoonSurfaceTexture(
   moon: import('../../engine').MoonHandle,
   moonRef: { current: import('../../engine').MoonHandle | null },
-  setTex: (h: import('../../engine').MoonHandle, tex: THREE.Texture | null) => void,
+  setTex: (h: import('../../engine').MoonHandle, tex: THREE.Texture | null, lonSpanRad?: number) => void,
 ): void {
-  void loadMoonSurfaceTexture().then(tex => {
-    if (!tex) return;
-    if (moonRef.current === moon) setTex(moon, tex);
-    else tex.dispose();
+  void loadMoonSurfaceTexture().then(data => {
+    if (!data) return;
+    if (moonRef.current === moon) setTex(moon, data.texture, data.lonSpanRad);
+    else data.texture.dispose();
   });
 }

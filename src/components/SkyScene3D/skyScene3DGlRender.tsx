@@ -20,11 +20,12 @@ export function glStage4(k: GK4) {
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
+      const surfaceByVol = Boolean(volTex) && !volRef.current?.surfaceWaiting?.();
       composerNow.setExternalSky(volTex);
       composerNow.setExternalSkyTimewarp?.(volTex ? timewarpMat : null);
       if (sunRef.current) setSunCloudAlpha(sunRef.current, volTex);
       if (moonRef.current) setMoonCloudAlpha(moonRef.current, volTex);
-      if (!volTex) composerNow.setTerrainLit(false);
+      composerNow.setTerrainLit(surfaceByVol);
       composerNow.setAntiAlias(Boolean(skySettingsRef.current.volumetricAntiAlias));
       const volFogExtKm = volTex ? (volRef.current?.surfaceFogExtinctionKm?.() ?? 0) : 0;
       const isLowSpecNow = (skySettingsRef.current.pixelArtRows ?? 0) > 0;
@@ -36,14 +37,14 @@ export function glStage4(k: GK4) {
       const grainCellNow = volTex ? Math.max(1.0, (gl.drawingBufferHeight * effResNow) / 480) : 1;
       for (const h of [terrainFieldRef.current, farHorizonFieldRef.current, buildingFieldRef.current, seaPlaneRef.current]) {
         if (!h) continue;
-        h.material.colorWrite = !volTex;
-        if (h.material.uniforms.uDepthOnly) h.material.uniforms.uDepthOnly.value = volTex ? 1 : 0;
+        h.material.colorWrite = !surfaceByVol;
+        if (h.material.uniforms.uDepthOnly) h.material.uniforms.uDepthOnly.value = surfaceByVol ? 1 : 0;
         if (h.material.uniforms.uFogExtKm) h.material.uniforms.uFogExtKm.value = volFogExtKm;
         if (h.material.uniforms.uGroundGrain) h.material.uniforms.uGroundGrain.value = grainOnNow;
         if (h.material.uniforms.uGroundGrainCell) h.material.uniforms.uGroundGrainCell.value = grainCellNow;
       }
       if (buildingFieldRef.current) {
-        (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !volTex;
+        (buildingFieldRef.current.farLightSilhouettes.material as THREE.ShaderMaterial).colorWrite = !surfaceByVol;
         const bU = buildingFieldRef.current.material.uniforms;
         if (bU.uTerrainDistTex) {
           const distTex = volTex ? composerNow.terrainDistanceTexture() : null;

@@ -58,9 +58,11 @@ export function volSceneKey(i: SceneKeyInput): string {
   const prof = o ? profileOf(o) : [];
   const midDeck = prof.length ? bandDeck(prof, LAYER_BAND_KM.lowTop, LAYER_BAND_KM.midTop) : null;
   const highDeck = prof.length ? bandDeck(prof, LAYER_BAND_KM.midTop, 25) : null;
+  // 구름장은 반경 30km 이상을 덮고 setEyeOffset으로 부드럽게 이동하므로, 0.05°(≈5.5km) 단위로 양자화해 근거리 이동 시 불필요한 구름 재계산을 막습니다.
+  const qCoord = (v: number) => (Math.round(v / 0.05) * 0.05).toFixed(2);
   return [
     bHour,
-    i.lat.toFixed(2), i.lon.toFixed(2), Math.round(i.elevM / 100) * 100,
+    qCoord(i.lat), qCoord(i.lon), Math.round(i.elevM / 100) * 100,
     i.metarId, metarActive,
     qCover(o?.low), qCover(o?.mid), qCover(o?.high),
     qAlt(o?.lowDeckBaseKm), qAlt(o?.lowDeckTopKm),

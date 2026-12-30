@@ -198,6 +198,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const emptyBldHeightTex = createEmptyBuildingHeightTexture();
   const emptyDeckHeightTex = createEmptyDeckHeightTexture();
   let activeBldHeightTex: THREE.DataTexture | null = null;
+  let activeBldHeightPick: BuildingMeshData['pick'] | null = null;
   let activeDeckHeightTex: THREE.DataTexture | null = null;
   let activeBldHeightHalfM = BUILDING_HEIGHT_HALF_M;
 
@@ -743,10 +744,10 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   };
 
   /** 상판이나 두 기준점의 차이가 바뀌면 가로등 높이를 다시 정합니다. */
-  const refreshDeckLamps = (force: boolean) => {
+  const refreshDeckLamps = (force: boolean, skipGeomRebuild = false) => {
     const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2, b = uniforms.uBldEyeOffset.value as THREE.Vector2;
     const dx = b.x - u.x, dz = b.y - u.y;
-    if (rawBuildingData && rawUrbanMask && (!Number.isFinite(pontoonDx) || Math.hypot(dx - pontoonDx, dz - pontoonDz) >= 12)) {
+    if (!skipGeomRebuild && rawBuildingData && rawUrbanMask && (!Number.isFinite(pontoonDx) || Math.hypot(dx - pontoonDx, dz - pontoonDz) >= 12)) {
       const prevCount = pontoonMesh?.vertexCount ?? 0;
       rebuildPontoonMesh();
       if (prevCount !== (pontoonMesh?.vertexCount ?? 0) || (pontoonMesh?.vertexCount ?? 0) > 0) {
@@ -855,6 +856,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       syncVisibility();
     },
     setStreetProps: (mask, lat, lon) => {
+      const prevWaterHi = rawUrbanMask?.waterHi;
       rawUrbanMask = mask ?? null;
       if (lat != null && lon != null) {
         computeRoofRegionWeights(lat, lon, uniforms.uRoofRegion.value as THREE.Vector4);
@@ -870,7 +872,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
           rebuildBuildingGeometry(bOff?.x ?? 0, bOff?.y ?? 0);
         }
       }
-      if (hasLamps) {
+      if (hasLamps && prevWaterHi !== rawUrbanMask?.waterHi) {
         rebuildLampPointsGeometry();
         rebuildNearLamps3D(curOff?.x ?? 0, curOff?.y ?? 0, true);
       }
@@ -893,22 +895,26 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       }
       if (data?.bridges !== decksBefore || data?.tunnelPortals !== portalsBefore) {
         deckMesh = (data?.bridges?.length || data?.tunnelPortals?.length) ? buildDeckMesh(data?.bridges ?? [], data?.tunnelPortals) : null;
-        refreshDeckLamps(true);
+        refreshDeckLamps(true, true);
       }
       rebuildPontoonMesh();
       const curOff = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       rebuildBuildingGeometry(curOff?.x ?? 0, curOff?.y ?? 0);
       hasData = !!data && data.vertexCount > 0;
       const prevHalfM = activeBldHeightHalfM;
-      if (activeBldHeightTex) {
-        activeBldHeightTex.dispose();
-        activeBldHeightTex = null;
-      }
-      if (hasData && data?.pick) {
-        const hm = buildBuildingHeightTexture(data.pick);
-        if (hm) {
-          activeBldHeightTex = hm.texture;
-          activeBldHeightHalfM = hm.halfM;
+      const nextPick = hasData && data?.pick ? data.pick : null;
+      if (nextPick !== activeBldHeightPick || (nextPick && !activeBldHeightTex)) {
+        if (activeBldHeightTex) {
+          activeBldHeightTex.dispose();
+          activeBldHeightTex = null;
+        }
+        activeBldHeightPick = nextPick;
+        if (nextPick) {
+          const hm = buildBuildingHeightTexture(nextPick);
+          if (hm) {
+            activeBldHeightTex = hm.texture;
+            activeBldHeightHalfM = hm.halfM;
+          }
         }
       }
       const decksChanged = data?.bridges !== decksBefore || activeBldHeightHalfM !== prevHalfM;
@@ -996,6 +1002,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       currentGeo.dispose();
       activeBldHeightTex?.dispose();
       activeBldHeightTex = null;
+      activeBldHeightPick = null;
       emptyBldHeightTex.dispose();
       activeDeckHeightTex?.dispose();
       activeDeckHeightTex = null;

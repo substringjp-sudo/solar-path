@@ -143,7 +143,16 @@ export async function runVolStage1(c: VolC1) {
       await yieldGpuFrame();
       cachedNoise = { shape };
       cloudNoiseCache.set(renderer, cachedNoise);
-      if (volBakeBackend.saveDiskBakeCache) { try { await saveNoise(renderer, shape, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ } }
+      if (volBakeBackend.saveDiskBakeCache) {
+        if (volBakeBackend.name === 'web') {
+          setTimeout(() => {
+            if (vst.disposed || volBakeBackend.isContextLost(renderer.getContext?.())) return;
+            void saveNoise(renderer, shape, volBakeBackend.readLayers).catch(() => { /* 저장 실패는 무시 */ });
+          }, 2000);
+        } else {
+          try { await saveNoise(renderer, shape, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ }
+        }
+      }
       volBakeBackend.logDiag('noise-done');
     }
     perfEnd(pNoise);
@@ -207,7 +216,16 @@ export async function runVolStage1(c: VolC1) {
         mapForRenderer.set(cacheKey, { generator, textures: lutTextures, spectral: vst.spectral });
         await yieldGpuFrame();
         if (volBakeBackend.saveDiskBakeCache && lutName && vst.spectral === wantSpectral) {
-          try { await saveLutTextures(renderer, generator, lutName, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ }
+          if (volBakeBackend.name === 'web') {
+            const genRef = generator;
+            const lutNameRef = lutName;
+            setTimeout(() => {
+              if (vst.disposed || volBakeBackend.isContextLost(renderer.getContext?.())) return;
+              void saveLutTextures(renderer, genRef, lutNameRef, volBakeBackend.readLayers).catch(() => { /* 저장 실패는 무시 */ });
+            }, 3000);
+          } else {
+            try { await saveLutTextures(renderer, generator, lutName, volBakeBackend.readLayers); } catch { /* 저장 실패는 무시 */ }
+          }
         }
         volBakeBackend.logDiag('lut-saved');
       }
@@ -332,15 +350,27 @@ export async function runVolStage1(c: VolC1) {
         out.push({ label, scene: obj.scene, camera: obj.camera, material: mat });
       }
     };
-    // 비동기 컴파일 환경(웹): 하늘 · 지표를 먼저 걸고 가장 느린 구름 행진(Windows FXC 수십 초)은 맨 뒤로.
+    // 비동기 컴파일 환경(웹/Windows ANGLE FXC): 가장 가벼운 하늘 패스(vol:webSkyPass)를 1순위로 링크해
+    // 검은 하늘을 즉시 해소하고, 대형 지표 셰이더(vol:surfacePass) · 분리 톤맵(vol:webTonePass) · 구름 패스는
+    // 백그라운드 비동기 컴파일(deferrable)로 뒤이어 합류시킵니다.
     const cloudsLast = volBakeBackend.name === 'web';
     if (!cloudsLast) for (const t of customCloudPass.getCompileTargets()) out.push(t);
-    if (volSurfacePass) out.push(volSurfacePass.getCompileTarget());
-    if (volWebComposer) {
-      for (const t of volWebComposer.getCompileTargets()) out.push(t);
+    if (cloudsLast && volWebComposer) {
+      const webTargets = volWebComposer.getCompileTargets();
+      const skyT = webTargets.find(t => t.label === 'vol:webSkyPass');
+      if (skyT) out.push(skyT);
+      if (volSurfacePass) out.push({ ...volSurfacePass.getCompileTarget(), deferrable: true });
+      for (const t of webTargets) {
+        if (t !== skyT) out.push({ ...t, deferrable: true });
+      }
     } else {
-      addPass('vol:aerialEffect', mainEffectPass);
-      addPass('vol:tonePass', tonePass);
+      if (volSurfacePass) out.push(volSurfacePass.getCompileTarget());
+      if (volWebComposer) {
+        for (const t of volWebComposer.getCompileTargets()) out.push(t);
+      } else {
+        addPass('vol:aerialEffect', mainEffectPass);
+        addPass('vol:tonePass', tonePass);
+      }
     }
     if (cloudsLast) for (const t of customCloudPass.getCompileTargets()) out.push({ ...t, deferrable: true });
     return out;

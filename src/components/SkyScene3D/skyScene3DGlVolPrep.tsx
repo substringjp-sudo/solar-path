@@ -219,7 +219,8 @@ export function glStage2(k: GK2) {
       const dayStart = new Date(vDate);
       dayStart.setHours(0, 0, 0, 0);
       const dayStartMs = dayStart.getTime();
-      const dayPrewarmKey = `${vLat.toFixed(2)}|${vLon.toFixed(2)}|${Math.round(vElev / 100)}|${dayStartMs}|${(vPath[0] as any)?.time ?? ''}|${vPath.length}|${volQualityRef.current}|${metarRef.current?.icao ?? ''}`;
+      const qCoord = (v: number) => (Math.round(v / 0.05) * 0.05).toFixed(2);
+      const dayPrewarmKey = `${qCoord(vLat)}|${qCoord(vLon)}|${Math.round(vElev / 100)}|${dayStartMs}|${(vPath[0] as any)?.time ?? ''}|${vPath.length}|${volQualityRef.current}|${metarRef.current?.icao ?? ''}`;
       if (dayPrewarmKey === prewarmedDayKeyRef.current) return;
       prewarmCancelRef.current?.();
       prewarmedDayKeyRef.current = dayPrewarmKey;

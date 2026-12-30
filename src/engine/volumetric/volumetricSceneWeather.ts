@@ -1191,7 +1191,7 @@ export function runVolStage2(c: VolC2) {
     uFrame.lastSsrSerial = uFrame.camViewSerial;
   };
   /** 단일 통합 프레임 단계: 해 굽기 → 점측광 → GPU 중규모 기상 PDE → 4층 구름 성장 PDE → 원거리 일사 → 자체 볼륨 구름 패스 → 웹 표면 셰이딩 패스. */
-  const stepUnifiedFrame = (dt: number) => {
+  const stepUnifiedFrame = (dt: number, skipSurfacePass = false) => {
     syncSsrMatrix();
     stepSunBake();
     stepSunSpot(dt);
@@ -1201,7 +1201,7 @@ export function runVolStage2(c: VolC2) {
     stepGpuCloudGrowth(dt);
     stepGpuFarSun();
     stepCustomClouds(dt);
-    volSurfacePass?.render(renderer);
+    if (!skipSurfacePass) volSurfacePass?.render(renderer);
   };
   const far2dNorth = new Vector3();
   const far2dUp = new Vector3();

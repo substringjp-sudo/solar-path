@@ -91,48 +91,68 @@ export function useSky3D2(c: C2) {
     // 같은 좌표로 객체만 새로 온 것(위치 갱신의 시각 도장, 웹 하네스의 매 렌더 새 객체)은 움직이는 눈을 되돌리지 않습니다.
     const c = location?.coords, p = prevLocCoordsRef.current;
     const same = !!c && !!p && Math.abs(c.latitude - p.latitude) < 1e-9 && Math.abs(c.longitude - p.longitude) < 1e-9;
+    const stepDistM = (c && p)
+      ? Math.hypot(localOffsetM(p, c.latitude, c.longitude).eastM, localOffsetM(p, c.latitude, c.longitude).northM)
+      : Infinity;
     prevLocCoordsRef.current = c ? { latitude: c.latitude, longitude: c.longitude } : null;
     if (!same) {
       eyeRef.current = null;
       eyeMovingRef.current = false;
-      cachedAtmosphereMsRef.current = 0;
       const vOrig = volSceneOriginRef.current;
-      if (c && vOrig) {
-        const jumpOff = localOffsetM(vOrig, c.latitude, c.longitude);
-        if (Math.hypot(jumpOff.eastM, jumpOff.northM) > 30_000) {
-          volHasSceneRef.current = false;
+      const volOriginDistM = (c && vOrig)
+        ? Math.hypot(localOffsetM(vOrig, c.latitude, c.longitude).eastM, localOffsetM(vOrig, c.latitude, c.longitude).northM)
+        : Infinity;
+      const farVolJump = volOriginDistM > 15_000;
+      if (volOriginDistM > 30_000) {
+        volHasSceneRef.current = false;
+      }
+      if (farVolJump) {
+        cachedAtmosphereMsRef.current = 0;
+        prewarmCancelRef.current?.();
+        cancelNativeBake(['weather', 'wave']);
+        if (volBakeDebounceTimerRef.current || volPendingRef.current) {
+          clearVolBakeDebounce();
+          ++volBuildSeqRef.current;
+          volRef.current?.cancelAsync?.();
+          volPendingRef.current = false;
+          setVolumetricStatus({ buildingScene: false });
         }
+        volKeyRef.current = '';
+        lastVolContMinRef.current = null;
+        lastVolDateSyncRef.current.targetMs = null;
       }
-      prewarmCancelRef.current?.();
-      cancelNativeBake(['weather', 'wave', 'canvas', 'buildings', 'dem', 'urban']);
-      if (volBakeDebounceTimerRef.current || volPendingRef.current) {
-        clearVolBakeDebounce();
-        ++volBuildSeqRef.current;
-        volRef.current?.cancelAsync?.();
-        volPendingRef.current = false;
-        setVolumetricStatus({ buildingScene: false });
+      // 근거리 이동(≤ 1.5km)은 기존 지형·건물·도시 마스크를 재사용하므로 진행 중인 네이티브 굽기를 끊지 않습니다.
+      if (stepDistM > 1500) {
+        cancelNativeBake(['canvas', 'buildings', 'dem', 'urban']);
       }
-      volKeyRef.current = '';
+      // 눈 오프셋(setEyeOffset)과 시야만 즉시 갱신해 근거리 이동 시 구름·프리워밍 재계산 없이 부드럽게 이어집니다.
       volViewRef.current = '';
-      lastVolContMinRef.current = null;
-      lastVolDateSyncRef.current.targetMs = null;
     }
     applyEye();
     lastAppliedTuningRef.current = null;
     sceneDirtyRef.current = true;
     requestRender(4);
   }, [location, requestRender, clearVolBakeDebounce]);
+  const nightLightsLocRef = useRef<{ lat: number; lon: number } | null>(null);
   useEffect(() => {
     let alive = true;
     const lat = location?.coords?.latitude ?? 37.5665;
     const lon = location?.coords?.longitude ?? 126.9780;
-    loadNightLights().then((m) => {
-      if (!alive || !m) return;
-      lightMapRef.current = m;
-      cityLightKeyRef.current = '';
-      sceneDirtyRef.current = true;
-      requestRender(6);
-    });
+    const prevNL = nightLightsLocRef.current;
+    if (prevNL && lightMapRef.current && nightLightsRef.current) {
+      const nlOff = localOffsetM({ latitude: prevNL.lat, longitude: prevNL.lon }, lat, lon);
+      if (Math.hypot(nlOff.eastM, nlOff.northM) < 5000) return undefined;
+    }
+    nightLightsLocRef.current = { lat, lon };
+    if (!lightMapRef.current) {
+      loadNightLights().then((m) => {
+        if (!alive || !m) return;
+        lightMapRef.current = m;
+        cityLightKeyRef.current = '';
+        sceneDirtyRef.current = true;
+        requestRender(6);
+      });
+    }
     loadGroundAlbedo().then((ok) => { if (alive && ok) requestRender(4); });
     ensureNightLightsForLocation(lat, lon).then(() => {
       if (!alive) return;

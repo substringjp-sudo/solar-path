@@ -43,8 +43,9 @@ uniform float uParallactic;   // 시차각(rad) — 천정 기준 달 북극 회
 uniform vec2  uLibration;     // 광학 칭동(rad) — x=경도 l′, y=위도 b′
 uniform vec2  uEclipseCenter; // 달 원반 단위(반지름=1) 지구 본영 중심 오프셋
 uniform vec3  uEclipseRadii;  // x=본영 반지름, y=반영 반지름, z=월식 근접 활성(0/1)
-uniform sampler2D uMoonTex;   // NASA LRO 1024x512 (RGB=LROC 알베도, A=LOLA 고도)
+uniform sampler2D uMoonTex;   // NASA LRO 달 앞면 바이너리 (RGB=LROC 알베도, A=LOLA 고도)
 uniform float uMoonTexOn;
+uniform float uMoonLonScale;  // 1.0 / lonSpanRad (앞면 크롭 215.86° 또는 전구 360°)
 uniform sampler2D uCloudAlphaTex;
 uniform float uCloudAlphaOn;
 varying vec2  vUv;
@@ -223,7 +224,7 @@ vec2 lunarSurface(vec3 n) {
 vec4 sampleLunarMap(vec3 sn) {
   float lon = atan(sn.x, sn.z);
   float lat = asin(clamp(sn.y, -1.0, 1.0));
-  vec2 uv = vec2(0.5 + lon / 6.2831853, 0.5 - lat / 3.14159265);
+  vec2 uv = vec2(clamp(0.5 + lon * uMoonLonScale, 0.0, 1.0), 0.5 - lat / 3.14159265);
   vec4 t = texture2D(uMoonTex, uv);
   vec3 alb = clamp(t.rgb * 1.48, vec3(0.28), vec3(1.30));
   float h = clamp((t.a - 0.12549) / 0.87451, 0.0, 1.0);
@@ -428,6 +429,7 @@ export function createMoonGroup(): MoonHandle {
       uEclipseRadii: { value: new THREE.Vector3(2.6, 4.7, 0) },
       uMoonTex: { value: null },
       uMoonTexOn: { value: 0 },
+      uMoonLonScale: { value: 1 / (2 * Math.PI) },
       uCloudAlphaTex: { value: null },
       uCloudAlphaOn: { value: 0 },
     },
@@ -582,8 +584,15 @@ export function setMoonCloudAlpha(handle: MoonHandle, tex: THREE.Texture | null)
 }
 
 /** NASA LRO 달 표면 텍스처(RGB=LROC 알베도, A=LOLA 고도)를 달 셰이더에 연결합니다. */
-export function setMoonSurfaceTexture(handle: MoonHandle, tex: THREE.Texture | null): void {
+export function setMoonSurfaceTexture(
+  handle: MoonHandle,
+  tex: THREE.Texture | null,
+  lonSpanRad?: number,
+): void {
   const u = handle.material.uniforms;
   u.uMoonTex.value = tex;
   u.uMoonTexOn.value = tex ? 1 : 0;
+  if (lonSpanRad && lonSpanRad > 0) {
+    u.uMoonLonScale.value = 1 / lonSpanRad;
+  }
 }

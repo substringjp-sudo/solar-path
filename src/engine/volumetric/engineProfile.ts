@@ -122,7 +122,7 @@ const WEB_PROFILE: EngineProfile = {
     sunStepsBase: 4,
     sunStepsGuard: 3,
     sunStepsInteract: null,
-    noiseSliceLayers: 4,
+    noiseSliceLayers: 12,
     noiseSliceLayersSoftware: 1,
     waterWaveMaxKmGuard: 3.0,
     waterWaveMaxKmNormal: 10.0,
