@@ -157,7 +157,31 @@ fn fsRoad(in: RoadVsOut) -> @location(0) vec4<f32> {
   let isRail = (in.code & ${ROAD_CODE.RAIL}u) != 0u;
   let part = rsCover(in.code & (${ROAD_CODE.RAIL - 1}u), in.roadAttr, fw.x);
   let asphaltW = select(part.x, 0.0, isRail);
-  var albedo = (${ROAD_WGSL_COLOR.asphalt} * part.x + vec3<f32>(0.21, 0.212, 0.208) * part.y + vec3<f32>(0.29, 0.295, 0.302) * part.z) * paveGrain;
+  var swCol = vec3<f32>(0.245, 0.240, 0.230);
+  var curbCol = vec3<f32>(0.335, 0.330, 0.322);
+  if (!isRail && part.y + part.z > 0.01 && baseRoadCode < ${ROAD_CODE.FAR}u) {
+    let swDist = max(0.0, abs(in.roadAttr.x) - in.roadAttr.z);
+    let pRow = floor(in.roadAttr.y / 0.28);
+    let pQ = vec2<f32>((swDist + (pRow - 2.0 * floor(pRow * 0.5)) * 0.21) / 0.42, in.roadAttr.y / 0.28);
+    let pF = fract(pQ);
+    let pVis = 1.0 - smoothstep(0.22, 0.58, max(fw.x / 0.42, fw.y / 0.28));
+    let pJoint = max(1.0 - rsSpan(pF.x, 0.04, 0.96, max(fw.x / 0.42, 1e-3)), 1.0 - rsSpan(pF.y, 0.04, 0.96, max(fw.y / 0.28, 1e-3))) * pVis;
+    let pTone = mix(0.5, hash21(floor(pQ)), pVis);
+    swCol = mix(vec3<f32>(0.225, 0.220, 0.210), vec3<f32>(0.268, 0.260, 0.246), pTone) * (1.0 - 0.22 * pJoint);
+    // 넓은 인도 가로수·화단 포켓(연석 안쪽 0.48~1.48 m, 12 m 주기)
+    let plVis = 1.0 - smoothstep(180.0, 420.0, distM);
+    if (plVis > 0.01 && swDist > 0.35 && swDist < 1.75) {
+      let pCyc = in.roadAttr.y + 4.5 - 12.0 * floor((in.roadAttr.y + 4.5) / 12.0);
+      let bedM = rsSpan(swDist, 0.48, 1.48, max(fw.x, 0.04)) * rsSpan(pCyc, 1.2, 3.6, max(fw.y, 0.05)) * plVis;
+      let rimM = max(0.0, rsSpan(swDist, 0.38, 1.58, max(fw.x, 0.04)) * rsSpan(pCyc, 1.08, 3.72, max(fw.y, 0.05)) - bedM) * plVis;
+      let shrubCol = mix(vec3<f32>(0.042, 0.080, 0.038), vec3<f32>(0.068, 0.114, 0.052), hash21(floor(in.groundXZ * 2.2)));
+      swCol = mix(swCol, vec3<f32>(0.162, 0.160, 0.156), rimM * 0.85);
+      swCol = mix(swCol, shrubCol, bedM * 0.92);
+    }
+    let cJoint = (1.0 - rsSpan(fract(in.roadAttr.y), 0.025, 0.975, max(fw.y, 1e-3))) * (1.0 - smoothstep(0.25, 0.65, fw.y));
+    curbCol *= (1.0 - 0.22 * cJoint);
+  }
+  var albedo = (${ROAD_WGSL_COLOR.asphalt} * part.x + swCol * part.y + curbCol * part.z) * paveGrain;
   if (isRail) {
     let bCell = floor(vec2<f32>(in.roadAttr.x * 5.0, in.roadAttr.y * 5.0));
     let bNoise = fract(sin(dot(bCell, vec2<f32>(127.1, 311.7))) * 43758.5453);

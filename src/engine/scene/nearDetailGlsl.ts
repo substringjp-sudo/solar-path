@@ -40,28 +40,46 @@ float nd_bldHash(float salt) {
   vec2 s = fract(vBuildPos * 0.0173) * 97.0;
   return bf_hash13(vec3(s, salt));
 }
-// 창 자리(칸 안 비율: 왼·오른·아래·위). 건물별 시드로 폭·높이·띠창/펀치창 비율을 랜덤 변주합니다.
-vec4 nd_paneRect(float row) {
+// 창 자리(칸 안 비율: 왼·오른·아래·위). 건축 아키타입(0~7)에 맞춰 커튼월·띠창·펀치창·1층 상가 쇼윈도를 구분합니다.
+vec4 nd_paneRect(float row, float arch) {
   float v = nd_bldHash(1.7);
-  float jx = (nd_bldHash(2.3) - 0.5) * 0.07;
-  float jy = (nd_bldHash(3.1) - 0.5) * 0.06;
-  if (vStyle < 0.5) {
-    vec4 r = v < 0.25 ? vec4(0.22, 0.78, 0.24, 0.82)
-      : (v < 0.55 ? vec4(0.10, 0.90, 0.22, 0.82)
-      : (v < 0.80 ? vec4(0.06, 0.94, 0.35, 0.76)
-      : vec4(0.15, 0.85, 0.27, 0.80)));
-    return vec4(clamp(r.x + jx, 0.04, 0.32), clamp(r.y - jx, 0.68, 0.96), clamp(r.z + jy, 0.16, 0.44), clamp(r.w + jy * 0.6, 0.70, 0.90));
+  float jx = (nd_bldHash(2.3) - 0.5) * 0.06;
+  float jy = (nd_bldHash(3.1) - 0.5) * 0.05;
+  // 1층 상가·오피스 도로면 쇼윈도(포디움)
+  if (row < 0.5 && vWallMode < 0.30 && (vStyle > 0.5 && vStyle < 2.5 || vWallMode > 0.12)) {
+    return vec4(0.05, 0.95, 0.06, 0.84);
   }
-  if (vStyle < 1.5) {
-    if (v < 0.45) return vec4(0.02, 0.98, 0.12 + 0.10 * nd_bldHash(5.1), 0.985);
-    if (v < 0.78) return vec4(0.03, 0.97, 0.26 + 0.08 * nd_bldHash(5.1), 0.84 + 0.08 * nd_bldHash(6.2));
-    return vec4(0.08, 0.92, 0.18 + 0.08 * nd_bldHash(5.1), 0.88);
+  if (abs(arch - 1.0) < 0.5) {
+    // 다크 네이비 풀 커튼월
+    return vec4(0.025, 0.975, 0.09 + 0.06 * nd_bldHash(5.1), 0.985);
   }
-  if (vStyle < 2.5) {
-    if (row < 0.5) return vec4(0.04, 0.96, 0.08 + 0.06 * v, 0.85);
-    vec4 r = v < 0.35 ? vec4(0.22, 0.78, 0.26, 0.80)
-      : (v < 0.70 ? vec4(0.12, 0.88, 0.28, 0.78) : vec4(0.17, 0.83, 0.22, 0.84));
-    return vec4(clamp(r.x + jx, 0.06, 0.30), clamp(r.y - jx, 0.70, 0.94), clamp(r.z + jy, 0.18, 0.38), clamp(r.w + jy * 0.5, 0.72, 0.88));
+  if (abs(arch - 2.0) < 0.5) {
+    // 에메랄드/청록 유리 + 뚜렷한 밝은 알루미늄 스팬드럴 띠
+    return vec4(0.02, 0.98, 0.25 + 0.05 * nd_bldHash(5.1), 0.92);
+  }
+  if (abs(arch - 3.0) < 0.5) {
+    // 밝은 화강석 석재 + 깊은 정방/종장 펀치창
+    vec4 r = v < 0.5 ? vec4(0.19, 0.81, 0.24, 0.80) : vec4(0.22, 0.78, 0.22, 0.82);
+    return vec4(clamp(r.x + jx, 0.14, 0.28), clamp(r.y - jx, 0.72, 0.86), clamp(r.z + jy, 0.18, 0.32), clamp(r.w + jy * 0.5, 0.74, 0.86));
+  }
+  if (abs(arch - 4.0) < 0.5) {
+    // 수평 띠창(Ribbon) 오피스/상가
+    return vec4(0.0, 1.0, 0.28 + 0.06 * nd_bldHash(5.1), 0.82 + 0.04 * nd_bldHash(6.2));
+  }
+  if (abs(arch - 5.0) < 0.5) {
+    // 석재 코너 피어 + 중앙 풀 유리 코어 하이브리드
+    return vec4(0.02, 0.98, 0.14 + 0.06 * nd_bldHash(5.1), 0.96);
+  }
+  if (abs(arch - 6.0) < 0.5) {
+    // 테라코타/벽돌 펀치창
+    vec4 r = v < 0.5 ? vec4(0.20, 0.80, 0.25, 0.79) : vec4(0.15, 0.85, 0.27, 0.78);
+    return vec4(clamp(r.x + jx, 0.12, 0.28), clamp(r.y - jx, 0.72, 0.88), clamp(r.z + jy, 0.20, 0.34), clamp(r.w + jy * 0.5, 0.72, 0.85));
+  }
+  if (abs(arch - 0.0) < 0.5) {
+    vec4 r = v < 0.28 ? vec4(0.20, 0.80, 0.24, 0.82)
+      : (v < 0.62 ? vec4(0.10, 0.90, 0.23, 0.82)
+      : vec4(0.08, 0.92, 0.32, 0.78));
+    return vec4(clamp(r.x + jx, 0.05, 0.30), clamp(r.y - jx, 0.70, 0.95), clamp(r.z + jy, 0.18, 0.40), clamp(r.w + jy * 0.6, 0.72, 0.88));
   }
   return v < 0.5 ? vec4(0.18, 0.82, 0.58 + jy, 0.84) : vec4(0.10, 0.90, 0.64 + jy, 0.86);
 }
@@ -220,16 +238,21 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   vec2 id = floor(cell), f = cell - id;
   w.id = id;
   vec2 fw = clamp(fwM / ${CELL}, vec2(1e-3), vec2(1.0));
-  if (vStyle < 0.5 || (vStyle > 1.5 && vStyle < 2.5)) w.slab = nd_box(f.y, 0.0, 0.025, fw.y);
+  vec2 ndBSeed = fract(vBuildPos * 0.0173) * 97.0;
+  float arch = bf_archId(ndBSeed);
+  if (abs(arch - 0.0) < 0.5 || abs(arch - 3.0) < 0.5 || abs(arch - 6.0) < 0.5) w.slab = nd_box(f.y, 0.0, 0.025, fw.y);
   if (id.x < 0.0 || id.x >= vWallCoord.z || id.y < 0.0 || id.y >= vWallCoord.w) return w;
-  vec4 r = nd_paneRect(id.y);
-  bool office = vStyle > 0.5 && vStyle < 1.5;
+  if (bf_isSolidZone(p, ndBSeed, arch)) return w;
+  vec4 r = nd_paneRect(id.y, arch);
+  bool isCurtain = abs(arch - 1.0) < 0.5 || abs(arch - 2.0) < 0.5 || abs(arch - 5.0) < 0.5;
+  bool office = isCurtain || abs(arch - 4.0) < 0.5;
   vec3 ray = nd_wallRay();
-  vec2 fp = f + ray.xy / ray.z * ((office ? 0.09 : 0.26) / ${CELL});
+  float recessM = isCurtain ? 0.06 : ((abs(arch - 3.0) < 0.5 || abs(arch - 6.0) < 0.5) ? 0.30 : 0.22);
+  vec2 fp = f + ray.xy / ray.z * (recessM / ${CELL});
   float mO = nd_box(f.x, r.x, r.y, fw.x) * nd_box(f.y, r.z, r.w, fw.y);
   float mP = nd_box(fp.x, r.x, r.y, fw.x) * nd_box(fp.y, r.z, r.w, fw.y) * step(1e-3, mO);
   mP = min(mP, mO);
-  vec2 b = vec2(office ? 0.011 : 0.022);
+  vec2 b = vec2(isCurtain ? 0.011 : 0.022);
   float g = nd_box(fp.x, r.x + b.x, r.y - b.x, fw.x) * nd_box(fp.y, r.z + b.y, r.w - b.y, fw.y);
   float mVar = nd_bldHash(4.3);
   float mid = 0.5 * (r.x + r.y);
@@ -314,28 +337,47 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
   float ndFade = 1.0 - smoothstep(1500.0, 3000.0, vDistM);
   if (abs(n.y) <= 0.5 && ndFade > 0.001) {
     NdWin nw = nd_window(litWallXY, ndFw);
+    float ndArch = bf_archId(bSeed);
     float azN = atan(n.x, -n.z);
     float tilt = (bf_hash13(vec3(nw.id + vec2(41.0, 23.0), nd_seed())) - 0.5) * 0.05;
     float azP = azN + tilt * (1.0 - smoothstep(300.0, 700.0, vDistM));
     float gl = nw.glass * ndFade;
     float frTone = nd_bldHash(7.9);
-    vec3 frameCol = vStyle > 0.5 && vStyle < 1.5
-      ? mix(vec3(0.045, 0.052, 0.062), vec3(0.14, 0.15, 0.16), frTone)
-      : mix(vec3(0.08, 0.08, 0.085), vec3(0.22, 0.21, 0.19), frTone);
+    bool isCurtainArch = abs(ndArch - 1.0) < 0.5 || abs(ndArch - 2.0) < 0.5 || abs(ndArch - 5.0) < 0.5;
+    vec3 frameCol = abs(ndArch - 1.0) < 0.5
+      ? mix(vec3(0.032, 0.038, 0.050), vec3(0.068, 0.075, 0.090), frTone)
+      : (abs(ndArch - 2.0) < 0.5
+          ? mix(vec3(0.14, 0.16, 0.165), vec3(0.22, 0.23, 0.235), frTone)
+          : (isCurtainArch
+              ? mix(vec3(0.048, 0.054, 0.066), vec3(0.13, 0.14, 0.15), frTone)
+              : mix(vec3(0.055, 0.058, 0.064), vec3(0.15, 0.145, 0.138), frTone)));
+    // 아키타입별 유리 틴트(다크 네이비 / 에메랄드·청록 / 쿨 블루그레이 / 깊은 석재 펀치창)
+    vec3 paneCol = nw.room.rgb;
+    if (abs(ndArch - 1.0) < 0.5) {
+      paneCol = mix(paneCol * 0.55, vec3(0.026, 0.046, 0.082), 0.62);
+    } else if (abs(ndArch - 2.0) < 0.5) {
+      paneCol = mix(paneCol * 0.65, vec3(0.038, 0.132, 0.118), 0.60);
+    } else if (abs(ndArch - 4.0) < 0.5 || abs(ndArch - 5.0) < 0.5) {
+      vec3 ribTint = frTone < 0.55 ? vec3(0.042, 0.068, 0.092) : vec3(0.062, 0.060, 0.054);
+      paneCol = mix(paneCol * 0.65, ribTint, 0.52);
+    } else if (abs(ndArch - 3.0) < 0.5 || abs(ndArch - 6.0) < 0.5) {
+      paneCol = mix(paneCol * 0.62, vec3(0.032, 0.040, 0.052), 0.45);
+    }
     float hs = 1.0 - nw.headShadow * ndFade;
     vec3 a = litAlb * (1.0 - 0.20 * nw.slab * ndFade);
     a *= 1.0 - 0.28 * nw.ledgeShade * ndFade;
     a = mix(a, litAlb * 1.16, nw.ledge * ndFade);
     a = mix(a, litAlb * nw.revealShade, nw.reveal * ndFade);
     a = mix(a, frameCol * mix(1.0, hs, 0.65), nw.frame * ndFade);
-    a = mix(a, nw.room.rgb * hs, gl);
+    a = mix(a, paneCol * hs, gl);
     float directWin = litDirect * (1.0 - 0.78 * nw.reveal * ndFade * (1.0 - nw.sill)) * (1.0 - 0.50 * nw.headShadow * (nw.frame + nw.glass) * ndFade);
     gl_FragColor = vec4(sqrt(clamp(a, 0.0, 1.0)), directWin);
     if (gl > 0.03) {
       float sky = vDistM < 900.0 ? nd_reflSky(azP, vGroundRel, vLocalH) : step(0.0, vViewDir.y);
+      float reflGain = isCurtainArch ? 1.0 : (abs(ndArch - 4.0) < 0.5 ? 0.88 : 0.72);
       pc_fragColor1.g = 0.5 * bldHeightCode + 0.48 * sky;
       pc_fragColor1.a = fract(azP / 6.2831853 + 1.0);
-      bldDist.b = (102.0 + floor(gl * 25.0 + 0.5)) / 255.0;
+      bldDist.b = (102.0 + floor(clamp(gl * reflGain, 0.0, 1.0) * 25.0 + 0.5)) / 255.0;
     }
   }
 #endif
@@ -410,50 +452,66 @@ export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
     outLitAlb = mix(outLitAlb, ${ROAD_GLSL_COLOR.asphalt} * paveGrain * (1.0 - ndGutterShade), w);
     amb *= 1.0 - ndGutterShade * w * 0.65;
 
-    // ── ① 차도 옆 인도(연석 + 도로 정렬 보도블록) ── 자리는 도로 메시의 보도 면
+    // ── ① 차도 옆 인도(밝은 웜그레이 보도블록 + 화강석 연석 + 넓은 인도 가로수/화단 띠) ──
     float ndSwMask = onRoad && roadMk.z < 0.0 ? vIsRoad : 0.0;
     if (ndSwMask > 0.005) {
       float ndSwDist = -roadMk.z;   // 차도 끝에서 인도 쪽으로의 거리(m)
       vec2 pv = nd_paverGrid(vec2(ndSwDist, vRoadAttr.y), vec2(0.42, 0.28), roadFw, 0.5);
-      vec3 swCol = mix(vec3(0.112, 0.110, 0.106), vec3(0.128, 0.124, 0.118), pv.y) * paveGrain;
+      vec3 swCol = mix(vec3(0.162, 0.158, 0.150), vec3(0.194, 0.188, 0.178), pv.y) * paveGrain;
       swCol *= 1.0 - 0.24 * pv.x;
-      // 0~0.24 m 화강석 연석(1 m 단위 줄눈) + 연석 안쪽 틈새 음영
-      float curbBand = 1.0 - rs_span(ndSwDist, 0.24, 1e4, roadFw.x);
+      // 넓은 인도 가로수·화단 포켓(연석 안쪽 0.45~1.55 m, 12 m 주기, 건물과 2.2 m 이상 떨어진 곳만)
+      float swPlanterVis = (1.0 - smoothstep(180.0, 420.0, vDistM)) * smoothstep(1.9, 2.5, ndBldD);
+      if (swPlanterVis > 0.01 && ndSwDist > 0.35 && ndSwDist < 1.75) {
+        float pCycle = mod(vRoadAttr.y + 4.5, 12.0);
+        float inBedX = nd_span(ndSwDist, 0.48, 1.48, max(roadFw.x, 0.04));
+        float inBedY = nd_span(pCycle, 1.2, 3.6, max(roadFw.y, 0.05));
+        float inRimX = nd_span(ndSwDist, 0.38, 1.58, max(roadFw.x, 0.04));
+        float inRimY = nd_span(pCycle, 1.08, 3.72, max(roadFw.y, 0.05));
+        float bedM = inBedX * inBedY * swPlanterVis;
+        float rimM = max(0.0, inRimX * inRimY - inBedX * inBedY) * swPlanterVis;
+        float shrubN = nd_hash21(floor(wGround * 2.2));
+        vec3 shrubCol = mix(vec3(0.030, 0.058, 0.028), vec3(0.048, 0.084, 0.038), shrubN) * paveGrain;
+        swCol = mix(swCol, vec3(0.118, 0.116, 0.114) * paveGrain, rimM * 0.85);
+        swCol = mix(swCol, shrubCol, bedM * 0.92);
+      }
+      // 0~0.28 m 밝은 화강석 연석(1 m 단위 줄눈) + 연석 안쪽 틈새 음영
+      float curbBand = 1.0 - rs_span(ndSwDist, 0.28, 1e4, roadFw.x);
       float curbJoint = (1.0 - nd_span(fract(vRoadAttr.y), 0.025, 0.975, max(roadFw.y, 1e-3))) * (1.0 - smoothstep(0.25, 0.65, roadFw.y));
-      vec3 curbCol = vec3(0.170, 0.168, 0.164) * paveGrain * (1.0 - 0.22 * curbJoint);
-      float curbSeam = nd_line(ndSwDist, 0.24, 0.045, max(roadFw.x, 0.02)) * (1.0 - smoothstep(0.18, 0.55, roadFw.x));
-      swCol = mix(swCol * (1.0 - 0.22 * curbSeam), curbCol, curbBand);
+      vec3 curbCol = vec3(0.245, 0.242, 0.236) * paveGrain * (1.0 - 0.22 * curbJoint);
+      float curbSeam = nd_line(ndSwDist, 0.28, 0.045, max(roadFw.x, 0.02)) * (1.0 - smoothstep(0.18, 0.55, roadFw.x));
+      swCol = mix(swCol * (1.0 - 0.24 * curbSeam), curbCol, curbBand);
       outLitAlb = mix(outLitAlb, swCol, ndSwMask);
       ndPavedPed = max(ndPavedPed, ndSwMask);
     }
 
-    // ── ② 독립 보행로·산책로(footway / pedestrian / steps / path) ──
+    // ── ② 독립 보행로·산책로(따뜻한 사암/황토 톤 블록 + 밝은 경계석) ──
     float ndUrbOrPark = clamp(max(max(urbanMask, paveC), lcWeights.g), 0.0, 1.0);
     float ndFootAa = clamp(pixG * 0.65, 0.08, 0.75);
     float ndFootMask = smoothstep(-ndFootAa, ndFootAa, ndFootSdf) * (1.0 - w) * (1.0 - ndSwMask * 0.85) * smoothstep(0.25, 0.75, ndBldD) * smoothstep(0.12, 0.38, ndUrbOrPark);
     if (ndFootMask > 0.005) {
       vec2 fwPv = nd_paverGrid(wGround, vec2(0.50, 0.34), vec2(pixG), 0.5);
-      vec3 fwCol = mix(vec3(0.114, 0.110, 0.104), vec3(0.130, 0.124, 0.115), fwPv.y) * paveGrain * (1.0 - 0.22 * fwPv.x);
-      float fwEdge = 1.0 - smoothstep(0.08, 0.22, ndFootSdf);
-      fwCol = mix(fwCol, vec3(0.158, 0.155, 0.148) * paveGrain, fwEdge * 0.75);
+      vec3 fwCol = mix(vec3(0.168, 0.152, 0.136), vec3(0.198, 0.178, 0.158), fwPv.y) * paveGrain * (1.0 - 0.22 * fwPv.x);
+      float fwEdge = 1.0 - smoothstep(0.08, 0.24, ndFootSdf);
+      fwCol = mix(fwCol, vec3(0.228, 0.222, 0.212) * paveGrain, fwEdge * 0.78);
       outLitAlb = mix(outLitAlb, fwCol, ndFootMask);
       ndPavedPed = max(ndPavedPed, ndFootMask);
     }
 
-    // ── ③ 건물 주변 시멘트 마당/이면도로 보도(paveC) 2 m 대형 콘크리트 줄눈 ──
+    // ── ③ 건물 주변 시멘트 마당/이면도로 보도(paveC) 2 m 대형 콘크리트·석재 줄눈 ──
     float ndApronMask = paveC * (1.0 - w) * (1.0 - ndSwMask) * (1.0 - ndFootMask) * smoothstep(0.30, 0.85, ndBldD);
     if (ndApronMask > 0.005) {
       vec2 apPv = nd_paverGrid(wGround, vec2(2.0, 2.0), vec2(pixG), 0.0);
-      vec3 apCol = outLitAlb * mix(0.97, 1.03, apPv.y) * (1.0 - 0.14 * apPv.x);
+      vec3 apBase = mix(vec3(0.144, 0.142, 0.138), vec3(0.168, 0.164, 0.158), apPv.y) * paveGrain;
+      vec3 apCol = apBase * (1.0 - 0.16 * apPv.x);
       outLitAlb = mix(outLitAlb, apCol, ndApronMask);
-      ndPavedPed = max(ndPavedPed, ndApronMask * 0.7);
+      ndPavedPed = max(ndPavedPed, ndApronMask * 0.92);
     }
 
-    // ── ④ 보행자 광장(대형 화강석 판석 + 9 m 구획 프레임 + 외곽 화강석 보더 연석) ──
+    // ── ④ 보행자 광장(스트라이프 화강석 판석 + 테라코타/버건디 악센트 동선 + 화단 포켓 + 밝은 보더 연석) ──
     float ndPlazaAa = clamp(pixG * 0.65, 0.08, 0.85);
     float ndPlazaMask = smoothstep(-ndPlazaAa, ndPlazaAa, ndPlazaSdf) * (1.0 - w * 0.90) * smoothstep(0.25, 0.75, ndBldD);
     // 광장 바깥 0.35 m 미세 단차 그림자
-    float ndPlazaOuterShade = smoothstep(-0.40, -0.04, ndPlazaSdf) * (1.0 - ndPlazaMask) * (1.0 - w) * 0.16;
+    float ndPlazaOuterShade = smoothstep(-0.40, -0.04, ndPlazaSdf) * (1.0 - ndPlazaMask) * (1.0 - w) * 0.18;
     if (ndPlazaOuterShade > 0.002) {
       outLitAlb *= 1.0 - ndPlazaOuterShade;
       amb *= 1.0 - ndPlazaOuterShade * 0.7;
@@ -462,14 +520,37 @@ export const NEAR_GROUND_LIT_GLSL = /* glsl */ `
       vec2 plUv = mat2(0.9659, -0.2588, 0.2588, 0.9659) * wGround;
       vec2 plSlab = nd_paverGrid(plUv, vec2(1.8, 1.2), vec2(pixG), 0.5);
       vec2 plMacro = nd_paverGrid(plUv, vec2(9.0, 9.0), vec2(pixG), 0.0);
-      vec3 plCol = mix(vec3(0.130, 0.125, 0.117), vec3(0.156, 0.148, 0.136), plSlab.y) * paveGrain;
-      plCol *= 1.0 - 0.20 * plSlab.x;
+      // 스트라이프 화강석 패턴(1.6 m 주기 명암 교차) — 대형 상업 광장 특유의 시각 리듬
+      float plStripeVis = 1.0 - smoothstep(0.35, 1.1, pixG);
+      float plStripe = step(0.5, fract(plUv.x / 1.6)) * plStripeVis;
+      vec3 plLight = mix(vec3(0.205, 0.198, 0.188), vec3(0.228, 0.220, 0.208), plSlab.y);
+      vec3 plMid = mix(vec3(0.148, 0.145, 0.140), vec3(0.168, 0.162, 0.155), plSlab.y);
+      vec3 plCol = mix(plMid, plLight, plStripe * 0.85) * paveGrain;
+      // 일부 광장 구획에 절제된 버건디/테라코타 보행 악센트 띠(강남역 광장형)
+      float plZoneH = nd_hash21(floor(plUv / 18.0) + vec2(7.3, 13.1));
+      if (plZoneH < 0.38) {
+        float walkBand = nd_span(fract(plUv.y / 14.0), 0.36, 0.54, max(pixG / 14.0, 0.01));
+        vec3 terraCol = mix(vec3(0.192, 0.098, 0.100), vec3(0.218, 0.116, 0.114), plSlab.y) * paveGrain;
+        plCol = mix(plCol, terraCol, walkBand * 0.82);
+      }
+      plCol *= 1.0 - 0.18 * plSlab.x;
       // 9 m 대형 광장 패턴 구획 띠(짙은 화강석 프레임)
-      plCol = mix(plCol, vec3(0.095, 0.093, 0.090) * paveGrain, plMacro.x * 0.72);
+      plCol = mix(plCol, vec3(0.108, 0.106, 0.104) * paveGrain, plMacro.x * 0.70);
+      // 광장 가장자리 녹지 화단 포켓(ndPlazaSdf 1.1~2.6 m, 14 m 주기)
+      float plPlanterVis = (1.0 - smoothstep(200.0, 480.0, vDistM)) * smoothstep(2.2, 3.0, ndBldD);
+      if (plPlanterVis > 0.01 && ndPlazaSdf > 0.95 && ndPlazaSdf < 2.85) {
+        float pStrip = mod(plUv.x + 3.0, 14.0);
+        float pBed = nd_span(ndPlazaSdf, 1.15, 2.45, max(pixG, 0.06)) * nd_span(pStrip, 2.0, 5.6, max(pixG, 0.06)) * plPlanterVis;
+        float pRim = max(0.0, nd_span(ndPlazaSdf, 1.02, 2.58, max(pixG, 0.06)) * nd_span(pStrip, 1.85, 5.75, max(pixG, 0.06)) - pBed) * plPlanterVis;
+        float pShrubN = nd_hash21(floor(wGround * 1.8));
+        vec3 pShrubCol = mix(vec3(0.028, 0.058, 0.028), vec3(0.048, 0.086, 0.038), pShrubN) * paveGrain;
+        plCol = mix(plCol, vec3(0.115, 0.114, 0.112) * paveGrain, pRim * 0.85);
+        plCol = mix(plCol, pShrubCol, pBed * 0.92);
+      }
       // 광장 외곽 0~0.55 m 밝은 화강석 보더 스톤
       float plBorder = 1.0 - smoothstep(0.38, 0.58, ndPlazaSdf);
       float plBorderSeam = nd_line(ndPlazaSdf, 0.52, 0.06, max(pixG, 0.04)) * (1.0 - smoothstep(0.25, 0.75, pixG));
-      plCol = mix(plCol * (1.0 - 0.18 * plBorderSeam), vec3(0.176, 0.172, 0.164) * paveGrain, plBorder * 0.85);
+      plCol = mix(plCol * (1.0 - 0.18 * plBorderSeam), vec3(0.246, 0.242, 0.234) * paveGrain, plBorder * 0.88);
       outLitAlb = mix(outLitAlb, plCol, ndPlazaMask);
       ndPavedPed = max(ndPavedPed, ndPlazaMask);
     }

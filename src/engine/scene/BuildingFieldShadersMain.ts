@@ -204,6 +204,49 @@ bool bf_windowIsLit(float colIdx, float rowIdx, vec2 bSeed, float baseRate) {
   return combinedH < clamp(effRate * floorBias, 0.0, 0.96);
 }
 
+// 건축 아키타입(0~7) · 모서리 기둥(Corner Pier) · 설비층(Mechanical Floor) 공용 판별
+// 0=밝은 콘크리트 주거, 1=다크 네이비 풀 커튼월, 2=에메랄드/청록 유리+밝은 스팬드럴,
+// 3=밝은 아이보리/베이지 화강석+깊은 펀치창, 4=수평 띠창 오피스/상가,
+// 5=석재 코너 피어+중앙 유리 코어 하이브리드, 6=테라코타/적갈 벽돌, 7=산업/창고 패널
+float bf_archId(vec2 bSeed) {
+  float h = bf_hash13(vec3(bSeed, 13.7));
+  if (vStyle < 0.5) return h < 0.82 ? 0.0 : 6.0;
+  if (vStyle < 1.5) {
+    if (h < 0.26) return 1.0;
+    if (h < 0.50) return 2.0;
+    if (h < 0.72) return 3.0;
+    if (h < 0.88) return 4.0;
+    return 5.0;
+  }
+  if (vStyle < 2.5) {
+    if (h < 0.34) return 3.0;
+    if (h < 0.60) return 6.0;
+    if (h < 0.78) return 2.0;
+    return 4.0;
+  }
+  return 7.0;
+}
+float bf_cornerPierW(float arch, float cols) {
+  if (cols < 2.6 || vWallMode >= 0.30) return 0.0;
+  if (abs(arch - 1.0) < 0.5) return 0.0;
+  if (abs(arch - 5.0) < 0.5) return cols >= 4.0 ? 2.1 : 1.35;
+  if (abs(arch - 2.0) < 0.5) return cols >= 3.5 ? 0.65 : 0.0;
+  return cols >= 3.5 ? 1.25 : 0.95;
+}
+float bf_mechRow(vec2 bSeed, float rows) {
+  if (rows < 14.0 || vStyle > 2.5) return -1.0;
+  float h = bf_hash13(vec3(bSeed, 83.1));
+  return floor(rows * mix(0.56, 0.72, h));
+}
+bool bf_isSolidZone(vec2 wallXY, vec2 bSeed, float arch) {
+  float wallTotalW = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.z * ${WINDOW_CELL_M.toFixed(1)});
+  float pierW = bf_cornerPierW(arch, vWallCoord.z);
+  if (pierW > 0.05 && (wallXY.x < pierW || wallXY.x > wallTotalW - pierW)) return true;
+  float mechR = bf_mechRow(bSeed, vWallCoord.w);
+  float rowIdx = floor(wallXY.y / ${WINDOW_CELL_M.toFixed(1)});
+  if (mechR > 0.5 && abs(rowIdx - mechR) < 0.5) return true;
+  return false;
+}
 ${NEAR_WINDOW_GLSL}float bf_crossImpulse(vec2 q, float seed) {
   vec3 p3 = fract(vec3(q.xy, seed) * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -286,17 +329,23 @@ ${DECK_MATERIAL_GLSL}
     float rDetFade = (1.0 - smoothstep(260.0, 680.0, vDistM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
     float roofCross = crossFade > 0.001 ? bf_crossWeave(vBuildPos + max(vec2(0.0), vWallCoord.xy), vDistM, seedVal + 7.1) : 0.0;
 
-    // ── ① 권역별 평지붕 기본 색감 (한국 녹색·회색 우레탄 / 일본 회색 방수시트 / 유럽 역청·징크 / 북미 EPDM·TPO) ──
-    bool isResOrCom = vStyle < 0.5 || (vStyle > 1.5 && vStyle < 2.5);
-    vec3 krFlat = isResOrCom
-      ? (bRoofPick < 0.56
-          ? mix(vec3(0.076, 0.132, 0.098), vec3(0.092, 0.148, 0.112), bWarm)
-          : (bRoofPick < 0.88
-              ? mix(vec3(0.122, 0.126, 0.132), vec3(0.138, 0.140, 0.144), bWarm)
-              : vec3(0.146, 0.100, 0.090)))
+    // ── ① 권역별 평지붕 기본 색감 (한국 중저층 녹색·회색 우레탄 / 고층·오피스 밝은 콘크리트·자갈 / 일본·유럽·북미) ──
+    bool isLowResOrCom = (vStyle < 0.5 || (vStyle > 1.5 && vStyle < 2.5)) && vLocalH < 22.0;
+    vec3 krFlat = isLowResOrCom
+      ? (bRoofPick < 0.40
+          ? mix(vec3(0.080, 0.138, 0.102), vec3(0.096, 0.154, 0.116), bWarm)
+          : (bRoofPick < 0.84
+              ? mix(vec3(0.155, 0.156, 0.158), vec3(0.196, 0.192, 0.184), bWarm)
+              : vec3(0.168, 0.118, 0.104)))
       : (vStyle < 1.5
-          ? mix(vec3(0.122, 0.128, 0.136), vec3(0.136, 0.140, 0.146), bWarm)
-          : mix(vec3(0.112, 0.122, 0.136), vec3(0.128, 0.134, 0.142), bWarm));
+          ? (bRoofPick < 0.65
+              ? mix(vec3(0.162, 0.166, 0.172), vec3(0.212, 0.208, 0.200), bWarm)
+              : mix(vec3(0.122, 0.128, 0.138), vec3(0.145, 0.148, 0.152), bWarm))
+          : (vStyle < 2.5
+              ? (bRoofPick < 0.12
+                  ? vec3(0.086, 0.140, 0.106)
+                  : mix(vec3(0.158, 0.160, 0.162), vec3(0.208, 0.200, 0.188), bWarm))
+              : mix(vec3(0.132, 0.142, 0.156), vec3(0.156, 0.162, 0.170), bWarm)));
     vec3 jpFlat = vStyle < 1.5
       ? mix(vec3(0.126, 0.132, 0.140), vec3(0.114, 0.130, 0.124), step(0.76, bRoofPick) * 0.85)
       : (vStyle < 2.5
@@ -450,33 +499,84 @@ ${DECK_MATERIAL_GLSL}
   float slabSeam = (1.0 - smoothstep(0.0, 0.09, floorBandY)) * massFade * (1.0 - smoothstep(140.0, 420.0, vDistM));
   float panelTone = (bf_hash13(vec3(floor(rawWall.x / 6.4), floor(rawWall.y / (${WINDOW_CELL_M.toFixed(1)} * 2.0)), seedVal + 7.3)) - 0.5) * 0.065 * massFade;
 
-  if (vStyle < 0.5) {
-    outMatAlb = mix(vec3(0.248, 0.238, 0.222), vec3(0.202, 0.208, 0.218), bWarm) * (0.92 + 0.16 * bTone);
-  } else if (vStyle < 1.5) {
-    outMatAlb = mix(vec3(0.125, 0.148, 0.178), vec3(0.138, 0.158, 0.172), bWarm) * (0.92 + 0.16 * bTone);
-  } else if (vStyle < 2.5) {
-    outMatAlb = mix(vec3(0.232, 0.162, 0.128), vec3(0.242, 0.205, 0.168), bWarm) * (0.90 + 0.20 * bTone);
+  float arch = bf_archId(bSeed);
+  float wallTotalW = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.z * ${WINDOW_CELL_M.toFixed(1)});
+  float pierW = bf_cornerPierW(arch, vWallCoord.z);
+  bool inCornerPier = pierW > 0.05 && (rawWall.x < pierW || rawWall.x > wallTotalW - pierW);
+
+  if (abs(arch - 0.0) < 0.5) {
+    // 밝은 콘크리트·페인트 주거 (따뜻한 아이보리 / 쿨 라이트그레이)
+    outMatAlb = bTone < 0.58
+      ? mix(vec3(0.335, 0.324, 0.302), vec3(0.405, 0.390, 0.362), bWarm)
+      : mix(vec3(0.275, 0.286, 0.302), vec3(0.332, 0.340, 0.352), bWarm);
+  } else if (abs(arch - 1.0) < 0.5) {
+    // 다크 네이비·차콜 풀 커튼월 타워
+    outMatAlb = mix(vec3(0.068, 0.084, 0.112), vec3(0.082, 0.092, 0.106), bWarm) * (0.90 + 0.20 * bTone);
+  } else if (abs(arch - 2.0) < 0.5) {
+    // 에메랄드/청록 유리 커튼월 + 밝은 실버/스톤 스팬드럴 띠
+    outMatAlb = mix(vec3(0.245, 0.275, 0.282), vec3(0.305, 0.318, 0.318), bWarm) * (0.92 + 0.16 * bTone);
+  } else if (abs(arch - 3.0) < 0.5) {
+    // 밝은 아이보리·웜베이지 화강석 석재 빌딩
+    outMatAlb = mix(vec3(0.382, 0.350, 0.304), vec3(0.448, 0.422, 0.380), bWarm) * (0.92 + 0.16 * bTone);
+  } else if (abs(arch - 4.0) < 0.5) {
+    // 수평 띠창(Ribbon) 오피스/상가 — 밝은 석재·알루미늄 수평 밴드
+    outMatAlb = mix(vec3(0.310, 0.318, 0.328), vec3(0.378, 0.370, 0.354), bWarm) * (0.92 + 0.16 * bTone);
+  } else if (abs(arch - 5.0) < 0.5) {
+    // 석재 코너 피어 + 중앙 유리 코어 하이브리드
+    vec3 pierStone = mix(vec3(0.365, 0.336, 0.294), vec3(0.315, 0.320, 0.328), bWarm) * (0.92 + 0.16 * bTone);
+    vec3 coreFrame = vec3(0.095, 0.112, 0.130) * (0.90 + 0.20 * bTone);
+    outMatAlb = inCornerPier ? pierStone : coreFrame;
+  } else if (abs(arch - 6.0) < 0.5) {
+    // 테라코타·적갈 벽돌 상가/주거
+    outMatAlb = mix(vec3(0.305, 0.178, 0.134), vec3(0.268, 0.198, 0.154), bWarm) * (0.90 + 0.20 * bTone);
   } else {
-    outMatAlb = vec3(0.135, 0.140, 0.150) * (0.92 + 0.16 * bTone);
+    // 산업·창고 패널
+    outMatAlb = vec3(0.198, 0.208, 0.220) * (0.92 + 0.16 * bTone);
   }
   if (vWallMode >= 0.30) {
-    outMatAlb = mix(outMatAlb, vec3(0.195, 0.198, 0.204), 0.55);
+    outMatAlb = mix(outMatAlb, vec3(0.225, 0.228, 0.234), 0.50);
   }
 
   outMatAlb *= 1.0 + crossStipple * 0.065 * crossFade + panelTone;
-  outMatAlb *= 1.0 - topDrip * 0.19 - slabSeam * 0.085;
+  outMatAlb *= 1.0 - topDrip * 0.17 - slabSeam * 0.085;
   outMatAlb *= verticalLift * (1.0 + 0.18 * parapetRim - 0.16 * corniceShadow);
-  // 1층 하단 기단부(Plinth: 0~2.6 m) + 상단 수평 몰딩/줄눈 + 최하단 0~0.65 m 접지 다크닝
+
+  // 고층 타워(>=14층) 설비층(Mechanical Floor) 어두운 수평 루버 띠
+  float mechR = bf_mechRow(bSeed, vWallCoord.w);
+  if (mechR > 0.5 && massFade > 0.01) {
+    float curRowF = floor(rawWall.y / ${WINDOW_CELL_M.toFixed(1)});
+    if (abs(curRowF - mechR) < 0.5) {
+      float louverVis = 1.0 - smoothstep(220.0, 620.0, vDistM);
+      float louverSlat = 0.84 + 0.16 * sin(rawWall.y * 22.0) * louverVis;
+      vec3 mechCol = vec3(0.072, 0.078, 0.088) * louverSlat;
+      outMatAlb = mix(outMatAlb, mechCol, 0.86 * massFade);
+    }
+  }
+
+  // 1층 하단 기단부(Plinth: 0~2.8 m) + 상가/도로면 1~2층 경계 간판·파사드 프리즈 띠
   float plinthFade = 1.0 - smoothstep(450.0, 1250.0, vDistM);
-  float plinthH = vStyle > 2.5 ? 1.8 : 2.6;
-  if (rawWall.y < plinthH + 0.30 && plinthFade > 0.005) {
+  float plinthH = vStyle > 2.5 ? 1.8 : 2.8;
+  if (rawWall.y < plinthH + 0.30 && plinthFade > 0.005 && abs(arch - 1.0) > 0.5) {
     float inPlinth = 1.0 - smoothstep(plinthH - 0.14, plinthH + 0.04, rawWall.y);
     float capLip = smoothstep(plinthH - 0.20, plinthH - 0.08, rawWall.y) * (1.0 - smoothstep(plinthH - 0.04, plinthH + 0.08, rawWall.y));
     float capGroove = smoothstep(plinthH - 0.34, plinthH - 0.22, rawWall.y) * (1.0 - smoothstep(plinthH - 0.18, plinthH - 0.08, rawWall.y));
     float stoneSeam = (1.0 - smoothstep(0.02, 0.08, abs(fract(rawWall.x / 1.8 + 0.5) - 0.5) * 1.8)) * (1.0 - smoothstep(120.0, 320.0, vDistM));
-    vec3 plinthCol = vec3(0.118, 0.120, 0.126) * (0.90 + 0.18 * bTone) * (1.0 - 0.16 * stoneSeam);
-    outMatAlb = mix(outMatAlb, plinthCol, inPlinth * 0.72 * plinthFade);
+    vec3 plinthCol = vec3(0.112, 0.115, 0.122) * (0.90 + 0.18 * bTone) * (1.0 - 0.16 * stoneSeam);
+    outMatAlb = mix(outMatAlb, plinthCol, inPlinth * 0.76 * plinthFade);
     outMatAlb *= 1.0 + (0.10 * capLip - 0.20 * capGroove) * plinthFade;
+  }
+  // 도로면·상가 저층 간판/프리즈 띠 (1~2층 경계 2.9~3.45 m, 절제된 건축 파시아 색감)
+  if (vWallMode < 0.30 && (vStyle > 0.5 && vStyle < 2.5 || vWallMode > 0.12) && plinthFade > 0.01 && !inCornerPier) {
+    float signPick = bf_hash13(vec3(bSeed, 91.3));
+    if (signPick < 0.58 && rawWall.y > 2.82 && rawWall.y < 3.48) {
+      float bandM = smoothstep(2.82, 2.92, rawWall.y) * (1.0 - smoothstep(3.38, 3.48, rawWall.y));
+      float bayId = floor(rawWall.x / 4.2);
+      float bayH = bf_hash13(vec3(bSeed, bayId + 101.7));
+      vec3 fasciaCol = bayH < 0.32 ? vec3(0.075, 0.095, 0.125)
+        : (bayH < 0.62 ? vec3(0.135, 0.118, 0.102)
+        : (bayH < 0.82 ? vec3(0.175, 0.092, 0.088) : vec3(0.265, 0.258, 0.242)));
+      outMatAlb = mix(outMatAlb, fasciaCol, bandM * 0.72 * plinthFade);
+    }
   }
   float baseContact = 1.0 - smoothstep(0.0, 0.65, rawWall.y);
   outMatAlb *= 1.0 - 0.34 * baseContact;
@@ -550,7 +650,8 @@ void main() {
     float cellU = nearWallXY.x / ${WINDOW_CELL_M.toFixed(1)};
     float cellV = nearWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
     float colIdx = floor(cellU), rowIdx = floor(cellV);
-    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w;
+    float archWin = bf_archId(bSeed);
+    bool nearInBounds = colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w && !bf_isSolidZone(nearWallXY, bSeed, archWin);
     if (nearInBounds && bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
       float uF = fract(cellU), vF = fract(cellV);
       vec2 cellFw = clamp(vec2(length(dwx), length(dwy)) / ${WINDOW_CELL_M.toFixed(1)}, vec2(0.02), vec2(0.85));
@@ -788,7 +889,8 @@ void main() {
       if (litLod < 0.999) {
         float cellU = litWallXY.x / ${WINDOW_CELL_M.toFixed(1)}, cellV = litWallXY.y / ${WINDOW_CELL_M.toFixed(1)};
         float colIdx = floor(cellU), rowIdx = floor(cellV);
-        if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w) {
+        float archLit = bf_archId(bSeed);
+        if (colIdx >= 0.0 && colIdx < vWallCoord.z && rowIdx >= 0.0 && rowIdx < vWallCoord.w && !bf_isSolidZone(litWallXY, bSeed, archLit)) {
           float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
           if (bf_windowIsLit(colIdx, rowIdx, bSeed, litQuota / max(1.0, totalWin))) {
             float uF = fract(cellU), vF = fract(cellV);

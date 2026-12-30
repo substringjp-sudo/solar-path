@@ -957,11 +957,24 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, vec3<f32>(0.108, 0.098, 0.082) * paveGrain, vergeBand * 0.65 * (1.0 - urbanMask * 0.5));
     albedo *= 1.0 - 0.16 * vergeBand;
 
-    let concreteCol = vec3<f32>(0.172, 0.174, 0.170) * paveGrain * (1.0 - 0.14 * slabJoint);
+    let apronCell = floor(in.groundXZ / 2.0);
+    let apronTone = hash21(apronCell + vec2<f32>(5.3, 17.9));
+    let apronF = abs(fract(in.groundXZ / 2.0 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 2.0;
+    let apronJoint = (1.0 - smoothstep(0.025, max(0.06, footM * 0.75), min(apronF.x, apronF.y))) * slabVis;
+    let plRot = vec2<f32>(0.9659 * in.groundXZ.x - 0.2588 * in.groundXZ.y, 0.2588 * in.groundXZ.x + 0.9659 * in.groundXZ.y);
+    let plMacroF = abs(fract(plRot / 9.0 + vec2<f32>(0.5)) - vec2<f32>(0.5)) * 9.0;
+    let plMacroJoint = (1.0 - smoothstep(0.06, max(0.14, footM * 0.8), min(plMacroF.x, plMacroF.y))) * slabVis;
+    let plZoneH = hash21(floor(plRot / 18.0) + vec2<f32>(7.3, 13.1));
+    var concreteBase = mix(vec3<f32>(0.205, 0.202, 0.194), vec3<f32>(0.242, 0.236, 0.226), apronTone);
+    if (plZoneH < 0.28) {
+      let stripe = step(0.5, fract(plRot.x / 1.8)) * (1.0 - smoothstep(0.35, 1.1, footM));
+      concreteBase = mix(concreteBase * 0.86, concreteBase * 1.14, stripe);
+    }
+    let concreteCol = mix(concreteBase * (1.0 - 0.16 * apronJoint), vec3<f32>(0.155, 0.152, 0.148), plMacroJoint * 0.55) * paveGrain;
     let asphaltCol = vec3<f32>(0.048, 0.050, 0.054) * paveGrain;
 
-    albedo = mix(albedo, concreteCol, concreteW * 0.90);
-    albedo = mix(albedo, vec3<f32>(0.225, 0.226, 0.222) * paveGrain, curbEdge * 0.72 * (1.0 - asphaltW));
+    albedo = mix(albedo, concreteCol, concreteW * 0.92);
+    albedo = mix(albedo, vec3<f32>(0.295, 0.292, 0.284) * paveGrain, curbEdge * 0.78 * (1.0 - asphaltW));
     albedo = mix(albedo, asphaltCol, asphaltW * 0.96);
 
     let cloudSunTransRoad = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);

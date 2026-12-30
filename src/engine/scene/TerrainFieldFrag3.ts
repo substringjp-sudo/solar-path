@@ -483,7 +483,7 @@ ${NATURE_LIT_GLSL}  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11))
   vec3 urbLitAlb = mix(vec3(0.056, 0.058, 0.062), vec3(0.084, 0.083, 0.080), bldSurroundMask) * urbLumaScale * lotTone * (1.0 - 0.15 * slabJoint);
   // 포장은 도시 평균 회색(urbLitAlb, 밝기 ±30% 로 묶임)을 거치지 않고 제 색을 씁니다.
   float paveGrain = 1.0 + 0.018 * mot + voxelGrain * 0.025 + (nearW > 0.001 ? (detailGrain - 0.5) * 0.02 * nearW : 0.0);
-  vec3 concreteLit = vec3(0.096, 0.095, 0.092) * paveGrain * (1.0 - 0.14 * slabJoint);
+  vec3 concreteLit = vec3(0.142, 0.138, 0.132) * paveGrain * (1.0 - 0.14 * slabJoint);
   vec3 roadEdgeLit = vec3(0.240, 0.245, 0.255) * paveGrain;
   vec3 asphaltLit = ${ROAD_GLSL_COLOR.asphalt} * paveGrain;
   float urbEdgeSharp = smoothstep(0.20, 0.62, urbanMask + (tn_noise(wGround / 11.0 + vec2(4.7, 13.1)) - 0.5) * 0.22) * smoothstep(0.02, 0.14, urbanMask);
@@ -500,7 +500,11 @@ ${NATURE_LIT_GLSL}  float urbLumaScale = clamp(dot(albL, vec3(0.30, 0.59, 0.11))
   bool onRail = onRoad && rs_isRail();
   vec3 roadMk = (onRoad && !onRail) ? rs_marks(roadFw) : vec3(0.0, 0.0, 100.0);
   roadMk.xy *= vIsRoad * (1.0 - smoothstep(600.0, 1000.0, vDistM));
-${NEAR_GROUND_LIT_GLSL}  outLitAlb = mix(mix(outLitAlb, ${ROAD_GLSL_COLOR.white}, roadMk.x), ${ROAD_GLSL_COLOR.yellow}, roadMk.y);
+${NEAR_GROUND_LIT_GLSL}
+#ifdef NEAR_DETAIL
+  vec3 ndPedAlb = outLitAlb;
+#endif
+  outLitAlb = mix(mix(outLitAlb, ${ROAD_GLSL_COLOR.white}, roadMk.x), ${ROAD_GLSL_COLOR.yellow}, roadMk.y);
   if (onRail) {
     float rNoise = fract(sin(dot(floor(vec2(vRoadAttr.x * 5.0, vRoadAttr.y * 5.0)), vec2(127.1, 311.7))) * 43758.5453);
     vec3 rBallast = mix(vec3(0.11, 0.105, 0.098), vec3(0.16, 0.15, 0.14), rNoise) * paveGrain;
@@ -564,8 +568,13 @@ ${NEAR_GROUND_WET_GLSL}  // 호수·강 가장자리 젖은 물가 띠(lakeShore
     } else if (abs(urbanZoneCode - 12.0) < 0.5 && paveAny < 0.35 && waterMix < 0.35) {
       styAlb = mix(styAlb, vec3(0.235, 0.248, 0.258), (1.0 - smoothstep(0.25, 0.52, slope)) * (1.0 - snowMask * 0.65));
     }
-    // 포장 도로 · 인도 · 차선 · 철도는 SDF 경계 그대로 선명한 단색 유지
-    styAlb = mix(mix(mix(styAlb, vec3(0.096, 0.095, 0.092), paveC), vec3(0.240, 0.245, 0.255), roadEdgeLine), ${ROAD_GLSL_COLOR.asphalt}, paveA);
+    // 포장 도로 · 인도 · 광장 · 차선 · 철도: NEAR_DETAIL 보도·광장·화단 포장은 덮어쓰지 않고 보존
+    styAlb = mix(mix(mix(styAlb, vec3(0.142, 0.138, 0.132), paveC), vec3(0.240, 0.245, 0.255), roadEdgeLine), ${ROAD_GLSL_COLOR.asphalt}, paveA);
+#ifdef NEAR_DETAIL
+    if (ndPavedPed > 0.005) {
+      styAlb = mix(styAlb, ndPedAlb, clamp(ndPavedPed, 0.0, 1.0) * (1.0 - paveA));
+    }
+#endif
     styAlb = mix(mix(styAlb, ${ROAD_GLSL_COLOR.white}, roadMk.x), ${ROAD_GLSL_COLOR.yellow}, roadMk.y);
     if (onRail) {
       float rTrackOffS = vRoadAttr.z >= 2.8 ? abs(abs(vRoadAttr.x) - 1.9) : abs(vRoadAttr.x);

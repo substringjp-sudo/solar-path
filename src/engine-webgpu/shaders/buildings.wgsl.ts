@@ -349,31 +349,95 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let isRoadFace = !isPontoon && !isRoof && wallMode > 0.12 && wallMode < 0.30;
   let isOccludedFace = !isPontoon && !isRoof && wallMode >= 0.30;
 
-  // 건축 양식별 기본 외벽 알베도
-  var wallCol: vec3<f32>;
-  var glassReflect = 0.32;
-  if (st == 1) {
-    // 오피스 커튼월
-    wallCol = mix(vec3<f32>(0.15, 0.19, 0.24), vec3<f32>(0.23, 0.27, 0.32), h0);
-    glassReflect = 0.88;
+  // 건축 아키타입(0~7) · 모서리 기둥(Corner Pier) · 설비층(Mechanical Floor) 판별 (WebGL 정합)
+  let archH = bHash31(vec3<f32>(bSeed.x, bSeed.y, 13.7));
+  var arch: i32 = 7;
+  if (st == 0) {
+    arch = select(6, 0, archH < 0.82);
+  } else if (st == 1) {
+    if (archH < 0.26) { arch = 1; }
+    else if (archH < 0.50) { arch = 2; }
+    else if (archH < 0.72) { arch = 3; }
+    else if (archH < 0.88) { arch = 4; }
+    else { arch = 5; }
   } else if (st == 2) {
-    // 상가 벽돌·석재
-    wallCol = mix(vec3<f32>(0.29, 0.21, 0.17), vec3<f32>(0.34, 0.30, 0.25), h0);
-    glassReflect = 0.58;
-  } else if (st == 3) {
-    // 창고·산업
+    if (archH < 0.34) { arch = 3; }
+    else if (archH < 0.60) { arch = 6; }
+    else if (archH < 0.78) { arch = 2; }
+    else { arch = 4; }
+  }
+  let wallTotalW = max(3.2, in.wallCoord.z * 3.2);
+  var pierW: f32 = 0.0;
+  if (in.wallCoord.z >= 2.6 && !isOccludedFace && arch != 1) {
+    if (arch == 5) { pierW = select(1.35, 2.1, in.wallCoord.z >= 4.0); }
+    else if (arch == 2) { pierW = select(0.0, 0.65, in.wallCoord.z >= 3.5); }
+    else { pierW = select(0.95, 1.25, in.wallCoord.z >= 3.5); }
+  }
+  let inCornerPier = pierW > 0.05 && (in.wallCoord.x < pierW || in.wallCoord.x > wallTotalW - pierW);
+  let mechRow = select(-1.0, floor(in.wallCoord.w * mix(0.56, 0.72, bHash31(vec3<f32>(bSeed.x, bSeed.y, 83.1)))), in.wallCoord.w >= 14.0 && st != 3);
+  let curWallRow = floor(max(0.0, in.wallCoord.y) / 3.2);
+  let inMechFloor = mechRow > 0.5 && abs(curWallRow - mechRow) < 0.5;
+
+  // 아키타입별 기본 외벽 알베도 및 유리 반사 강도
+  var wallCol: vec3<f32>;
+  var glassReflect = 0.52;
+  if (arch == 0) {
+    wallCol = select(
+      mix(vec3<f32>(0.34, 0.35, 0.37), vec3<f32>(0.42, 0.43, 0.44), h1),
+      mix(vec3<f32>(0.42, 0.405, 0.38), vec3<f32>(0.50, 0.48, 0.445), h1),
+      h0 < 0.58,
+    );
+    glassReflect = 0.54;
+  } else if (arch == 1) {
+    wallCol = mix(vec3<f32>(0.085, 0.105, 0.140), vec3<f32>(0.105, 0.118, 0.135), h1) * (0.90 + 0.20 * h0);
+    glassReflect = 0.94;
+  } else if (arch == 2) {
+    wallCol = mix(vec3<f32>(0.305, 0.340, 0.350), vec3<f32>(0.380, 0.395, 0.395), h1) * (0.92 + 0.16 * h0);
+    glassReflect = 0.90;
+  } else if (arch == 3) {
+    wallCol = mix(vec3<f32>(0.465, 0.430, 0.375), vec3<f32>(0.540, 0.510, 0.460), h1) * (0.92 + 0.16 * h0);
+    glassReflect = 0.62;
+  } else if (arch == 4) {
+    wallCol = mix(vec3<f32>(0.385, 0.395, 0.408), vec3<f32>(0.465, 0.455, 0.438), h1) * (0.92 + 0.16 * h0);
+    glassReflect = 0.80;
+  } else if (arch == 5) {
+    let pierStone = mix(vec3<f32>(0.450, 0.415, 0.365), vec3<f32>(0.390, 0.398, 0.408), h1) * (0.92 + 0.16 * h0);
+    let coreFrame = vec3<f32>(0.120, 0.142, 0.165) * (0.90 + 0.20 * h0);
+    wallCol = select(coreFrame, pierStone, inCornerPier);
+    glassReflect = 0.88;
+  } else if (arch == 6) {
+    wallCol = mix(vec3<f32>(0.375, 0.220, 0.168), vec3<f32>(0.335, 0.248, 0.195), h1) * (0.90 + 0.20 * h0);
+    glassReflect = 0.56;
+  } else {
     wallCol = mix(vec3<f32>(0.25, 0.26, 0.28), vec3<f32>(0.32, 0.33, 0.34), h0);
     glassReflect = 0.36;
-  } else {
-    // 아파트·주거
-    wallCol = mix(vec3<f32>(0.31, 0.30, 0.28), vec3<f32>(0.40, 0.38, 0.35), h0);
-    glassReflect = 0.54;
   }
   if (isRoadFace) {
-    glassReflect = max(glassReflect, 0.84);
+    glassReflect = max(glassReflect, 0.82);
   } else if (isOccludedFace) {
-    wallCol = mix(wallCol, vec3<f32>(0.24, 0.242, 0.248), 0.55);
+    wallCol = mix(wallCol, vec3<f32>(0.28, 0.282, 0.288), 0.50);
     glassReflect = min(glassReflect, 0.22);
+  }
+  // 고층 타워 설비층 어두운 수평 루버 띠
+  if (!isPontoon && !isRoof && inMechFloor) {
+    let lVis = 1.0 - smoothstep(220.0, 620.0, distM);
+    let lSlat = 0.84 + 0.16 * sin(max(0.0, in.wallCoord.y) * 22.0) * lVis;
+    wallCol = mix(wallCol, vec3<f32>(0.092, 0.098, 0.112) * lSlat, 0.86);
+  }
+  // 도로면·상가 저층 1~2층 경계 간판/파사드 프리즈 띠
+  if (!isPontoon && !isRoof && !isOccludedFace && !inCornerPier && (st == 1 || st == 2 || isRoadFace)) {
+    let signPick = bHash31(vec3<f32>(bSeed.x, bSeed.y, 91.3));
+    let wyF = max(0.0, in.wallCoord.y);
+    if (signPick < 0.58 && wyF > 2.82 && wyF < 3.48) {
+      let bandM = smoothstep(2.82, 2.92, wyF) * (1.0 - smoothstep(3.38, 3.48, wyF)) * (1.0 - smoothstep(450.0, 1250.0, distM));
+      let bayId = floor(max(0.0, in.wallCoord.x) / 4.2);
+      let bayH = bHash31(vec3<f32>(bSeed.x, bSeed.y, bayId + 101.7));
+      var fasciaCol = vec3<f32>(0.33, 0.32, 0.30);
+      if (bayH < 0.32) { fasciaCol = vec3<f32>(0.095, 0.120, 0.158); }
+      else if (bayH < 0.62) { fasciaCol = vec3<f32>(0.170, 0.148, 0.128); }
+      else if (bayH < 0.82) { fasciaCol = vec3<f32>(0.220, 0.118, 0.112); }
+      wallCol = mix(wallCol, fasciaCol, bandM * 0.72);
+    }
   }
 
   var albedo = wallCol;
@@ -408,22 +472,32 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
       let rPos = in.worldPos.xz - in.groundPos;
       let distFadeR = 1.0 - smoothstep(950.0, 2400.0, distM);
       let rDetFade = (1.0 - smoothstep(260.0, 720.0, distM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
-      let isResOrCom = st == 0 || st == 2;
+      let isLowResOrCom = (st == 0 || st == 2) && in.localY < 22.0;
 
-      // ① 권역별 평지붕 기본 색감 (한국 녹색·회색 우레탄 / 일본 회색 방수시트 / 유럽 역청·징크 / 북미 EPDM·TPO)
+      // ① 권역별 평지붕 기본 색감 (한국 중저층 녹색·회색 우레탄 / 고층·오피스 밝은 콘크리트·자갈)
       var krFlat: vec3<f32>;
-      if (isResOrCom) {
-        if (bRoofPick < 0.56) {
-          krFlat = mix(vec3<f32>(0.104, 0.180, 0.134), vec3<f32>(0.126, 0.202, 0.152), h1);
-        } else if (bRoofPick < 0.88) {
-          krFlat = mix(vec3<f32>(0.168, 0.172, 0.180), vec3<f32>(0.190, 0.192, 0.198), h1);
+      if (isLowResOrCom) {
+        if (bRoofPick < 0.40) {
+          krFlat = mix(vec3<f32>(0.110, 0.188, 0.140), vec3<f32>(0.132, 0.210, 0.158), h1);
+        } else if (bRoofPick < 0.84) {
+          krFlat = mix(vec3<f32>(0.210, 0.212, 0.214), vec3<f32>(0.264, 0.258, 0.248), h1);
         } else {
-          krFlat = vec3<f32>(0.200, 0.138, 0.124);
+          krFlat = vec3<f32>(0.228, 0.160, 0.142);
         }
       } else if (st == 1) {
-        krFlat = mix(vec3<f32>(0.166, 0.174, 0.186), vec3<f32>(0.186, 0.192, 0.200), h1);
+        krFlat = select(
+          mix(vec3<f32>(0.166, 0.174, 0.188), vec3<f32>(0.198, 0.202, 0.208), h1),
+          mix(vec3<f32>(0.218, 0.224, 0.232), vec3<f32>(0.282, 0.276, 0.266), h1),
+          bRoofPick < 0.65,
+        );
+      } else if (st == 0 || st == 2) {
+        krFlat = select(
+          mix(vec3<f32>(0.214, 0.216, 0.218), vec3<f32>(0.278, 0.268, 0.252), h1),
+          vec3<f32>(0.118, 0.192, 0.146),
+          bRoofPick < 0.12,
+        );
       } else {
-        krFlat = mix(vec3<f32>(0.154, 0.168, 0.186), vec3<f32>(0.176, 0.184, 0.194), h1);
+        krFlat = mix(vec3<f32>(0.180, 0.192, 0.210), vec3<f32>(0.212, 0.220, 0.230), h1);
       }
       var jpFlat: vec3<f32>;
       if (st == 0 || st == 1) {
@@ -580,20 +654,39 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
           albedo *= (1.0 - 0.18 * slab * distFade);
         }
 
-        if (rowIdx < rows) {
-          // 건물별 창문 자리(xLo, xHi, yLo, yHi) — 큰 길가 전면은 유리창 확대, 가림 벽면은 작은 창문·콘크리트 면적 확대
-          let useCurtain = (st == 1) || isRoadFace;
-          let padXBase = select(mix(0.11, 0.24, h1), mix(0.03, 0.09, h1), useCurtain);
-          let padYBase = select(mix(0.16, 0.28, h2), mix(0.07, 0.15, h2), useCurtain);
-          let padX = select(padXBase, max(padXBase, 0.28), isOccludedFace);
-          let padY = select(padYBase, max(padYBase, 0.30), isOccludedFace);
-          let rect = vec4<f32>(padX, 1.0 - padX, padY, 1.0 - padY * 0.72);
+        if (rowIdx < rows && !inCornerPier && !inMechFloor) {
+          // 아키타입별 창문 자리(xLo, xHi, yLo, yHi)
+          let isCurtainArch = arch == 1 || arch == 2 || arch == 5;
+          var rect: vec4<f32>;
+          if (rowIdx < 0.5 && !isOccludedFace && (st == 1 || st == 2 || isRoadFace)) {
+            rect = vec4<f32>(0.05, 0.95, 0.06, 0.84);
+          } else if (arch == 1) {
+            rect = vec4<f32>(0.025, 0.975, 0.09 + 0.06 * h2, 0.985);
+          } else if (arch == 2) {
+            rect = vec4<f32>(0.02, 0.98, 0.25 + 0.05 * h2, 0.92);
+          } else if (arch == 3) {
+            let px = mix(0.16, 0.24, h1);
+            rect = vec4<f32>(px, 1.0 - px, 0.22, 0.81);
+          } else if (arch == 4) {
+            rect = vec4<f32>(0.0, 1.0, 0.28 + 0.05 * h2, 0.82);
+          } else if (arch == 5) {
+            rect = vec4<f32>(0.02, 0.98, 0.14 + 0.06 * h2, 0.96);
+          } else if (arch == 6) {
+            let px = mix(0.16, 0.25, h1);
+            rect = vec4<f32>(px, 1.0 - px, 0.24, 0.79);
+          } else {
+            let padXBase = mix(0.10, 0.22, h1);
+            let padYBase = mix(0.18, 0.28, h2);
+            let padX = select(padXBase, max(padXBase, 0.28), isOccludedFace);
+            let padY = select(padYBase, max(padYBase, 0.30), isOccludedFace);
+            rect = vec4<f32>(padX, 1.0 - padX, padY, 1.0 - padY * 0.72);
+          }
 
           // 벽 좌표계 시선으로 창틀 움푹 들어간 깊이(Reveal) 계산
           let nXZ = normalize(N.xz + vec2<f32>(1e-6, 0.0));
           let tXZ = vec2<f32>(-nXZ.y, nXZ.x);
           let wallRay = vec3<f32>(dot(rd.xz, tXZ), rd.y, max(0.14, -dot(rd.xz, nXZ)));
-          let recessM = select(0.15, 0.05, st == 1);
+          let recessM = select(select(0.18, 0.28, arch == 3 || arch == 6), 0.05, isCurtainArch);
           let fp = vec2<f32>(fU, fV) + (wallRay.xy / wallRay.z) * (recessM / winCellM);
 
           let inOuter = step(rect.x, fU) * step(fU, rect.y) * step(rect.z, fV) * step(fV, rect.w);
@@ -601,11 +694,11 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
           let revealW = max(inOuter - inInner, 0.0);
 
           // 창틀(Frame) & 중앙 멀리언
-          let fw = select(0.022, 0.011, st == 1);
+          let fw = select(0.022, 0.011, isCurtainArch);
           var pane = step(rect.x + fw, fp.x) * step(fp.x, rect.y - fw) * step(rect.z + fw, fp.y) * step(fp.y, rect.w - fw) * inInner;
           if (h3 > 0.35) {
             let midX = 0.5 * (rect.x + rect.y);
-            let mW = select(0.016, 0.010, st == 1);
+            let mW = select(0.016, 0.010, isCurtainArch);
             pane *= step(mW, abs(fp.x - midX));
           }
           let frameW = max(inInner - pane, 0.0);
@@ -614,15 +707,27 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
           let isSill = step(fp.y, rect.z);
           albedo = mix(albedo, albedo * select(0.54, 1.08, isSill > 0.5), revealW * distFade);
           revealDarken = mix(1.0, select(0.45, 1.0, isSill > 0.5), revealW * distFade);
-          let frameCol = select(vec3<f32>(0.11, 0.11, 0.12), vec3<f32>(0.055, 0.062, 0.075), st == 1);
+          var frameCol = select(vec3<f32>(0.095, 0.098, 0.105), vec3<f32>(0.055, 0.062, 0.075), isCurtainArch);
+          if (arch == 1) { frameCol = vec3<f32>(0.040, 0.048, 0.064); }
+          else if (arch == 2) { frameCol = vec3<f32>(0.21, 0.23, 0.235); }
           albedo = mix(albedo, frameCol, frameW * distFade);
 
           if (pane > 0.5) {
             let winId = vec3<f32>(colIdx + bSeed.x * 0.37, rowIdx + bSeed.y * 0.41, h0 * 19.0);
-            let room = wgRoomInterior(fp, wallRay, rect, winId, winCellM, st == 1);
+            let room = wgRoomInterior(fp, wallRay, rect, winId, winCellM, isCurtainArch || arch == 4);
 
-            // 유리 너머 방 내부 반사율 (낮에도 반사가 약할 때 방 깊이·가구·커튼·블라인드가 은은히 비침)
-            let interiorAlb = room.rgb * mix(0.72, 1.0, 1.0 - smoothstep(250.0, 900.0, distM));
+            // 유리 너머 방 내부 반사율 + 아키타입별 유리 틴트(네이비 / 에메랄드·청록 / 블루그레이 / 깊은 석재창)
+            var interiorAlb = room.rgb * mix(0.72, 1.0, 1.0 - smoothstep(250.0, 900.0, distM));
+            if (arch == 1) {
+              interiorAlb = mix(interiorAlb * 0.55, vec3<f32>(0.036, 0.064, 0.112), 0.62);
+            } else if (arch == 2) {
+              interiorAlb = mix(interiorAlb * 0.65, vec3<f32>(0.052, 0.178, 0.158), 0.60);
+            } else if (arch == 4 || arch == 5) {
+              let ribTint = select(vec3<f32>(0.084, 0.080, 0.072), vec3<f32>(0.058, 0.092, 0.124), h3 < 0.55);
+              interiorAlb = mix(interiorAlb * 0.65, ribTint, 0.52);
+            } else if (arch == 3 || arch == 6) {
+              interiorAlb = mix(interiorAlb * 0.62, vec3<f32>(0.042, 0.052, 0.068), 0.45);
+            }
             albedo = mix(albedo, interiorAlb, distFade);
             glassMask = distFade;
 
