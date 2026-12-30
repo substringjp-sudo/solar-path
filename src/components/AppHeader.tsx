@@ -104,10 +104,11 @@ function azCardinal(az: number): string {
 
 const HeaderCompassReadout: React.FC<{
   getView?: () => { az: number; el: number; fov?: number } | null;
-}> = React.memo(({ getView }) => {
+  isDesktopWeb?: boolean;
+}> = React.memo(({ getView, isDesktopWeb = false }) => {
   const getRef = useRef(getView);
   getRef.current = getView;
-  const ink = useGlassInk();
+  const ink = useGlassInk(isDesktopWeb);
   const appActive = useAppActive();
   const [v, setV] = useState<ViewAzEl | null>(() => {
     const cur = getRef.current?.();
@@ -126,14 +127,30 @@ const HeaderCompassReadout: React.FC<{
     return () => clearInterval(id);
   }, [appActive]);
 
+  const fovVal = v?.fov;
+  const fovText = typeof fovVal === 'number' && Number.isFinite(fovVal)
+    ? (fovVal < 10 ? fovVal.toFixed(1) : String(Math.round(fovVal)))
+    : null;
   const label = v
-    ? `${azCardinal(v.az)} ${fmtAz(v.az)}° · ${fmtEl(v.el)}°`
-    : '—° · —°';
+    ? isDesktopWeb && fovText
+      ? `${azCardinal(v.az)} ${fmtAz(v.az)}° · ${fmtEl(v.el)}° · FOV ${fovText}°`
+      : `${azCardinal(v.az)} ${fmtAz(v.az)}° · ${fmtEl(v.el)}°`
+    : isDesktopWeb
+      ? '—° · —° · FOV —°'
+      : '—° · —°';
 
   return (
     <View testID="hdr-compass" style={compassStyles.row} pointerEvents="none">
       <MiniNorthCompass azDeg={v?.az ?? null} size={17} />
-      <Text style={[compassStyles.text, compassStyles.compassText, { color: ink.text }, glassTextShadow]} numberOfLines={1}>
+      <Text
+        style={[
+          compassStyles.text,
+          isDesktopWeb ? compassStyles.compassTextDesktop : compassStyles.compassText,
+          { color: isDesktopWeb ? '#F1F5F9' : ink.text },
+          !isDesktopWeb && glassTextShadow,
+        ]}
+        numberOfLines={1}
+      >
         {label}
       </Text>
     </View>
@@ -145,28 +162,31 @@ const compassStyles = StyleSheet.create({
   text: { fontFamily: monoFont, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
   // 방위·각도 자릿수 변화로 나침반 아이콘이 좌우로 밀리지 않도록 폭 고정 (최대 "NW 359.9° · -12.3°" 수용)
   compassText: { width: 134, textAlign: 'left', fontVariant: ['tabular-nums'] },
+  compassTextDesktop: { minWidth: 214, textAlign: 'left', fontVariant: ['tabular-nums'] },
 });
 
 const HeaderDataTimeReadout: React.FC<{
   timeLabel: string; isCustomPicked: boolean; onResetTime?: () => void;
-  language: 'ko' | 'en' | 'ja'; pillStyle: any;
-}> = React.memo(({ timeLabel, isCustomPicked, onResetTime, language, pillStyle }) => {
-  const ink = useGlassInk();
-  const shadowStyle = [glassTextShadow, { textShadowColor: ink.shadow.color }];
+  language: 'ko' | 'en' | 'ja'; pillStyle: any; isDesktopWeb?: boolean;
+}> = React.memo(({ timeLabel, isCustomPicked, onResetTime, language, pillStyle, isDesktopWeb = false }) => {
+  const ink = useGlassInk(isDesktopWeb);
+  const textColor = isDesktopWeb ? '#F1F5F9' : ink.text;
+  const iconColor = isDesktopWeb ? '#CBD5E1' : ink.icon;
+  const shadowStyle = isDesktopWeb ? [] : [glassTextShadow, { textShadowColor: ink.shadow.color }];
   if (isCustomPicked && onResetTime) {
     return (
       <PressScale testID="hdr-data-time" onPress={onResetTime} style={pillStyle} accessibilityLabel={L3(language, '선택 시각 초기화', 'Reset selected time', '選択時刻をリセット')} accessibilityRole="button">
-        <GlassSurface active style={StyleSheet.absoluteFill} />
-        <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={ink.text} />
-        <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
-        <X size={11} strokeWidth={RING.stroke} color={ink.icon} />
+        {!isDesktopWeb && <GlassSurface active style={StyleSheet.absoluteFill} />}
+        <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={textColor} />
+        <Text style={[compassStyles.text, { color: textColor }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
+        <X size={11} strokeWidth={RING.stroke} color={iconColor} />
       </PressScale>
     );
   }
   return (
     <View testID="hdr-data-time" style={compassStyles.row} pointerEvents="none">
-      <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={ink.icon} />
-      <Text style={[compassStyles.text, { color: ink.text }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
+      <DotIcon Icon={Clock} size={12} strokeWidth={RING.stroke} color={iconColor} />
+      <Text style={[compassStyles.text, { color: textColor }, ...shadowStyle]} numberOfLines={1}>{timeLabel}</Text>
     </View>
   );
 });
@@ -333,9 +353,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             ) : null}
           </View>
         ) : centerMode === 'compass' && skyHeaderActions?.getView ? (
-          <HeaderCompassReadout getView={skyHeaderActions.getView} />
+          <HeaderCompassReadout getView={skyHeaderActions.getView} isDesktopWeb={isDesktopWeb} />
         ) : centerMode === 'dataTime' && learnHeaderActions ? (
-          <HeaderDataTimeReadout timeLabel={learnHeaderActions.timeLabel} isCustomPicked={learnHeaderActions.isCustomPicked} onResetTime={learnHeaderActions.onResetTime} language={language} pillStyle={[styles.centerPill, isDesktopWeb && styles.desktopCenterPill]} />
+          <HeaderDataTimeReadout timeLabel={learnHeaderActions.timeLabel} isCustomPicked={learnHeaderActions.isCustomPicked} onResetTime={learnHeaderActions.onResetTime} language={language} pillStyle={[styles.centerPill, isDesktopWeb && styles.desktopCenterPill]} isDesktopWeb={isDesktopWeb} />
         ) : null}
       </AnimatedHeaderCenter>
 
@@ -408,7 +428,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       )}
     </View>
   );
-  return showCamera ? <ForceScheme scheme="dark">{headerEl}</ForceScheme> : headerEl;
+  return (showCamera || isDesktopWeb) ? <ForceScheme scheme="dark">{headerEl}</ForceScheme> : headerEl;
 };
 
 const useStyles = makeStyles((color) => ({
