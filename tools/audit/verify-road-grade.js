@@ -14,9 +14,9 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';\nexport { laneField, LANES_OF_FIELD } from '${ROOT}/src/utils/buildings/roadLampAlign';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';\nexport { laneField, LANES_OF_FIELD } from '${ROOT}/src/utils/buildings/roadLampAlign';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, buildRoadMesh, mergeSidePortals, buildDeckRibbons, laneField, LANES_OF_FIELD } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE, buildRoadMesh, mergeSidePortals, buildDeckRibbons, laneField, LANES_OF_FIELD } = require(out);
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -116,6 +116,20 @@ const N = 256, T = 15, C = N / 2;
       const t = (e - v[k]) / Math.max(1e-3, v[k + 4] - v[k]); off = Math.max(off, Math.abs(z - (v[k + 2] + (v[k + 6] - v[k + 2]) * t))); seen++;
     }
     assert(seen > 50 && off < 0.3, `메시가 푼 노면과 ${off.toFixed(2)} m 다름(${seen}점)`); return `땅 - 노면 최대 ${over.toFixed(2)} m, 삼각형 ${m.indices.length / 3}`;
+  });
+  await check('높이를 푼 길과 땅에 붙인 길이 만나도 노면이 솟거나 꺼지지 않음', () => {
+    const edge = (pts, cls) => ({ pts, widthM: 14, cls, noSidewalk: false, oneway: false, bridge: false, ramp: false, lanes: 2, snapM: 0.5 });
+    // 동서 길의 서쪽 절반만 높이 25 m 를 앎. 동쪽 절반과 남북 길은 땅에 붙음
+    const rows = Float32Array.from([-60, -40, -20, 0].flatMap((e, k) => [e, 5, 25, k === 3 ? -7 : 7]));
+    const m = buildRoadMesh({ lat: 35.66, lon: 139.7, ground: [edge([{ x: -60, z: 5 }, { x: 60, z: 5 }], 'primary'), edge([{ x: 30, z: -60 }, { x: 30, z: 60 }], 'minor')], decks: [], far: null, complete: true }, rows);
+    let set = 0, drape = 0, lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < m.vertices.length; i += ROAD_FLOATS) {
+      const y = m.vertices[i + 2], up = y < ROAD_DRAPE_T ? y - ROAD_DRAPE_BASE : y - 25;
+      if (y < ROAD_DRAPE_T) drape++; else set++;
+      lo = Math.min(lo, up); hi = Math.max(hi, up);
+    }
+    assert(set > 50 && drape > 50, `두 방식이 다 있어야 함 ${set} · ${drape}`); assert(lo > -12.5 && hi < 0.5, `노면에서 ${lo.toFixed(0)} ~ ${hi.toFixed(0)} m 벗어남`);
+    return `노면에서 ${lo.toFixed(1)} ~ ${hi.toFixed(1)} m`;
   });
   await check('굽기가 정한 높이는 그대로 · 상판을 뚫는 땅만 깎음', async () => {
     const h = grid(scenes['거친 땅']), zs = (e) => 40 + 0.03 * e, L = [];

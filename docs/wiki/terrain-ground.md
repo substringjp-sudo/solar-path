@@ -55,6 +55,7 @@
   - 자료 `kr_seoul_rdn1_z13_v2.pmtiles`(8.9 MB, 179장)는 **아직 R2 에 없음**. 지금 서버의 v1 로도 화면은 깨지지 않지만 높이 풀이는 v2 에만 있음. 검사 `tools/geo/verify-road-drivability.py`. 그림 [전후](../evidence/road-graph-decks-1229.jpg)(왼쪽 전, 오른쪽 후).
 - **모든 도로를 도로망 그래프 메시로 그림(2026-12-29, 배포 전)**: 땅에 칠하던 도로, 땅에 얹던 입체 도로 줄(`solidRoads.ts` · `roads3d` 스위치), 먼 도로 사각형을 **모두 지움**. 두 엔진이 같은 메시(`roadMesh.ts`)를 씀.
   - 단계: 1.06 km 안(`roadSurfaceMesh.ts`) 교차로 다각형 · 보도 · 연석 · 차선 · 횡단보도 → 3 km 까지 줌 13 띠 → 12 km 까지 줌 11 → 30 km 까지 줌 9(`farRoads.ts`). 화소보다 가는 길은 한 화소로 넓히고 그만큼 옅게.
+  - 정점 높이는 실제 높이이거나 '땅에 붙임' 표시(−10000 부근) 둘 중 하나라 **서로 평균 내면 안 됨**. 한쪽만 붙은 변을 나눌 때는 가운데도 땅에 붙임. 어기면 수천 m 기둥이 섬([시부야 전후](../evidence/shibuya-road-spike-1230.jpg)).
   - 자료: 서울은 RDN1 타일(v3 형식, 줌 9 · 11 개요 포함), 그 밖은 지도 타일의 도로를 같은 그래프로 바꿔 씀(부산 확인). 묶기는 `roadGraph.ts`.
   - 높이: C++ `road_grade_bake.h` 가 푼 노면 줄. 노면 밑 땅은 0.2 m 이상 낮음. 물에 걸친 강변길은 물 칸을 건드리지 않고 노면 줄만 둑 높이로 지나감.
   - 그리기: 앱(WebGL)은 지형 프래그먼트 셰이더를 같이 씀(`roadSurfaceGlsl.ts`), WebGPU 는 지형 뒤 따로 한 번(`WebGpuRoads.web.ts` · `roads.wgsl.ts`). 샘플러 최대 14(한도 16).

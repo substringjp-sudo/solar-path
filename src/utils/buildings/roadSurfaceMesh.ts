@@ -88,7 +88,9 @@ export class RoadMeshWriter {
       const key = Math.min(a, b) * 0x4000000 + Math.max(a, b), hit = mids.get(key);
       if (hit !== undefined) return hit;
       const v = this.v, i = a * F, j = b * F, m = (k: number) => (v[i + k] + v[j + k]) / 2;
-      const id = this.put(m(0), m(1), m(2), Math.min(v[i + 3], v[j + 3]), m(4), m(5), m(6), v[i + 7]);
+      // 한쪽만 땅에 붙은 변: 붙임 표시(−10000)와 실제 높이의 평균은 뜻이 없음(땅 위아래 수천 m 기둥) → 가운데도 땅에 붙임
+      const hi = v[i + 2], hj = v[j + 2], h = hi < ROAD_DRAPE_T !== hj < ROAD_DRAPE_T ? Math.min(hi, hj) : m(2);
+      const id = this.put(m(0), m(1), h, Math.min(v[i + 3], v[j + 3]), m(4), m(5), m(6), v[i + 7]);
       mids.set(key, id);
       return id;
     };
