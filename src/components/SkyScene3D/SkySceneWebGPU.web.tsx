@@ -18,7 +18,7 @@ import { mergeBuildingsAsync, promotedFarMeshAsync } from '../../engine/scene/Sk
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
 import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain/surfaceClimate';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
-import { getCachedWebGpuCapability, readUrlRendererOverride } from '../../engine-webgpu/detectWebGpu';
+import { getCachedWebGpuCapability } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
@@ -178,7 +178,6 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const language = useCelestialStore((s) => s.language);
   const simResolution = useCelestialStore((s) => s.simResolution);
   const graphicsQuality = useCelestialStore((s) => s.graphicsQuality);
-  const webRenderBackend = useCelestialStore((s) => s.webRenderBackend);
   const isDebugMode = useCelestialStore((s) => s.isDebugMode);
   const cityReloadNonce = useCelestialStore((s) => s.cityReloadNonce);
   const setWebRenderBackend = useCelestialStore((s) => s.setWebRenderBackend);
@@ -234,11 +233,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fullRateUntilRef.current = Math.max(fullRateUntilRef.current, now + holdMs);
   }, []);
 
-  const showDiagnosticBadge = !hideHudOverlay && (
-    isDebugMode ||
-    webRenderBackend === 'webgpu' ||
-    readUrlRendererOverride() === 'webgpu'
-  );
+  const showDiagnosticBadge = !hideHudOverlay && Boolean(isDebugMode);
   const showDiagRef = useRef(showDiagnosticBadge);
   showDiagRef.current = showDiagnosticBadge;
 
