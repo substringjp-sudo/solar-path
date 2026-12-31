@@ -7,6 +7,7 @@
  *   비동기 업로드하며, 로딩 전에도 1×1 폴백 텍스처로 즉시 첫 프레임을 그립니다.
  */
 import { EARTH_GLOBE_WGSL } from './shaders/earthGlobe.wgsl';
+import { WebGpuSatelliteMesh } from './WebGpuSatelliteMesh.web';
 import {
   GPU_BUFFER_USAGE,
   GPU_TEXTURE_USAGE,
@@ -237,6 +238,7 @@ export class WebGpuEarthViews {
   private readonly uniformData = new Float32Array(UNIFORM_FLOATS);
   private readonly sampler: unknown;
   private readonly onAssetLoaded?: () => void;
+  private readonly satelliteMesh: WebGpuSatelliteMesh;
 
   private albedoTex: MinimalGPUTexture;
   private sdfTex: MinimalGPUTexture;
@@ -259,6 +261,7 @@ export class WebGpuEarthViews {
   constructor(device: MinimalGPUDevice, format: string, onAssetLoaded?: () => void) {
     this.device = device;
     this.onAssetLoaded = onAssetLoaded;
+    this.satelliteMesh = new WebGpuSatelliteMesh(device, format, onAssetLoaded);
     const mod = device.createShaderModule({ code: EARTH_GLOBE_WGSL });
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
@@ -405,11 +408,31 @@ export class WebGpuEarthViews {
     pass.draw(3);
     pass.end();
     this.device.queue.submit([enc.finish()]);
+
+    if (isSat) {
+      this.satelliteMesh.render(targetView, {
+        width: p.width,
+        height: p.height,
+        camLatDeg: p.camLatDeg,
+        camLonDeg: p.camLonDeg,
+        altKm: p.altKm,
+        fovTanY: cam.fovTanY,
+        camPos: cam.pos,
+        camFwd: cam.fwd,
+        camRight: cam.right,
+        camUp: cam.up,
+        sunDir: sun,
+        homeDir: home,
+        showHomePin: p.showHomePin ?? true,
+        timeSec: p.timeSec,
+      });
+    }
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.satelliteMesh.dispose();
     for (const tex of [this.albedoTex, this.sdfTex, this.elevTex, this.bathyTex, this.cloudTex, this.nightTex]) {
       try { tex.destroy(); } catch { /* ignore */ }
     }
