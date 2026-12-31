@@ -216,7 +216,7 @@ struct BakedVsIn {
 @vertex
 fn vsBaked(in: BakedVsIn) -> BuildingVsOut {
   let o = bldExtra.bldTile[in.place.w - 1];
-  let k = vec2<f32>(o.z, 1.0) / ${BAKED_XZ}.0;
+  let k = o.zw / ${BAKED_XZ}.0;
   let xz = o.xy + vec2<f32>(in.place.xz) * k;
   var v: BuildingVsIn;
   v.position = vec3<f32>(xz.x, f32(in.place.y) / ${BAKED_Y}.0, xz.y);

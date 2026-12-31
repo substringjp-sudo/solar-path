@@ -20,7 +20,7 @@ import { createTerrainClipmapManager, createDemService, publishBuildingPatch, ty
 import { loadFarDemTile } from '../../utils/terrain/farDemTiles';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
-import { fetchNearbyBuildings, BUILDING_RADIUS_M, withBuildingHeight } from '../../utils/buildings/buildingTiles';
+import { fetchNearbyBuildings, BUILDING_RADIUS_M, readyBuildings } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
 import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
@@ -527,7 +527,7 @@ export function useSky3D4(c: C4) {
           }
         },
         onNearReady: skipNearPreview ? undefined : (nearMesh) => {
-          void withBuildingHeight(mergeBuildings(nearMesh, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted)).then((merged) => {
+          void readyBuildings(mergeBuildings(nearMesh, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted)).then((merged) => {
             if (controller.signal.aborted || !buildingFieldRef.current || nearReady) return;
             const pNearApply = perfBegin('건물:1차GPU반영', { blds: nearMesh.buildingCount, verts: nearMesh.vertexCount });
             bldCenterRef.current = { lat: bldLat, lng: bldLng };
@@ -569,7 +569,7 @@ export function useSky3D4(c: C4) {
           };
           if (farTilesRef.current.size > 0 || farLightTilesRef.current.size > 0 || farLightCachedDataRef.current?.promoted) {
             void mergeBuildingsAsync(updated, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted)
-              .then(withBuildingHeight)
+              .then(readyBuildings)
               .then((merged) => applyBridged(merged))
               .catch(() => {});
           } else {
@@ -577,7 +577,7 @@ export function useSky3D4(c: C4) {
           }
         },
       })
-        .then(withBuildingHeight)
+        .then(readyBuildings)
         .then((meshData) => {
           if (controller.signal.aborted || !buildingFieldRef.current) return;
           nearReady = true;
@@ -626,7 +626,7 @@ export function useSky3D4(c: C4) {
           setVolumetricStatus({ buildingBaking: null, buildingsReady: true });
           volSettleRef.current = Math.max(volSettleRef.current, 18);
           if (farTilesRef.current.size > 0 || farLightTilesRef.current.size > 0 || farLightCachedDataRef.current?.promoted) {
-            void mergeBuildingsAsync(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted).then(withBuildingHeight).then((merged) => {
+            void mergeBuildingsAsync(withBridges, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted).then(readyBuildings).then((merged) => {
               if (controller.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== withBridges) return;
               if (!merged || merged === withBridges) return;
               mergedBuildingRef.current = merged;

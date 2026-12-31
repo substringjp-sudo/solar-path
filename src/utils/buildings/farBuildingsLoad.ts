@@ -30,6 +30,7 @@ import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/hor
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 import { concatPickIndex } from './buildingPick';
+import { noteHead } from './farVerts';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
@@ -1133,7 +1134,7 @@ export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMe
   const cat = (x: Float32Array, y: Float32Array) => { const o = new Float32Array(x.length + y.length); o.set(x, 0); o.set(y, x.length); return o; };
   const sa = a.styles ?? new Float32Array(a.vertexCount);
   const sb = b.styles ?? new Float32Array(b.vertexCount);
-  return {
+  const out: BuildingMeshData = {
     pick: concatPickIndex(a.pick, b.pick),
     positions: cat(a.positions, b.positions),
     normals: cat(a.normals, b.normals),
@@ -1147,4 +1148,6 @@ export function concatBuildingMeshData(a: BuildingMeshData | null, b: BuildingMe
     ...(bridges ? { bridges } : {}),
     ...(tunnelPortals ? { tunnelPortals } : {}),
   };
+  noteHead(out, a);
+  return out;
 }

@@ -25,7 +25,7 @@ export interface PackedBuildings {
   bytes: Int8Array;
   vertexCount: number;
   buildingCount: number;
-  /** 자리 번호 − 1 마다 (원점 동 m, 원점 남 m, 동서 배율) */
+  /** 자리 번호 − 1 마다 (원점 동 m, 원점 남 m, 동서 배율, 남북 배율). 배율 0 = 빈 자리 */
   tiles: Float32Array;
   /** 250 m 칸마다의 정점 구간과 범위 */
   cells: ViewCells;
@@ -88,7 +88,8 @@ export async function assembleBakedBuildings(tiles: Uint8Array[], lat: number, l
   let o = raw.byteOffset + 24;
   const f32 = (n: number) => { const a = new Float32Array(raw.buffer, o, n); o += n * 4; return a; };
   const u32 = (n: number) => { const a = new Uint32Array(raw.buffer, o, n); o += n * 4; return a; };
-  const endM = f32(1)[0], org = f32(BAKED_TILE_SLOTS * 3);
+  const endM = f32(1)[0], org3 = f32(BAKED_TILE_SLOTS * 3), org = new Float32Array(BAKED_TILE_SLOTS * 4);
+  for (let i = 0; i < BAKED_TILE_SLOTS; i++) { org.set(org3.subarray(i * 3, i * 3 + 3), i * 4); org[i * 4 + 3] = org3[i * 3 + 2] ? 1 : 0; }
   const cells: ViewCells = { n: nC, start: u32(nC), count: u32(nC), box: f32(nC * 4) };
   // 색인은 가까운 건물 것과 이어 붙여 복사되므로 여기서는 보기만
   const pick: BuildingPickIndex = { count: nB, cx: f32(nB), cz: f32(nB), topH: f32(nB), botH: f32(nB), rad: f32(nB), ringStart: u32(nB + 1), ring: f32(nR * 2) };
@@ -104,9 +105,9 @@ export function unpackBakedCells(p: PackedBuildings, which: number[]): { positio
   const o = { positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), groundPos: new Float32Array(n * 2), wallCoords: new Float32Array(n * 4), styles: new Float32Array(n), vertexCount: n };
   let v = 0;
   for (const c of which) for (let k = p.cells.start[c], e = k + p.cells.count[c]; k < e; k++, v++) {
-    const a = k * BAKED_INTS, q = k * BAKED_BYTES, s = (p.ints[a + 3] - 1) * 3, ox = p.tiles[s], oz = p.tiles[s + 1], sx = p.tiles[s + 2] / BAKED_XZ;
-    o.positions[3 * v] = ox + p.ints[a] * sx; o.positions[3 * v + 1] = p.ints[a + 1] / BAKED_Y; o.positions[3 * v + 2] = oz + p.ints[a + 2] / BAKED_XZ;
-    o.groundPos[2 * v] = ox + p.ints[a + 4] * sx; o.groundPos[2 * v + 1] = oz + p.ints[a + 5] / BAKED_XZ;
+    const a = k * BAKED_INTS, q = k * BAKED_BYTES, s = (p.ints[a + 3] - 1) * 4, ox = p.tiles[s], oz = p.tiles[s + 1], sx = p.tiles[s + 2] / BAKED_XZ, sz = p.tiles[s + 3] / BAKED_XZ;
+    o.positions[3 * v] = ox + p.ints[a] * sx; o.positions[3 * v + 1] = p.ints[a + 1] / BAKED_Y; o.positions[3 * v + 2] = oz + p.ints[a + 2] * sz;
+    o.groundPos[2 * v] = ox + p.ints[a + 4] * sx; o.groundPos[2 * v + 1] = oz + p.ints[a + 5] * sz;
     o.wallCoords[4 * v] = p.ints[a + 6] / BAKED_U; o.wallCoords[4 * v + 1] = p.ints[a + 7] / BAKED_Y; o.wallCoords[4 * v + 2] = p.ints[a + 8]; o.wallCoords[4 * v + 3] = p.ints[a + 9];
     const nx = p.bytes[q], ny = p.bytes[q + 1], nz = p.bytes[q + 2], l = Math.hypot(nx, ny, nz) || 1;
     o.normals[3 * v] = nx / l; o.normals[3 * v + 1] = ny / l; o.normals[3 * v + 2] = nz / l;

@@ -61,6 +61,7 @@ export interface NativeBakeNative {
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
+  packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
   decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
@@ -2005,4 +2006,10 @@ export async function nativeAssimilateMacroRingAsync(args: {
   } catch {
     return null;
   }
+}
+
+/** 건물 메시 → 그래픽카드용 정수 정점(building_verts_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativePackBuildingVerts(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  return typeof b?.packBuildingVerts === 'function' ? bytesFrom((v) => b.packBuildingVerts!(v), pack()) : null;
 }

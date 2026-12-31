@@ -32,6 +32,7 @@ import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import type { LiveSceneArgs } from '../../engine/volumetric/liveSceneBase';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
+import { prepareFarVerts } from '../../utils/buildings/farVerts';
 import { BUILDING_RADIUS_M, fetchNearbyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { BuildingPickIndex } from '../../utils/buildings/buildingPick';
 import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
@@ -917,13 +918,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     let promotedFar: Awaited<ReturnType<typeof promotedFarMeshAsync>> = null;
     const farLightTiles = new Map<string, FarTileData>();
     const emptyFarTiles = new Map<string, FarTileData>();
+    let applySeq = 0;
     const applyMergedBuildings = async () => {
+      const seq = ++applySeq;
       if (!active || !engineRef.current) return;
       if (!nearBldMesh && !promotedFar) return;
       const merged = promotedFar
         ? await mergeBuildingsAsync(nearBldMesh, emptyFarTiles, latDeg, lonDeg, undefined, promotedFar)
         : nearBldMesh;
-      if (!active || !engineRef.current || !merged) return;
+      if (merged) await prepareFarVerts(merged);
+      if (seq !== applySeq || !active || !engineRef.current || !merged) return;
       bldPickRef.current = merged.pick ?? null;
       engineRef.current.setBuildings(merged);
       setBldCount(merged.buildingCount ?? 0);

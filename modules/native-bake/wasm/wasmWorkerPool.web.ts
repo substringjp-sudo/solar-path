@@ -22,6 +22,7 @@ export type WasmWorkerOp =
   | 'buildRoads'
   | 'buildFarLights'
   | 'packBuildingMesh'
+  | 'packBuildingVerts'
   | 'refineNearWalls'
   | 'decodeFarDem'
   | 'buildingHeightTex'
@@ -151,6 +152,11 @@ function runOp(op, a) {
     case 'packBuildingMesh': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_pack_building_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'packBuildingVerts': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_pack_building_verts(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'refineNearWalls': {

@@ -159,6 +159,15 @@ function createAdapter(mod) {
                 freeAll(p);
             }
         },
+        packBuildingVerts: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_pack_building_verts(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         refineNearWalls: async (inputBytes) => {
             const p = allocU8(inputBytes);
             try {

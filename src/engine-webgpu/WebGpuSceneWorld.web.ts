@@ -10,6 +10,7 @@
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { PackedBuildings } from '../utils/buildings/bakedBuildings';
+import { farVertsOf } from '../utils/buildings/farVerts';
 import { BAKED_BYTES, BAKED_INTS, BAKED_TILE_SLOTS, BAKED_XZ, BAKED_Y } from '../utils/buildings/bakedTileCodec';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
 import { maskNearBuildingPaveChannel } from '../utils/buildings/buildingAprons';
@@ -112,7 +113,7 @@ struct BakedTiles { skip: array<vec4<f32>, 4>, tile: array<vec4<f32>, ${BAKED_TI
 @vertex
 fn vsBaked(@location(0) place: vec4<i32>) -> BldHeightVsOut {
   let o = baked.tile[place.w - 1];
-  let xz = o.xy + vec2<f32>(place.xz) * vec2<f32>(o.z, 1.0) / ${BAKED_XZ}.0;
+  let xz = o.xy + vec2<f32>(place.xz) * o.zw / ${BAKED_XZ}.0;
   return fromAbove(vec3<f32>(xz.x, f32(place.y) / ${BAKED_Y}.0, xz.y));
 }
 
@@ -268,7 +269,7 @@ export class WebGpuSceneWorld {
   private buildingPipeline: unknown = null;
   /** 미리 만든 먼 쪽 건물(정수 정점) */
   private bakedPipeline: unknown = null;
-  private baked: { of: PackedBuildings; ints: MinimalGPUBuffer; bytes: MinimalGPUBuffer } | null = null;
+  private baked: { of: PackedBuildings; ints: MinimalGPUBuffer; bytes: MinimalGPUBuffer }[] = [];
   private bakedHeightPipeline: unknown = null;
   private bakedHeightBindGroup: unknown = null;
   private farSilPipeline: unknown = null;
@@ -854,25 +855,25 @@ export class WebGpuSceneWorld {
     try { prevNature.destroy(); } catch { /* ignore */ }
   }
 
-  /** 미리 만든 건물 정점을 그대로 올립니다. 폰툰 · 다리만 바뀌었으면 다시 올리지 않습니다. */
-  private syncBaked(packed: PackedBuildings | null): void {
-    if (this.baked?.of === packed || (!this.baked && !packed)) return;
-    try { this.baked?.ints.destroy(); this.baked?.bytes.destroy(); } catch { /* ignore */ }
-    this.baked = null;
-    if (!packed) return;
+  /** 정수 정점을 그대로 올립니다: 미리 만든 타일과, 그 자리에서 만들어 바꿔 둔 것(`farVerts.ts`). 다리만 바뀌었으면 다시 올리지 않습니다. */
+  private syncBaked(want: PackedBuildings[]): void {
+    const old = this.baked;
+    if (old.length === want.length && old.every((b, i) => b.of === want[i])) return;
+    for (const b of old) if (!want.includes(b.of)) { try { b.ints.destroy(); b.bytes.destroy(); } catch { /* ignore */ } }
     const upload = (data: Int16Array | Int8Array, label: string) => {
       const buf = this.device.createBuffer({ label, size: data.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
       this.device.queue.writeBuffer(buf, 0, data);
       return buf;
     };
-    const org = new Float32Array(BAKED_TILE_SLOTS * 4);
-    for (let i = 0; i < BAKED_TILE_SLOTS; i++) org.set(packed.tiles.subarray(i * 3, i * 3 + 3), i * 4);
-    this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, BLD_TILE_OFFSET, org);
-    this.baked = { of: packed, ints: upload(packed.ints, 'ForeScape.BakedBldVB'), bytes: upload(packed.bytes, 'ForeScape.BakedBldNormVB') };
+    // 뒤의 것의 자리 표가 앞의 것을 포함함
+    if (want.length) this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, BLD_TILE_OFFSET, want[want.length - 1].tiles);
+    this.baked = want.map((p) => old.find((b) => b.of === p) ?? { of: p, ints: upload(p.ints, 'ForeScape.BakedBldVB'), bytes: upload(p.bytes, 'ForeScape.BakedBldNormVB') });
   }
 
-  private rebuildBuildingVertexBuffers(mesh: BuildingMeshData): void {
+  private rebuildBuildingVertexBuffers(all: BuildingMeshData): void {
     this.destroyBuildingBuffers();
+    // 정수 정점으로 올렸으면 여기서는 폰툰만
+    const none = new Float32Array(0), verts = farVertsOf(all), mesh = this.baked.some((b) => b.of === verts) ? { ...all, positions: none, normals: none, groundPos: none, wallCoords: none, styles: none, vertexCount: 0 } : all;
     const baseStyles = mesh.styles && mesh.styles.length === mesh.vertexCount
       ? mesh.styles
       : new Float32Array(mesh.vertexCount);
@@ -912,7 +913,7 @@ export class WebGpuSceneWorld {
       wallCoords: makeVb(wallCoords, 'ForeScape.BldWallVB'),
       styles: makeVb(styles, 'ForeScape.BldStyleVB'),
       vertexCount: totalVerts,
-      cells: [buildingCells(mesh), ...(pontoon ? [chunkCells(pontoon.positions, mesh.vertexCount, pontoon.vertexCount)] : [])],
+      cells: [...(mesh.vertexCount ? [buildingCells(mesh)] : []), ...(pontoon ? [chunkCells(pontoon.positions, mesh.vertexCount, pontoon.vertexCount)] : [])],
       buildingCount: mesh.buildingCount,
     };
   }
@@ -937,11 +938,13 @@ export class WebGpuSceneWorld {
       pass.setVertexBuffer(0, b.positions);
       pass.draw(b.heightVerts, 1, 0, 0);
     }
-    if (this.baked && this.bakedHeightPipeline) {
+    if (this.baked.length && this.bakedHeightPipeline) {
       pass.setPipeline(this.bakedHeightPipeline);
       pass.setBindGroup(0, this.bakedHeightBindGroup);
-      pass.setVertexBuffer(0, this.baked.ints);
-      pass.draw(this.baked.of.vertexCount, 1, 0, 0);
+      for (const b of this.baked) {
+        pass.setVertexBuffer(0, b.ints);
+        pass.draw(b.of.vertexCount, 1, 0, 0);
+      }
     }
     pass.end();
     this.device.queue.submit([enc.finish()]);
@@ -950,7 +953,8 @@ export class WebGpuSceneWorld {
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
     this.rawBuildingMesh = mesh;
-    this.syncBaked(mesh?.packed ?? null);
+    const verts = mesh && farVertsOf(mesh);
+    this.syncBaked([...(mesh?.packed ? [mesh.packed] : []), ...(verts ? [verts] : [])]);
     this.destroyBuildingBuffers();
     this.bridgeDecks.setDecks(mesh?.bridges, mesh?.tunnelPortals);
     this.streetLamps.setDecks(mesh?.bridges);
@@ -1236,15 +1240,17 @@ export class WebGpuSceneWorld {
       for (const c of b.cells) pushVisibleCells(c, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
       for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
     }
-    if (showBuildings && this.bakedPipeline && this.baked) {
+    if (showBuildings && this.bakedPipeline && this.baked.length) {
       pass.setPipeline(this.bakedPipeline);
       pass.setBindGroup(0, this.worldBindGroup);
       pass.setBindGroup(1, this.buildingShadowBindGroup);
-      pass.setVertexBuffer(0, this.baked.ints);
-      pass.setVertexBuffer(1, this.baked.bytes);
-      const ranges: number[] = [];
-      pushVisibleCells(this.baked.of.cells, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
-      for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
+      for (const b of this.baked) {
+        pass.setVertexBuffer(0, b.ints);
+        pass.setVertexBuffer(1, b.bytes);
+        const ranges: number[] = [];
+        pushVisibleCells(b.of.cells, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
+        for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
+      }
     }
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
@@ -1291,7 +1297,7 @@ export class WebGpuSceneWorld {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.syncBaked(null);
+    this.syncBaked([]);
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();

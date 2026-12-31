@@ -29,6 +29,7 @@ exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
 exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
 exports.nativeBuildRoads = nativeBuildRoads;
 exports.nativePackBuildingMesh = nativePackBuildingMesh;
+exports.nativePackBuildingVerts = nativePackBuildingVerts;
 exports.nativeCanRefineNearWalls = nativeCanRefineNearWalls;
 exports.nativeRefineNearWalls = nativeRefineNearWalls;
 exports.nativeDecodeFarDem = nativeDecodeFarDem;
@@ -1599,4 +1600,9 @@ async function nativeAssimilateMacroRingAsync(args) {
     catch {
         return null;
     }
+}
+/** 건물 메시 → 그래픽카드용 정수 정점(building_verts_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+async function nativePackBuildingVerts(pack) {
+    const b = await getBackendAsync();
+    return typeof b?.packBuildingVerts === 'function' ? bytesFrom((v) => b.packBuildingVerts(v), pack()) : null;
 }

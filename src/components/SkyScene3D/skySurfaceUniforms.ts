@@ -12,7 +12,7 @@ import {
   type LayerState,
   type SkySettings,
 } from '../../engine';
-import { BUILDING_RADIUS_M, withBuildingHeight, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
+import { BUILDING_RADIUS_M, readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
 import {
@@ -445,7 +445,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const applyPromoted = (promoted: FarPromoted) => {
     if (ctl.signal.aborted || !buildingFieldRef.current) return;
     const nearSnap = nearBuildingDataRef.current;
-    void mergeBuildingsAsync(nearSnap, farTilesRef.current, cLat, cLng, undefined, promoted).then(withBuildingHeight).then((merged) => {
+    void mergeBuildingsAsync(nearSnap, farTilesRef.current, cLat, cLng, undefined, promoted).then(readyBuildings).then((merged) => {
       if (ctl.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== nearSnap) return;
       mergedBuildingRef.current = merged;
       buildingFieldRef.current.setBuildings(merged);

@@ -64,6 +64,7 @@ const STEPS = [
   { name: 'near-walls(C++↔JS)', ...node('tools/precompute/verify-near-walls.js') },
   { name: 'far-dem(C++↔JS)', ...node('tools/precompute/verify-far-dem.js') },
   { name: 'building-pack(C++↔JS)', ...node('tools/precompute/verify-building-pack.js') },
+  { name: 'far-verts(건물 24 B 정점)', ...node('tools/precompute/verify-far-verts.js') },
   { name: 'lite-mvt', ...node('tools/precompute/verify-lite-mvt.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },

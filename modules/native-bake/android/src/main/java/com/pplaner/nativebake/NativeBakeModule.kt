@@ -55,6 +55,7 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingMesh(inputBytes: ByteArray): ByteArray?
+  private external fun nativePackBuildingVerts(inputBytes: ByteArray): ByteArray?
   private external fun nativeRefineNearWalls(inputBytes: ByteArray): ByteArray?
   private external fun nativeDecodeFarDem(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
@@ -339,6 +340,7 @@ class NativeBakeModule : Module() {
     }
     AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
     AsyncFunction("packBuildingMesh") { inputBytes: ByteArray -> nativePackBuildingMesh(inputBytes) }
+    AsyncFunction("packBuildingVerts") { inputBytes: ByteArray -> nativePackBuildingVerts(inputBytes) }
     AsyncFunction("refineNearWalls") { inputBytes: ByteArray -> nativeRefineNearWalls(inputBytes) }
     AsyncFunction("decodeFarDem") { inputBytes: ByteArray -> nativeDecodeFarDem(inputBytes) }
     AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->

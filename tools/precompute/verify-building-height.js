@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * 건물 높이 지도: C++(terrain_bake.h rasterizeBuildingHeightRgba, 커밋된 WASM) ↔ JS 가 같은지,
- * 미리 만들어 둔 것(withBuildingHeight)을 한 번만 꺼내 쓰는지, 워커가 밀리거나 실패해도 건물이 늦지 않는지 봅니다.
+ * 미리 만들어 둔 것(readyBuildings)을 한 번만 꺼내 쓰는지, 워커가 밀리거나 실패해도 건물이 늦지 않는지 봅니다.
  * 사용: node tools/precompute/verify-building-height.js
  */
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bldh-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs');
-fs.writeFileSync(f('e.ts'), `export { nativeBuildingHeightTexAsync } from '${ROOT}/modules/native-bake';\nexport { buildBuildingHeightTexture, withBuildingHeight, rasterBuildingHeightJs, BUILDING_HEIGHT_HALF_M, BUILDING_HEIGHT_TEX_SIZE } from '${ROOT}/src/utils/buildings/buildingTiles';`);
+fs.writeFileSync(f('e.ts'), `export { nativeBuildingHeightTexAsync } from '${ROOT}/modules/native-bake';\nexport { buildBuildingHeightTexture, readyBuildings, rasterBuildingHeightJs, BUILDING_HEIGHT_HALF_M, BUILDING_HEIGHT_TEX_SIZE } from '${ROOT}/src/utils/buildings/buildingTiles';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:@=${ROOT}/src`, ...['expo', 'react-native', 'expo-modules-core', 'expo-asset', 'expo-constants'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_PATH: path.join(ROOT, 'node_modules') } });
 // 부른 횟수를 세고, 늦거나 실패하는 워커를 흉내 냅니다.
 const T = (globalThis.__T = { mode: 'ok', async: 0, sync: 0 });
@@ -49,16 +49,16 @@ const same = (a, b) => !!a && !!b && Buffer.compare(Buffer.from(a.buffer, a.byte
   const reset = (mode) => { T.mode = mode; T.async = T.sync = 0; };
   const image = () => M.buildBuildingHeightTexture(p).texture.image.data;
   reset('ok');
-  const back = await M.withBuildingHeight(data), a = image();
+  const back = await M.readyBuildings(data), a = image();
   check(back === data && T.async === 1 && T.sync === 0 && same(a, want), '미리 만든 것을 씀 — 올릴 때 다시 만들지 않음');
   const b = image();
   check(T.sync === 1 && same(b, want), '두 번째에는 새로 만듦(4 MB 를 붙들고 있지 않음)');
-  reset('stuck'); const t0 = Date.now(); await M.withBuildingHeight(data); const waited = Date.now() - t0;
+  reset('stuck'); const t0 = Date.now(); await M.readyBuildings(data); const waited = Date.now() - t0;
   check(waited >= 350 && waited < 900 && same(image(), want) && T.sync === 1, `워커가 밀리면 ${waited} ms 만 기다리고 올리면서 만듦`);
-  reset('fail'); await M.withBuildingHeight(data);
+  reset('fail'); await M.readyBuildings(data);
   check(same(image(), want) && T.sync === 1, '워커가 실패해도 같은 결과');
   reset('ok');
-  check((await M.withBuildingHeight(null)) === null && (await M.withBuildingHeight({})) !== null && T.async === 0, '건물이 없으면 그냥 지나감');
+  check((await M.readyBuildings(null)) === null && (await M.readyBuildings({})) !== null && T.async === 0, '건물이 없으면 그냥 지나감');
   fs.rmSync(dir, { recursive: true, force: true });
   process.exit(bad ? 1 : 0);
 })();

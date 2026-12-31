@@ -23,6 +23,7 @@ import { cellKeyOf } from '../terrain/viewCells';
 import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import { loadBakedBuildings, type PackedBuildings } from './bakedBuildings';
 import { BAKED_FROM_M } from './bakedTileCodec';
+import { prepareFarVerts } from './farVerts';
 import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
 import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
@@ -1395,16 +1396,19 @@ const readyHeights = new WeakMap<BuildingPickIndex, Uint8Array>();
 /** 다른 굽기에 밀려 이만큼 늦으면 기다리지 않음(그때는 올리면서 만듦) */
 const HEIGHT_WAIT_MS = 400;
 
-/** 건물을 화면에 올리기(setBuildings) 직전에 거쳐, 높이 지도를 별도 스레드에서 미리 만들어 둡니다. 받은 것을 그대로 돌려주며 실패하지 않습니다. */
-export async function withBuildingHeight<T extends { pick?: BuildingPickIndex } | null>(data: T): Promise<T> {
-  const pick = data?.pick;
-  if (!pick || pick.count <= 0 || readyHeights.has(pick)) return data;
+/** 건물을 화면에 올리기(setBuildings) 직전에 거쳐, 정수 정점과 높이 지도를 별도 스레드에서 미리 만들어 둡니다. 받은 것을 그대로 돌려주며 실패하지 않습니다. */
+export async function readyBuildings<T extends BuildingMeshData | null>(data: T): Promise<T> {
+  if (data) await Promise.all([prepareFarVerts(data), readyHeight(data.pick)]);
+  return data;
+}
+
+async function readyHeight(pick: BuildingPickIndex | undefined): Promise<void> {
+  if (!pick || pick.count <= 0 || readyHeights.has(pick)) return;
   const job = nativeBuildingHeightTexAsync(pick.count, BUILDING_HEIGHT_TEX_SIZE, BUILDING_HEIGHT_HALF_M, pick.topH, pick.ringStart, pick.ring);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const rgba = await Promise.race([job, new Promise<null>((r) => { timer = setTimeout(() => r(null), HEIGHT_WAIT_MS); })]);
   clearTimeout(timer);
   if (rgba) readyHeights.set(pick, rgba);
-  return data;
 }
 
 /** terrain_bake.h rasterizeBuildingHeightRgba 의 JS 짝(핵이 없을 때) */

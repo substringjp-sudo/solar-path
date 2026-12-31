@@ -1,7 +1,7 @@
 /**
  * buildingLayers.ts — 건물 메시를 네 겹으로 나눠 그립니다(WebGL). 재질 · 순서 · 자리는 부모 메시와 같고 정점 버퍼와 그릴 칸만 다릅니다.
  *
- *   먼 쪽   : 받은 배열을 그대로 한 번만 올림. 눈이 옮겨 가도 다시 올리지 않고 그릴 칸만 바꿈
+ *   먼 쪽   : 건물 메시 전부를 한 번만 올림. 정수 정점(`farVerts.ts`)이 있으면 그것을, 없으면 float 을. 눈이 옮겨 가도 다시 올리지 않고 그릴 칸만 바꿈
  *   먼 타일 : 미리 만든 타일의 정수 정점(`BUILDING_VERT` 의 `aTile` 갈래)
  *   가까운 쪽: 눈 둘레의 칸만 모아 벽을 다듬은 것(`nearWalls.ts`, C++ 별도 스레드). 부모 메시가 그림
  *   상판    : 다리 · 고가 · 폰툰
@@ -11,6 +11,7 @@ import { unpackBakedCells, type PackedBuildings } from '../../utils/buildings/ba
 import { BAKED_BYTES, BAKED_INTS } from '../../utils/buildings/bakedTileCodec';
 import { createDeckGeometry, type DeckMesh } from '../../utils/buildings/bridgeDecks';
 import { createBuildingThreeGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import { farVertsOf } from '../../utils/buildings/farVerts';
 import { joinWalls, REFINE_RADIUS_M, refineWalls, type RefinedWalls, type WallRun } from '../../utils/buildings/nearWalls';
 import { concatDeckMeshes } from '../../utils/buildings/waterPontoons';
 import { buildingCells, chunkCells, pushVisibleCells, splitCells, type ViewCells } from '../../utils/terrain/viewCells';
@@ -77,11 +78,10 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   /** 다듬은 것이 없으면 모든 칸을 받은 그대로 그림 */
   const show = (d: BuildingMeshData, e: number, s: number, near?: { walls: RefinedWalls; box: Float32Array; farCells: ViewCells; farPacked: ViewCells | null }) => {
     if (shown !== d) {
-      far.upload(d.vertexCount > 0 ? createBuildingThreeGeometry(d) : null);
-      if (shown?.packed !== d.packed) {
-        packed.upload(d.packed ? createPackedGeometry(d.packed) : null);
-        if (d.packed) tileOrigins.set(d.packed.tiles);
-      }
+      const v = farVertsOf(d), tiles = (v ?? d.packed)?.tiles;
+      far.upload(v ? createPackedGeometry(v) : d.vertexCount > 0 ? createBuildingThreeGeometry(d) : null);
+      if (shown?.packed !== d.packed) packed.upload(d.packed ? createPackedGeometry(d.packed) : null);
+      if (tiles) tileOrigins.set(tiles);
       shown = d;
     }
     shownE = e; shownS = s;
@@ -97,7 +97,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
     queued = false;
     const d = data, e = wantE, s = wantS;
     if (!d || disposed) return;
-    cells ??= buildingCells(d);
+    cells ??= farVertsOf(d)?.cells ?? buildingCells(d);
     // 새 자리의 건물이면 다듬기를 기다리지 않고 먼저 보임. 같은 자리면 다 될 때까지 지금 그림을 둠
     if (shown !== d && !(Math.hypot(e - shownE, s - shownS) < REBUILD_MOVE_M)) show(d, Number.NaN, Number.NaN);
     if (running) return;

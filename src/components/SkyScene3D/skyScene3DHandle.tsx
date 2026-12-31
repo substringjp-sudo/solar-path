@@ -16,7 +16,7 @@ import { blockCovers, denseRadiusM } from '../../utils/terrain/demGeometry';
 import { VOLUMETRIC_SKY_ENABLED, REMOTE_SETTLE_FRAMES, sceneHeightSampler, type LongExposureSimOptions, type LongExposureSimResult, type EyeState, type VolumetricPhaseOf } from '../../engine';
 import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
-import { fetchNearbyBuildings, BUILDING_RADIUS_M, withBuildingHeight } from '../../utils/buildings/buildingTiles';
+import { fetchNearbyBuildings, BUILDING_RADIUS_M, readyBuildings } from '../../utils/buildings/buildingTiles';
 import { computeTrackedAttitudeAt } from '../../utils/photo/astroStackMath';
 import { type SkyScene3DHandle } from './SkyScene3DTypes';
 import { easeInOutCubic, P_ASCENT_START, P_FOV_END } from '../../utils/navigation/zoomContinuum';
@@ -150,7 +150,7 @@ export function useSky3D1(c: C1) {
       let lastTotal = 0;
       buildingProgressRef.current = { phase: 'loading', done: 0, total: 0 };
       try {
-        const meshData = await withBuildingHeight(await fetchNearbyBuildings(lat, lng, {
+        const meshData = await readyBuildings(await fetchNearbyBuildings(lat, lng, {
           radiusM: BUILDING_RADIUS_M,
           forceRefresh: true,
           signal: ctl.signal,

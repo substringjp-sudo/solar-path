@@ -208,7 +208,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     ...makeDemUniforms(null),
     ...makeDemUniforms(null, 'demEye'),
     ...makeDemUniforms(null, 'demFar'),
-    uBldTile: { value: new Float32Array(BAKED_TILE_SLOTS * 3) },
+    uBldTile: { value: new Float32Array(BAKED_TILE_SLOTS * 4) },
     uObsElevM: { value: opts.observerElevM ?? 0 },
     uEyeHeightM: { value: opts.eyeHeightM ?? 1.6 },
     uBlendInner: { value: 0.30 },

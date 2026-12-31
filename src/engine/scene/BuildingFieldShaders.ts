@@ -65,7 +65,7 @@ attribute vec4 aWallCoord;
 attribute float aStyle;
 attribute float aTile;   // 미리 만든 건물 타일의 자리 번호. 보통 기하에는 이 속성이 없어 0
 
-uniform vec3  uBldTile[${BAKED_TILE_SLOTS}];
+uniform vec4  uBldTile[${BAKED_TILE_SLOTS}];
 uniform float uObsElevM;
 uniform float uEyeHeightM;
 uniform float uBlendInner;
@@ -140,9 +140,9 @@ void main() {
   vec4 wall = aWallCoord;
   float style = aStyle;
   if (aTile > 0.5) {
-    vec3 o = uBldTile[int(aTile + 0.5) - 1];
-    pos = vec3(o.x + position.x * o.z * ${(1 / BAKED_XZ).toFixed(4)}, position.y / ${BAKED_Y}.0, o.y + position.z * ${(1 / BAKED_XZ).toFixed(4)});
-    ground = o.xy + aGroundPos * vec2(o.z, 1.0) * ${(1 / BAKED_XZ).toFixed(4)};
+    vec4 o = uBldTile[int(aTile + 0.5) - 1];
+    pos = vec3(o.x + position.x * o.z * ${(1 / BAKED_XZ).toFixed(4)}, position.y / ${BAKED_Y}.0, o.y + position.z * o.w * ${(1 / BAKED_XZ).toFixed(4)});
+    ground = o.xy + aGroundPos * o.zw * ${(1 / BAKED_XZ).toFixed(4)};
     wall = vec4(aWallCoord.x / ${BAKED_U}.0, aWallCoord.y / ${BAKED_Y}.0, aWallCoord.zw);
     style = aStyle * ${(127 / BAKED_STYLE).toFixed(2)};
   }
