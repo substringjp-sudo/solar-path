@@ -134,7 +134,7 @@ fn sampleBuildingSunShadow(
 }
 
 fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, distM: f32, isRoof: bool, isPontoon: bool) -> vec3<f32> {
-  if (isRoof || isPontoon || distM > 1600.0 || wallCoord.z < 0.5 || wallCoord.w < 0.5) {
+  if (isRoof || isPontoon || distM > 2200.0 || wallCoord.z < 0.5 || wallCoord.w < 0.5) {
     return N;
   }
   let nLen = length(N.xz);
@@ -146,12 +146,13 @@ fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, distM: f32, isRoof: bool, i
   let xy = max(wallCoord.xy, vec2<f32>(0.0));
   let wallW = max(3.2, wallCoord.z * 3.2);
   let wallH = max(3.2, wallCoord.w * 3.2);
-  let bevelW = clamp(0.22 + distM * 0.00055, 0.22, 0.62);
-  let bevelFade = 1.0 - smoothstep(950.0, 1600.0, distM);
+  let bevelCap = max(0.28, min(wallW, wallH) * 0.28);
+  let bevelW = min(bevelCap, clamp(0.65 + distM * 0.0022, 0.65, 1.85));
+  let bevelFade = 1.0 - smoothstep(1200.0, 2200.0, distM);
   let sideL = 1.0 - smoothstep(0.0, bevelW, xy.x);
   let sideR = 1.0 - smoothstep(0.0, bevelW, max(0.0, wallW - xy.x));
-  let topB  = 1.0 - smoothstep(0.0, bevelW * 1.25, max(0.0, wallH - xy.y));
-  return normalize(N + vec3<f32>(tXZ.x * (sideR - sideL) * 0.44, topB * 0.50, tXZ.y * (sideR - sideL) * 0.44) * bevelFade);
+  let topB  = 1.0 - smoothstep(0.0, bevelW * 1.30, max(0.0, wallH - xy.y));
+  return normalize(N + vec3<f32>(tXZ.x * (sideR - sideL) * 0.85, topB * 0.95, tXZ.y * (sideR - sideL) * 0.85) * bevelFade);
 }
 
 fn wgSampleBldH(p: vec2<f32>, bldMeta: vec4<f32>) -> f32 {
@@ -813,6 +814,20 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
               let interiorGrad = 0.80 + 0.28 * clamp((fp.y - rect.z) / max(0.05, rect.w - rect.z), 0.0, 1.0);
               let brightVar = mix(0.48, 1.32, winRnd * 0.65 + roomRnd * 0.35);
               emission = litCol * glow * brightVar * interiorGrad * room.a * 0.014 * distFade;
+            } else {
+              // 낮 실내 백열등: 해 뜨고 약 1시간 뒤(태양 고도 7.5°→14°)부터 일부 창문에 은은한 따뜻한 실내빛 추가
+              let dayLampOn = smoothstep(0.13, 0.24, sunDir.y);
+              if (dayLampOn > 0.001 && distM < 1100.0) {
+                let dayLitRate = select(0.32, 0.46, isCurtainArch);
+                let dayRnd = bHash31(winId + vec3<f32>(17.0, 9.0, 31.7));
+                if (dayRnd >= 1.0 - dayLitRate) {
+                  let dayFade = (1.0 - smoothstep(320.0, 1100.0, distM)) * dayLampOn * distFade;
+                  let toneMix = bHash31(winId + vec3<f32>(3.0, 11.0, 53.1));
+                  let dayLampCol = mix(vec3<f32>(0.46, 0.29, 0.12), vec3<f32>(0.38, 0.30, 0.18), toneMix);
+                  albedo += dayLampCol * dayFade * (0.55 + 0.45 * room.a);
+                  emission = max(emission, vec3<f32>(1.0, 0.78, 0.48) * dayFade * (0.0016 + 0.0012 * room.a));
+                }
+              }
             }
           }
         }

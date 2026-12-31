@@ -167,7 +167,7 @@ float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float l
 
 // 정점 추가 없이 모서리(좌·우 수직 코너 + 상단 파라펫) 법선을 부드럽게 굴려 칼날 같은 직각 CG 느낌을 완화합니다.
 vec3 bf_bevelNormal(vec3 n) {
-  if (abs(n.y) > 0.5 || vStyle > 3.5 || vDistM > 1600.0 || vWallCoord.z < 0.5 || vWallCoord.w < 0.5) return n;
+  if (abs(n.y) > 0.5 || vStyle > 3.5 || vDistM > 2200.0 || vWallCoord.z < 0.5 || vWallCoord.w < 0.5) return n;
   vec2 nXZ = n.xz;
   float nLen = length(nXZ);
   if (nLen < 1e-4) return n;
@@ -176,12 +176,13 @@ vec3 bf_bevelNormal(vec3 n) {
   vec2 xy = max(vec2(0.0), vWallCoord.xy);
   float wallW = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.z * ${WINDOW_CELL_M.toFixed(1)});
   float wallH = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
-  float bevelW = clamp(0.22 + vDistM * 0.00055, 0.22, 0.62);
-  float bevelFade = 1.0 - smoothstep(950.0, 1600.0, vDistM);
+  float bevelCap = max(0.28, min(wallW, wallH) * 0.28);
+  float bevelW = min(bevelCap, clamp(0.65 + vDistM * 0.0022, 0.65, 1.85));
+  float bevelFade = 1.0 - smoothstep(1200.0, 2200.0, vDistM);
   float sideL = 1.0 - smoothstep(0.0, bevelW, xy.x);
   float sideR = 1.0 - smoothstep(0.0, bevelW, max(0.0, wallW - xy.x));
-  float topB  = 1.0 - smoothstep(0.0, bevelW * 1.25, max(0.0, wallH - xy.y));
-  vec3 nb = n + vec3(tXZ.x * (sideR - sideL) * 0.44, topB * 0.50, tXZ.y * (sideR - sideL) * 0.44) * bevelFade;
+  float topB  = 1.0 - smoothstep(0.0, bevelW * 1.30, max(0.0, wallH - xy.y));
+  vec3 nb = n + vec3(tXZ.x * (sideR - sideL) * 0.85, topB * 0.95, tXZ.y * (sideR - sideL) * 0.85) * bevelFade;
   return normalize(nb);
 }
 

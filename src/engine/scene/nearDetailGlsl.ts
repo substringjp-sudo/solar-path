@@ -363,6 +363,16 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
     } else if (abs(ndArch - 3.0) < 0.5 || abs(ndArch - 6.0) < 0.5) {
       paneCol = mix(paneCol * 0.65, vec3(0.042, 0.048, 0.060), 0.40);
     }
+    // 낮 실내 백열등: 해 뜨고 약 1시간 뒤(태양 고도 7.5°→14°)부터 일부 창문에 은은한 따뜻한 실내빛 추가
+    float dayLampOn = smoothstep(0.13, 0.24, sin(uSunAltRad));
+    if (dayLampOn > 0.001 && vDistM < 1100.0) {
+      float dayLitRate = isCurtainArch ? 0.46 : 0.32;
+      float dayRnd = bf_hash13(vec3(nw.id + vec2(17.0, 9.0), nd_seed() + 31.7));
+      float dayRoomLit = step(1.0 - dayLitRate, dayRnd);
+      float dayFade = (1.0 - smoothstep(320.0, 1100.0, vDistM)) * dayLampOn * dayRoomLit;
+      vec3 dayLampCol = mix(vec3(0.46, 0.29, 0.12), vec3(0.38, 0.30, 0.18), bf_hash13(vec3(nw.id, nd_seed() + 53.1)));
+      paneCol += dayLampCol * dayFade * (0.55 + 0.45 * nw.room.a);
+    }
     // 비스듬한 시선에서는 벽 두께에 창문 어두운 면이 가려 외벽 그늘 톤으로 자연스럽게 닫히게 함
     vec3 ndRayObl = nd_wallRay();
     float ndOblique = isCurtainArch ? 1.0 : smoothstep(0.14, 0.42, ndRayObl.z);
