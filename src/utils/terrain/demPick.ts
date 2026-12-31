@@ -176,6 +176,8 @@ export interface BuildingInfo {
   /** 발자국 긴 변·짧은 변(m) */
   longM: number;
   shortM: number;
+  /** 눈 기준 건물 발자국 외곽 꼭짓점 (동 m, 남 m) — 선택 시 파란 테두리 표시용 */
+  ringXZ?: ReadonlyArray<readonly [number, number]>;
   /** 눈에서 본 겉보기 높이각(°): 지붕 한가운데 거리에서 꼭대기 앙각 − 밑동 앙각 */
   angularHeightDeg: number;
   /** 지금 대상 점이 꼭대기로 붙은 점인가(아니면 누른 자리 그대로) */
@@ -183,6 +185,13 @@ export interface BuildingInfo {
   /** 전환용 두 점: 누른 자리와 꼭대기(지붕 한가운데) */
   hitPoint: TargetPoint;
   topPoint: TargetPoint;
+}
+
+/** 산·지형 선택 시 선택한 지점 주변 능선/윤곽을 따라 그리는 파란 띠 샘플 (t: 중심 0 → 끝 1). */
+export interface PickedRidgePoint {
+  azDeg: number;
+  elDeg: number;
+  t: number;
 }
 
 /**
@@ -194,6 +203,8 @@ export interface PickedTarget extends TargetPoint {
   /** 눈 해발(m) */
   eyeElevM: number;
   building?: BuildingInfo;
+  /** 지형 선택 시 주변 능선 테두리 샘플 */
+  ridgePts?: ReadonlyArray<PickedRidgePoint>;
 }
 
 /** 건물 대상의 점 칸을 꼭대기(true) 또는 누른 자리(false)로 바꿉니다. 건물이 아니거나 이미 그 점이면 그대로 돌려줍니다. */

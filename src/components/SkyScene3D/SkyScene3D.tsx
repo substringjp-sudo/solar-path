@@ -9,6 +9,7 @@ import { DEFAULT_LAYERS, DEFAULT_SKY_SETTINGS, type SkyScene3DHandle, type SkySc
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { OffscreenSunEdgeIndicator } from './OffscreenSunEdgeIndicator';
 import { BottomCompassRuler } from './BottomCompassRuler';
+import { PickedOutlineOverlay } from './PickedOutlineOverlay';
 import { SatelliteBridge } from './SatelliteBridge';
 import { MapGlobe } from '../IsolineMap/MapGlobe';
 import { P_FOV_END, P_HANDOFF } from '../../utils/navigation/zoomContinuum';
@@ -132,6 +133,16 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       {/* ── 화면 밖 천체 방향 테두리 인디케이터 · 뷰 하단 방위 눈금자 ── */}
       {!hideHudOverlay && zoomProgressState <= P_FOV_END + 0.1 && (
         <><OffscreenSunEdgeIndicator ref={sunEdgeRef} /><BottomCompassRuler ref={compassRulerRef} /></>
+      )}
+
+      {/* 선택된 건물·산/지형 파란 외곽 띠 (지상 관측 뷰) */}
+      {pickedTarget && zoomProgressState <= P_FOV_END + 0.05 && (
+        <PickedOutlineOverlay
+          picked={pickedTarget}
+          width={sceneW}
+          height={sceneH}
+          cam={{ az: cameraAzimuth, el: cameraElevation, fov: cameraFov }}
+        />
       )}
 
       {/* 3D 천체 위치 2D 스크린 오버레이 라벨 핀 (지상 관측 뷰에서만 표시) */}

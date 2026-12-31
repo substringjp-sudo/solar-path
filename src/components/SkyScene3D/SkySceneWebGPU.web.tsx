@@ -61,6 +61,7 @@ import { subscribeScrubTime } from '../../utils/time/liveClock';
 import type { CloudData, CloudPathData } from '../../utils/weather/weatherTypes';
 import { BottomCompassRuler, type BottomCompassRulerHandle } from './BottomCompassRuler';
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
+import { PickedOutlineOverlay, type PickedOutlineCam } from './PickedOutlineOverlay';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
 import { SatelliteBridge, type SatelliteBridgeHandle } from './SatelliteBridge';
 import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
@@ -212,6 +213,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const [viewAdjusting, setViewAdjusting] = useState(false);
   const viewAdjustTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pickedScreenPos, setPickedScreenPos] = useState<{ x: number; y: number } | null>(null);
+  const [pickedOutlineCam, setPickedOutlineCam] = useState<PickedOutlineCam | null>(null);
   const prewarmMinuteRef = useRef(Math.floor(Date.now() / 60000));
   const canvasSizeRef = useRef<{ w: number; h: number }>({
     w: typeof window !== 'undefined' ? Math.max(2, window.innerWidth) : 800,
@@ -735,14 +737,22 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       isInteracting: Boolean(input.interacting),
     });
     if (L.pickedTarget && hudVisible) {
-      const pt = azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, camRef.current);
+      const cam = camRef.current;
+      const pt = azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, cam);
       setPickedScreenPos((prev) => {
         if (!pt && !prev) return prev;
         if (pt && prev && Math.abs(pt.x - prev.x) < 0.8 && Math.abs(pt.y - prev.y) < 0.8) return prev;
         return pt;
       });
+      setPickedOutlineCam((prev) => {
+        if (prev && Math.abs(prev.az - cam.az) < 0.04 && Math.abs(prev.el - cam.el) < 0.04 && Math.abs(prev.fov - cam.fov) < 0.04) {
+          return prev;
+        }
+        return { az: cam.az, el: cam.el, fov: cam.fov };
+      });
     } else {
       setPickedScreenPos((prev) => (prev === null ? prev : null));
+      setPickedOutlineCam((prev) => (prev === null ? prev : null));
     }
   }, [buildFrameInput]);
 
@@ -1658,6 +1668,14 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           <OffscreenSunEdgeIndicator ref={sunEdgeRef} />
           <BottomCompassRuler ref={compassRulerRef} />
         </>
+      )}
+      {pickedTarget && pickedOutlineCam && spaceStage === 'ground' && (
+        <PickedOutlineOverlay
+          picked={pickedTarget}
+          width={sceneW}
+          height={sceneH}
+          cam={pickedOutlineCam}
+        />
       )}
       {pickedScreenPos && spaceStage === 'ground' && (
         <TouchableOpacity

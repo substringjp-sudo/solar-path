@@ -10,9 +10,10 @@
  * 지형을 잡을 때의 "먼 대상은 가까운 봉우리로 붙임"과 같은 규칙입니다.
  */
 import {
-  rayHitTerrain, climbToPeak, targetPointAt, apparentHeightDeg,
-  type HeightSampler, type PickedTarget, type BuildingInfo,
+  rayHitTerrain, climbToPeak, targetPointAt, apparentHeightDeg, groundXZ,
+  type HeightSampler, type PickedTarget, type BuildingInfo, type PickedRidgePoint,
 } from './demPick';
+import { curvatureDropM } from '../earth';
 import { rayHitBuildings, roofCenter, footprintDimsM, type BuildingPickIndex, type BuildingHit } from '../buildings/buildingPick';
 
 const RAD = Math.PI / 180;
@@ -53,6 +54,60 @@ function fuzzyFarBuilding(a: PickArgs, idx: BuildingPickIndex): BuildingHit | nu
   return best;
 }
 
+function extractRingXZ(idx: BuildingPickIndex, bi: number): Array<readonly [number, number]> {
+  const s = idx.ringStart[bi];
+  const e = idx.ringStart[bi + 1];
+  const out: Array<readonly [number, number]> = [];
+  for (let i = s; i < e; i++) {
+    out.push([idx.ring[i * 2], idx.ring[i * 2 + 1]]);
+  }
+  return out;
+}
+
+/** 선택한 산·지형 지점을 중심으로 좌우 일정 방위 범위의 능선(국부 최고 앙각)을 추적합니다. */
+function sampleLocalRidge(
+  sample: HeightSampler,
+  eyeM: number,
+  az0: number,
+  el0: number,
+  distM: number,
+): PickedRidgePoint[] {
+  if (!(distM >= 20)) return [];
+  const spanDeg = Math.max(2.6, Math.min(10.5, (Math.atan2(Math.max(110, distM * 0.14), distM) * 180) / Math.PI));
+  const halfSteps = 18;
+  const minR = Math.max(15, distM * 0.72);
+  const maxR = distM * 1.28;
+  const rSamples = 12;
+
+  const traceSide = (dir: -1 | 1): PickedRidgePoint[] => {
+    const pts: PickedRidgePoint[] = [];
+    let prevEl = el0;
+    for (let k = 1; k <= halfSteps; k++) {
+      const t = k / halfSteps;
+      const az = ((az0 + dir * t * spanDeg) % 360 + 360) % 360;
+      let bestEl = -Infinity;
+      for (let ri = 0; ri <= rSamples; ri++) {
+        const d = minR + ((maxR - minR) * ri) / rSamples;
+        const [e, s] = groundXZ(az, d);
+        const h = sample(e, s);
+        if (h == null) continue;
+        const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
+        if (el > bestEl) bestEl = el;
+      }
+      if (!Number.isFinite(bestEl)) break;
+      // 인접 방위에서 급격히 다른 산/계곡으로 튀면 추적을 멈춰 자연스럽게 페이드 종료
+      if (Math.abs(bestEl - prevEl) > 2.8) break;
+      prevEl = bestEl;
+      pts.push({ azDeg: az, elDeg: bestEl, t });
+    }
+    return pts;
+  };
+
+  const left = traceSide(-1).reverse();
+  const right = traceSide(1);
+  return [...left, { azDeg: az0, elDeg: el0, t: 0 }, ...right];
+}
+
 function buildingTarget(a: PickArgs, idx: BuildingPickIndex, hit: BuildingHit): PickedTarget {
   const hitPoint = targetPointAt(a.sample, a.eyeM, hit.eastM, hit.southM, hit.elevM, a.toLatLon);
   const rc = roofCenter(idx, hit.index);
@@ -65,6 +120,7 @@ function buildingTarget(a: PickArgs, idx: BuildingPickIndex, hit: BuildingHit): 
     topElevM: hit.topElevM,
     longM: dims.longM,
     shortM: dims.shortM,
+    ringXZ: extractRingXZ(idx, hit.index),
     angularHeightDeg: apparentHeightDeg(a.eyeM, topPoint.distM, hit.baseElevM, hit.topElevM),
     snapped,
     hitPoint,
@@ -90,5 +146,7 @@ export function pickTargetAt(a: PickArgs): PickedTarget | null {
     const pk = climbToPeak(sample, eastM, southM, { maxR: Math.min(250, th.distM * 0.05) });
     if (pk) { eastM = pk.eastM; southM = pk.southM; elevM = pk.elevM; }
   }
-  return { kind: 'terrain', ...targetPointAt(sample, eyeM, eastM, southM, elevM, a.toLatLon), eyeElevM: eyeM };
+  const tp = targetPointAt(sample, eyeM, eastM, southM, elevM, a.toLatLon);
+  const ridgePts = sampleLocalRidge(sample, eyeM, tp.azDeg, tp.elDeg, tp.distM);
+  return { kind: 'terrain', ...tp, eyeElevM: eyeM, ridgePts };
 }
