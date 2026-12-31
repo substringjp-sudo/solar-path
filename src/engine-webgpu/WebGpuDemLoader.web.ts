@@ -14,6 +14,7 @@ import {
 } from '../utils/terrain/demTiles';
 import { lonLatToTileFloat, tileSpanMetres } from '../utils/terrain/demGeometry';
 import { getDemTileUri } from '../utils/terrain/demTileCache';
+import { loadFarDemBlock } from '../utils/terrain/farDemTiles';
 import { loadWebDemStitched } from '../utils/terrain/webDemLoader';
 import type { WebGpuDemPatchData } from './webgpuTypes';
 
@@ -30,25 +31,28 @@ async function loadSingleWebGpuDemPatch(
   const t = lonLatToTileFloat(lon, lat, zoom);
   const { originX, originY } = pickBlockOrigin(t.x, t.y, block);
 
-  const coords: Array<{ dx: number; dy: number }> = [];
-  for (let dy = 0; dy < block; dy++) {
-    for (let dx = 0; dx < block; dx++) {
-      coords.push({ dx, dy });
-    }
-  }
-
-  const urls = await Promise.all(
-    coords.map(async ({ dx, dy }) => {
-      try {
-        return await getDemTileUri(zoom, originX + dx, originY + dy);
-      } catch {
-        return null;
+  let stitched = await loadFarDemBlock(zoom, originX, originY, block, computeConnectedSeaMask, signal);
+  if (!stitched) {
+    const coords: Array<{ dx: number; dy: number }> = [];
+    for (let dy = 0; dy < block; dy++) {
+      for (let dx = 0; dx < block; dx++) {
+        coords.push({ dx, dy });
       }
-    }),
-  );
-  if (signal?.aborted) return null;
+    }
 
-  const stitched = await loadWebDemStitched(urls, block, zoom, computeConnectedSeaMask, signal);
+    const urls = await Promise.all(
+      coords.map(async ({ dx, dy }) => {
+        try {
+          return await getDemTileUri(zoom, originX + dx, originY + dy);
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (signal?.aborted) return null;
+
+    stitched = await loadWebDemStitched(urls, block, zoom, computeConnectedSeaMask, signal);
+  }
   if (!stitched || stitched.got === 0 || signal?.aborted) return null;
 
   const size = DEM_TILE_SIZE_PX * block;

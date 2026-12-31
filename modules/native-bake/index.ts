@@ -62,6 +62,7 @@ export interface NativeBakeNative {
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
+  decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -724,6 +725,14 @@ export function nativeCanRefineNearWalls(): boolean {
 export function nativeRefineNearWalls(pack: () => Uint8Array): Promise<Uint8Array | null> | null {
   const b = nativeCanRefineNearWalls() ? getBackend() : null;
   return b ? bytesFrom((v) => b.refineNearWalls!(v), pack()) : null;
+}
+
+/** 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기(far_dem_bake.h). 입력 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+export async function nativeDecodeFarDem(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.decodeFarDem !== 'function') return null;
+  const res = await bytesFrom((v) => b.decodeFarDem!(v), pack());
+  return res?.byteLength ? res : null;
 }
 
 /** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */

@@ -174,6 +174,7 @@ export type GeoTileKind =
   | 'mvt'
   | 'mvt-lite'
   | 'dem'
+  | 'dem-far'
   | 'satellite'
   | 'landcover'
   | 'dem-rivers'
@@ -209,7 +210,7 @@ export interface GeoTileManifest {
 }
 
 /** 다시 싼 층 → 바탕 층 */
-const REPACKED: Partial<Record<GeoTileKind, GeoTileKind>> = { 'roads-pack': 'roads', 'mvt-lite': 'mvt' };
+const REPACKED: Partial<Record<GeoTileKind, GeoTileKind>> = { 'roads-pack': 'roads', 'mvt-lite': 'mvt', 'dem-far': 'dem' };
 
 const MANIFEST_TIMEOUT_MS = 5000;
 const MANIFEST_RETRY_MS = 60_000;
@@ -295,7 +296,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
             (
-              l.kind === 'mvt' || l.kind === 'mvt-lite' || l.kind === 'dem' || l.kind === 'satellite' ||
+              l.kind === 'mvt' || l.kind === 'mvt-lite' || l.kind === 'dem' || l.kind === 'dem-far' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
               l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' || l.kind === 'far-lod' || l.kind === 'bldmesh' ||
               l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads' || l.kind === 'roads-pack'
@@ -497,6 +498,17 @@ export async function fetchCustomDemTile(
     bytes = got ?? bytes;
   }
   return { bytes, sure: false };
+}
+
+/** 먼 땅 고도(`dem-far`, 줌 7~9) 층의 판 이름. 그 자리에 층이 없으면 null */
+export async function customFarDemVersion(z: number, x: number, y: number): Promise<string | null> {
+  const e = (await loadManifest())?.layers.find((l) => l.kind === 'dem-far' && z >= l.minZoom && z <= l.maxZoom && tileIntersectsBbox(z, x, y, l.bbox)) ?? null;
+  return versionOf(e)?.version ?? null;
+}
+
+/** 먼 땅 고도 타일(FDM1) 바이트. 푸는 곳: `farDemTiles.ts`. 없거나 실패 시 null */
+export async function fetchCustomFarDemTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  return fetchFromArchive('dem-far', z, x, y, signal);
 }
 
 /** 등록된 자체 위성(JPEG/PNG/WebP) PMTiles에서 `{z}/{x}/{y}` 이미지 바이트를 읽습니다. 없거나 실패 시 `null`. */

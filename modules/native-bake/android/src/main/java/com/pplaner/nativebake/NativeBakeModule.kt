@@ -56,6 +56,7 @@ class NativeBakeModule : Module() {
   private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativeRefineNearWalls(inputBytes: ByteArray): ByteArray?
+  private external fun nativeDecodeFarDem(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
@@ -339,6 +340,7 @@ class NativeBakeModule : Module() {
     AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
     AsyncFunction("packBuildingMesh") { inputBytes: ByteArray -> nativePackBuildingMesh(inputBytes) }
     AsyncFunction("refineNearWalls") { inputBytes: ByteArray -> nativeRefineNearWalls(inputBytes) }
+    AsyncFunction("decodeFarDem") { inputBytes: ByteArray -> nativeDecodeFarDem(inputBytes) }
     AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildCityLightPoints(ints.toIntArray(), scalars.toDoubleArray(), mapBytes, occBytes, activeGen)

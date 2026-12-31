@@ -168,6 +168,15 @@ function createAdapter(mod) {
                 freeAll(p);
             }
         },
+        decodeFarDem: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_decode_far_dem(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         buildFarLights: async (inputBytes) => {
             const p = allocU8(inputBytes);
             try {

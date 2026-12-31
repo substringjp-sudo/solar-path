@@ -26,6 +26,7 @@
 #include "../android/src/main/cpp/far_lights_bake.h"
 #include "../android/src/main/cpp/building_pack_bake.h"
 #include "../android/src/main/cpp/near_walls_bake.h"
+#include "../android/src/main/cpp/far_dem_bake.h"
 #include "../android/src/main/cpp/road_mesh_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
 #include "../android/src/main/cpp/urban_bake.h"
@@ -185,6 +186,11 @@ WASM_EXPORT uint32_t wasm_pack_building_mesh(const uint8_t* inBytes, uint32_t in
 
 WASM_EXPORT uint32_t wasm_refine_near_walls(const uint8_t* inBytes, uint32_t inLen) {
   g_out = bake::refineNearWalls(inBytes, inLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_decode_far_dem(const uint8_t* inBytes, uint32_t inLen) {
+  g_out = bake::decodeFarDem(inBytes, inLen);
   return (uint32_t)g_out.size();
 }
 

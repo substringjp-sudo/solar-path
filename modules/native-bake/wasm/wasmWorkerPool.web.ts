@@ -23,6 +23,7 @@ export type WasmWorkerOp =
   | 'buildFarLights'
   | 'packBuildingMesh'
   | 'refineNearWalls'
+  | 'decodeFarDem'
   | 'buildingHeightTex'
   | 'flattenDemPatch'
   | 'horizonProfile'
@@ -155,6 +156,11 @@ function runOp(op, a) {
     case 'refineNearWalls': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_refine_near_walls(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'decodeFarDem': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_decode_far_dem(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildBuildings': {

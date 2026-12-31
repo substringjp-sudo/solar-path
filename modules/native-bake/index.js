@@ -31,6 +31,7 @@ exports.nativeBuildRoads = nativeBuildRoads;
 exports.nativePackBuildingMesh = nativePackBuildingMesh;
 exports.nativeCanRefineNearWalls = nativeCanRefineNearWalls;
 exports.nativeRefineNearWalls = nativeRefineNearWalls;
+exports.nativeDecodeFarDem = nativeDecodeFarDem;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -602,6 +603,14 @@ function nativeCanRefineNearWalls() {
 function nativeRefineNearWalls(pack) {
     const b = nativeCanRefineNearWalls() ? getBackend() : null;
     return b ? bytesFrom((v) => b.refineNearWalls(v), pack()) : null;
+}
+/** 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기(far_dem_bake.h). 입력 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+async function nativeDecodeFarDem(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.decodeFarDem !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.decodeFarDem(v), pack());
+    return res?.byteLength ? res : null;
 }
 /** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
 async function nativePackBuildingMesh(pack) {

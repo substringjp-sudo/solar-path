@@ -62,6 +62,7 @@ const STEPS = [
   { name: 'building-height(C++↔JS)', ...node('tools/precompute/verify-building-height.js') },
   { name: 'far-lights(C++↔JS)', ...node('tools/precompute/verify-far-lights.js') },
   { name: 'near-walls(C++↔JS)', ...node('tools/precompute/verify-near-walls.js') },
+  { name: 'far-dem(C++↔JS)', ...node('tools/precompute/verify-far-dem.js') },
   { name: 'building-pack(C++↔JS)', ...node('tools/precompute/verify-building-pack.js') },
   { name: 'lite-mvt', ...node('tools/precompute/verify-lite-mvt.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },

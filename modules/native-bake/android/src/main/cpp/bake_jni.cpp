@@ -91,6 +91,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "far_lights_bake.h"
 #include "building_pack_bake.h"
 #include "near_walls_bake.h"
+#include "far_dem_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -901,6 +902,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeRefineNearWalls(JNIEnv* env, 
   jbyteArray arr = env->NewByteArray((jsize)refined.size());
   if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)refined.size(), reinterpret_cast<const jbyte*>(refined.data()));
+  return arr;
+}
+
+// 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기 (far_dem_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeDecodeFarDem(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto decoded = bake::decodeFarDem(in.data(), in.size());
+  if (decoded.empty() || decoded.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)decoded.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)decoded.size(), reinterpret_cast<const jbyte*>(decoded.data()));
   return arr;
 }
 

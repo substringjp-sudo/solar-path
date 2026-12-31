@@ -17,6 +17,7 @@ import { perfBegin, perfEnd as appPerfEnd, perfMark } from '../../utils/perf/app
 import { loadDemPatch, clearDemCache } from '../../utils/terrain/demTiles';
 import { getDemTileUri } from '../../utils/terrain/demTileCache';
 import { createTerrainClipmapManager, createDemService, publishBuildingPatch, type TerrainClipmapManager } from '../../engine';
+import { loadFarDemTile } from '../../utils/terrain/farDemTiles';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, withBuildingHeight } from '../../utils/buildings/buildingTiles';
@@ -260,6 +261,7 @@ export function useSky3D4(c: C4) {
 
     if (!terrainClipmapRef.current) {
       terrainClipmapRef.current = createTerrainClipmapManager({
+        loadTile: loadFarDemTile,
         resolveTileUri: getDemTileUri,
         decodeTile: skiaTileDecoder,
       });
