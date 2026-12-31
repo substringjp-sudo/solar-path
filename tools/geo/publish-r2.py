@@ -93,9 +93,32 @@ def running_builders() -> List[str]:
     return [f"{l.split()[0]} {m.group(0)}" for l in out.splitlines() if (m := BUILDERS.search(l))]
 
 
+def matches_only(layer_id: str, prefixes: List[str]) -> bool:
+    return any(layer_id == p or layer_id.startswith(p + "-") for p in prefixes)
+
+
+def merge_only_layers(base_layers: List[Dict[str, Any]], selected: List[Dict[str, Any]], prefixes: List[str]) -> List[Dict[str, Any]]:
+    sel_by_id = {l["id"]: l for l in selected}
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for l in base_layers:
+        lid = l["id"]
+        if matches_only(lid, prefixes):
+            if lid in sel_by_id:
+                out.append(sel_by_id[lid])
+                seen.add(lid)
+        else:
+            out.append(l)
+    for l in selected:
+        if l["id"] not in seen:
+            out.append(l)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="지도 자료를 R2 에 안전하게 올림(기본은 점검만)")
     ap.add_argument("--upload", action="store_true", help="실제로 올림")
+    ap.add_argument("--only", help="지정한 접두어에 해당하는 층만 업로드 (쉼표 구분, 예: kr 또는 kr-seoul,kr-busan)")
     ap.add_argument("--use", action="append", default=[], metavar="층=파일", help="그 층이 가리키는 파일을 바꿈")
     ap.add_argument("--src", type=Path, default=REPO_ROOT / "dist" / "r2-geo")
     ap.add_argument("--remote", default=f"{os.environ.get('RCLONE_REMOTE', 'r2')}:forescape-geo/geo")
@@ -149,7 +172,18 @@ def main() -> int:
 
     remote = {o["Name"]: o for o in json.loads(rclone("lsjson", a.remote, "--files-only"))}
     live_raw = rclone("cat", f"{a.remote}/manifest.json") if "manifest.json" in remote else ""
-    live = {l["id"]: l for l in json.loads(live_raw)["layers"]} if live_raw else {}
+    live_manifest = json.loads(live_raw) if live_raw else {"layers": []}
+    live = {l["id"]: l for l in live_manifest["layers"]}
+
+    only_prefixes = [t.strip().rstrip("-") for t in a.only.split(",") if t.strip()] if a.only else []
+    selected_layers: List[Dict[str, Any]] = []
+    if only_prefixes:
+        selected_layers = [l for l in layers if matches_only(l["id"], only_prefixes)]
+        if not selected_layers:
+            bad.append(f"--only {a.only}: 일치하는 층이 로컬 목록에 없음")
+        layers = merge_only_layers(live_manifest["layers"], selected_layers, only_prefixes)
+        manifest = {**live_manifest, "layers": layers}
+        ids = [l["id"] for l in layers]
 
     # 서버 목록과 비교
     gone = sorted(set(live) - set(ids))
@@ -167,9 +201,10 @@ def main() -> int:
         if s0 == s1 and v0 is not None and v1 is not None and v1 < v0 and not a.allow_downgrade:
             bad.append(f"{l['id']}: 판 번호가 내려감 v{v0} → v{v1}")
 
-    # 파일 비교
+    # 파일 비교 (--only 지정 시 선택된 층의 파일만 검사·업로드)
+    check_layers = selected_layers if only_prefixes else layers
     todo: List[Tuple[Path, str]] = []
-    for name in sorted({f for l in layers if (f := file_of(l))}):
+    for name in sorted({f for l in check_layers if (f := file_of(l))}):
         path = where.get(name, a.src / name)
         if not path.exists():
             if name not in remote:
@@ -221,7 +256,7 @@ def main() -> int:
 
     # 목록은 모든 파일이 제 크기로 있을 때만
     after = {o["Name"]: o["Size"] for o in json.loads(rclone("lsjson", a.remote, "--files-only"))}
-    want = {f for l in layers if (f := file_of(l))}
+    want = {f for l in check_layers if (f := file_of(l))}
     miss = sorted(want - set(after)) + [f"{p.name}(크기 다름)" for p, _ in todo if after.get(p.name) != p.stat().st_size]
     if miss:
         print("\n[멈춤] 목록은 올리지 않았습니다. R2 에 없는 파일: " + ", ".join(miss))
@@ -229,6 +264,12 @@ def main() -> int:
     if mpath.read_bytes() != raw:
         print("\n[멈춤] 올리는 동안 목록이 바뀌었습니다. 파일은 올라갔고 목록은 그대로이니 다시 실행하세요.")
         return 1
+
+    # --only 사용 시 업로드 도중 다른 작업이 갱신한 서버 목록을 다시 읽어 선택 층만 머지
+    if only_prefixes and "manifest.json" in after:
+        live_raw = rclone("cat", f"{a.remote}/manifest.json")
+        fresh_live = json.loads(live_raw)
+        manifest = {**fresh_live, "layers": merge_only_layers(fresh_live["layers"], selected_layers, only_prefixes)}
 
     if live_raw:
         a.backup_dir.mkdir(parents=True, exist_ok=True)
