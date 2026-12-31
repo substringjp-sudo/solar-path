@@ -46,10 +46,10 @@ async function readTile(z: number, x: number, y: number, version: string, signal
 
 export interface BakedBuildingsResult { packed: PackedBuildings | null; pick: BuildingPickIndex | undefined; endM: number }
 
-/** (lat, lon) 둘레 [BAKED_FROM_M, radiusM] 의 건물. maxBuildings(0 = 제한 없음)를 넘으면 가까운 것부터(`endM` = 거기까지의 거리). 한 장이라도 못 받으면 던짐. */
+/** (lat, lon) 둘레 [BAKED_FROM_M, radiusM] 의 건물. maxBuildings(0 = 제한 없음)를 넘으면 가까운 것부터(`endM` = 거기까지의 거리). 한 장이라도 못 받으면 던짐. fineM = 정밀 건물을 놓은 거리(그 안의 겹치는 건물은 뺌). */
 export async function loadBakedBuildings(
   lat: number, lon: number, radiusM: number, maxBuildings: number, version: string,
-  signal: AbortSignal, forceRefresh: boolean, onTile?: () => void,
+  { signal, forceRefresh, onTile, fineM }: { signal: AbortSignal; forceRefresh: boolean; onTile?: () => void; fineM?: Promise<number> },
 ): Promise<BakedBuildingsResult> {
   const all = tileListForRadius(lat, lon, radiusM, 14), have = new Map<string, Uint8Array>();
   // 수에 한도가 있으면 가까운 쪽만 받아 보고, 한도가 그 안에서 차지 않을 때만 나머지를 받음
@@ -66,7 +66,7 @@ export async function loadBakedBuildings(
       }
     }));
     if (signal.aborted) throw new Error('aborted');
-    const out = await assembleBakedBuildings([...have.values()], lat, lon, reach, maxBuildings);
+    const out = await assembleBakedBuildings([...have.values()], lat, lon, reach, maxBuildings, await fineM);
     if (!out) throw new Error('baked buildings: native core unavailable');
     if (reach === radiusM || out.endM < reach) return out;
   }
@@ -74,8 +74,8 @@ export async function loadBakedBuildings(
 }
 
 /** 푼 타일들을 C++(`baked_buildings.h`)로 이어 펼칩니다. 핵이 없거나 타일이 깨졌으면 `null`. */
-export async function assembleBakedBuildings(tiles: Uint8Array[], lat: number, lon: number, radiusM: number, maxBuildings: number): Promise<BakedBuildingsResult | null> {
-  const head = Float64Array.from([lat, lon, BAKED_FROM_M - SEAM_M, radiusM, maxBuildings, tiles.length, ...tiles.map((t) => t.byteLength)]);
+export async function assembleBakedBuildings(tiles: Uint8Array[], lat: number, lon: number, radiusM: number, maxBuildings: number, fineM = 0): Promise<BakedBuildingsResult | null> {
+  const head = Float64Array.from([lat, lon, BAKED_FROM_M - SEAM_M, radiusM, maxBuildings, fineM, tiles.length, ...tiles.map((t) => t.byteLength)]);
   const input = new Uint8Array(tiles.reduce((s, t) => s + ((t.byteLength + 3) & ~3), head.byteLength));
   input.set(new Uint8Array(head.buffer));
   let at = head.byteLength;

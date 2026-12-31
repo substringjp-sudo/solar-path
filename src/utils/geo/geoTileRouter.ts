@@ -576,10 +576,11 @@ export async function hasCustomFarLodAt(lat: number, lon: number): Promise<{ ver
 /** 새로 구우면 파일 이름의 판 번호가 오름 */
 const versionOf = (e: GeoTileLayerEntry | null) => e && { version: e.url.split('/').pop()!.replace(/\W+/g, '_') };
 
-/** 현재 좌표에 미리 만든 건물 기하(BLT1) 층이 있는지. 정밀 3D 건물(PLATEAU) 층이 겹치는 곳은 아직 쓰지 않습니다. */
-export async function hasCustomBldMeshAt(lat: number, lon: number): Promise<{ version: string } | null> {
+/** 현재 좌표에 미리 만든 건물 기하(BLT1) 층이 있는지. fine = 정밀 3D 건물(PLATEAU) 층도 겹치는 곳. */
+export async function hasCustomBldMeshAt(lat: number, lon: number): Promise<{ version: string; fine: boolean } | null> {
   const [entry, fine] = await Promise.all([layerNear('bldmesh', lat, lon), hasCustomBldg3dAt(lat, lon)]);
-  return fine.lod2 || fine.lod3 ? null : versionOf(entry);
+  const v = versionOf(entry);
+  return v && { ...v, fine: fine.lod2 || fine.lod3 };
 }
 
 /** 미리 만든 건물 기하(BLT1) 타일 바이트(gzip). 굽지 않은 자리이거나 실패하면 `null`(건물이 없는 자리도 빈 타일은 있음). */

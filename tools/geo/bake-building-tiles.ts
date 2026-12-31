@@ -2,17 +2,19 @@
  * bake-building-tiles.ts — 건물 지도 타일(MVT z14)을 앱과 같은 코드로 미리 기하로 만들어 `BLT1` 타일로 씁니다.
  * `tools/geo/build-bldmesh-pmtiles.py` 가 묶어서 여러 개를 나란히 돌립니다. 규격은 `src/utils/buildings/bakedTileCodec.ts`.
  *
- * 사용: node <묶은 파일> <원본.pmtiles 또는 URL> <타일 목록 json [[x, y], …]> <출력 파일>
+ * 사용: node <묶은 파일> <원본.pmtiles 또는 URL> <타일 목록 json [[x, y], …]> <출력 파일> [정밀 건물(P3D1 LOD2).pmtiles …]
  * 출력: 타일마다 u32 [z, x, y, gzip 길이] + gzip 바이트
  */
 import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { PMTiles, FetchSource, type RangeResponse, type Source } from 'pmtiles';
 
+import type { BuildingPickIndex } from '@/utils/buildings/buildingPick';
 import { applyLowRiseHeightInference } from '@/utils/buildings/buildingHeightInfer';
 import { buildMergedBuildingGeometryNative, pushMvtBuilding, type OsmBuildingElement } from '@/utils/buildings/buildingTiles';
 import { BAKED_FROM_M, bakedTileCenter, encodeBakedTile } from '@/utils/buildings/bakedTileCodec';
 import { decodeMvtTile } from '@/utils/buildings/mvtTiles';
+import { decodeP3d1Tile, lod2Footprints, suppressOverlappingOsmElements, type PlateauFootprintXZ } from '@/utils/buildings/plateauMeshTiles';
 
 const Z = 14;
 /** 이웃 타일에서 함께 볼 폭(m): 높이 추론이 둘레 200 m 를 봄 */
@@ -30,8 +32,32 @@ class FileSource implements Source {
 
 type Layers = ReturnType<typeof decodeMvtTile>;
 
+/** 이 타일(둘레 한 겹 포함)에 앱이 놓는 정밀 건물의 발자국 */
+async function fineFootprints(files: PMTiles[], x: number, y: number, c: { lat: number; lon: number }): Promise<PlateauFootprintXZ[]> {
+  const tiles = [];
+  for (const f of files) for (let dx = -1; dx <= 2; dx++) for (let dy = -1; dy <= 2; dy++) {
+    const r = await f.getZxy(Z + 1, 2 * x + dx, 2 * y + dy), t = r?.data ? decodeP3d1Tile(new Uint8Array(r.data)) : null;
+    if (t) tiles.push(t);
+  }
+  return lod2Footprints(tiles, c.lat, c.lon);
+}
+
+/** 건물 색인의 채마다 정밀 건물에 가려지는지. 앱이 겹치는 건물을 뺄 때와 같은 함수로 봅니다. */
+function coveredBy(fps: PlateauFootprintXZ[], pick: BuildingPickIndex | undefined, c: { lat: number; lon: number }, kx: number): Uint8Array {
+  const out = new Uint8Array(pick?.count ?? 0).fill(fps.length ? 1 : 0);
+  if (!pick || !fps.length) return out;
+  const els = Array.from(out, (_, i): OsmBuildingElement => {
+    const geometry = [];
+    for (let k = pick.ringStart[i]; k < pick.ringStart[i + 1]; k++) geometry.push({ lat: c.lat - pick.ring[2 * k + 1] / 111320, lon: c.lon + pick.ring[2 * k] / kx });
+    return { type: 'way', id: i, tags: {}, geometry };
+  });
+  for (const e of suppressOverlappingOsmElements(els, fps, c.lat, c.lon)) out[e.id] = 0;
+  return out;
+}
+
 async function main() {
-  const [src, listFile, outFile] = process.argv.slice(2);
+  const [src, listFile, outFile, ...fine] = process.argv.slice(2);
+  const fineFiles = fine.map((f) => new PMTiles(new FileSource(f)));
   const archive = new PMTiles(/^https?:/.test(src) ? new FetchSource(src) : new FileSource(src));
   const list = JSON.parse(fs.readFileSync(listFile, 'utf8')) as [number, number][];
   const held = new Map<string, Promise<Layers | null>>();
@@ -49,7 +75,7 @@ async function main() {
   const probe = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]].map(([a, b]) => ({ lat: 37 + a * 2e-4, lon: 127 + b * 2e-4 }));
   if (!(await buildMergedBuildingGeometryNative([{ type: 'way', id: 1, tags: { building: 'yes', height: '30' }, geometry: probe }], 37, 127, -BAKED_FROM_M))) throw new Error('C++ 빌더가 답하지 않음');
   const out = fs.openSync(outFile, 'w');
-  let clipped = 0, rawVerts = 0, buildings = 0, verts = 0;
+  let covered = 0, clipped = 0, rawVerts = 0, buildings = 0, verts = 0;
   for (const [x, y] of list) {
     const c = bakedTileCenter(Z, x, y), kx = 111320 * Math.cos((c.lat * Math.PI) / 180);
     const own = await read(x, y);
@@ -75,12 +101,14 @@ async function main() {
     applyLowRiseHeightInference(work);
     // 음수 반경 = 모든 건물을 그 거리에서 본 모습으로. 앱이 그 안쪽을 직접 만들므로 이어지는 자리에서 모습이 같음
     const mesh = mine ? await buildMergedBuildingGeometryNative(work.slice(0, mine), c.lat, c.lon, -BAKED_FROM_M) : null;
-    const r = encodeBakedTile(Z, x, y, mesh), gz = gzipSync(r.raw, { level: 9 });
+    const hide = mesh ? coveredBy(await fineFootprints(fineFiles, x, y, c), mesh.pick, c, kx) : undefined;
+    covered += hide?.reduce((s, v) => s + v, 0) ?? 0;
+    const r = encodeBakedTile(Z, x, y, mesh, hide), gz = gzipSync(r.raw, { level: 9 });
     clipped += r.clipped; rawVerts += r.rawVerts; buildings += mesh?.buildingCount ?? 0; verts += mesh?.vertexCount ?? 0;
     fs.writeSync(out, Buffer.from(new Uint32Array([Z, x, y, gz.length]).buffer));
     fs.writeSync(out, gz);
   }
   fs.closeSync(out);
-  console.log(JSON.stringify({ tiles: list.length, buildings, verts, rawVerts, clipped }));
+  console.log(JSON.stringify({ tiles: list.length, buildings, verts, rawVerts, clipped, covered }));
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

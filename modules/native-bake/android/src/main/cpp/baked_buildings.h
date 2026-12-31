@@ -3,7 +3,7 @@
  * baked_buildings.h — 미리 만든 건물 타일(`BLT1`)들을 그래픽카드가 바로 읽는 정점(24 B) 한 덩어리로 펼칩니다.
  * 타일 규격 · 정점 규격은 src/utils/buildings/bakedTileCodec.ts, 결과를 읽는 쪽은 bakedBuildings.ts — 고치면 함께 고칩니다.
  *
- * 입력: f64 × 6 [위도, 경도, 안쪽 반경, 바깥 반경, 최대 건물 수(0 = 제한 없음), 타일 수] · 타일마다 f64 길이 · 타일 바이트(4 의 배수로 채움)
+ * 입력: f64 × 7 [위도, 경도, 안쪽 반경, 바깥 반경, 최대 건물 수(0 = 제한 없음), 정밀 건물을 놓은 거리(0 = 없음), 타일 수] · 타일마다 f64 길이 · 타일 바이트(4 의 배수로 채움)
  * 출력: u32 × 6 [표식, 건물 수, 정점 수, 고리 점 수, 칸 수, 0] · f32 끝 거리 · f32 타일 원점 64 × 3
  *   · 칸마다 u32 시작 · u32 정점 수 · f32 × 4 범위 · 건물마다 f32 중심 x · z · 지붕 · 밑 높이 · 반지름 · u32 고리 시작(+1) · f32 고리 · i16 ints · i8 bytes
  */
@@ -23,7 +23,7 @@ constexpr uint32_t TILE_MAGIC = 0x31544c42;   // 'BLT1'
 constexpr uint32_t OUT_MAGIC = 0x31504c42;    // 'BLP1'
 constexpr double XZ = 25.0, Y = 32.0, U = 16.0, MIN_WALL_M = 0.2, CELL_M = 250.0;
 constexpr int SLOTS = 64, INTS = 10, BYTES = 4;
-enum Kind : uint8_t { RAW = 0, FLAT = 1, FLOATING = 2 };
+enum Kind : uint8_t { RAW = 0, FLAT = 1, FLOATING = 2, KIND_MASK = 3, COVERED = 4 };
 
 struct Tile {
   uint32_t n = 0, nRing = 0, nTri = 0, nRaw = 0;
@@ -80,11 +80,12 @@ struct Writer {
 
 inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen) {
   using namespace baked_detail;
-  double h[6];
+  double h[7];
   if (inLen < sizeof h) return {};
   std::memcpy(h, in, sizeof h);
   const double lat = h[0], lon = h[1], from2 = h[2] * h[2], radius = h[3], kx = 111320.0 * std::cos(lat * M_PI / 180.0);
-  const size_t cap = h[4] > 0 ? (size_t)h[4] : 0, nT = (size_t)h[5];
+  const double fine2 = h[5] * h[5];
+  const size_t cap = h[4] > 0 ? (size_t)h[4] : 0, nT = (size_t)h[6];
   if (nT > 4096 || inLen < sizeof h + nT * 8) return {};
   std::vector<Tile> tiles(nT);
   std::vector<float> org(SLOTS * 3, 0.0f);
@@ -107,7 +108,7 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
     uint32_t ring = 0, tri = 0, raw = 0;
     for (uint32_t i = 0; i < t.n; i++) {
       const double bx = t.cx[i] / XZ, bz = t.cz[i] / XZ, x = t.ox + bx * t.sx, z = t.oz + bz, d2 = x * x + z * z;
-      if (d2 > from2 && d2 <= radius * radius)
+      if (d2 > from2 && d2 <= radius * radius && !((t.kind[i] & COVERED) && d2 < fine2))
         picks.push_back({ (uint32_t)k, i, ring, tri, raw, 0, x, z, d2, ((int64_t)k << 32) + (int64_t)std::floor(bz / CELL_M) * 64 + (int64_t)std::floor(bx / CELL_M) });
       ring += t.ringLen[i]; tri += 3u * t.triLen[i]; raw += 3u * t.rawLen[i];
     }
@@ -129,7 +130,7 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
     Pick& p = picks[b];
     const Tile& t = tiles[p.tile];
     const uint32_t m = t.ringLen[p.i];
-    if (t.kind[p.i] == RAW) p.verts = 3u * t.rawLen[p.i];
+    if ((t.kind[p.i] & KIND_MASK) == RAW) p.verts = 3u * t.rawLen[p.i];
     else {
       uint32_t walls = 0;
       int x = 0, z = 0;
@@ -138,7 +139,7 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
         if (std::hypot((double)dx, (double)dz) / XZ >= MIN_WALL_M) walls++;
         x += dx; z += dz;
       }
-      p.verts = walls * 6 + 3u * t.triLen[p.i] * (t.kind[p.i] == FLOATING ? 2 : 1);
+      p.verts = walls * 6 + 3u * t.triLen[p.i] * ((t.kind[p.i] & KIND_MASK) == FLOATING ? 2 : 1);
     }
     if (b == 0 || p.cell != picks[b - 1].cell) cStart.push_back((uint32_t)b);
     vAt[b + 1] = vAt[b] + p.verts; rAt[b + 1] = rAt[b] + m;
@@ -187,7 +188,7 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
         bx[0] = std::min(bx[0], cx - rad); bx[1] = std::min(bx[1], cz - rad); bx[2] = std::max(bx[2], cx + rad); bx[3] = std::max(bx[3], cz + rad);
 
         Writer w{ ints + (size_t)vAt[b] * INTS, bytes + (size_t)vAt[b] * BYTES, t.slot, t.cx[p.i], t.cz[p.i], t.cols[p.i], t.rows[p.i], t.style[p.i] };
-        if (t.kind[p.i] == RAW) {
+        if ((t.kind[p.i] & KIND_MASK) == RAW) {
           std::memcpy(w.v, t.ints + (size_t)p.raw * INTS, (size_t)p.verts * INTS * 2);
           std::memcpy(w.b, t.bytes + (size_t)p.raw * BYTES, (size_t)p.verts * BYTES);
           continue;
@@ -209,7 +210,7 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
           w.put(ax, bot, az, ua, v0, w.cols, w.rows, nx, 0, nz); w.put(qx, top, qz, ub, v1, w.cols, w.rows, nx, 0, nz); w.put(qx, bot, qz, ub, v0, w.cols, w.rows, nx, 0, nz);
           u0 = u1;
         }
-        if (t.kind[p.i] == FLOATING) for (int k = 0; k < nTri; k += 3) { flat(tri[k], bot, -127); flat(tri[k + 2], bot, -127); flat(tri[k + 1], bot, -127); }
+        if ((t.kind[p.i] & KIND_MASK) == FLOATING) for (int k = 0; k < nTri; k += 3) { flat(tri[k], bot, -127); flat(tri[k + 2], bot, -127); flat(tri[k + 1], bot, -127); }
       }
       std::memcpy(box + c * 4, bx, sizeof bx);
     }

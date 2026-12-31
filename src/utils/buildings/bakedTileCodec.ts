@@ -12,7 +12,9 @@
  * 파일(little-endian): 머리 u32 × 8 [표식, z, x, y, 건물 수, 고리 점 수, 지붕 삼각형 수, 정점째 담은 정점 수]
  *   · 건물마다 u16 고리 점 수 · u16 지붕 삼각형 수 · u16 정점째 담은 삼각형 수 · i16 중심 x · z · i16 지붕 · 밑 높이 · i16 창 열 · 행
  *   · 고리 점(앞 점과의 차, 첫 점은 중심과의 차) i16 x 전부, z 전부 · 정점째 담은 ints · bytes
- *   · 건물마다 u8 외장 · u8 종류(BAKED_KIND) · 지붕 삼각형 u8 × 3
+ *   · 건물마다 u8 외장 · u8 종류(BAKED_KIND) + 가려짐(BAKED_COVERED) · 지붕 삼각형 u8 × 3
+ *
+ * 가려짐 = 정밀 3D 건물(PLATEAU)과 겹치는 건물. 앱이 정밀 건물을 놓는 거리 안에서는 빼고, 그 밖에서는 그대로 그립니다.
  */
 import { cellKeyOf } from '../terrain/viewCells';
 import type { BuildingPickIndex } from './buildingPick';
@@ -41,6 +43,7 @@ export const bakedTileCenter = (z: number, x: number, y: number): { lat: number;
 
 /** 정점째 · 벽과 평지붕 · 그 위에 밑면까지(떠 있는 부분) */
 export const BAKED_KIND = { raw: 0, flat: 1, floating: 2 } as const;
+export const BAKED_COVERED = 4;
 /** 이보다 짧은 변은 벽을 세우지 않음(building_bake.h 외벽 쿼드와 같은 값) */
 const MIN_WALL_M = 0.2;
 
@@ -69,8 +72,8 @@ function expandFlat(ring: number[], tri: number[], top: number, bot: number, flo
   return o;
 }
 
-/** 타일 중심 기준으로 만든 건물 기하를 타일 바이트로. `clipped` = 정수 범위를 넘어 잘린 값의 수, `rawVerts` = 정점째 담은 정점 수. */
-export function encodeBakedTile(z: number, x: number, y: number, mesh: MeshIn | null): { raw: Uint8Array; clipped: number; rawVerts: number } {
+/** 타일 중심 기준으로 만든 건물 기하를 타일 바이트로. `clipped` = 정수 범위를 넘어 잘린 값의 수, `rawVerts` = 정점째 담은 정점 수. `covered` = 건물(색인 차례)마다 정밀 건물에 가려지는지. */
+export function encodeBakedTile(z: number, x: number, y: number, mesh: MeshIn | null, covered?: ArrayLike<number | boolean>): { raw: Uint8Array; clipped: number; rawVerts: number } {
   const p = mesh?.pick, n = p?.count ?? 0, nV = n ? mesh!.vertexCount : 0;
   // 건물마다 정점 구간: 기하와 색인은 같은 차례. 중심이 같은 이웃(한 건물의 위아래 부분)은 첫 채가 모두 가짐.
   const from = new Uint32Array(n + 1);
@@ -97,6 +100,7 @@ export function encodeBakedTile(z: number, x: number, y: number, mesh: MeshIn | 
     { ringLen: [], triLen: [], rawLen: [], cx: [], cz: [], top: [], bot: [], wc: [], wr: [], rx: [], rz: [], ints: [], bytes: [], style: [], kind: [], tri: [] };
   const slot = bakedSlot(x, y);
   for (const g of groups) for (const i of g.ids) {
+    const hide = covered && g.ids.some((k) => covered[k]) ? BAKED_COVERED : 0;   // 정점을 나눠 가진 묶음은 함께
     const P = mesh!.positions, N = mesh!.normals, W = mesh!.wallCoords, v0 = from[i], v1 = from[i + 1];
     const gx = q(p!.cx[i], BAKED_XZ), gz = q(p!.cz[i], BAKED_XZ), top = q(p!.topH[i], BAKED_Y), bot = q(p!.botH[i], BAKED_Y), style = q(mesh!.styles?.[v0] ?? 0, BAKED_STYLE, 0, 127);
     const ring: number[] = [];
@@ -125,7 +129,7 @@ export function encodeBakedTile(z: number, x: number, y: number, mesh: MeshIn | 
     }
     cols.ringLen.push(m); cols.triLen.push(same ? tri.length / 3 : 0); cols.rawLen.push(same ? 0 : q((v1 - v0) / 3, 1, 0, 65535));
     cols.cx.push(gx); cols.cz.push(gz); cols.top.push(top); cols.bot.push(bot); cols.style.push(style);
-    cols.kind.push(same ? (floating ? BAKED_KIND.floating : BAKED_KIND.flat) : BAKED_KIND.raw);
+    cols.kind.push((same ? (floating ? BAKED_KIND.floating : BAKED_KIND.flat) : BAKED_KIND.raw) + hide);
   }
   const words = Int16Array.from([...['ringLen', 'triLen', 'rawLen', 'cx', 'cz', 'top', 'bot', 'wc', 'wr', 'rx', 'rz', 'ints'] as const].flatMap((k) => cols[k]));
   const small = Int8Array.from([...['bytes', 'style', 'kind', 'tri'] as const].flatMap((k) => cols[k]));

@@ -84,6 +84,8 @@ export interface BuildingMeshData {
   tunnelPortals?: TunnelPortal[];
   /** 정밀 3D 건물 로딩이 끝난 반경(m). 모바일 상한으로 일찍 멈추면 그 거리부터 원거리 실루엣을 띄웁니다. */
   detailEndM?: number;
+  /** 정밀 3D 건물(PLATEAU)을 놓은 거리(m). 미리 만든 타일과 함께 쓸 때만 */
+  fineM?: number;
   /** 미리 만든 타일에서 온 먼 쪽 건물(정점은 위 배열에 없음 — `vertexCount` 밖, `buildingCount` · `pick` 에는 들어 있음). */
   packed?: PackedBuildings;
 }
@@ -2026,6 +2028,9 @@ function rememberMesh(key: string, data: BuildingMeshData): void {
   while (buildingCache.size > CACHE_MAX) buildingCache.delete(buildingCache.keys().next().value!);
 }
 
+/** 정밀 건물과 그에 가려지는 건물은 중심이 조금 달라, 경계에서 둘 다 빠지지 않게 두는 겹침(m) */
+const FINE_SEAM_M = 15;
+
 /** 가까운 곳은 지금처럼 지도 타일에서, 그 밖은 미리 만든 타일에서. 굽지 않은 자리이거나 받지 못하면 `null`(부르는 쪽이 전부 지도 타일로 만듦). */
 async function fetchBakedMesh(
   lat: number, lon: number, radiusM: number,
@@ -2034,17 +2039,26 @@ async function fetchBakedMesh(
   const layer = await hasCustomBldMeshAt(lat, lon);
   if (!layer || opts.signal?.aborted) return null;
   const span = perfBegin('건물:미리만든타일', { version: layer.version });
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30_000), onAbort = () => ctl.abort();
+  const ctl = new AbortController(), onAbort = () => ctl.abort();
+  // 느린 망 · 기기에서 받던 것을 버리지 않게, 이만큼 진행이 없을 때만 그만둠
+  let timer = setTimeout(onAbort, 30_000);
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   const p = { near: 0, nearTotal: 0, far: 0, farTotal: tileListForRadius(lat, lon, radiusM, 14).length };
-  const report = () => opts.onProgress?.({ done: p.near + p.far, total: p.nearTotal + p.farTotal });
+  const report = () => {
+    clearTimeout(timer);
+    if (!ctl.signal.aborted) timer = setTimeout(onAbort, 30_000);
+    opts.onProgress?.({ done: p.near + p.far, total: p.nearTotal + p.farTotal });
+  };
   try {
     let farDone = false;
     const nearJob = fetchBuildingMesh(lat, lon, {
-      radiusM: BAKED_FROM_M, signal: ctl.signal, forceRefresh: opts.forceRefresh,
+      radiusM: BAKED_FROM_M, fineM: layer.fine ? PLATEAU_LOD2_RADIUS_M : undefined, signal: ctl.signal, forceRefresh: opts.forceRefresh,
       onProgress: (n) => { p.near = n.done; p.nearTotal = n.total; report(); },
     }).then((m) => { if (m && !farDone && !ctl.signal.aborted) opts.onNearReady?.(m); return m; });
-    const farJob = loadBakedBuildings(lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, layer.version, ctl.signal, Boolean(opts.forceRefresh), () => { p.far++; report(); })
+    const farJob = loadBakedBuildings(lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, layer.version, {
+      signal: ctl.signal, forceRefresh: Boolean(opts.forceRefresh), onTile: () => { p.far++; report(); },
+      fineM: layer.fine ? nearJob.then((m) => Math.max(0, (m?.fineM ?? 0) - FINE_SEAM_M)) : undefined,
+    })
       .then((f) => { farDone = true; return f; });
     farJob.catch(() => ctl.abort());
     const [far, near] = await Promise.all([farJob, nearJob]);
@@ -2072,6 +2086,8 @@ async function fetchBuildingMesh(
   lon: number,
   opts: {
     radiusM?: number;
+    /** 정밀 3D 건물을 놓을 거리(없으면 radiusM 까지) */
+    fineM?: number;
     signal?: AbortSignal;
     forceRefresh?: boolean;
     onProgress?: (p: BuildingFetchProgress) => void;
@@ -2079,7 +2095,7 @@ async function fetchBuildingMesh(
   } = {},
 ): Promise<BuildingMeshData | null> {
   const radiusM = opts.radiusM ?? BUILDING_RADIUS_M;
-  const key = cacheKey(lat, lon, radiusM);
+  const key = cacheKey(lat, lon, radiusM) + (opts.fineM ? `|f${opts.fineM}` : '');
   const forceRefresh = Boolean(opts.forceRefresh);
   if (!forceRefresh && buildingCache.has(key)) {
     const hit = buildingCache.get(key)!;
@@ -2102,6 +2118,7 @@ async function fetchBuildingMesh(
     const diskHit = await readBuildingMeshDiskCache(key);
     perfEnd(pDisk, { hit: Boolean(diskHit), blds: diskHit?.buildingCount ?? 0 });
     if (diskHit) {
+      if (opts.fineM) diskHit.fineM = opts.fineM;   // 정밀 건물이 빠진 것은 저장하지 않으므로
       rememberMesh(key, diskHit);
       return diskHit;
     }
@@ -2116,7 +2133,7 @@ async function fetchBuildingMesh(
     const plateauPromise = fetchPlateau3dOverlay(
       lat,
       lon,
-      Math.min(radiusM, PLATEAU_LOD2_RADIUS_M),
+      Math.min(opts.fineM ?? radiusM, PLATEAU_LOD2_RADIUS_M),
       ctl.signal,
     ).catch(() => null);
 
@@ -2192,9 +2209,10 @@ async function fetchBuildingMesh(
     const pMerge = perfBegin('건물:PLATEAU병합');
     const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
     perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
+    if (data && opts.fineM && plateauOverlay?.mesh) data.fineM = opts.fineM;
     if (!partialMvt) {
       buildingCache.set(key, data);
-      if (data && data.vertexCount > 0) {
+      if (data && data.vertexCount > 0 && (!opts.fineM || data.fineM)) {   // 정밀 건물을 못 받은 것은 저장하지 않음
         // 싸기 · 압축은 별도 스레드지만 자료를 넘기는 복사가 있어, 로딩이 몰린 때를 피해 뒤로 미룸
         setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 4500);
       }

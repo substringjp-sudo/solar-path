@@ -87,6 +87,12 @@ const nearKey = (map, k) => { const [x, z] = k.split(',').map(Number); for (cons
   const some = await assembleBakedBuildings(raws, eye.lat, eye.lon, 6000, 200), d = Array.from(all.pick.cx, (x, i) => Math.hypot(x, all.pick.cz[i])).sort((a, b) => a - b);
   check(some.packed.buildingCount >= 200 && some.packed.buildingCount <= 202 && Math.abs(some.endM - d[199]) < 0.1, `가까운 200 채만: ${some.packed.buildingCount} 채, 끝 ${some.endM.toFixed(0)} m`);
   check((await assembleBakedBuildings([raws[0].slice(0, -4)], eye.lat, eye.lon, 6000, 0)) === null && (await assembleBakedBuildings([new Uint8Array(40)], eye.lat, eye.lon, 6000, 0)) === null, '잘린 타일 · 모르는 타일은 거름');
+  const every3 = await buildMergedBuildingGeometryNative(buildings(bakedTileCenter(Z, X, Y), 0), bakedTileCenter(Z, X, Y).lat, bakedTileCenter(Z, X, Y).lon, -BAKED_FROM_M);
+  const flag = encodeBakedTile(Z, X, Y, every3, Array.from({ length: every3.pick.count }, (_, i) => i % 3 === 0)).raw, plain = encodeBakedTile(Z, X, Y, every3).raw;
+  const count = async (raw, fineM) => (await assembleBakedBuildings([raw], eye.lat, eye.lon, 6000, 0, fineM));
+  const [full, noFine, wide, part] = [await count(plain, 0), await count(flag, 0), await count(flag, 6000), await count(flag, 1600)];
+  const lost = full.pick.count - wide.pick.count, beyond = (r) => Array.from(r.pick.cx, (x, i) => Math.hypot(x, r.pick.cz[i])).filter((v) => v > 1600).length;
+  check(noFine.pick.count === full.pick.count && lost > full.pick.count * 0.25 && beyond(part) === beyond(full) && part.pick.count < full.pick.count && part.pick.count > wide.pick.count, `가려진 건물: 정밀 건물이 없으면 ${noFine.pick.count} 채 그대로, 끝까지 있으면 ${lost} 채 뺌, 1.6 km 까지면 그 밖 ${beyond(part)} 채는 그대로`);
   const none = await assembleBakedBuildings([encodeBakedTile(Z, X, Y, null).raw], eye.lat, eye.lon, 6000, 0);
   check(none && none.packed === null, '빈 타일 = 건물 없음');
   fs.rmSync(dir, { recursive: true, force: true });

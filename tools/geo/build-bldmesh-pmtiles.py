@@ -8,11 +8,13 @@ build-bldmesh-pmtiles.py — 건물 지도 타일(MVT z14) → 미리 만든 건
 
 사용:
   uv run --with numpy python tools/geo/build-bldmesh-pmtiles.py --mvt kr_seoul_mvt_v4.pmtiles --out DIR --prefix kr_seoul --layer-id kr-seoul-bldmesh
+    --fine 은 그 지역의 정밀 건물 파일(jp_*_bldg3d_lod2_*.pmtiles) — 겹치는 건물에 표시를 넣음. 정밀 건물을 새로 구우면 이것도 다시 굽기.
     --mvt 는 파일 또는 URL. --bbox 로 일부만(시험). --workers 로 나란히 도는 수.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as cf
 import importlib.util
 import json
 import math
@@ -56,6 +58,7 @@ def main() -> int:
     ap.add_argument("--layer-id", required=True)
     ap.add_argument("--rev", type=int, default=1)
     ap.add_argument("--priority", type=int, default=10)
+    ap.add_argument("--fine", nargs="*", default=[], help="정밀 건물(P3D1 LOD2) PMTiles 파일들")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     w, s, e, n = map(float, a.bbox.split(","))
@@ -66,19 +69,18 @@ def main() -> int:
     tiles: dict[tuple[int, int, int], bytes] = {}
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
-        js, k = bundle(tmp), max(1, math.ceil(len(todo) / a.workers))
-        jobs = []
-        for i in range(0, len(todo), k):
+        # 건물이 몰린 곳에서 한 일꾼만 오래 돌지 않게 일꾼 수보다 잘게 나눔
+        js, k = bundle(tmp), max(1, math.ceil(len(todo) / (a.workers * 8)))
+
+        def bake(i: int) -> tuple[Path, str]:
             lst, res = tmp / f"{i}.json", tmp / f"{i}.bin"
             lst.write_text(json.dumps(todo[i:i + k]))
-            jobs.append((res, subprocess.Popen(["node", str(js), a.mvt, str(lst), str(res)], stdout=subprocess.PIPE, text=True)))
-        total = {"buildings": 0, "verts": 0, "rawVerts": 0, "clipped": 0}
-        for res, p in jobs:
-            out, _ = p.communicate()
-            if p.returncode:
-                for _, q in jobs:
-                    q.kill()
-                raise SystemExit(f"굽기 실패({p.returncode})")
+            return res, subprocess.run(["node", str(js), a.mvt, str(lst), str(res), *a.fine], stdout=subprocess.PIPE, text=True, check=True).stdout
+
+        with cf.ThreadPoolExecutor(a.workers) as pool:
+            done = list(pool.map(bake, range(0, len(todo), k)))
+        total = {"buildings": 0, "verts": 0, "rawVerts": 0, "clipped": 0, "covered": 0}
+        for res, out in done:
             for key in total:
                 total[key] += json.loads(out.strip().splitlines()[-1])[key]
             raw, at = res.read_bytes(), 0
