@@ -24,6 +24,7 @@ import { WebGpuCelestialPaths } from './WebGpuCelestialPaths.web';
 import { WebGpuSkyLight, type SkyLightFrame } from './WebGpuSkyLight.web';
 import { WebGpuSceneWorld } from './WebGpuSceneWorld.web';
 import { WebGpuWaterSsr } from './WebGpuWaterSsr.web';
+import { WebGpuEarthViews, type WebGpuEarthViewParams } from './WebGpuEarthViews.web';
 import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
 import {
   GPU_BUFFER_USAGE,
@@ -98,6 +99,7 @@ export class WebGpuSkyEngine {
   private readonly light: WebGpuSkyLight;
   private readonly celestialPaths: WebGpuCelestialPaths;
   private readonly waterSsr: WebGpuWaterSsr;
+  private earthViews: WebGpuEarthViews | null = null;
   private readonly skyPipeline: unknown;
   private readonly frameUniformBuffer: MinimalGPUBuffer;
   private readonly skyBindGroup: unknown;
@@ -714,12 +716,42 @@ export class WebGpuSkyEngine {
     }
   }
 
+  /** 지구본(우주) · 위성 모드를 기존 GPUDevice · 캔버스 위에 직접 렌더링합니다(WebGL 컨텍스트 0개). */
+  renderEarthView(params: WebGpuEarthViewParams & { dpr?: number; onAssetLoaded?: () => void }): void {
+    if (this.disposed) return;
+    if (!this.earthViews) {
+      this.earthViews = new WebGpuEarthViews(this.device, this.format, params.onAssetLoaded);
+    }
+    const dpr = Math.max(1, Math.min(2, params.dpr ?? 1));
+    const pixelW = Math.max(2, Math.round(params.width * dpr));
+    const pixelH = Math.max(2, Math.round(params.height * dpr));
+    if (pixelW !== this.lastPixelW || pixelH !== this.lastPixelH) {
+      this.canvas.width = pixelW;
+      this.canvas.height = pixelH;
+      this.lastPixelW = pixelW;
+      this.lastPixelH = pixelH;
+    }
+    let swapView: unknown;
+    try {
+      swapView = this.context.getCurrentTexture().createView();
+    } catch {
+      return;
+    }
+    this.earthViews.render(swapView, {
+      ...params,
+      width: pixelW,
+      height: pixelH,
+    });
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     if (this.uncapturedErrorHandler && typeof this.device.removeEventListener === 'function') {
       try { this.device.removeEventListener('uncapturederror', this.uncapturedErrorHandler); } catch { /* ignore */ }
     }
+    this.earthViews?.dispose();
+    this.earthViews = null;
     this.effects.dispose();
     this.light.dispose();
     this.celestialPaths.dispose();

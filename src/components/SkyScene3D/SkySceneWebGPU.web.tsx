@@ -23,6 +23,7 @@ import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-w
 import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
+import { computeEarthCamera, pickEarthLatLon } from '../../engine-webgpu/WebGpuEarthViews.web';
 import type { WebGpuCloudWeatherData, WebGpuDemPatchData, WebGpuSkyFrameInput } from '../../engine-webgpu/webgpuTypes';
 import { computePrecipitationState } from '../../engine/scene/precipitationState';
 import { hazeFromObs } from '../../engine/volumetric/liveSceneHaze';
@@ -372,15 +373,108 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     wakeFullRate(800);
   }, [cameraAzimuthProp, cameraElevationProp, fovProp, telephotoX, wakeFullRate]);
 
-  // 위성/지구본 단계 변경 시 호스트 콜백 동기화
+  const earthViewRef = useRef({
+    camLat: latDeg,
+    camLon: lonDeg,
+    satAltKm: 45,
+    satYawDeg: 0,
+    satTiltDeg: 32,
+    globeDistKm: 8500,
+  });
+  const earthDragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    mode: 'pan' | 'orbit';
+    startX: number;
+    startY: number;
+    startLat: number;
+    startLon: number;
+    startYaw: number;
+    startTilt: number;
+  }>({ active: false, pointerId: -1, mode: 'pan', startX: 0, startY: 0, startLat: latDeg, startLon: lonDeg, startYaw: 0, startTilt: 32 });
+  const earthDirtyRef = useRef(true);
+
+  const drawEarthNow = useCallback(() => {
+    const engine = engineRef.current;
+    const stage = spaceStageRef.current;
+    if (!engine || stage === 'ground') return;
+    const L = liveRef.current;
+    const ev = earthViewRef.current;
+    const { w, h } = canvasSizeRef.current;
+    if (w < 2 || h < 2) return;
+    const d = L.dateMs / 86400000 - 10957.5;
+    const Lsun = ((280.460 + 0.9856474 * d) % 360 + 360) % 360;
+    const gsun = (((357.528 + 0.9856003 * d) % 360 + 360) % 360) * (Math.PI / 180);
+    const lam = (Lsun + 1.915 * Math.sin(gsun) + 0.020 * Math.sin(2 * gsun)) * (Math.PI / 180);
+    const eps = (23.439 - 0.0000004 * d) * (Math.PI / 180);
+    const subLat = Math.asin(Math.sin(eps) * Math.sin(lam)) * (180 / Math.PI);
+    const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)) * (180 / Math.PI);
+    const gmst = ((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360;
+    const subLon = ((((ra - gmst) % 360) + 540) % 360) - 180;
+    const isSat = stage === 'satellite';
+    const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
+    engine.renderEarthView({
+      mode: isSat ? 'satellite' : 'globe',
+      width: w,
+      height: h,
+      dpr,
+      camLatDeg: ev.camLat,
+      camLonDeg: ev.camLon,
+      altKm: isSat ? ev.satAltKm : ev.globeDistKm,
+      yawDeg: isSat ? ev.satYawDeg : 0,
+      tiltDeg: isSat ? ev.satTiltDeg : 0,
+      fovDeg: isSat ? 52 : 38,
+      subsolarLatDeg: subLat,
+      subsolarLonDeg: subLon,
+      homeLatDeg: L.latDeg,
+      homeLonDeg: L.lonDeg,
+      showHomePin: true,
+      showIsoline: !isSat,
+      cloudAlpha: 0.68,
+      monthIndex: new Date(L.dateMs).getUTCMonth(),
+      exposure: 1.0,
+      timeSec: (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001,
+      onAssetLoaded: () => {
+        earthDirtyRef.current = true;
+      },
+    });
+  }, []);
+  const drawEarthNowRef = useRef(drawEarthNow);
+  drawEarthNowRef.current = drawEarthNow;
+
+  // 위성/지구본 단계 변경 시 호스트 콜백 동기화 (별도 WebGL 컨텍스트 없이 기존 WebGPU 캔버스 재사용)
   const enterSpaceStage = useCallback((next: 'ground' | 'satellite' | 'globe') => {
+    const prev = spaceStageRef.current;
+    if (prev === 'ground' && next !== 'ground') {
+      earthViewRef.current.camLat = liveRef.current.latDeg;
+      earthViewRef.current.camLon = liveRef.current.lonDeg;
+      earthViewRef.current.satYawDeg = camRef.current.az;
+      earthViewRef.current.satTiltDeg = 32;
+    }
+    spaceStageRef.current = next;
     setSpaceStage(next);
     useCelestialStore.getState().setViewStage(next === 'globe' ? 'space' : next);
+    if (next === 'satellite') {
+      useCelestialStore.getState().patchStageTelemetry({
+        satAltKm: earthViewRef.current.satAltKm,
+        satTiltDeg: earthViewRef.current.satTiltDeg,
+        satYawDeg: earthViewRef.current.satYawDeg,
+      });
+    } else if (next === 'globe') {
+      useCelestialStore.getState().patchStageTelemetry({
+        globeLat: earthViewRef.current.camLat,
+        globeLon: earthViewRef.current.camLon,
+        globeDistKm: earthViewRef.current.globeDistKm,
+      });
+    }
     onAscendedChange?.(next !== 'ground');
     onSpaceModeChange?.(next === 'globe');
+    earthDirtyRef.current = true;
     if (next === 'ground') {
       onChangeEyeHeight?.(1.6);
       wakeFullRate(1500);
+    } else {
+      drawEarthNowRef.current();
     }
   }, [onAscendedChange, onSpaceModeChange, onChangeEyeHeight, wakeFullRate]);
 
@@ -727,6 +821,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
                 fpsWindowStart = now;
               }
             }
+          }
+        } else if (liveRef.current.isActive && !tabHidden && spaceStageRef.current !== 'ground') {
+          if (earthDragRef.current.active || earthDirtyRef.current || now - lastDrawnAt >= 50) {
+            drawEarthNowRef.current();
+            earthDirtyRef.current = false;
+            lastDrawnAt = now;
           }
         }
         rafId = window.requestAnimationFrame(loop);
@@ -1444,25 +1544,52 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     enterSpaceFromSatellite: () => enterSpaceStage('globe'),
     landToGround: () => enterSpaceStage('ground'),
     setSatelliteDial: (patch) => {
-      satelliteBridgeRef.current?.setDialView?.(patch);
+      const ev = earthViewRef.current;
+      const p = patch as { altKm?: number; tiltDeg?: number; yawDeg?: number; latDeg?: number; lonDeg?: number };
+      if (p.altKm !== undefined && Number.isFinite(p.altKm)) {
+        ev.satAltKm = Math.max(20, Math.min(200, p.altKm));
+      }
+      if (p.tiltDeg !== undefined && Number.isFinite(p.tiltDeg)) {
+        ev.satTiltDeg = Math.max(0, Math.min(74, p.tiltDeg));
+      }
+      if (p.yawDeg !== undefined && Number.isFinite(p.yawDeg)) {
+        ev.satYawDeg = ((p.yawDeg % 360) + 360) % 360;
+      }
+      if (p.latDeg !== undefined && Number.isFinite(p.latDeg)) {
+        ev.camLat = Math.max(-85, Math.min(85, p.latDeg));
+      }
+      if (p.lonDeg !== undefined && Number.isFinite(p.lonDeg)) {
+        ev.camLon = ((((p.lonDeg + 180) % 360) + 360) % 360) - 180;
+      }
+      useCelestialStore.getState().patchStageTelemetry({
+        satAltKm: ev.satAltKm,
+        satTiltDeg: ev.satTiltDeg,
+        satYawDeg: ev.satYawDeg,
+      });
+      earthDirtyRef.current = true;
+      if (spaceStageRef.current === 'satellite') drawEarthNowRef.current();
     },
     setGlobeDial: (patch) => {
+      const ev = earthViewRef.current;
       const latIn = patch.latDeg ?? patch.lat;
       const lonIn = patch.lonDeg ?? patch.lon;
       if (latIn !== undefined || lonIn !== undefined) {
-        const nextLat = latIn !== undefined ? Math.max(-85, Math.min(85, latIn)) : liveRef.current.latDeg;
-        const nextLon = lonIn !== undefined ? ((((lonIn + 180) % 360) + 360) % 360) - 180 : liveRef.current.lonDeg;
-        mapGlobeRef.current?.setView({ center: { latitude: nextLat, longitude: nextLon } });
+        const nextLat = latIn !== undefined ? Math.max(-85, Math.min(85, latIn)) : ev.camLat;
+        const nextLon = lonIn !== undefined ? ((((lonIn + 180) % 360) + 360) % 360) - 180 : ev.camLon;
+        ev.camLat = nextLat;
+        ev.camLon = nextLon;
         useCelestialStore.getState().patchStageTelemetry({ globeLat: nextLat, globeLon: nextLon });
       }
       if (patch.fovZoom !== undefined && Number.isFinite(patch.fovZoom)) {
         const fz = Math.max(0.5, Math.min(3.0, patch.fovZoom));
-        mapGlobeRef.current?.setView({ fovZoom: fz });
         useCelestialStore.getState().patchStageTelemetry({ globeZoomX: fz });
       }
       if (patch.distKm !== undefined && Number.isFinite(patch.distKm)) {
-        useCelestialStore.getState().patchStageTelemetry({ globeDistKm: patch.distKm });
+        ev.globeDistKm = Math.max(1500, Math.min(40000, patch.distKm));
+        useCelestialStore.getState().patchStageTelemetry({ globeDistKm: ev.globeDistKm });
       }
+      earthDirtyRef.current = true;
+      if (spaceStageRef.current === 'globe') drawEarthNowRef.current();
     },
   };
 
@@ -1531,78 +1658,139 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         </TouchableOpacity>
       )}
 
-      {/* 위성 브릿지 · 우주 지구본 전환 오버레이 */}
-      {spaceStage === 'satellite' && (
-        <SatelliteBridge
-          ref={satelliteBridgeRef}
-          homeLat={latDeg}
-          homeLon={lonDeg}
-          width={sceneW}
-          height={sceneH}
-          sunAltitude={sunAltitude}
-          sunAzimuth={sunAzimuth}
-          selectedDateMs={dateMs}
-          opacity={bridgeOpacityRef.current}
-          initialLat={latDeg}
-          initialLon={lonDeg}
-          initialLonDelta={0.35}
-          initialYawDeg={camRef.current.az}
-          interactive
-          onSelectLocation={(coord) => {
-            setLocation({
-              coords: { latitude: coord.latitude, longitude: coord.longitude, altitude: null, accuracy: null, altitudeAccuracy: null, heading: null, speed: null },
-              timestamp: Date.now(),
-            } as any);
-            enterSpaceStage('ground');
-          }}
-        />
-      )}
-      {spaceStage === 'globe' && globeCelestialData && (
-        <View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#02040A' }]}>
-          <MapGlobe
-            ref={mapGlobeRef}
-            subsolar={globeCelestialData.subsolar}
-            terminator={globeCelestialData.terminator}
-            allTerminators={allTerminators}
-            sublunar={globeCelestialData.sublunar}
-            moonFraction={globeCelestialData.moonFraction}
-            visible
-            lat={latDeg}
-            lon={lonDeg}
-            hasLocation={!!location}
-            theme={theme}
-            isActive={isActive}
-            interactive
-            width={sceneW}
-            height={sceneH}
-            initialCenter={{ latitude: latDeg, longitude: lonDeg }}
-            initialRadius={Math.min(sceneW, sceneH) * 0.42}
-            minRadius={40}
-            maxRadius={1e7}
-            cloudRing={cloudRing}
-            cloudRingCenter={cloudRingCenter}
-            selectedDate={globeCelestialData.date}
-            onSelectLocation={(coord) => {
+      {/* 위성 · 우주(지구본): 별도 WebGL(expo-gl) 없이 기존 WebGPU 캔버스에 직접 렌더링 + 순수 제스처 오버레이 */}
+      {spaceStage !== 'ground' && (
+        <View
+          style={StyleSheet.absoluteFillObject}
+          {...({
+            onPointerDown: (e: any) => {
+              const ev = e?.nativeEvent ?? e;
+              if (ev.button !== 0 && ev.button !== 2) return;
+              const isOrbit = ev.button === 2 || Boolean(ev.shiftKey);
+              earthDragRef.current = {
+                active: true,
+                pointerId: typeof ev.pointerId === 'number' ? ev.pointerId : -1,
+                mode: isOrbit && spaceStageRef.current === 'satellite' ? 'orbit' : 'pan',
+                startX: ev.clientX ?? ev.pageX ?? 0,
+                startY: ev.clientY ?? ev.pageY ?? 0,
+                startLat: earthViewRef.current.camLat,
+                startLon: earthViewRef.current.camLon,
+                startYaw: earthViewRef.current.satYawDeg,
+                startTilt: earthViewRef.current.satTiltDeg,
+              };
+              try { e?.currentTarget?.setPointerCapture?.(ev.pointerId); } catch {}
+            },
+            onPointerMove: (e: any) => {
+              const dr = earthDragRef.current;
+              if (!dr.active) return;
+              const ev = e?.nativeEvent ?? e;
+              const cx = ev.clientX ?? ev.pageX ?? 0;
+              const cy = ev.clientY ?? ev.pageY ?? 0;
+              const dx = cx - dr.startX;
+              const dy = cy - dr.startY;
+              const cam = earthViewRef.current;
+              if (dr.mode === 'orbit' && spaceStageRef.current === 'satellite') {
+                cam.satYawDeg = ((dr.startYaw + dx * 0.25) % 360 + 360) % 360;
+                cam.satTiltDeg = Math.max(0, Math.min(74, dr.startTilt - dy * 0.22));
+                useCelestialStore.getState().patchStageTelemetry({ satYawDeg: cam.satYawDeg, satTiltDeg: cam.satTiltDeg });
+              } else {
+                const isSat = spaceStageRef.current === 'satellite';
+                const altKm = isSat ? cam.satAltKm : cam.globeDistKm;
+                const degPerPx = isSat
+                  ? Math.max(0.002, altKm / 26000)
+                  : Math.max(0.025, altKm / 120000);
+                const yawRad = isSat ? (cam.satYawDeg * Math.PI) / 180 : 0;
+                const cosY = Math.cos(yawRad);
+                const sinY = Math.sin(yawRad);
+                const moveEast = -dx * cosY + dy * sinY;
+                const moveNorth = dy * cosY + dx * sinY;
+                const cosLat = Math.max(0.18, Math.cos((dr.startLat * Math.PI) / 180));
+                cam.camLat = Math.max(-85, Math.min(85, dr.startLat + moveNorth * degPerPx));
+                cam.camLon = ((((dr.startLon + (moveEast * degPerPx) / cosLat) + 180) % 360) + 360) % 360 - 180;
+                if (!isSat) {
+                  useCelestialStore.getState().patchStageTelemetry({ globeLat: cam.camLat, globeLon: cam.camLon });
+                }
+              }
+              earthDirtyRef.current = true;
+              drawEarthNowRef.current();
+            },
+            onPointerUp: (e: any) => {
+              earthDragRef.current.active = false;
+              const ev = e?.nativeEvent ?? e;
+              try { e?.currentTarget?.releasePointerCapture?.(ev.pointerId); } catch {}
+            },
+            onPointerCancel: () => {
+              earthDragRef.current.active = false;
+            },
+            onContextMenu: (e: any) => {
+              e?.preventDefault?.();
+            },
+            onWheel: (e: any) => {
+              const ev = e?.nativeEvent ?? e;
+              const delta = Number(ev.deltaY ?? 0);
+              if (!Number.isFinite(delta) || delta === 0) return;
+              const cam = earthViewRef.current;
+              const factor = Math.pow(1.0018, delta);
+              if (spaceStageRef.current === 'satellite') {
+                const nextAlt = cam.satAltKm * factor;
+                if (nextAlt > 220) {
+                  cam.satAltKm = 200;
+                  cam.globeDistKm = 1800;
+                  enterSpaceStage('globe');
+                  return;
+                }
+                cam.satAltKm = Math.max(20, Math.min(200, nextAlt));
+                useCelestialStore.getState().patchStageTelemetry({ satAltKm: cam.satAltKm });
+              } else {
+                const nextDist = cam.globeDistKm * factor;
+                if (nextDist < 1350) {
+                  cam.satAltKm = 180;
+                  enterSpaceStage('satellite');
+                  return;
+                }
+                cam.globeDistKm = Math.max(1500, Math.min(40000, nextDist));
+                useCelestialStore.getState().patchStageTelemetry({ globeDistKm: cam.globeDistKm });
+              }
+              earthDirtyRef.current = true;
+              drawEarthNowRef.current();
+            },
+            onDoubleClick: (e: any) => {
+              const ev = e?.nativeEvent ?? e;
+              const rect = e?.currentTarget?.getBoundingClientRect?.();
+              const x = (ev.clientX ?? 0) - (rect?.left ?? 0);
+              const y = (ev.clientY ?? 0) - (rect?.top ?? 0);
+              const w = rect?.width ?? canvasSizeRef.current.w;
+              const h = rect?.height ?? canvasSizeRef.current.h;
+              const cam = earthViewRef.current;
+              const isSat = spaceStageRef.current === 'satellite';
+              const basis = computeEarthCamera(cam.camLat, cam.camLon, isSat ? cam.satAltKm : cam.globeDistKm, isSat ? cam.satYawDeg : 0, isSat ? cam.satTiltDeg : 0, isSat ? 52 : 38);
+              const picked = pickEarthLatLon(x, y, w, h, basis);
+              if (!picked) return;
               setLocation({
-                coords: { latitude: coord.latitude, longitude: coord.longitude, altitude: null, accuracy: null, altitudeAccuracy: null, heading: null, speed: null },
+                coords: { latitude: picked.lat, longitude: picked.lon, altitude: null, accuracy: null, altitudeAccuracy: null, heading: null, speed: null },
                 timestamp: Date.now(),
               } as any);
               enterSpaceStage('ground');
-            }}
-          />
-        </View>
+            },
+          } as any)}
+        />
       )}
       {spaceStage !== 'ground' && (
         <GlassSurface blurred style={[styles.spaceHudPill, { bottom: Math.max(16, bottomInset + 12) }]}>
           <View style={[styles.badgeDot, spaceStage === 'globe' && { backgroundColor: '#F59E0B' }]} />
           <Text style={styles.badgeText}>
             {spaceStage === 'globe'
-              ? L3(language, '지구본 · 노을 등시선', 'Globe · sunset isolines', '地球儀 · 夕焼け等時線')
-              : L3(language, '위성 지도', 'Satellite view', '衛星マップ')}
+              ? L3(language, '지구본 · 우주 · WebGPU', 'Globe · Space · WebGPU', '地球儀・宇宙・WebGPU')
+              : L3(language, '위성 시점 · WebGPU', 'Satellite · WebGPU', '衛星ビュー・WebGPU')}
           </Text>
           {spaceStage === 'satellite' && (
             <TouchableOpacity style={styles.switchBtn} onPress={() => enterSpaceStage('globe')}>
               <Text style={styles.switchBtnText}>{L3(language, '우주', 'Space', '宇宙')}</Text>
+            </TouchableOpacity>
+          )}
+          {spaceStage === 'globe' && (
+            <TouchableOpacity style={styles.switchBtn} onPress={() => enterSpaceStage('satellite')}>
+              <Text style={styles.switchBtnText}>{L3(language, '위성', 'Sat', '衛星')}</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity style={styles.switchBtn} onPress={() => enterSpaceStage('ground')}>

@@ -140,6 +140,11 @@ export interface MinimalGPUQueue {
     dataLayout: Record<string, unknown>,
     size: readonly number[],
   ) => void;
+  copyExternalImageToTexture?: (
+    source: Record<string, unknown>,
+    destination: Record<string, unknown>,
+    copySize: readonly number[],
+  ) => void;
   submit: (commandBuffers: readonly unknown[]) => void;
   onSubmittedWorkDone?: () => Promise<void>;
 }
