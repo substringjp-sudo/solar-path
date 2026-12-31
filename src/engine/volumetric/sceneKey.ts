@@ -11,7 +11,7 @@ import { observerCorrectionOf } from '../../utils/weather/observedWeather';
 import { METAR_MAX_AGE_MIN, type MetarObs } from '../../utils/weather/metar';
 import { LAYER_BAND_KM, bandDeck } from '../../utils/weather/cloudProfile';
 import { GENUS_THRESHOLDS } from '../../utils/weather/cloudGenusForecast';
-import { cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
+import { aodForDniSource, cloudOpticalDepthFromDni } from '../../utils/weather/dniOpticalDepth';
 import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { profileOf, DNI_VEIL_TAU, DNI_SHEET_TAU } from './liveScene';
 import { effectiveAodOf } from '../../utils/weather/derivedWeather';
@@ -53,7 +53,8 @@ export function volSceneKey(i: SceneKeyInput): string {
   // τ 의 태양 고도는 liveScene 과 **같은** 엔진 해(solarPosition, §175)·같은 장면 시각으로 — 화면의 sunAltRef(solarPosition·5 분 보간)와 0.02~0.07° 어긋나
   // 5° 경계에서 키는 '2' 인데 장면은 τ 없음으로 만들어지는 틈(§165 검토 지적)을 막습니다.
   const sunAltDeg = (sunPosition(new Date(i.sceneMs), i.lat, i.lon).altitude * 180) / Math.PI;
-  const tau = o ? cloudOpticalDepthFromDni(pickDni(o).dni, sunAltDeg, effectiveAodOf(o)) : null;
+  const dniPick = o ? pickDni(o) : null;
+  const tau = dniPick ? cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, aodForDniSource(dniPick.source, effectiveAodOf(o))) : null;
   const metarActive = i.metarTimeMs != null && Math.abs(i.sceneMs - i.metarTimeMs) <= METAR_MAX_AGE_MIN * 60_000 ? 1 : 0;
   const prof = o ? profileOf(o) : [];
   const midDeck = prof.length ? bandDeck(prof, LAYER_BAND_KM.lowTop, LAYER_BAND_KM.midTop) : null;

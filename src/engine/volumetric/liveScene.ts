@@ -13,8 +13,6 @@ import { FALLBACK_ALT_KM } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
 import { flowSeedOf, GENUS_FLOW } from './cloudFlow';
 import { resolveLayerWinds } from '../../utils/weather/skyColumn';
-import { cloudOpticalDepthFromDni, dniSunConfidence } from '../../utils/weather/dniOpticalDepth';
-import { pickDni } from '../../utils/weather/satelliteIrradiance';
 import { DIFFUSE_G, DIFFUSE_G_ICE, diffuseTransmittance } from './cloudDiffuse';
 import { correctRingPoints, observerAnchorWeight, observerCorrectionOf, satNightWeight } from '../../utils/weather/observedWeather';
 import { withHazeRegion } from './hazeRegion';
@@ -28,8 +26,8 @@ import { dropSeamCopies } from '../../utils/weather/macroField';
 import { cloudAirOf, drawnCoversOf, rhAtPct } from './cloudWeather';
 import { clamp } from '../../utils/math';
 import { CB_ANVIL_THICK_M, CB_TOP_KM, FILL_DENSITY_SCALE, FRACTUS_ON, FRACTUS_OPTS, LiveScene, LiveSceneArgs, aspectSpacingKm, bruntN, deckTauFromGhi, fillProfileOf, profileOf, rainRoughness, renderGenusFor, smooth01, thermoOf } from './liveSceneBase';
-import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, midHumidityGate, midHumidityKeepAt, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
-import { effectiveAodOf, genusForecastOf } from '../../utils/weather/derivedWeather';
+import { CU_MAX_THICK_M, DNI_SHEET_TAU, DNI_VEIL_TAU, GENUS_LIFE_SCALE, cirrusVeilKnobs, effectiveHighCoverOf, irradianceSignalsOf, midHumidityFloorOf, midHumidityGate, midHumidityKeepAt, midSheetParamsOf, getCachedMacroKnot, getDayPathStats, hazeFromObs, integratedDriftKm, mistLayerOf, toMacroRing } from './liveSceneHaze';
+import { genusForecastOf } from '../../utils/weather/derivedWeather';
 export * from './liveSceneBase';
 export * from './liveSceneHaze';
 
@@ -50,7 +48,7 @@ type C1 = { a: LiveSceneArgs } & ReturnType<typeof observeScene> & { obs: CloudD
 type C2 = C1 & ReturnType<typeof weatherStage>;
 type C3 = C2 & ReturnType<typeof windStage>;
 /** midKeep: 중층 습도 거르기가 관측점 중층 운량에 곱한 비(거시 고리 중층에도 같은 비를 곱함 — macroRingStage) */
-type C4 = C3 & ReturnType<typeof particleStage> & { midKeep: number; cover: ReturnType<typeof drawnCoversOf> };
+type C4 = C3 & ReturnType<typeof particleStage> & { midKeep: number; midFloor: number; irr: ReturnType<typeof irradianceSignalsOf>; cover: ReturnType<typeof drawnCoversOf> };
 type C5 = C4 & ReturnType<typeof flowOptsStage>;
 type C6 = C5 & ReturnType<typeof layerSeedStage>;
 type C7 = C6 & ReturnType<typeof dniStage>;
@@ -290,22 +288,20 @@ function layerSeedStage(c: C5) {
 
 /** 직달일사(DNI) 두께 · 빔 하한 · 두꺼운 상층 승격 · 응결고도 · 산 위 구름 속 판정. */
 function dniStage(c: C6) {
-  const { a, sunAltDeg, metarOv, obs, macro, forecast, W, thermo, air, groundKm } = c;
+  const { sunAltDeg, metarOv, obs, macro, forecast, thermo, air, groundKm } = c;
   /**
    * §158 직달일사(DNI)가 말하는 구름 두께. 운량 규칙은 상층 100 % 를 얇은 권운으로, 중층을 고적운으로 그리는데 DNI 가 맑은 날의 5 % 아래면
    * (해가 가려짐) 그 층은 두꺼운 **시트**입니다 — 상층 ci → cs(소광을 τ 에 맞춤), 중층 ac → as. 10/24 서울 "상층 100 %·DNI 29 W/m²"
    * 가 맑게 그려진 일에서. 하네스로 잰 cs 소광 ↔ 아래에서 본 불투명도: τ_render ≈ 57 × densityScale(1000 m 층) → densityScale = τ/57.
    */
   // §160 관측 덮어쓰기 2 — 위성 관측 DNI 가 그 시각에 있으면 예보 DNI 대신(관측 없는 시각·밤·미래는 예보).
-  const dniPick = pickDni(obs);
-  const effAodForDni = effectiveAodOf(obs);
-  const dniConf = dniSunConfidence(sunAltDeg);
-  const tauDni = dniConf > 0.01 ? cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, effAodForDni) : null;
+  const { dniPick, effAodForDni, dniConf, tauDni, diffuseFrac } = c.irr;
   // 2026-12-03 일사 보정: 땅에 닿은 직달(DNI/맑은 날 DNI = e^−τ_DNI)은 해 쪽 광선이 모든 높이를 지나온 값이므로, 어느 층 꼭대기에 닿는 빔도 이보다 작을 수 없음.
   //   단, METAR 관측이 저·중층을 짙은 흐림으로 덮어쓴 상태에서 예보(비위성) DNI 는 구 예보의 맑은 직달일 수 있으므로 관측 운량에 따라 연속 감쇠합니다.
   if (tauDni != null) {
     const obsBlockW = metarOv && dniPick.source !== 'sat' ? smooth01(Math.max(obs.low ?? 0, obs.mid ?? 0), 75, 94) : 0;
-    const tDni = Math.exp(-Math.max(0, tauDni)) * (1 - obsBlockW) * dniConf;
+    const tDiffCap = diffuseFrac != null ? clamp((1 - diffuseFrac) / 0.78, 0, 1) : 1;
+    const tDni = Math.min(Math.exp(-Math.max(0, tauDni)), tDiffCap) * (1 - obsBlockW) * dniConf;
     const bt = macro.beamTransmittance;
     bt.low = Math.max(bt.low, tDni); bt.mid = Math.max(bt.mid, tDni); bt.high = Math.max(bt.high, tDni);
   }
@@ -326,7 +322,7 @@ function dniStage(c: C6) {
     return t * t * (3 - 2 * t);
   };
   const q05 = (x: number) => Math.round(x * 20) / 20;
-  return { dniPick, effAodForDni, dniConf, tauDni, thickVeil, promoteHigh, promoteMid, lclKm, inMountainCloud, smoothStep01, q05 };
+  return { dniPick, effAodForDni, dniConf, tauDni, diffuseFrac, thickVeil, promoteHigh, promoteMid, lclKm, inMountainCloud, smoothStep01, q05 };
 }
 
 /** 저층 레이어(cb 모루 · cg · 층적운/적운/층운 연속 보간). */
@@ -470,73 +466,25 @@ function deckThickStage(c: C8) {
 
 /** 중층 레이어(ac ↔ as 연속 보간). */
 function midLayerStage(c: C9) {
-  const { a, obs, forecast, renderForecast, pStateMid, flowOpts, layers, farOnlyLayer, dniConf, tauDni, promoteHigh, promoteMid, cover, smoothStep01, q05, midThicknessM } = c;
+  const { a, obs, air, forecast, renderForecast, pStateMid, flowOpts, layers, farOnlyLayer, dniConf, tauDni, diffuseFrac, promoteHigh, promoteMid, cover, midThicknessM } = c;
   if (obs.mid > 0) {
     const centerKm = obs.layerAltMidKm ?? FALLBACK_ALT_KM.mid;
     const midGenus = (promoteMid ? 'as' : renderGenusFor(forecast.mid ?? renderForecast.mid ?? 'ac')) ?? 'ac';
     const baseKm = Math.max(a.heightM / 1000 + 0.5, 2.2, forecast.midBaseKm ?? (centerKm - 0.3));
-    // ── 확장 2: 중층 고적운(ac) ↔ 고층운(as) 전환 경계의 연속 형태·광학 블렌딩 ──
-    const highClearW = promoteHigh ? 1 - smoothStep01(obs.high, 80, 98) : 1;
-    const tauMidW = tauDni != null ? smoothStep01(tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW * dniConf : 0;
-    const coverMidW = smoothStep01(obs.mid, 45, 92);
-    const totalMidW = smoothStep01(obs.total ?? obs.mid, 65, 98);
-    const iceMidW = clamp(pStateMid.snowFlakeFrac * 0.85 + pStateMid.iceCrystalFrac * 0.45, 0, 1);
-    const midSheetW = clamp(
-      midGenus === 'as'
-        ? Math.max(0.65, 0.55 * coverMidW + 0.45 * Math.max(tauMidW, iceMidW))
-        : coverMidW * (0.35 + 0.40 * totalMidW + 0.25 * Math.max(tauMidW, iceMidW)),
-      0,
-      1,
-    );
-    const lerpMid = (vAc: number, vAs: number) => vAc + (vAs - vAc) * midSheetW;
-    const midTop = q05(lerpMid(GENUS.ac.top, GENUS.as.top));
-    const midFlowTop = q05(lerpMid(GENUS_FLOW.ac?.flowTop ?? 1.5, 2.8));
-    const baseMidEdge = lerpMid(GENUS.ac.edge, GENUS.as.edge);
-    const midEdge = q05(baseMidEdge * pStateMid.edgeScale);
-    const midAO = q05(lerpMid(GENUS.ac.ao, GENUS.as.ao) * pStateMid.aoScale);
-    const midCover = cover.mid;
-    const midSatClose = smoothStep01(midCover, 0.55, 0.96);
-    const midThru = q05(clamp((midGenus === 'as' ? lerpMid(0.35, 1) : midSatClose * 0.75) + pStateMid.thruBoost * 0.35 * midSatClose, 0, 1));
-    const midDensPow = q05(lerpMid(GENUS_FLOW.ac?.densPow ?? 0.72, 0.55));
-    const midCarve = q05(lerpMid(GENUS_FLOW.ac?.flowCarve ?? 1.15, 0.55) * Math.max(0.75, pStateMid.carveScale));
-    const midWisp = q05(clamp(lerpMid(GENUS_FLOW.ac?.flowWisp ?? 0.68, 0.52) + pStateMid.wispBoost, 0, 1));
-    const midTilt = q05(lerpMid(GENUS_FLOW.ac?.flowTilt ?? 0.2, 0.25) + pStateMid.tiltBoost);
-    const midFlowFloor = q05(clamp(midSatClose * (0.16 + 0.22 * midSheetW) + pStateMid.satFloor * midSatClose, 0, 0.40));
-    // 단일 기압면일 때도 중층 운량·고층운 전이 비중(midSheetW)에 비례해 물리 두께를 연속 보간하되,
-    // 700-600 hPa 성긴 기압면 간격(~1.4km)이 세포형 고적운(ac, 폭 350m)을 1407m 수직 굴뚝으로 늘리지 않도록 midSheetW 비례 상한(480~1600m)을 적용합니다.
-    const midCapM = Math.round((480 + 1120 * midSheetW) / 25) * 25;
-    const effMidThickM = midThicknessM != null
-      ? Math.min(midThicknessM, midCapM)
-      : Math.min(midCapM, Math.round((380 + 220 * smoothStep01(obs.mid, 35, 85) + 320 * midSheetW) / 25) * 25);
+    const { effMidThickM, opts } = midSheetParamsOf({
+      obs, midGenus: midGenus === 'as' ? 'as' : 'ac', midCover: cover.mid, pStateMid, convection: air.convection,
+      promoteHigh, dniConf, tauDni, diffuseFrac, midThicknessM,
+    });
     const midSpacingKm = aspectSpacingKm('ac', effMidThickM);
-
     layers.push({
       genus: midGenus,
-      cover: midCover,
+      cover: cover.mid,
       baseKm,
       thicknessM: effMidThickM,
       band: 'mid',
-      opts: {
-        ...flowOpts('mid'),
-        tileGenus: 'ac',
-        flowFloor: midFlowFloor,
-        top: midTop,
-        flowTop: midFlowTop,
-        edge: midEdge,
-        flowEdge: midEdge,
-        ao: midAO,
-        thru: midThru,
-        densPow: midDensPow,
-        flowCarve: midCarve,
-        flowWisp: midWisp,
-        flowTilt: midTilt,
-        powderWeight: pStateMid.powderScale,
-        haloWeight: Math.round(pStateMid.iceCrystalFrac * 0.35 * pStateMid.haloScale * 20) / 20,
-        ...(midSpacingKm != null ? { spacingKm: midSpacingKm } : {}),
-      },
+      opts: { ...flowOpts('mid'), tileGenus: 'ac', ...opts, ...(midSpacingKm != null ? { spacingKm: midSpacingKm } : {}) },
     });
   } else layers.push(farOnlyLayer('mid') ?? { genus: null, cover: 0, baseKm: FALLBACK_ALT_KM.mid, band: 'mid' });
-
 }
 
 /** 상층 레이어(권운 · 권층운 · 베일). */
@@ -796,7 +744,7 @@ function macroRingStage(c: C15) {
       if (spatialThermo) {
         const rad = ((q.azimuthOffset ?? 0) * Math.PI) / 180;
         const st = sampleSpatialThermoAt(spatialThermo, d * Math.sin(rad), d * Math.cos(rad));
-        keep = midHumidityKeepAt(st.rhMidPct, st.tMidC, gainMid, d);
+        keep = midHumidityKeepAt(st.rhMidPct, st.tMidC, gainMid, d, c.midFloor);
       } else if (midKeep < 0.999) {
         keep = 1 - Math.exp(-0.5 * (d / 60) ** 2) * (1 - midKeep);
       }
@@ -820,10 +768,12 @@ function buildLiveSceneImpl(a: LiveSceneArgs): LiveScene {
   const c1: C1 = { a, ...o0, obs: o0.obs };
   const c2: C2 = { ...c1, ...weatherStage(c1) };
   const c3: C3 = { ...c2, ...windStage(c2) };
-  const p4 = particleStage(c3), obsGated = midHumidityGate(c3.obs, p4.thermo, c3.assimilation?.kalmanGain.mid ?? 0);
+  const irr = irradianceSignalsOf(c3.obs, c3.sunAltDeg);
+  const midFloor = midHumidityFloorOf(c3.obs, irr.tauDni, irr.diffuseFrac, c3.sunAltDeg);
+  const p4 = particleStage(c3), obsGated = midHumidityGate(c3.obs, p4.thermo, c3.assimilation?.kalmanGain.mid ?? 0, midFloor);
   const midKeep = (c3.obs.mid ?? 0) > 0 ? clamp((obsGated.mid ?? 0) / (c3.obs.mid ?? 1), 0, 1) : 1;
   const cover = drawnCoversOf(c3.obs, effectiveHighCoverOf(c3.obs, Math.hypot(c3.Wpat.high[0], c3.Wpat.high[1])), midKeep);
-  const c4: C4 = { ...c3, ...p4, obs: obsGated, midKeep, cover };
+  const c4: C4 = { ...c3, ...p4, obs: obsGated, midKeep, midFloor, irr, cover };
   const c5: C5 = { ...c4, ...flowOptsStage(c4) };
   const c6: C6 = { ...c5, ...layerSeedStage(c5) };
   const c7: C7 = { ...c6, ...dniStage(c6) };

@@ -32,6 +32,15 @@ const ok = (c, m) => { if (c) { pass++; console.log('  PASS: ' + m); } else { fa
   let mono = true, prev = -1;
   for (const d of [600, 400, 200, 100, 50, 25, 10]) { const v = D.cloudOpticalDepthFromDni(d, 38); if (v < prev) mono = false; prev = v; }
   ok(mono, 'DNI 가 줄수록 τ 증가');
+  console.log('[4] 출처별 AOD · 확산비');
+  ok(D.aodForDniSource('fc', 0.325) === D.DNI_BACKGROUND_AOD && D.aodForDniSource('sat', 0.325) === 0.325, '예보는 배경 AOD, 위성은 effAod');
+  const tSuwon = D.cloudOpticalDepthFromDni(383, 24.7, D.aodForDniSource('fc', 0.325));
+  ok(tSuwon != null && tSuwon > 0.25 && tSuwon < 0.45, `수원 12/31 예보 DNI 383 @24.7° → τ ${tSuwon?.toFixed(3)}`);
+  const dSuwon = D.diffuseFractionFromIrradiance(383, 290, 24.7);
+  ok(dSuwon != null && dSuwon > 0.42 && dSuwon < 0.48, `수원 12/31 확산비 → ${dSuwon?.toFixed(3)}`);
+  const dClear = D.diffuseFractionFromIrradiance(700, 380, 25);
+  ok(dClear != null && dClear < 0.25, `맑은 날 확산비 → ${dClear?.toFixed(3)} < 0.25`);
+  ok(D.diffuseFractionFromIrradiance(300, 200, 4) === null && D.diffuseFractionFromIrradiance(5, 10, 25) === null, '저고도·저GHI → null');
   console.log(`\n${pass}/${pass + fail} 통과`);
   fs.rmSync(outDir, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);

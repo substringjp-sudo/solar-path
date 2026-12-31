@@ -100,7 +100,9 @@ export const OPTICS_RATIOS = {
     /** Multiple-scattering boost at high optical depth. */
     msBoostHi: 0.38,
     /** Multiple-scattering boost under cloud shadow. */
-    msBoostShade: 0.175,
+    msBoostShade: 0.21,
+    /** Multiple-scattering boost under cloud shadow at high aerosol optical depth. */
+    msBoostShadeHi: 0.29,
     /** Soft transition fraction at haze layer boundaries. */
     layerSoftFrac: 0.12,
   },

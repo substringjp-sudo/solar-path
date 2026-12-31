@@ -1,11 +1,14 @@
 /** liveScene.ts 분할 조각 — 계산 그대로, 파일만 나눔. */
 import { snowFractionOf } from '../../utils/weather/precipPhase';
 import { getForecastWeather, type CloudData, type CloudPathData } from '../../utils/weather/weather';
-import { type GenusKey } from './cloudGenus';
+import { GENUS, type GenusKey } from './cloudGenus';
+import { GENUS_FLOW } from './cloudFlow';
 import { aerosolOpticsFromObs, hazeLayerRh } from '../../utils/weather/sunVisibility';
-import { cloudOpticalDepthFromDni, dniSunConfidence } from '../../utils/weather/dniOpticalDepth';
+import { aodForDniSource, cloudOpticalDepthFromDni, diffuseFractionFromIrradiance, dniSunConfidence } from '../../utils/weather/dniOpticalDepth';
+import { pickDni } from '../../utils/weather/satelliteIrradiance';
+import { effectiveAodOf } from '../../utils/weather/derivedWeather';
 import type { HazeInput } from './hazeTypes';
-import { thermoAt, type ThermoInput } from './cloudPhysics';
+import { thermoAt, type ParticleCloudState, type ThermoInput } from './cloudPhysics';
 import { LAYER_BAND_KM } from '../../utils/weather/cloudProfile';
 import { dropSeamCopies } from '../../utils/weather/macroField';
 import { clamp } from '../../utils/math';
@@ -70,7 +73,7 @@ export function mistLayerOf(
   if (topM == null) return null;
   const op = aerosolOpticsFromObs(obs, 0, groundM), fogTau = op?.fog?.tau ?? 0; // 땅 안개층이 맡은 몫은 막에서 뺌(직달 감소는 effAod 로, 과잉 AOD 는 아래에서)
   const effAod = op?.aod ?? obs.aod550;
-  const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, effAod);
+  const tauSlant = cloudOpticalDepthFromDni(dni, sunAltDeg, aodForDniSource(dniSource, effAod));
   const sunriseDniW = dniSource === 'sat' ? 1 : smooth01(sunAltDeg, 7.5, 13.5);
   const dniTau = tauSlant != null ? Math.min(6, tauSlant * Math.sin((sunAltDeg * Math.PI) / 180)) : 0;
   // 해가 낮아지거나 진 뒤(sunAltDeg < 13.5° 또는 밤)에는 DNI 만으로 안개 두께를 잴 수 없으므로,
@@ -422,7 +425,87 @@ export function effectiveHighCoverOf(q: CloudData, fallbackWindHighKmh = 0): num
  * 임의 지점의 중층 상대습도(%)·기온(°C)으로 Sundqvist 운량 유지율(0~1)을 계산합니다.
  * 공간 열역학장(`SpatialThermoField`)의 각 격자/고리 지점마다 독립적으로 중층 습도 게이트를 적용하기 위해 분리했습니다.
  */
-export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: number, distKm = 0): number {
+/** 직달·전천일사 신호 묶음(출처별 AOD 보정 + 확산광 비율). */
+export function irradianceSignalsOf(obs: CloudData, sunAltDeg: number) {
+  const dniPick = pickDni(obs);
+  const effAodForDni = effectiveAodOf(obs);
+  const dniConf = dniSunConfidence(sunAltDeg);
+  const tauDni = dniConf > 0.01 ? cloudOpticalDepthFromDni(dniPick.dni, sunAltDeg, aodForDniSource(dniPick.source, effAodForDni)) : null;
+  const ghi = dniPick.source === 'sat' ? obs.satShortwaveRadiation : dniPick.source === 'fc' ? obs.shortwaveRadiation : undefined;
+  const diffuseFrac = dniConf > 0.01 ? diffuseFractionFromIrradiance(dniPick.dni, ghi, sunAltDeg) : null;
+  return { dniPick, effAodForDni, dniConf, tauDni, diffuseFrac };
+}
+
+/** 앙상블 합의 중층 흐림(WMO=3·고총운량·저spread) + 일사 감쇠 시 midHumidityGate 최소 유지율(0~0.92). */
+export function midHumidityFloorOf(obs: CloudData, tauDni: number | null, diffuseFrac: number | null, sunAltDeg: number): number {
+  const mid = obs.mid ?? 0;
+  if (mid < 45) return 0;
+  const midW = smooth01(mid, 45, 72);
+  const totalW = smooth01(obs.total ?? mid, 60, 82);
+  const wmoW = obs.weatherCode === 3 ? 0.8 : 0;
+  const ensW = obs.spreadMid != null && Number.isFinite(obs.spreadMid) ? 1 - smooth01(obs.spreadMid, 6, 18) : 0.35;
+  const dniConf = dniSunConfidence(sunAltDeg);
+  let radScale = 0.72;
+  if (dniConf > 0.2 && (tauDni != null || diffuseFrac != null)) {
+    const tauW = tauDni != null ? smooth01(tauDni, 0.12, 0.50) : 0;
+    const diffW = diffuseFrac != null ? smooth01(diffuseFrac, 0.24, 0.46) : 0;
+    radScale = 0.15 + 0.85 * Math.max(tauW, diffW);
+  }
+  return clamp(0.92 * midW * Math.max(totalW, wmoW) * (0.35 + 0.65 * ensW) * radScale, 0, 0.92);
+}
+
+/** 중층 고적운(ac) ↔ 고층운(as) 연속 시트 블렌딩(확산비·안정 흐림·세포 감쇠 cellScale 포함). */
+export function midSheetParamsOf(a: {
+  obs: CloudData; midGenus: 'ac' | 'as'; midCover: number; pStateMid: ParticleCloudState;
+  convection: number; promoteHigh: boolean; dniConf: number; tauDni: number | null; diffuseFrac: number | null; midThicknessM?: number;
+}) {
+  const q05 = (x: number) => Math.round(x * 20) / 20;
+  const highClearW = a.promoteHigh ? 1 - smooth01(a.obs.high, 80, 98) : 1;
+  const tauMidW = a.tauDni != null ? smooth01(a.tauDni, 1.2, DNI_SHEET_TAU + 0.4) * highClearW * a.dniConf : 0;
+  const diffMidW = a.diffuseFrac != null ? smooth01(a.diffuseFrac, 0.30, 0.62) * highClearW * a.dniConf : 0;
+  const stableOvercastW = smooth01(a.obs.total ?? a.obs.mid, 65, 88) * (1 - clamp(a.convection, 0, 1)) * (a.obs.weatherCode === 3 ? 1 : 0.6);
+  const coverMidW = smooth01(a.obs.mid, 42, 75);
+  const totalMidW = smooth01(a.obs.total ?? a.obs.mid, 62, 90);
+  const iceMidW = clamp(a.pStateMid.snowFlakeFrac * 0.85 + a.pStateMid.iceCrystalFrac * 0.45, 0, 1);
+  const veilDrive = Math.max(tauMidW, iceMidW, diffMidW, 0.85 * stableOvercastW);
+  const midSheetW = clamp(
+    a.midGenus === 'as'
+      ? Math.max(0.65, 0.55 * coverMidW + 0.45 * veilDrive)
+      : coverMidW * (0.30 + 0.30 * totalMidW + 0.40 * veilDrive) + 0.35 * coverMidW * stableOvercastW * Math.max(diffMidW, 0.5),
+    0,
+    1,
+  );
+  const lerpMid = (vAc: number, vAs: number) => vAc + (vAs - vAc) * midSheetW;
+  const midEdge = q05(lerpMid(GENUS.ac.edge, GENUS.as.edge) * a.pStateMid.edgeScale);
+  const midSatClose = smooth01(a.midCover, 0.55, 0.96);
+  const midVeilClose = smooth01(a.midCover, 0.45, 0.70);
+  // 단일 기압면일 때도 midSheetW 비례 상한(480~1600m)을 적용해 성긴 면 간격이 세포형 ac를 수직 굴뚝으로 늘리지 않게 함.
+  const midCapM = Math.round((480 + 1120 * midSheetW) / 25) * 25;
+  const effMidThickM = a.midThicknessM != null
+    ? Math.min(a.midThicknessM, midCapM)
+    : Math.min(midCapM, Math.round((380 + 220 * smooth01(a.obs.mid, 35, 85) + 320 * midSheetW) / 25) * 25);
+  return {
+    effMidThickM,
+    opts: {
+      flowFloor: q05(clamp(midSatClose * (0.16 + 0.24 * midSheetW) + midSheetW * midVeilClose * 0.32 + a.pStateMid.satFloor * midSatClose, 0, 0.42)),
+      top: q05(lerpMid(GENUS.ac.top, GENUS.as.top)),
+      flowTop: q05(lerpMid(GENUS_FLOW.ac?.flowTop ?? 1.5, 2.8)),
+      edge: midEdge,
+      flowEdge: midEdge,
+      ao: q05(lerpMid(GENUS.ac.ao, GENUS.as.ao) * a.pStateMid.aoScale),
+      thru: q05(clamp((a.midGenus === 'as' ? lerpMid(0.35, 1) : Math.max(midSatClose * 0.75, midSheetW * 0.85)) + a.pStateMid.thruBoost * 0.35 * midSatClose, 0, 1)),
+      densPow: q05(lerpMid(GENUS_FLOW.ac?.densPow ?? 0.72, 0.55)),
+      flowCarve: q05(lerpMid(GENUS_FLOW.ac?.flowCarve ?? 1.15, 0.38) * Math.max(0.75, a.pStateMid.carveScale)),
+      flowWisp: q05(clamp(lerpMid(GENUS_FLOW.ac?.flowWisp ?? 0.68, 0.52) + a.pStateMid.wispBoost, 0, 1)),
+      flowTilt: q05(lerpMid(GENUS_FLOW.ac?.flowTilt ?? 0.2, 0.25) + a.pStateMid.tiltBoost),
+      cellScale: q05(1 - midSheetW),
+      powderWeight: a.pStateMid.powderScale,
+      haloWeight: Math.round(a.pStateMid.iceCrystalFrac * 0.35 * a.pStateMid.haloScale * 20) / 20,
+    },
+  };
+}
+
+export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: number, distKm = 0, floor = 0): number {
   if (!Number.isFinite(rhMidPct)) return 1;
   const esW = (t: number) => Math.exp((17.62 * t) / (243.12 + t));
   const esI = (t: number) => Math.exp((22.46 * t) / (272.62 + t));
@@ -430,14 +513,14 @@ export function midHumidityKeepAt(rhMidPct: number, tMidC: number, gainMid: numb
   const rhEff = (rhMidPct / 100) * (t < 0 ? esW(t) / esI(t) : 1);
   const support = 1 - Math.sqrt(clamp((1 - Math.min(1, rhEff)) / (1 - OPTICS_RATIOS.weather.midRhCrit), 0, 1));
   const k = clamp(gainMid, 0, 1);
-  const localKeep = k + (1 - k) * support;
+  const localKeep = Math.max(clamp(floor, 0, 1), k + (1 - k) * support);
   // 원거리(80~260 km)로 갈수록 9점 700/500 hPa 성긴 열역학장만으로 NWP 중층 구름대를 단정해 삭제하지 않도록 유지율을 1로 완화합니다.
   if (distKm <= 80) return localKeep;
   const farRelax = smooth01(distKm, 80, 260);
   return localKeep + (1 - localKeep) * farRelax;
 }
 
-export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: number): CloudData {
+export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: number, floor = 0): CloudData {
   const mid = obs.mid ?? 0;
   const rl = (thermo.rhLevels ?? []).filter(q => Number.isFinite(q.zM) && Number.isFinite(q.rhPct)
     && q.zM >= LAYER_BAND_KM.lowTop * 1000 && q.zM <= LAYER_BAND_KM.midTop * 1000);
@@ -445,7 +528,7 @@ export function midHumidityGate(obs: CloudData, thermo: ThermoInput, gainMid: nu
   let bestKeep = 0;
   for (const q of rl) {
     const t = thermoAt(q.zM, thermo).tC;
-    const keep = midHumidityKeepAt(q.rhPct, t, gainMid);
+    const keep = midHumidityKeepAt(q.rhPct, t, gainMid, 0, floor);
     if (keep > bestKeep) bestKeep = keep;
   }
   return bestKeep >= 0.999 ? obs : { ...obs, mid: mid * bestKeep };

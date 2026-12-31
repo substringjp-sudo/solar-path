@@ -50,3 +50,26 @@ export function cloudOpticalDepthFromDni(dniWm2: number | undefined | null, sunA
   if (T < DNI_FLOOR_T) return DNI_TAU_SATURATED;
   return Math.min(DNI_TAU_SATURATED, -Math.log(T));
 }
+
+/**
+ * 출처별 clearSkyDni 기준 AOD: 위성('sat')은 실제 에어로졸이 반영된 관측치이므로 effAod 를 쓰고,
+ * 예보('fc')는 기후값 에어로졸 기준이므로 실시간 CAMS AOD 를 이중 차감하지 않고 배경값(DNI_BACKGROUND_AOD)을 씁니다.
+ */
+export function aodForDniSource(source: 'sat' | 'fc' | null | undefined, effAod?: number): number | undefined {
+  return source === 'sat' ? effAod : DNI_BACKGROUND_AOD;
+}
+
+/**
+ * 직달일사(DNI)와 전천일사(GHI)로부터 확산광 비율 DHI/GHI = 1 − (DNI·sin α)/GHI 를 구합니다.
+ * 해 고도 6° 이하 또는 GHI 25 W/m² 미만이면 null.
+ */
+export function diffuseFractionFromIrradiance(
+  dniWm2: number | undefined | null,
+  ghiWm2: number | undefined | null,
+  sunAltDeg: number,
+): number | null {
+  if (dniWm2 == null || ghiWm2 == null || !Number.isFinite(dniWm2) || !Number.isFinite(ghiWm2)) return null;
+  if (!(sunAltDeg > 6) || !(ghiWm2 >= 25)) return null;
+  const sinAlt = Math.sin((sunAltDeg * Math.PI) / 180);
+  return Math.max(0, Math.min(1, 1 - (Math.max(0, dniWm2) * sinAlt) / ghiWm2));
+}
