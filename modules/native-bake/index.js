@@ -27,6 +27,7 @@ exports.nativeGunzipAsync = nativeGunzipAsync;
 exports.nativeBuildBuildings = nativeBuildBuildings;
 exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
 exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
+exports.nativeBuildRoads = nativeBuildRoads;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -614,6 +615,13 @@ async function nativeBuildDeckMesh(pack) {
 async function nativeBuildBakedBuildings(input) {
     const b = await getBackendAsync();
     return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings(v), input) : null;
+}
+async function nativeBuildRoads(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildRoads !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.buildRoads(v), pack());
+    return res?.byteLength ? res : null;
 }
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();

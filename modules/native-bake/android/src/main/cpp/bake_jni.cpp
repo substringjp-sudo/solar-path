@@ -80,6 +80,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "building_bake.h"
 #include "deck_mesh_bake.h"
 #include "baked_buildings.h"
+#include "road_mesh_bake.h"
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
@@ -294,6 +295,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBakedBuildings(JNIEnv* e
   std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
   env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
   const auto packed = bake::buildBakedBuildings(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 도로 메시 · 도로 지도(road_mesh_bake.h). 입력 = roadMeshNative.ts
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildRoads(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildRoads(in.data(), in.size());
   if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;

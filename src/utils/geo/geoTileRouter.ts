@@ -183,7 +183,8 @@ export type GeoTileKind =
   | 'bldmesh'
   | 'landmarks'
   | 'signals'
-  | 'roads';
+  | 'roads'
+  | 'roads-pack';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -196,6 +197,8 @@ export interface GeoTileLayerEntry {
   maxZoom: number;
   version?: string;
   priority?: number;
+  /** 다시 싼 층(roads-pack)만: 바탕이 된 도로 파일 이름. 도로를 새로 구웠는데 이 층이 옛것이면 쓰지 않습니다 */
+  source?: string;
 }
 
 export interface GeoTileManifest {
@@ -291,13 +294,14 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
               l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
               l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' || l.kind === 'far-lod' || l.kind === 'bldmesh' ||
-              l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads'
+              l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads' || l.kind === 'roads-pack'
             ) &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
           ))
           .map((l) => ({ ...l, url: resolveEntryUrl(l.url, url) }))
+          .filter((l, _, all) => l.kind !== 'roads-pack' || all.some((r) => r.kind === 'roads' && r.url.split('/').pop() === l.source))
           .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)),
       };
       cachedManifest = normalized;
@@ -637,7 +641,7 @@ export async function fetchCustomSignalsTile(
   return fetchFromArchive('signals', z, x, y, signal);
 }
 
-/** 등록된 사전 베이킹 위상 도로망(RDN1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 없거나 실패 시 `null`. */
+/** 등록된 사전 베이킹 위상 도로망(RDN1, 다시 싼 층이 있으면 RDC1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 푸는 곳: `decodeRoadTile`. 없거나 실패 시 `null`. */
 export async function fetchCustomRoadsTile(
   z: number,
   x: number,
@@ -647,7 +651,7 @@ export async function fetchCustomRoadsTile(
   const key = `${z}/${x}/${y}`;
   const hit = roadTiles.get(key);
   if (hit) { roadTiles.delete(key); roadTiles.set(key, hit); return hit; }
-  const bytes = await shareRoadTile(key, signal, (sig) => fetchFromArchive('roads', z, x, y, sig));
+  const bytes = await shareRoadTile(key, signal, async (sig) => (await fetchFromArchive('roads-pack', z, x, y, sig)) ?? fetchFromArchive('roads', z, x, y, sig));
   if (bytes) {
     roadTiles.set(key, bytes);
     if (roadTiles.size > ROAD_TILES_MAX) roadTiles.delete(roadTiles.keys().next().value!);

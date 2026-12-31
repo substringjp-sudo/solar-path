@@ -35,6 +35,7 @@ export interface NativeBakeNative {
   buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildDeckMesh?(inputBytes: Uint8Array): Promise<unknown>;
   buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
+  buildRoads?(inputBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
@@ -695,6 +696,14 @@ export async function nativeBuildDeckMesh(pack: () => Float64Array): Promise<Uin
 export async function nativeBuildBakedBuildings(input: Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings!(v), input) : null;
+}
+
+/** 도로 메시 · 도로 지도(road_mesh_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildRoads(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildRoads !== 'function') return null;
+  const res = await bytesFrom((v) => b.buildRoads!(v), pack());
+  return res?.byteLength ? res : null;
 }
 
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */

@@ -11,12 +11,12 @@ import * as THREE from 'three';
 import { ROAD_GLSL_COLOR } from '../../engine/scene/roadPalette';
 import { splitAtCrossings, type GroundRoadEdge } from './roadGraph';
 import {
-  decodeRdn1Tile,
   isRailClass,
   type Rdn1BridgeStruct,
   type Rdn1PropLineKind,
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
+import { decodeRoadTile } from '../terrain/roadTilePack';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
 import { buildRoadGraphDeckMesh } from './roadGraphMesh';
@@ -240,13 +240,18 @@ class CellGrid {
     for (let k = 1; k < pts.length; k++) {
       const p = pts[k - 1], q = pts[k];
       if (Math.max(p.x, q.x) < -HALF_M || Math.min(p.x, q.x) > HALF_M || Math.max(p.z, q.z) < -HALF_M || Math.min(p.z, q.z) > HALF_M) continue;
-      const n = Math.max(1, Math.ceil(dist(p, q) / 2)), r = Math.ceil(halfM / GRID_M);
+      const n = Math.max(1, Math.ceil(dist(p, q) / 2)), r = Math.ceil(halfM / GRID_M), reach = Math.max(halfM, GRID_M * 0.75), r2 = reach * reach;
       for (let s = 0; s <= n; s++) {
         const x = p.x + ((q.x - p.x) * s) / n, z = p.z + ((q.z - p.z) * s) / n;
         const ci = Math.floor((x + HALF_M) / GRID_M), cj = Math.floor((z + HALF_M) / GRID_M);
-        for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
-          if (i < 0 || j < 0 || i >= N || j >= N) continue;
-          if (Math.hypot((i + 0.5) * GRID_M - HALF_M - x, (j + 0.5) * GRID_M - HALF_M - z) <= Math.max(halfM, GRID_M * 0.75)) this.d[j * N + i] = 1;
+        const i0 = Math.max(0, ci - r), i1 = Math.min(N - 1, ci + r);
+        for (let j = Math.max(0, cj - r), j1 = Math.min(N - 1, cj + r); j <= j1; j++) {
+          const dz = (j + 0.5) * GRID_M - HALF_M - z, left = r2 - dz * dz;
+          for (let i = i0, o = j * N + i0; i <= i1; i++, o++) {
+            if (this.d[o] > 0) continue;
+            const dx = (i + 0.5) * GRID_M - HALF_M - x;
+            if (dx * dx <= left) this.d[o] = 1;
+          }
         }
       }
     }
@@ -851,7 +856,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   // 1단계: 모든 z13 타일에서 RDN1 우선, 없으면 MVT로 폴백해 단일 UnifiedGraphEdge 리스트로 수집합니다.
   await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
     const rdnRaw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const rdn = rdnRaw ? decodeRdn1Tile(rdnRaw) : null;
+    const rdn = rdnRaw ? decodeRoadTile(rdnRaw) : null;
     if (rdn && rdn.globalBaked && rdn.hasZ) {
       for (const e of rdn.edges) {
         if (e.pts.length < 2) continue;
