@@ -27,12 +27,12 @@ const TRANSITION_COOLDOWN_MS = 320;
 
 const GROUND_FREE_RANGE: DialRange = { min: EYE_RANGE.min, max: EYE_PITCH_LOCK_M };
 const GROUND_LOCK_RANGE: DialRange = { min: EYE_PITCH_LOCK_M, max: EYE_RANGE.max };
-const SAT_RANGE: DialRange = { min: 20, max: 200 };
-const SPACE_RANGE: DialRange = { min: 1500, max: 40000 };
+export const SAT_RANGE: DialRange = { min: 20, max: 200 };
+export const SPACE_RANGE: DialRange = { min: 1500, max: 40000 };
 
-type ZoneId = 'ground' | 'lock' | 'satellite' | 'space';
+export type ZoneId = 'ground' | 'lock' | 'satellite' | 'space';
 
-interface RailZone {
+export interface RailZone {
   id: ZoneId;
   tStart: number;
   tEnd: number;
@@ -41,7 +41,7 @@ interface RailZone {
   label: (lang: Language) => string;
 }
 
-const RAIL_ZONES: readonly RailZone[] = [
+export const RAIL_ZONES: readonly RailZone[] = [
   {
     id: 'ground',
     tStart: 0.0,
@@ -91,7 +91,7 @@ function groundEyeToT(eyeM: number): number {
   return T_GROUND_LOCK + valueToT(eyeM, GROUND_LOCK_RANGE) * (T_GROUND_MAX - T_GROUND_LOCK);
 }
 
-function tToGroundEye(t: number): number {
+export function tToGroundEye(t: number): number {
   if (t <= T_GROUND_LOCK) {
     return roundEye(tToValue(t / T_GROUND_LOCK, GROUND_FREE_RANGE));
   }
@@ -99,7 +99,7 @@ function tToGroundEye(t: number): number {
   return roundEye(tToValue(u, GROUND_LOCK_RANGE));
 }
 
-function zoneOfT(t: number): ZoneId {
+export function zoneOfT(t: number): ZoneId {
   if (t < T_GROUND_LOCK) return 'ground';
   if (t <= T_GROUND_MAX) return 'lock';
   if (t <= T_SAT_MAX) return 'satellite';

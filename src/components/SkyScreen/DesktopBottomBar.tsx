@@ -7,10 +7,24 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Aperture, Calendar, ChevronLeft, ChevronRight, Play, SlidersHorizontal, Sun, Sunset, Timer } from '../ui/icons';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { clamp01 } from '../../utils/math';
 import { formatTempHumidity, weatherKind, type WeatherKind, type WeatherObs } from '../../utils/weather/weatherSummary';
-import { EYE_RANGE } from '../../utils/scene/sandboxDials';
+import { tToValue } from '../../utils/scene/sandboxDials';
+import { roundSpaceDist, type ViewStage } from '../../utils/scene/stageDialConfig';
 import { L3 } from '../../utils/ui/i18n';
 import { mono as monoFont } from '../../theme/tokens';
+import {
+  SAT_RANGE,
+  SPACE_RANGE,
+  T_GROUND_LOCK,
+  T_GROUND_MAX,
+  T_MAX,
+  T_SAT_MAX,
+  progressFromState,
+  tToGroundEye,
+} from './AltitudeEdgeRail';
+import { AltitudeRulerPopover, ExposureRulerPopover, ZoomRulerPopover } from './DesktopRulerPopover';
 import { DesktopStepperChip as StepperChip } from './DesktopStepperChip';
 
 type Lang = 'ko' | 'en' | 'ja';
@@ -26,6 +40,9 @@ export interface DesktopBottomBarProps {
   teleX: number;
   eyeH: number;
   exposureEv: number;
+  viewStage?: ViewStage;
+  satAltKm?: number;
+  globeDistKm?: number;
   inspectorOpen: boolean;
   shootOpen: boolean;
   shootSummary: string;
@@ -44,6 +61,11 @@ export interface DesktopBottomBarProps {
   onChangeZoom: (next: number) => void;
   onChangeEyeH: (next: number) => void;
   onChangeExposure: (next: number) => void;
+  onEnterSatellite?: () => void;
+  onEnterSpace?: () => void;
+  onLandToGround?: () => void;
+  onSatelliteDial?: (patch: { altKm?: number }) => void;
+  onGlobeDial?: (patch: { distKm?: number }) => void;
 }
 
 const WEATHER_LABEL: Record<WeatherKind, [string, string, string]> = {
@@ -121,22 +143,114 @@ const TimelineTrack: React.FC<{
   );
 };
 
+const ALT_TRANSITION_COOLDOWN_MS = 320;
 const dragZoom = (start: number, dx: number) => Math.max(0.5, Math.min(20, Math.round(start * Math.pow(1.012, dx) * 100) / 100));
 const wheelZoom = (cur: number, steps: number) => Math.max(0.5, Math.min(20, Math.round(cur * Math.pow(1.14, steps) * 100) / 100));
-const dragEye = (start: number, dx: number) => Math.max(EYE_RANGE.min, Math.min(EYE_RANGE.max, Math.round(start * Math.pow(1.016, dx) * 10) / 10));
-const wheelEye = (cur: number, steps: number) => Math.max(EYE_RANGE.min, Math.min(EYE_RANGE.max, Math.round(cur * Math.pow(1.16, steps) * 10) / 10));
+const dragAltT = (start: number, dx: number) => clamp01(start + dx / 220);
+const wheelAltT = (cur: number, steps: number) => clamp01(cur + steps * 0.035);
 const dragEv = (start: number, dx: number) => Math.max(-3, Math.min(3, Math.round((start + dx * 0.015) * 100) / 100));
 const wheelEv = (cur: number, steps: number) => Math.max(-3, Math.min(3, Math.round((cur + steps * 0.2) * 100) / 100));
 
 export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
   language, tz, timeMs, live, playing, sunriseMs, sunsetMs,
-  teleX, eyeH, exposureEv, inspectorOpen, shootOpen, shootSummary, opticsOpen, opticsSummary, weatherObs,
+  teleX, eyeH, exposureEv, viewStage = 'ground', satAltKm = 20, globeDistKm = 6000,
+  inspectorOpen, shootOpen, shootSummary, opticsOpen, opticsSummary, weatherObs,
   onSlideStart, onPickTime, onSlideEnd, onNow, onTogglePlay,
   onOpenCalendar, onOpenShoot, onOpenOptics, onToggleInspector,
   onChangeZoom, onChangeEyeH, onChangeExposure,
+  onEnterSatellite, onEnterSpace, onLandToGround, onSatelliteDial, onGlobeDial,
 }) => {
   const trackRef = useRef<any>(null);
   const draggingRef = useRef(false);
+  const lastAltTransitionMsRef = useRef(0);
+  const altLockActiveRef = useRef(false);
+
+  const setLockBorder = useCallback((on: boolean) => {
+    if (altLockActiveRef.current === on) return;
+    altLockActiveRef.current = on;
+    useCelestialStore.getState().setAltitudeLockBorder(on);
+  }, []);
+
+  useEffect(() => () => {
+    if (altLockActiveRef.current) {
+      altLockActiveRef.current = false;
+      useCelestialStore.getState().setAltitudeLockBorder(false);
+    }
+  }, []);
+
+  const altT = progressFromState(viewStage, eyeH, satAltKm, globeDistKm);
+
+  const applyAltT = useCallback((nextT: number, forceTransition = false) => {
+    const t = clamp01(nextT);
+    const now = Date.now();
+    const canTransition = forceTransition || now - lastAltTransitionMsRef.current >= ALT_TRANSITION_COOLDOWN_MS;
+    const inLockZone = viewStage === 'ground' && t > T_GROUND_LOCK + 0.004 && t <= T_GROUND_MAX;
+    setLockBorder(inLockZone);
+
+    if (t <= T_GROUND_MAX) {
+      if (viewStage !== 'ground' && canTransition) {
+        lastAltTransitionMsRef.current = now;
+        onLandToGround?.();
+      }
+      onChangeEyeH(tToGroundEye(t));
+      return;
+    }
+
+    if (t <= T_SAT_MAX) {
+      const altKm = Math.round(tToValue((t - T_GROUND_MAX) / (T_SAT_MAX - T_GROUND_MAX), SAT_RANGE));
+      if (viewStage === 'ground') {
+        if (canTransition) {
+          lastAltTransitionMsRef.current = now;
+          onEnterSatellite?.();
+        }
+        return;
+      }
+      if (viewStage === 'space' && canTransition) {
+        lastAltTransitionMsRef.current = now;
+        onEnterSatellite?.();
+      }
+      onSatelliteDial?.({ altKm });
+      return;
+    }
+
+    const distKm = roundSpaceDist(tToValue((t - T_SAT_MAX) / (T_MAX - T_SAT_MAX), SPACE_RANGE));
+    if (viewStage === 'ground' && canTransition) {
+      lastAltTransitionMsRef.current = now;
+      onEnterSatellite?.();
+      onEnterSpace?.();
+      return;
+    }
+    if (viewStage === 'satellite' && canTransition) {
+      lastAltTransitionMsRef.current = now;
+      onEnterSpace?.();
+      return;
+    }
+    if (viewStage === 'space') {
+      onGlobeDial?.({ distKm });
+    }
+  }, [viewStage, onChangeEyeH, onEnterSatellite, onEnterSpace, onLandToGround, onSatelliteDial, onGlobeDial, setLockBorder]);
+
+  const handleAltReset = useCallback(() => {
+    setLockBorder(false);
+    if (viewStage !== 'ground') onLandToGround?.();
+    onChangeEyeH(1.6);
+  }, [viewStage, onLandToGround, onChangeEyeH, setLockBorder]);
+
+  const altChipLabel =
+    viewStage === 'satellite'
+      ? L3(language, '위성', 'SAT', '衛星')
+      : viewStage === 'space'
+        ? L3(language, '우주', 'SPC', '宇宙')
+        : L3(language, '눈높이', 'EYE', '目線');
+
+  const altChipValue =
+    viewStage === 'satellite'
+      ? `${Math.round(satAltKm)}km`
+      : viewStage === 'space'
+        ? globeDistKm >= 10000
+          ? `${(globeDistKm / 1000).toFixed(0)}k km`
+          : `${Math.round(globeDistKm).toLocaleString('en-US')}km`
+        : `${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)}m`;
 
   const dayStart = localDayStartMs(timeMs, tz);
   const frac = Math.max(0, Math.min(1, (timeMs - dayStart) / DAY_MS));
@@ -210,9 +324,43 @@ export const DesktopBottomBar: React.FC<DesktopBottomBarProps> = ({
               </View>
             ) : null}
 
-            <StepperChip label={L3(language, '줌', 'ZOOM', 'ズーム')} valueText={`${teleX.toFixed(1)}×`} value={teleX} onDec={() => onChangeZoom(Math.max(0.5, Math.round((teleX / 1.25) * 10) / 10))} onInc={() => onChangeZoom(Math.min(20, Math.round((teleX * 1.25) * 10) / 10))} onReset={() => onChangeZoom(1)} onScrub={onChangeZoom} computeDrag={dragZoom} computeWheel={wheelZoom} />
-            <StepperChip label={L3(language, '눈높이', 'EYE', '目線')} valueText={`${eyeH >= 10 ? Math.round(eyeH) : eyeH.toFixed(1)}m`} value={eyeH} onDec={() => onChangeEyeH(Math.max(1.6, eyeH <= 10 ? 1.6 : Math.round(eyeH * 0.6)))} onInc={() => onChangeEyeH(Math.min(300, eyeH < 5 ? 10 : Math.round(eyeH * 1.6)))} onReset={() => onChangeEyeH(1.6)} onScrub={onChangeEyeH} computeDrag={dragEye} computeWheel={wheelEye} />
-            <StepperChip label="EV" valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)}`} value={exposureEv} onDec={() => onChangeExposure(Math.max(-3, Math.round((exposureEv - 0.3) * 10) / 10))} onInc={() => onChangeExposure(Math.min(3, Math.round((exposureEv + 0.3) * 10) / 10))} onReset={() => onChangeExposure(0)} onScrub={onChangeExposure} computeDrag={dragEv} computeWheel={wheelEv} />
+            <StepperChip
+              label={L3(language, '줌', 'ZOOM', 'ズーム')}
+              valueText={`${teleX.toFixed(1)}×`}
+              value={teleX}
+              onDec={() => onChangeZoom(Math.max(0.5, Math.round((teleX / 1.25) * 10) / 10))}
+              onInc={() => onChangeZoom(Math.min(20, Math.round((teleX * 1.25) * 10) / 10))}
+              onReset={() => onChangeZoom(1)}
+              onScrub={onChangeZoom}
+              computeDrag={dragZoom}
+              computeWheel={wheelZoom}
+              renderRuler={() => <ZoomRulerPopover teleX={teleX} language={language} />}
+            />
+            <StepperChip
+              label={altChipLabel}
+              valueText={altChipValue}
+              value={altT}
+              onDec={() => applyAltT(altT - 0.06, true)}
+              onInc={() => applyAltT(altT + 0.06, true)}
+              onReset={handleAltReset}
+              onScrub={(nextT) => applyAltT(nextT, false)}
+              onScrubEnd={() => setLockBorder(false)}
+              computeDrag={dragAltT}
+              computeWheel={wheelAltT}
+              renderRuler={() => <AltitudeRulerPopover progressT={altT} language={language} />}
+            />
+            <StepperChip
+              label="EV"
+              valueText={`${exposureEv >= 0 ? '+' : ''}${exposureEv.toFixed(1)}`}
+              value={exposureEv}
+              onDec={() => onChangeExposure(Math.max(-3, Math.round((exposureEv - 0.3) * 10) / 10))}
+              onInc={() => onChangeExposure(Math.min(3, Math.round((exposureEv + 0.3) * 10) / 10))}
+              onReset={() => onChangeExposure(0)}
+              onScrub={onChangeExposure}
+              computeDrag={dragEv}
+              computeWheel={wheelEv}
+              renderRuler={() => <ExposureRulerPopover exposureEv={exposureEv} language={language} />}
+            />
           </View>
 
           <View style={styles.group}>

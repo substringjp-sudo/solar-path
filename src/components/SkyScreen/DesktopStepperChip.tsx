@@ -15,10 +15,14 @@ export interface DesktopStepperChipProps {
   onScrub: (next: number) => void;
   computeDrag: (startVal: number, dxPx: number) => number;
   computeWheel: (currentVal: number, deltaSteps: number) => number;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
+  renderRuler?: (state: { active: boolean; dragging: boolean }) => React.ReactNode;
 }
 
 export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
   label, valueText, value, onDec, onInc, onReset, onScrub, computeDrag, computeWheel,
+  onScrubStart, onScrubEnd, renderRuler,
 }) => {
   const chipRef = useRef<any>(null);
   const decRef = useRef<any>(null);
@@ -37,7 +41,13 @@ export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
   computeDragRef.current = computeDrag;
   const computeWheelRef = useRef(computeWheel);
   computeWheelRef.current = computeWheel;
+  const onScrubStartRef = useRef(onScrubStart);
+  onScrubStartRef.current = onScrubStart;
+  const onScrubEndRef = useRef(onScrubEnd);
+  onScrubEndRef.current = onScrubEnd;
+  const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+  const [wheelActive, setWheelActive] = useState(false);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return undefined;
@@ -50,6 +60,12 @@ export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
       const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
       if (raw === 0) return;
       const steps = Math.max(-2.5, Math.min(2.5, raw / 60));
+      setWheelActive(true);
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
+      wheelTimerRef.current = setTimeout(() => {
+        setWheelActive(false);
+        wheelTimerRef.current = null;
+      }, 1100);
       onScrubRef.current(computeWheelRef.current(valRef.current, steps));
     };
 
@@ -91,6 +107,7 @@ export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
           dragged = true;
           setScrubbing(true);
           document.body.style.cursor = 'ew-resize';
+          onScrubStartRef.current?.();
         }
         if (dragged) {
           onScrubRef.current(computeDragRef.current(startVal, dx));
@@ -112,6 +129,7 @@ export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
         document.body.style.userSelect = prevUserSelect;
         if (dragged) {
           setScrubbing(false);
+          onScrubEndRef.current?.();
         } else if (!cancelled) {
           if (zone === 'dec') onDecRef.current();
           else if (zone === 'inc') onIncRef.current();
@@ -136,32 +154,48 @@ export const DesktopStepperChip: React.FC<DesktopStepperChipProps> = ({
     node.addEventListener('pointerdown', onPointerDown, { passive: false });
     return () => {
       cleanupActiveDrag?.();
+      if (wheelTimerRef.current) {
+        clearTimeout(wheelTimerRef.current);
+        wheelTimerRef.current = null;
+      }
       node.removeEventListener('wheel', onWheel);
       node.removeEventListener('pointerdown', onPointerDown);
     };
   }, []);
 
   const isWeb = Platform.OS === 'web';
+  const rulerActive = scrubbing || wheelActive;
 
   return (
-    <View ref={chipRef} style={[styles.stepper, scrubbing && styles.stepperScrubbing]}>
-      <TouchableOpacity ref={decRef} onPress={isWeb ? undefined : onDec} style={styles.stepBtn} activeOpacity={0.7}>
-        <Text selectable={false} style={styles.stepBtnText}>−</Text>
-      </TouchableOpacity>
-      <View style={styles.stepDragHit}>
-        <TouchableOpacity onPress={isWeb ? undefined : onReset} style={styles.stepValWrap} activeOpacity={0.7}>
-          <Text selectable={false} style={styles.stepLabel}>{label}</Text>
-          <Text selectable={false} style={styles.stepValue}>{valueText}</Text>
+    <View style={[styles.chipHost, rulerActive && styles.chipHostActive]}>
+      {rulerActive && renderRuler ? renderRuler({ active: rulerActive, dragging: scrubbing }) : null}
+      <View ref={chipRef} style={[styles.stepper, scrubbing && styles.stepperScrubbing]}>
+        <TouchableOpacity ref={decRef} onPress={isWeb ? undefined : onDec} style={styles.stepBtn} activeOpacity={0.7}>
+          <Text selectable={false} style={styles.stepBtnText}>−</Text>
+        </TouchableOpacity>
+        <View style={styles.stepDragHit}>
+          <TouchableOpacity onPress={isWeb ? undefined : onReset} style={styles.stepValWrap} activeOpacity={0.7}>
+            <Text selectable={false} style={styles.stepLabel}>{label}</Text>
+            <Text selectable={false} style={styles.stepValue}>{valueText}</Text>
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity ref={incRef} onPress={isWeb ? undefined : onInc} style={styles.stepBtn} activeOpacity={0.7}>
+          <Text selectable={false} style={styles.stepBtnText}>+</Text>
         </TouchableOpacity>
       </View>
-      <TouchableOpacity ref={incRef} onPress={isWeb ? undefined : onInc} style={styles.stepBtn} activeOpacity={0.7}>
-        <Text selectable={false} style={styles.stepBtnText}>+</Text>
-      </TouchableOpacity>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  chipHost: {
+    position: 'relative',
+    overflow: 'visible',
+    zIndex: 1,
+  },
+  chipHostActive: {
+    zIndex: 50,
+  },
   stepper: {
     flexDirection: 'row', alignItems: 'center', height: 30, borderRadius: 8,
     backgroundColor: 'rgba(30, 41, 59, 0.78)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.18)', overflow: 'hidden',

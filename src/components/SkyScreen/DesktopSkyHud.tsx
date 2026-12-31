@@ -159,6 +159,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   eyeHRef.current = eyeH;
 
   const viewStage = useCelestialStore((s) => s.viewStage);
+  const stageTelemetry = useCelestialStore((s) => s.stageTelemetry);
   const inGroundStage = !spaceMode && viewStage === 'ground';
   useDesktopWasdMove(isActive && inGroundStage, shutterMoveDriver, eyeH);
 
@@ -388,6 +389,9 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         teleX={teleX}
         eyeH={eyeH}
         exposureEv={sandboxExposure}
+        viewStage={viewStage}
+        satAltKm={stageTelemetry.satAltKm}
+        globeDistKm={stageTelemetry.globeDistKm}
         inspectorOpen={inspectorOpen}
         shootOpen={inspectorOpen && inspectorTab === 'shoot'}
         shootSummary={shootSummary}
@@ -406,6 +410,14 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         onChangeZoom={setTeleX}
         onChangeEyeH={handleChangeEyeH}
         onChangeExposure={setSandboxExposure}
+        onEnterSatellite={() => sceneRef.current?.enterSpace?.()}
+        onEnterSpace={() => {
+          if (viewStage === 'ground') sceneRef.current?.enterSpace?.();
+          sceneRef.current?.enterSpaceFromSatellite?.();
+        }}
+        onLandToGround={() => sceneRef.current?.landToGround?.()}
+        onSatelliteDial={(patch) => sceneRef.current?.setSatelliteDial?.(patch)}
+        onGlobeDial={(patch) => sceneRef.current?.setGlobeDial?.(patch)}
       />
     </>
   );
