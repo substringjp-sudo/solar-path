@@ -7,8 +7,7 @@
 | 미리 만든 건물 타일 BLT1(2026-12-31): 서울만 시험으로 구움, 서버 업로드 · 배포 전. 폰(새 빌드, NDK 컴파일)과 실제 GPU 에서 모양 · 로딩 시간 확인, 그 뒤 다른 도시 · `update-all.py` 단계 · PLATEAU 있는 곳 로 넓힐지 정하기 | 확인 대기 | [성능](performance.md) |
 | 작은 도로 · 다리 타일 RDC1 과 C++ 도로 메시(2026-12-31): 서울만 시험으로 만듦, 서버 업로드 · 배포 전. 폰(새 빌드, NDK 컴파일)과 실제 GPU 확인, 그 뒤 다른 도시 · `update-all.py` 단계 | 확인 대기 | [성능](performance.md) |
 | 가벼운 벡터 지도 `mvt-lite`(2026-12-31): 서울만 시험으로 만듦, 서버 업로드 · 배포 전. 폰(새 빌드, NDK 컴파일) 확인, 그 뒤 다른 도시 · `update-all.py` 단계 | 확인 대기 | [성능](performance.md) |
-| 웹: 건물 메시 저장이 화면을 4 ~ 5 s 멈춤(2026-12-31 점검, 시부야). `CompressionStream` 은 별도 스레드가 아님 → 싸기 · 압축을 워커로. 미리 구운 건물 타일이 없는 곳 전부 | **먼저** | [성능](performance.md) |
-| 웹: 건물 올리기(`refineNearWalls` · `appendDeckMesh`)가 화면 스레드 1.6 s(시부야) → C++ 별도 스레드. 도쿄 권역 등에 서울식 타일(BLT1 · RDC1 · mvt-lite) 굽기, 먼 지형 PNG 를 작은 바이너리로 | 다음 | [성능](performance.md) |
+| 웹: 건물 올리기(`refineNearWalls` · `appendDeckMesh`)가 화면 스레드 1.6 s(시부야), 저장한 메시 풀기(`unpackBuildingMeshData`)도 JS → C++ 별도 스레드. 메시 저장 · 압축을 옮긴 것(12-31)은 폰 · Android 빌드 미확인. 도쿄 권역 등에 서울식 타일(BLT1 · RDC1 · mvt-lite) 굽기, 먼 지형 PNG 를 작은 바이너리로 | 다음 | [성능](performance.md) |
 | 로딩에서 남은 큰 것(2026-12-31, 서울시청): 받기 = 먼 지형 PNG(AWS 줌 7~9) 3.0 MB, 먼 곳의 온전한 줌 14 타일 약 0.7 MB. 주 스레드 = 시작 때 한 덩어리 0.7 s 는 최대 0.17 s 조각으로 나눔(12-31), 건물을 올릴 때마다 가까운 벽을 잘게 나누는 `refineNearWalls` 합 약 0.2 s 와 GPU 올리기, 약 11 초의 거리 시설물 `setStreetProps` 0.15 s 등이 겹친 0.3 s. 먼 건물 불빛 · 건물 높이 지도는 별도 스레드로 옮김(폰 · Android 빌드 미확인) | 다음 | [성능](performance.md) |
 | 먼 건물 FAR2(2026-12-31): 전 권역 굽기 · 업로드 전(`update-all.py --only kr-cities,jp --steps far2`, 새 목록 종류 `far-lod` — 옛 앱은 무시). 다리 메시 C++ 는 폰 새 빌드(NDK 컴파일) · 속도 · 모양 확인 대기 | 확인 대기 | [성능](performance.md) |
 | 날씨 타일(WX1) 읽기를 끔(2026-12-30): UTC 00~23시만 담고 시간대가 없어 앱 시계가 UTC 가 됐음. 다시 켜려면 관측지 현지 하루를 덮는 시간축(여러 날)과 시간대가 필요. 그동안 Actions `wx1-ingest` 는 계속 돌지만 앱은 안 읽음 | 열림 | [기상 자료](weather-data.md) |

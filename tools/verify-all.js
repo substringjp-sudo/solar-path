@@ -61,6 +61,7 @@ const STEPS = [
   { name: 'road-mesh(C++↔JS)', ...node('tools/precompute/verify-road-mesh.js') },
   { name: 'building-height(C++↔JS)', ...node('tools/precompute/verify-building-height.js') },
   { name: 'far-lights(C++↔JS)', ...node('tools/precompute/verify-far-lights.js') },
+  { name: 'building-pack(C++↔JS)', ...node('tools/precompute/verify-building-pack.js') },
   { name: 'lite-mvt', ...node('tools/precompute/verify-lite-mvt.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },

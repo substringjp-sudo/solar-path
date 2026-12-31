@@ -1494,8 +1494,8 @@ export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.Buffe
   return geo;
 }
 
-import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCodec';
-export { packBuildingMeshData, unpackBuildingMeshData };
+import { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData } from './buildingMeshCodec';
+export { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
   const compressed = await readAuxBinaryCache(`bldmesh_v16_${key}`);
@@ -1507,9 +1507,9 @@ async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData 
 }
 async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): Promise<void> {
   try {
-    const raw = packBuildingMeshData(data);
-    const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v16_${key}`, gz);
+    const raw = await packBuildingMeshDataAsync(data);
+    const gz = (await nativeGzipAsync(raw, true)) ?? (raw.byteLength ? gzipSync(raw) : null);   // 비었으면 워커가 가져간 뒤 실패한 것
+    if (gz) writeAuxBinaryCache(`bldmesh_v16_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -2191,7 +2191,7 @@ async function fetchBuildingMesh(
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0) {
-        // 로딩 직후 packBuildingMeshData 동기 직렬화가 첫 조작을 막지 않도록 충분한 유휴 시점으로 지연
+        // 싸기 · 압축은 별도 스레드지만 자료를 넘기는 복사가 있어, 로딩이 몰린 때를 피해 뒤로 미룸
         setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 4500);
       }
     } else {

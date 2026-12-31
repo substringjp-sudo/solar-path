@@ -150,6 +150,15 @@ function createAdapter(mod) {
                 freeAll(p);
             }
         },
+        packBuildingMesh: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_pack_building_mesh(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         buildFarLights: async (inputBytes) => {
             const p = allocU8(inputBytes);
             try {

@@ -21,6 +21,7 @@ export type WasmWorkerOp =
   | 'buildBakedBuildings'
   | 'buildRoads'
   | 'buildFarLights'
+  | 'packBuildingMesh'
   | 'buildingHeightTex'
   | 'flattenDemPatch'
   | 'horizonProfile'
@@ -143,6 +144,11 @@ function runOp(op, a) {
     case 'buildFarLights': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_far_lights(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'packBuildingMesh': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_pack_building_mesh(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildBuildings': {
@@ -285,6 +291,8 @@ interface PendingJob {
   id: number;
   op: WasmWorkerOp;
   args: unknown[];
+  /** 복사 없이 넘길 버퍼(부른 쪽이 다시 안 쓰는 것만) */
+  give?: ArrayBuffer[];
   resolve: (value: Uint8Array | null) => void;
 }
 
@@ -419,10 +427,10 @@ export class WasmWorkerPool {
     return `wasm-worker-pool(${this.slots.length}/${this.maxWorkers}) ${this.baseInfo}`;
   }
 
-  call(op: WasmWorkerOp, args: unknown[]): Promise<Uint8Array | null> {
+  call(op: WasmWorkerOp, args: unknown[], give?: ArrayBuffer[]): Promise<Uint8Array | null> {
     if (this.disposed) return Promise.resolve(null);
     return new Promise((resolve) => {
-      this.queue.push({ id: this.nextId++, op, args, resolve });
+      this.queue.push({ id: this.nextId++, op, args, give, resolve });
       this.pump();
     });
   }
@@ -436,7 +444,7 @@ export class WasmWorkerPool {
         const job = this.queue.shift()!;
         slot.busy = true;
         slot.current = job;
-        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args });
+        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args }, job.give ?? []);
       }
     }
 

@@ -89,6 +89,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "city_raster_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
+#include "building_pack_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -867,6 +868,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(JNIEnv* env, j
   std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
   env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
   const auto packed = bake::buildFarLights(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 건물 메시를 저장용(BLM2)으로 싸는 정점 조각 하나 (building_pack_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativePackBuildingMesh(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::packBuildingMesh(in.data(), in.size());
   if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;

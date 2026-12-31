@@ -28,6 +28,7 @@ exports.nativeBuildBuildings = nativeBuildBuildings;
 exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
 exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
 exports.nativeBuildRoads = nativeBuildRoads;
+exports.nativePackBuildingMesh = nativePackBuildingMesh;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -545,7 +546,7 @@ async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepKm, sunA
         return null;
     }
 }
-/** 브라우저 내장 압축(별도 스레드). 없는 환경(RN Hermes)이나 실패는 null. */
+/** 웹 압축 · 풀기 — 설명은 index.ts. 이 사본은 Node 도구용이라 워커(zipWorker.ts) 없이 바로 합니다. */
 async function pipeThroughStream(kind, bytes) {
     const Ctor = kind === 'gzip' ? globalThis.CompressionStream : globalThis.DecompressionStream;
     if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined')
@@ -591,6 +592,14 @@ async function nativeGunzipAsync(gzBytes) {
     catch {
         return null;
     }
+}
+/** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+async function nativePackBuildingMesh(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.packBuildingMesh !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.packBuildingMesh(v), pack());
+    return res?.byteLength ? res : null;
 }
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
 async function bytesFrom(call, input) {

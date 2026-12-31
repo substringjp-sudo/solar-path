@@ -285,6 +285,15 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - **수치**(헤드리스 웹, 서울시청, 두 번씩): 이 일이 화면 스레드를 쓴 시간 399 · 386 → 141 · 150 ms(남은 것 = 채우는 시가지 약 95, 가로등 다리 찾기 약 50). 전체 멈춤 합은 4.7 · 4.1 → 4.1 · 3.9 s 로 재는 오차와 비슷함.
 - **같은지**: 불빛 36만 · 윤곽 3만 개에서 다른 값 2개(최대 6e-8, sin 의 마지막 자리). 검사: `node tools/precompute/verify-far-lights.js`(verify 의 `far-lights`).
 
+### 건물 메시 저장 · 압축을 별도 스레드로(2026-12-31, 모든 지역)
+다음에 빨리 열려고 건물 메시를 저장하는 일(싸기 → gzip)이 화면을 4 ~ 5 s 멈추던 것을 옮김.
+- **싸기**: `building_pack_bake.h`(C++, 웹 워커 · Android) ← `buildingMeshCodec.ts` packBuildingMeshDataAsync. 정점 13만 개씩 조각으로 두 번(폭 재기 → 싸기) 넘김 — 시부야 메시는 약 700만 정점이라 통째로 넘기면 수백 MB 가 한꺼번에 듦. 핵이 없거나 실패하면 예전 JS.
+- **압축 · 풀기**: 웹은 전용 워커 `modules/native-bake/zipWorker.ts`(64 KB 이상, 압축 · 풀기 워커 따로, 굽기 워커와도 따로). `nativeGzipAsync` · `nativeGunzipAsync` 를 쓰는 모든 곳에 적용. Android 는 전부터 별도 스레드.
+- ⚠ `nativeGzipAsync(raw, true)` 는 버퍼를 넘겨 raw 가 비게 됨. 다시 쓸 것이면 두 번째 인자를 주지 않음.
+- **수치**(헤드리스 웹, 서울 → 시부야, 번갈아 두 번씩): 멈춤 합 12.3 · 11.9 → 6.9 · 7.2 s, 가장 긴 멈춤 3.8 · 3.3 → 0.87 · 0.98 s. 저장된 내용은 바이트까지 같음.
+- 검사: `node tools/precompute/verify-building-pack.js`(verify 의 `building-pack`).
+- 남은 것: 건물 올리기(`setBuildings`)가 가장 긴 멈춤. 저장한 메시를 푸는 `unpackBuildingMeshData` 는 아직 화면 스레드 JS.
+
 ### 화면 스레드 · 내려받기 점검(2026-12-31, 헤드리스 웹, 고친 것 없음)
 서울시청에서 열고 → 가만히 → 카메라 돌리기 → 시간 이동 → 시간 끌기 → 다른 곳으로 이동. 날씨 응답은 저장본, 그리기 호출은 뺌(셰이더 준비 · 버퍼 올리기는 포함, 소프트웨어 GPU).
 
@@ -298,7 +307,7 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 
 시부야에서 화면 스레드를 쓴 것:
 - 건물 메시 저장: 싸기 `packBuildingMeshData` 1.2 ~ 1.3 s + gzip 3.2 ~ 4.1 s.
-- ⚠ **브라우저 `CompressionStream` 은 부른 스레드에서 돎**(빈 페이지 시험: 24 MB 를 화면 스레드에서 0.6 s 통째로 멈춤, 워커 안에서는 0). `native-bake` 의 `pipeThroughStream` 과 그 주석의 "별도 스레드" 는 틀림. 푸는 쪽도 같은 길을 씀.
+- ⚠ **브라우저 `CompressionStream` 은 부른 스레드에서 돎**(빈 페이지 시험: 24 MB 를 화면 스레드에서 0.6 s 통째로 멈춤, 워커 안에서는 0). → 옮김(위 절).
 - 건물 메시 올리기 `setBuildings` 1.6 s(가까운 벽 `refineNearWalls` 0.9, 상판 이어붙이기 `appendDeckMesh` 0.5 포함), 버퍼 GPU 올리기 1.2 s, 메모리 정리(GC) 1.4 s.
 - 벡터 지도 풀기 0.4, 낮은 건물 높이 추정 0.2 ~ 0.4, PLATEAU 조립 0.5 s — 서울식 미리 구운 타일(BLT1 · RDC1 · mvt-lite)이 없는 곳에서만 듦.
 

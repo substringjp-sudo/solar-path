@@ -3,6 +3,7 @@
  * 네이티브 빌드가 없는 환경(Web · iOS · 미빌드 개발 클라이언트)에서는 unavailable — 그때는 지금의 JS 굽기를 씁니다.
  */
 import { getWasmNativeBake, initNativeBakeWasm } from './wasm/wasmAdapter';
+import { zipInWorker } from './zipWorker';
 export { initNativeBakeWasm };
 
 function loadExpoNative(): NativeBakeNative | null {
@@ -59,6 +60,7 @@ export interface NativeBakeNative {
   canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
+  packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -608,11 +610,18 @@ export async function nativeFarSunMapAsync(
   }
 }
 
+/** 워커에 보낼 만큼 큰 것(이보다 작으면 오가는 값이 더 듦) */
+const ZIP_WORKER_MIN_BYTES = 64 * 1024;
+
 /**
- * 브라우저 내장 압축(별도 스레드). 웹에는 네이티브 압축이 없어 fflate 로 넘어가면 건물 메시 저장 하나에 화면이 5초 넘게 멈췄습니다.
+ * 웹 압축 · 풀기. 브라우저 내장 압축은 부른 스레드에서 돌므로 큰 것은 전용 워커에 맡기고(zipWorker.ts), 작은 것 · 워커를 못 쓰는 곳만 여기서 합니다.
  * 없는 환경(RN Hermes)이나 실패는 null.
  */
-async function pipeThroughStream(kind: 'gzip' | 'gunzip', bytes: Uint8Array): Promise<Uint8Array | null> {
+async function pipeThroughStream(kind: 'gzip' | 'gunzip', bytes: Uint8Array, give = false): Promise<Uint8Array | null> {
+  if (bytes.byteLength >= ZIP_WORKER_MIN_BYTES) {
+    const done = await zipInWorker(kind, bytes, give);
+    if (done || bytes.byteLength === 0) return done;
+  }
   const g = globalThis as { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
   const Ctor = kind === 'gzip' ? g.CompressionStream : g.DecompressionStream;
   if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined') return null;
@@ -624,10 +633,10 @@ async function pipeThroughStream(kind: 'gzip' | 'gunzip', bytes: Uint8Array): Pr
   }
 }
 
-/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 CompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
-export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array | null> {
+/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 전용 워커). `give` 면 웹에서 버퍼를 복사 없이 넘겨 srcBytes 가 비게 됨(큰 것 · 다시 안 쓸 것만). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+export async function nativeGzipAsync(srcBytes: Uint8Array, give = false): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
-  if (typeof b?.gzipAsync !== 'function') return pipeThroughStream('gzip', srcBytes);
+  if (typeof b?.gzipAsync !== 'function') return pipeThroughStream('gzip', srcBytes, give);
   try {
     const raw = toRawBytes(await b.gzipAsync(srcBytes));
     if (!raw) return null;
@@ -639,7 +648,7 @@ export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array 
   }
 }
 
-/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 DecompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 전용 워커). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 export async function nativeGunzipAsync(gzBytes: Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.gunzipAsync !== 'function') return pipeThroughStream('gunzip', gzBytes);
@@ -704,6 +713,14 @@ export async function nativeBuildRoads(pack: () => Uint8Array): Promise<Uint8Arr
   const b = await getBackendAsync();
   if (typeof b?.buildRoads !== 'function') return null;
   const res = await bytesFrom((v) => b.buildRoads!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+export async function nativePackBuildingMesh(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.packBuildingMesh !== 'function') return null;
+  const res = await bytesFrom((v) => b.packBuildingMesh!(v), pack());
   return res?.byteLength ? res : null;
 }
 

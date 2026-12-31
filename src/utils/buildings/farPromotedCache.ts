@@ -10,7 +10,7 @@ import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { localOffsetM } from '../terrain/geoMove';
-import { packBuildingMeshData, unpackBuildingMeshData, type BuildingMeshData } from './buildingTiles';
+import { packBuildingMeshDataAsync, unpackBuildingMeshData, type BuildingMeshData } from './buildingTiles';
 
 export interface FarPromoted { mesh: BuildingMeshData; keys: string[] }
 
@@ -32,7 +32,7 @@ export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: n
 export async function writeFarPromotedCache(lat: number, lon: number, fp: FarPromoted | null): Promise<void> {
   if (!fp || fp.mesh.vertexCount === 0) return;
   try {
-    const mesh = packBuildingMeshData(fp.mesh);
+    const mesh = await packBuildingMeshDataAsync(fp.mesh);
     const keyStr = fp.keys.join('\n');
     const keyWords = Math.ceil(keyStr.length / 2);
     const buf = new ArrayBuffer(8 + 16 + keyWords * 4 + mesh.byteLength);
