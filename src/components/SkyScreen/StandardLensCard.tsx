@@ -2,12 +2,11 @@
  * StandardLensCard.tsx — 촬영 시트 "일반"에서 표준 렌즈를 골랐을 때의 하위 설정 칸. 줄의 내용은 `standardLensRows.ts` 한 곳에서 옵니다.
  */
 import React from 'react';
-import { ScrollView, Text, View } from 'react-native';
-import { GlassChip } from '../glass/GlassChip';
-import { mono } from '../../theme/tokens';
+import { Text, View } from 'react-native';
 import { makeStyles } from '../../theme/useTheme';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { buildStandardLensRows, type StandardLensControls } from './standardLensRows';
+import { OpticsScrubBox } from './OpticsScrubBox';
 
 export const StandardLensCard: React.FC<{ controls: StandardLensControls; language: Language }> = ({ controls, language }) => {
   const styles = useStyles();
@@ -24,19 +23,14 @@ export const StandardLensCard: React.FC<{ controls: StandardLensControls; langua
             '絞りを開くとピント外がぼけ、絞ると自動のシャッター・ISOが変わります。ボケは画面を止めると現れます。',
           )}
       </Text>
-      {buildStandardLensRows(controls, language).map(r => (
-        <View key={r.key} style={styles.row}>
-          <View style={styles.head}>
-            <Text style={styles.label}>{r.title}</Text>
-            <Text style={styles.value}>{r.value}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={styles.chips}>
-            {r.chips.map(ch => (
-              <GlassChip key={ch.key} label={ch.label} accessibilityLabel={`${r.title} ${ch.label}`} mono active={ch.active} onPress={ch.onPress} />
-            ))}
-          </ScrollView>
-        </View>
-      ))}
+      <View style={styles.grid}>
+        {buildStandardLensRows(controls, language).map(r => (
+          <OpticsScrubBox key={r.key} row={r} variant="card" />
+        ))}
+      </View>
+      <Text style={styles.hint}>
+        {L3(language, '값 박스를 좌우로 드래그해 조절 · 두 번 탭하면 자동/초기화', 'Drag any box left/right to adjust · Double-tap to reset', '値ボックスを左右ドラッグで調整・ダブルタップで初期化')}
+      </Text>
     </View>
   );
 };
@@ -44,9 +38,6 @@ export const StandardLensCard: React.FC<{ controls: StandardLensControls; langua
 const useStyles = makeStyles((DARK) => ({
   box: { padding: 10, backgroundColor: DARK.panelRaised, gap: 8 },
   desc: { color: DARK.text, opacity: 0.85, fontSize: 11, lineHeight: 15 },
-  row: { gap: 2 },
-  head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  label: { fontFamily: mono, fontSize: 10, color: DARK.textDim, letterSpacing: 0.4 },
-  value: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: DARK.accent },
-  chips: { flexDirection: 'row', gap: 6, paddingVertical: 2 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  hint: { color: DARK.textDim, fontSize: 10, lineHeight: 14 },
 }));

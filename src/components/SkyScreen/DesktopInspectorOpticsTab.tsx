@@ -20,6 +20,7 @@ import {
 } from '../../utils/photo/algorithms/cameraGearBag';
 import { DEFAULT_STANDARD_LENS, isStandardLensActive } from '../../utils/photo/standardLens';
 import { buildStandardLensRows, type StandardLensControls } from './standardLensRows';
+import { OpticsScrubBox } from './OpticsScrubBox';
 import type { MonochromeOpticalFilter } from '../../utils/photo/algorithms/opticalFilters';
 import {
   evaluateToyboxAvailability,
@@ -269,21 +270,14 @@ export const DesktopInspectorOpticsTab: React.FC<DesktopInspectorOpticsTabProps>
       ) : null}
       {lensControls && (isLowSpec || gearBag.lensMount === 'standard') ? (
         <View style={styles.detailBox}>
-          {buildStandardLensRows(lensControls, language).map((r) => (
-            <View key={r.key} style={styles.sliderBlock}>
-              <View style={styles.sliderHead}>
-                <Text style={styles.sliderLabel}>{r.title}</Text>
-                <Text style={styles.sliderVal}>{r.value}</Text>
-              </View>
-              <View style={styles.pillRow}>
-                {r.chips.map((ch) => (
-                  <TouchableOpacity key={ch.key} style={[styles.subPill, ch.active && styles.subPillActive]} accessibilityLabel={`${r.title} ${ch.label}`} onPress={ch.onPress}>
-                    <Text style={[styles.subPillText, ch.active && styles.subPillTextActive]}>{ch.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          ))}
+          <View style={styles.grid2}>
+            {buildStandardLensRows(lensControls, language).map((r) => (
+              <OpticsScrubBox key={r.key} row={r} variant="desktop" />
+            ))}
+          </View>
+          <Text style={styles.hintText}>
+            {L3(language, '값 박스를 좌우로 드래그해 조절 · 더블클릭으로 자동/초기화', 'Drag a box left/right to adjust · Double-click to reset', '値ボックスを左右ドラッグで調整・ダブルクリックで初期化')}
+          </Text>
         </View>
       ) : null}
 

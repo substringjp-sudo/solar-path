@@ -10,6 +10,7 @@ import { ChamferBorder } from '../glass/ChamferBorder';
 import { hapticTick } from '../../utils/ui/haptics';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { buildStandardLensRows, type StandardLensControls } from './standardLensRows';
+import { OpticsScrubBox } from './OpticsScrubBox';
 import type { CameraGearBagState, MonochromeOpticalFilter } from '../../utils/photo/algorithms';
 
 export type QuickOpticsTab = 'lens' | 'filter' | 'film';
@@ -220,12 +221,19 @@ export const QuickOpticsParamBar: React.FC<Props> = ({
   ink,
 }) => {
   const row = buildParamRow(tab, gearBag, onChangeGearBag, language);
-  const stdRows: ParamRowSpec[] = tab === 'lens' && gearBag.lensMount === 'standard' && lensControls
-    ? buildStandardLensRows(lensControls, language).map(r => ({ title: r.title, value: r.value, chips: r.chips }))
+  const stdRows = tab === 'lens' && gearBag.lensMount === 'standard' && lensControls
+    ? buildStandardLensRows(lensControls, language)
     : [];
   return (
     <>
-      {[...stdRows, ...(row ? [row] : [])].map(r => <ParamRow key={r.title} row={r} ink={ink} wide={stdRows.length > 0} />)}
+      {stdRows.length > 0 ? (
+        <View style={[styles.scrubGrid, { borderTopColor: ink.frostBorder }]}>
+          {stdRows.map((r) => (
+            <OpticsScrubBox key={r.key} row={r} variant="compact" />
+          ))}
+        </View>
+      ) : null}
+      {row ? <ParamRow key={row.title} row={row} ink={ink} wide={false} /> : null}
     </>
   );
 };
@@ -270,6 +278,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    paddingTop: 7,
+    marginTop: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  scrubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     paddingTop: 7,
     marginTop: 7,
     borderTopWidth: StyleSheet.hairlineWidth,
