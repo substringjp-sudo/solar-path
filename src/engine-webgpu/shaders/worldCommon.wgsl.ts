@@ -9,6 +9,7 @@
  */
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from '../../utils/earth';
 import { BRUNETON_COMMON_WGSL } from './brunetonCommon.wgsl';
 
 const NIGHT_W = PIPELINE_THRESHOLDS.sun.nightW;
@@ -70,7 +71,8 @@ ${AIR_HAZE_FIELDS}
 // 땅에 지는 구름 그림자(volumetricClouds.wgsl 의 fsShadow). r: 직사광 몫, g: 값 있음
 @group(0) @binding(12) var cloudShadowTex: texture_2d<f32>;
 
-const EARTH_RADIUS_M: f32 = 6360000.0;
+// earth.ts의 표준 대기 굴절 포함 유효 반지름(7/6 R)을 공유해 WebGL·피킹·오버레이와 원거리 곡률 완전 일치
+const EARTH_RADIUS_M: f32 = ${EARTH_RADIUS_EFFECTIVE_M_GLSL};
 
 fn earthCurvatureDrop(groundXZ: vec2<f32>) -> f32 {
   return dot(groundXZ, groundXZ) / (2.0 * EARTH_RADIUS_M);

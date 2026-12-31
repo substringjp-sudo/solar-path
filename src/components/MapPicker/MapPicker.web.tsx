@@ -65,7 +65,24 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
 }) => {
   const [zoom, setZoom] = useState(12);
   const [viewport, setViewport] = useState({ width: 480, height });
-  const dragRef = useRef<{ startX: number; startY: number; worldX: number; worldY: number; zoom: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const mapDivRef = useRef<HTMLDivElement | null>(null);
+  const onChangeCenterRef = useRef(onChangeCenter);
+  onChangeCenterRef.current = onChangeCenter;
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  onDragStateChangeRef.current = onDragStateChange;
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    worldX: number;
+    worldY: number;
+    zoom: number;
+    moved: boolean;
+  } | null>(null);
+  const wheelAccumRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
+  const lastZoomStepAtRef = useRef(0);
 
   const centerWorld = useMemo(() => latLonToWorldPx(lat, lon, zoom), [lat, lon, zoom]);
   const maxTiles = Math.pow(2, zoom);
@@ -92,28 +109,104 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
     return list;
   }, [centerWorld.x, centerWorld.y, height, maxTiles, viewport.width, zoom]);
 
+  // 드래그 중 커서가 지도 밖으로 나가거나 브라우저 포커스를 잃어도 안전하게 추적·종료
+  useEffect(() => {
+    if (!isDragging || typeof window === 'undefined') return;
+    const finishDrag = (ev?: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (ev && ev.pointerId !== d.pointerId) return;
+      dragRef.current = null;
+      setIsDragging(false);
+      onDragStateChangeRef.current?.(false);
+      if (ev && ev.type === 'pointerup' && !d.moved && mapDivRef.current) {
+        const rect = mapDivRef.current.getBoundingClientRect();
+        if (
+          ev.clientX >= rect.left &&
+          ev.clientX <= rect.right &&
+          ev.clientY >= rect.top &&
+          ev.clientY <= rect.bottom
+        ) {
+          const dx = ev.clientX - (rect.left + rect.width / 2);
+          const dy = ev.clientY - (rect.top + rect.height / 2);
+          const picked = worldPxToLatLon(d.worldX + dx, d.worldY + dy, d.zoom);
+          onChangeCenterRef.current(picked.lat, picked.lon);
+        }
+      }
+    };
+    const onWinMove = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d || ev.pointerId !== d.pointerId) return;
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) {
+        finishDrag(ev);
+        return;
+      }
+      const dx = ev.clientX - d.startX;
+      const dy = ev.clientY - d.startY;
+      if (!d.moved && Math.hypot(dx, dy) < 5) return;
+      d.moved = true;
+      const next = worldPxToLatLon(d.worldX - dx, d.worldY - dy, d.zoom);
+      onChangeCenterRef.current(next.lat, next.lon);
+    };
+    const onBlur = () => finishDrag();
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isDragging]);
+
+  // passive: false 네이티브 wheel 리스너로 터치패드 연속 스크롤을 누적해 1단계씩 부드럽게 줌
+  useEffect(() => {
+    const el = mapDivRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelAtRef.current > 180) wheelAccumRef.current = 0;
+      lastWheelAtRef.current = now;
+
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 24;
+      else if (e.deltaMode === 2) dy *= 240;
+      if (e.ctrlKey) dy *= 3.5;
+
+      if (wheelAccumRef.current !== 0 && Math.sign(dy) !== Math.sign(wheelAccumRef.current)) {
+        wheelAccumRef.current = 0;
+      }
+      wheelAccumRef.current += dy;
+
+      const THRESHOLD = 120;
+      if (Math.abs(wheelAccumRef.current) < THRESHOLD) return;
+      const dir = wheelAccumRef.current > 0 ? -1 : 1;
+      wheelAccumRef.current = 0;
+      if (now - lastZoomStepAtRef.current < 110) return;
+      lastZoomStepAtRef.current = now;
+      setZoom((z) => Math.max(2, Math.min(18, z + dir)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   const handlePointerDown = (e: any) => {
-    dragRef.current = { startX: e.clientX, startY: e.clientY, worldX: centerWorld.x, worldY: centerWorld.y, zoom };
-    onDragStateChange?.(true);
-    e.currentTarget?.setPointerCapture?.(e.pointerId);
-  };
-
-  const endDrag = () => {
-    if (!dragRef.current) return;
-    dragRef.current = null;
-    onDragStateChange?.(false);
-  };
-
-  const handlePointerMove = (e: any) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const next = worldPxToLatLon(d.worldX - (e.clientX - d.startX), d.worldY - (e.clientY - d.startY), d.zoom);
-    onChangeCenter(next.lat, next.lon);
-  };
-
-  const handleWheel = (e: any) => {
+    if (typeof e.button === 'number' && e.button !== 0) return;
     e.preventDefault?.();
-    setZoom((z) => Math.max(2, Math.min(18, z + (e.deltaY > 0 ? -1 : 1))));
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      worldX: centerWorld.x,
+      worldY: centerWorld.y,
+      zoom,
+      moved: false,
+    };
+    setIsDragging(true);
+    onDragStateChange?.(true);
   };
 
   return (
@@ -125,12 +218,17 @@ const WebSlippyMap: React.FC<WebSlippyMapProps> = ({
       }}
     >
       <div
+        ref={mapDivRef}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onWheel={handleWheel}
-        style={{ position: 'absolute', inset: 0, backgroundColor: '#0B1220', cursor: 'grab', overflow: 'hidden', touchAction: 'none' }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          backgroundColor: '#0B1220',
+          cursor: isDragging ? 'grabbing' : 'grab',
+          overflow: 'hidden',
+          touchAction: 'none',
+          userSelect: 'none',
+        }}
       >
         {tiles.map((tile) => (
           <img

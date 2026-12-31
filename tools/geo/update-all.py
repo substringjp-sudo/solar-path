@@ -172,11 +172,13 @@ def adopt(stage: Path, dist: Path, live: dict) -> None:
     built = read_manifest(stage / "manifest.json")["layers"]
     if not built:
         raise RuntimeError("구운 결과가 목록에 없음")
+    # R2 버킷에 남아 있는 이전 파일명까지 포함해 판 번호 충돌 방지
+    remote_names = list(remote_sizes())
     for layer in built:
         name = layer["url"].rsplit("/", 1)[-1]
         stem, ext = re.match(r"(.+?)(?:_v\d+)?(\.\w+)$", name).groups()
         pat = re.compile(re.escape(stem) + r"_v(\d+)" + re.escape(ext) + "$")
-        names = [p.name for p in dist.iterdir()] + [l["url"].rsplit("/", 1)[-1] for l in m["layers"] + live["layers"]]
+        names = [p.name for p in dist.iterdir()] + [l["url"].rsplit("/", 1)[-1] for l in m["layers"] + live["layers"]] + remote_names
         ver = 1 + max([int(x.group(1)) for n in names if (x := pat.match(n))], default=0)
         new = f"{stem}_v{ver}{ext}"
         shutil.move(stage / name, dist / new)

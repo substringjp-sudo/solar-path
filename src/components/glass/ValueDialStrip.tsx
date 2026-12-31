@@ -5,7 +5,7 @@
  * - 유효한 옵션 목록을 0..100 슬라이더에 매핑해 드래그/탭 시 가장 가까운 스텝으로 스냅합니다.
  * - 좌우 끝 눈금 라벨과 드래그 중 플로팅 칩으로 현재 값을 직관적으로 확인합니다.
  */
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { useGlassInk } from './useGlassTone';
@@ -85,12 +85,13 @@ export function ValueDialStrip<T extends number | string>({
     [count, enabledOptions, onSelect],
   );
 
+  const [dragging, setDragging] = useState(false);
   const activeLabel = activeIdx >= 0 ? enabledOptions[activeIdx]?.label : (valueText ?? '');
   const firstLabel = enabledOptions[0]?.label;
   const lastLabel = count > 1 ? enabledOptions[count - 1]?.label : undefined;
 
   return (
-    <View testID={testID} style={styles.wrap}>
+    <View testID={testID} style={[styles.wrap, dragging && styles.wrapDragging]}>
       {(label || valueText) ? (
         <View style={styles.headerRow}>
           {label ? <Text style={[styles.label, { color: ink.textDim }]} numberOfLines={1}>{label}</Text> : <View />}
@@ -106,6 +107,8 @@ export function ValueDialStrip<T extends number | string>({
               thin
               value={sliderPct}
               onChange={handleSliderChange}
+              onGrant={() => setDragging(true)}
+              onRelease={() => setDragging(false)}
               fillColor={accent}
               knobColor={accent}
             >
@@ -129,6 +132,11 @@ export function ValueDialStrip<T extends number | string>({
 const styles = StyleSheet.create({
   wrap: {
     gap: 5,
+    position: 'relative',
+    zIndex: 1,
+  },
+  wrapDragging: {
+    zIndex: 60,
   },
   headerRow: {
     flexDirection: 'row',
@@ -154,6 +162,8 @@ const styles = StyleSheet.create({
     borderRadius: 0,
     paddingVertical: 4,
     paddingHorizontal: 4,
+    // 드래그 중 GenericSlider 위로 뜨는 수치 칩이 GlassSurface 경계에서 잘리지 않도록 허용
+    overflow: 'visible',
   },
   trackRow: {
     flexDirection: 'row',
