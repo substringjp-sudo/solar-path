@@ -9,6 +9,7 @@
 import { EtagMismatch, PMTiles, type RangeResponse, type Source } from 'pmtiles';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
+import { createInFlightShare } from './inFlightShare';
 
 function isReactNativeRuntime(): boolean {
   return typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
@@ -607,8 +608,21 @@ export async function fetchCustomRoadsTile(
   y: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
-  return fetchFromArchive('roads', z, x, y, signal);
+  const key = `${z}/${x}/${y}`;
+  const hit = roadTiles.get(key);
+  if (hit) { roadTiles.delete(key); roadTiles.set(key, hit); return hit; }
+  const bytes = await shareRoadTile(key, signal, (sig) => fetchFromArchive('roads', z, x, y, sig));
+  if (bytes) {
+    roadTiles.set(key, bytes);
+    if (roadTiles.size > ROAD_TILES_MAX) roadTiles.delete(roadTiles.keys().next().value!);
+  }
+  return bytes;
 }
+
+// 다리 · 지하차도 · 먼 도로가 같은 도로망 타일을 따로 부릅니다. 바이트만 나눠 갖고, 푼 결과는 저마다 고쳐 쓰므로 나누지 않습니다.
+const ROAD_TILES_MAX = 32;
+const roadTiles = new Map<string, Uint8Array>();
+const shareRoadTile = createInFlightShare<Uint8Array | null>();
 
 /** 그 줌의 자체 도로망이 덮는 범위들. 성긴 줌에서는 타일 하나가 범위 밖까지 걸치므로, 밖은 공개 지도로 채웁니다. */
 export async function customRoadsBounds(z: number): Promise<[number, number, number, number][]> {

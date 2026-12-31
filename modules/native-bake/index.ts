@@ -604,10 +604,26 @@ export async function nativeFarSunMapAsync(
   }
 }
 
-/** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/**
+ * 브라우저 내장 압축(별도 스레드). 웹에는 네이티브 압축이 없어 fflate 로 넘어가면 건물 메시 저장 하나에 화면이 5초 넘게 멈췄습니다.
+ * 없는 환경(RN Hermes)이나 실패는 null.
+ */
+async function pipeThroughStream(kind: 'gzip' | 'gunzip', bytes: Uint8Array): Promise<Uint8Array | null> {
+  const g = globalThis as { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
+  const Ctor = kind === 'gzip' ? g.CompressionStream : g.DecompressionStream;
+  if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined') return null;
+  try {
+    const out = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new Ctor('gzip'));
+    return new Uint8Array(await new Response(out).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 CompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
-  if (typeof b?.gzipAsync !== 'function') return null;
+  if (typeof b?.gzipAsync !== 'function') return pipeThroughStream('gzip', srcBytes);
   try {
     const raw = toRawBytes(await b.gzipAsync(srcBytes));
     if (!raw) return null;
@@ -619,10 +635,10 @@ export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array 
   }
 }
 
-/** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 DecompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 export async function nativeGunzipAsync(gzBytes: Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
-  if (typeof b?.gunzipAsync !== 'function') return null;
+  if (typeof b?.gunzipAsync !== 'function') return pipeThroughStream('gunzip', gzBytes);
   try {
     const raw = toRawBytes(await b.gunzipAsync(gzBytes));
     if (!raw) return null;

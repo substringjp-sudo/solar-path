@@ -206,11 +206,12 @@ export function applyLowRiseHeightInference(
     }
   }
 
-  for (let i = 0; i < elements.length; i++) {
-    const m = metrics[i];
-    if (!m || !m.needsInfer) continue;
-    const gx = Math.floor(m.cx / CELL_M);
-    const gz = Math.floor(m.cz / CELL_M);
+  // 둘레 밀도와 중앙 높이는 칸마다 같으므로 칸에 한 번만 셉니다(건물마다 정렬하면 도심에서 1초 가까이 멈춤).
+  const around = new Map<string, { density: number; medianH: number | undefined }>();
+  const aroundOf = (gx: number, gz: number) => {
+    const key = `${gx},${gz}`;
+    const known = around.get(key);
+    if (known) return known;
     let countSum = 0;
     const taggedNeighbors: number[] = [];
     for (let dz = -1; dz <= 1; dz++) {
@@ -224,14 +225,22 @@ export function applyLowRiseHeightInference(
       }
     }
     // 3x3 (9 ha) 평균 밀도: ha당 14채 이상을 고밀도 1.0으로 정규화
-    const density = Math.min(1, countSum / (9 * 14));
+    const res = { density: Math.min(1, countSum / (9 * 14)), medianH: medianOf(taggedNeighbors) };
+    around.set(key, res);
+    return res;
+  };
+
+  for (let i = 0; i < elements.length; i++) {
+    const m = metrics[i];
+    if (!m || !m.needsInfer) continue;
+    const { density, medianH } = aroundOf(Math.floor(m.cx / CELL_M), Math.floor(m.cz / CELL_M));
     const bClass = (elements[i].tags?.building && elements[i].tags?.building !== 'yes')
       ? elements[i].tags?.building
       : elements[i].tags?.['building:part'];
     const inferred = inferLowRiseHeightM({
       areaM2: m.areaM2,
       neighborDensity: density,
-      neighborMedianH: medianOf(taggedNeighbors),
+      neighborMedianH: medianH,
       bClass,
       seed: hash01(m.cx, m.cz),
     });

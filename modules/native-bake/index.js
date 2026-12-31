@@ -541,11 +541,24 @@ async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepKm, sunA
         return null;
     }
 }
-/** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 브라우저 내장 압축(별도 스레드). 없는 환경(RN Hermes)이나 실패는 null. */
+async function pipeThroughStream(kind, bytes) {
+    const Ctor = kind === 'gzip' ? globalThis.CompressionStream : globalThis.DecompressionStream;
+    if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined')
+        return null;
+    try {
+        const out = new Blob([bytes]).stream().pipeThrough(new Ctor('gzip'));
+        return new Uint8Array(await new Response(out).arrayBuffer());
+    }
+    catch {
+        return null;
+    }
+}
+/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 CompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 async function nativeGzipAsync(srcBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gzipAsync !== 'function')
-        return null;
+        return pipeThroughStream('gzip', srcBytes);
     try {
         const raw = toRawBytes(await b.gzipAsync(srcBytes));
         if (!raw)
@@ -558,11 +571,11 @@ async function nativeGzipAsync(srcBytes) {
         return null;
     }
 }
-/** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 DecompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 async function nativeGunzipAsync(gzBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gunzipAsync !== 'function')
-        return null;
+        return pipeThroughStream('gunzip', gzBytes);
     try {
         const raw = toRawBytes(await b.gunzipAsync(gzBytes));
         if (!raw)

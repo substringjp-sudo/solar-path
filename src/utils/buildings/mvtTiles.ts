@@ -16,6 +16,7 @@ import {
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { fetchCustomMvtTile } from '../geo/geoTileRouter';
+import { createInFlightShare } from '../geo/inFlightShare';
 import { loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { applyRoadGraph, type RoadMask } from './roadMask';
 import type { PitList } from './roadPits';
@@ -55,10 +56,25 @@ export interface TileCoord {
 const PLANET_TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 const FALLBACK_TILE_TEMPLATE = 'https://tiles.openfreemap.org/planet/20261101_080013_pt/{z}/{x}/{y}.pbf';
 const TILE_TIMEOUT_MS = 9000;
-const RAW_CACHE_MAX = 24;
+// 한 자리를 여는 데 가까운 건물(4 km) · 땅 지도 · 도로가 40장 가까이 나눠 씁니다. 24장이면 서로 밀어내 같은 타일을 두세 번 읽습니다.
+const RAW_CACHE_MAX = 64;
+const RAW_CACHE_MAX_BYTES = 24 * 1024 * 1024;
 
 let cachedTemplatePromise: Promise<string> | null = null;
 const rawTileCache = new Map<string, Uint8Array>();
+let rawTileCacheBytes = 0;
+function rememberRawTile(key: string, bytes: Uint8Array): void {
+  rawTileCacheBytes += bytes.byteLength - (rawTileCache.get(key)?.byteLength ?? 0);
+  rawTileCache.delete(key);
+  rawTileCache.set(key, bytes);
+  for (const [k, v] of rawTileCache) {
+    if (k === key || (rawTileCache.size <= RAW_CACHE_MAX && rawTileCacheBytes <= RAW_CACHE_MAX_BYTES)) break;
+    rawTileCache.delete(k);
+    rawTileCacheBytes -= v.byteLength;
+  }
+}
+
+const shareInFlight = createInFlightShare<Uint8Array>();
 
 const textDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
 function decodeUtf8(bytes: Uint8Array, start: number, end: number): string {
@@ -436,6 +452,15 @@ export async function fetchMvtTileRaw(
   tile: TileCoord,
   opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
 ): Promise<Uint8Array> {
+  const { signal, cache, forceRefresh } = opts;
+  return shareInFlight(`${tile.z}/${tile.x}/${tile.y}|${cache !== false ? 1 : 0}${forceRefresh ? 1 : 0}`, signal,
+    (sig) => loadMvtTileRaw(tile, { signal: sig, cache, forceRefresh }));
+}
+
+async function loadMvtTileRaw(
+  tile: TileCoord,
+  opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean },
+): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
   const diskKey = `sea4/${key}`;   // 권역 경계 겹침에서 도로(transportation)가 빠진 이전 캐시 타일을 읽지 않게
   if (!opts.forceRefresh) {
@@ -459,12 +484,7 @@ export async function fetchMvtTileRaw(
       if (diskRaw && diskRaw.length > 0) {
         const diskBytes = await maybeGunzipAsync(diskRaw);
         if (opts.cache !== false) {
-          rawTileCache.set(key, diskBytes);
-          while (rawTileCache.size > RAW_CACHE_MAX) {
-            const oldest = rawTileCache.keys().next().value;
-            if (oldest !== undefined) rawTileCache.delete(oldest);
-            else break;
-          }
+          rememberRawTile(key, diskBytes);
         }
         return diskBytes;
       }
@@ -508,12 +528,7 @@ export async function fetchMvtTileRaw(
     const bytes = await maybeGunzipAsync(rawBytes);
     if (miss.failed) return bytes;   // 자세한 층 대신 받은 타일은 남기지 않음(남산타워처럼 형태가 빠진 채 굳음)
     if (opts.cache !== false) {
-      rawTileCache.set(key, bytes);
-      while (rawTileCache.size > RAW_CACHE_MAX) {
-        const oldest = rawTileCache.keys().next().value;
-        if (oldest !== undefined) rawTileCache.delete(oldest);
-        else break;
-      }
+      rememberRawTile(key, bytes);
     }
     // `cache: false` 는 메모리 캐시만 건너뜁니다. 기기 저장은 늘 해야 먼 타일을 다시 받지 않습니다.
     try { getMvtDiskCacheAdapter()?.write(diskKey, bytes); } catch { /* ignore disk write error */ }
