@@ -165,6 +165,39 @@ float bf_neighborBuildingShadow(vec2 g0, float hLocal0, vec2 lightHoriz, float l
   return bestShade * distFade;
 }
 
+// 정점 추가 없이 모서리(좌·우 수직 코너 + 상단 파라펫) 법선을 부드럽게 굴려 칼날 같은 직각 CG 느낌을 완화합니다.
+vec3 bf_bevelNormal(vec3 n) {
+  if (abs(n.y) > 0.5 || vStyle > 3.5 || vDistM > 1600.0 || vWallCoord.z < 0.5 || vWallCoord.w < 0.5) return n;
+  vec2 nXZ = n.xz;
+  float nLen = length(nXZ);
+  if (nLen < 1e-4) return n;
+  nXZ /= nLen;
+  vec2 tXZ = vec2(-nXZ.y, nXZ.x);
+  vec2 xy = max(vec2(0.0), vWallCoord.xy);
+  float wallW = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.z * ${WINDOW_CELL_M.toFixed(1)});
+  float wallH = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
+  float bevelW = clamp(0.22 + vDistM * 0.00055, 0.22, 0.62);
+  float bevelFade = 1.0 - smoothstep(950.0, 1600.0, vDistM);
+  float sideL = 1.0 - smoothstep(0.0, bevelW, xy.x);
+  float sideR = 1.0 - smoothstep(0.0, bevelW, max(0.0, wallW - xy.x));
+  float topB  = 1.0 - smoothstep(0.0, bevelW * 1.25, max(0.0, wallH - xy.y));
+  vec3 nb = n + vec3(tXZ.x * (sideR - sideL) * 0.44, topB * 0.50, tXZ.y * (sideR - sideL) * 0.44) * bevelFade;
+  return normalize(nb);
+}
+
+// 낮 시간 도시 협곡 하늘 열림(Sky-View AO): 이웃 건물 높이장으로 좁은 골목·저층부 하늘빛을 자연스럽게 가라앉힙니다.
+float bf_canyonSkyOpen(vec2 g0, float hLocal0, vec2 nXZ) {
+  if (uBldHeightValid < 0.5 || vDistM > 1200.0) return 1.0;
+  vec2 sideXZ = vec2(-nXZ.y, nXZ.x);
+  float o1 = smoothstep(0.0, 1.0, (bf_sampleBldHeight(g0 + nXZ * 18.0) - hLocal0) / 24.0);
+  float o2 = smoothstep(0.0, 1.0, (bf_sampleBldHeight(g0 + nXZ * 42.0) - hLocal0) / 48.0);
+  float o3 = smoothstep(0.0, 1.0, (bf_sampleBldHeight(g0 + nXZ * 14.0 + sideXZ * 22.0) - hLocal0) / 32.0);
+  float o4 = smoothstep(0.0, 1.0, (bf_sampleBldHeight(g0 + nXZ * 14.0 - sideXZ * 22.0) - hLocal0) / 32.0);
+  float avgOcc = 0.25 * (o1 + o2 + o3 + o4);
+  float distFade = 1.0 - smoothstep(650.0, 1200.0, vDistM);
+  return mix(1.0, clamp(1.0 - 0.54 * avgOcc, 0.46, 1.0), distFade);
+}
+
 float bf_hash13(vec3 p3) {
   p3 = fract(p3 * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -775,6 +808,7 @@ layout(location = 2) out highp vec4 pc_fragColor2;
 ${DECK_LAMP_GLSL + DECK_CITY_GLSL}
 void main() {
   vec3 n = normalize(vNormalW);
+  vec3 nLit = bf_bevelNormal(n);
   // 존재 여부 스위치가 아니라 태양/하늘 조도 대비 달빛 복사휘도의 실제 물리 비율로 음영·그림자 기여도를 결정
   float sunLum = dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722));
   float surfLum = dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722));
@@ -784,7 +818,7 @@ void main() {
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
-  float ndl = max(0.0, dot(n, sun));
+  float ndl = max(0.0, dot(nLit, sun));
   // 옛 그림자 흐림(-0.3°→+1.4°)은 해가 떠 있는데 이웃 건물 그림자를 지워 해질녘 아래층 벽이 "해 받음"이 됐음 → 앞 공기 번짐(지형 Frag2 와 같은 원인).
   // 그림자는 해가 떠 있는 내내 그대로, 원반(각반경 0.265°)이 지평선 아래로 가면 직달 0.
   float sunDiscUp = smoothstep(-0.00463, 0.00463, uSunAltRad);
@@ -796,7 +830,7 @@ void main() {
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
   float moonAltFade = smoothstep(-0.02, 0.02, uMoonAltRad);
-  float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
+  float ndlMoon = max(0.0, dot(nLit, moon)) * moonAltFade;
   float moonShadowFade = smoothstep(-0.005, 0.025, uMoonAltRad);
   if (ndlMoon > 0.0 && moonShadowFade > 0.001 && moonShare > 0.005) {
     ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad));
@@ -815,14 +849,16 @@ void main() {
   // 수직 벽면도 방위(도시광 주 방향 + 직교 보조축)와 높이에 따라 밝기가 달라져 꺾인 건물 면과 앞·뒤 건물 실루엣이 분리됩니다.
   vec2 cDir = normalize(uCityDirXZ + vec2(1e-5));
   vec2 cPerp = vec2(-cDir.y, cDir.x);
-  vec2 nXZ = normalize(vec2(n.x, n.z) + vec2(1e-5));
+  vec2 nXZ = normalize(vec2(nLit.x, nLit.z) + vec2(1e-5));
+  float bevelSkyLift = abs(n.y) > 0.5 ? 1.0 : (1.0 + 0.24 * max(0.0, nLit.y));
   float wallAz = 0.80 + 0.44 * dot(nXZ, cDir) + 0.18 * dot(nXZ, cPerp);
   float wallTotalH = max(${WINDOW_CELL_M.toFixed(1)}, vWallCoord.w * ${WINDOW_CELL_M.toFixed(1)});
   float wallYCur = max(0.0, vWallCoord.y);
   float topEdgeDist = max(0.0, wallTotalH - wallYCur);
   float parapetBoost = (1.0 - smoothstep(0.0, 0.65, topEdgeDist)) * 0.12;
   float heightGrad = abs(n.y) > 0.5 ? 1.0 : (0.78 + 0.30 * smoothstep(0.0, 28.0, wallYCur));
-  float rawWallHemi = clamp(0.62 * wallAz * groundAo * heightGrad + parapetBoost, 0.36, 1.18);
+  float canyonOpen = (abs(n.y) <= 0.5 && vStyle <= 3.5) ? bf_canyonSkyOpen(vGroundRel, vLocalH, normalize(vec2(n.x, n.z) + vec2(1e-5))) : 1.0;
+  float rawWallHemi = clamp((0.62 * wallAz * groundAo * heightGrad + parapetBoost) * bevelSkyLift * canyonOpen, 0.28, 1.24);
   float skyHemi = abs(n.y) > 0.5
     ? (0.96 + 0.14 * n.y)
     : rawWallHemi;   // 흐린 날 고르게 밝아지는 몫은 합성이 그 자리 구름으로(cloudGroundWallAmb)
@@ -988,11 +1024,12 @@ void main() {
   }
 
   vec3 n = normalize(vNormalW);
+  vec3 nLit = bf_bevelNormal(n);
   float cloudT = clamp(1.0 - uOvercast, 0.05, 1.0);
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad),
                   sin(uSunAltRad),
                  -cos(uSunAltRad) * cos(uSunAzRad));
-  float ndlSunRaw = max(0.0, dot(n, sun));
+  float ndlSunRaw = max(0.0, dot(nLit, sun));
   float ndl = ndlSunRaw;
   if (ndl > 0.0 && uSunAltRad > 0.002 && dot(uSunRadiance, vec3(1.0)) > 1e-4) {
     ndl *= 1.0 - bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uSunAzRad), -cos(uSunAzRad)), uSunAltRad);
@@ -1003,7 +1040,7 @@ void main() {
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad),
                    sin(uMoonAltRad),
                   -cos(uMoonAltRad) * cos(uMoonAzRad));
-  float ndlMoon = max(0.0, dot(n, moon)) * cloudT;
+  float ndlMoon = max(0.0, dot(nLit, moon)) * cloudT;
   float moonLum = dot(uMoonRadiance, vec3(0.2126, 0.7152, 0.0722));
   float moonShare = moonLum / max(max(dot(uSunRadiance, vec3(0.2126, 0.7152, 0.0722)), dot(uSurfaceIrr, vec3(0.2126, 0.7152, 0.0722))) + moonLum, 1e-6);
   if (ndlMoon > 0.0 && uMoonAltRad > 0.002 && moonShare > 0.005) {
@@ -1028,12 +1065,13 @@ void main() {
 
   vec2 cDir = normalize(uCityDirXZ + vec2(1e-5));
   vec2 cPerp = vec2(-cDir.y, cDir.x);
-  vec2 nXZ = normalize(vec2(n.x, n.z) + vec2(1e-5));
+  vec2 nXZ = normalize(vec2(nLit.x, nLit.z) + vec2(1e-5));
   float isWall = 1.0 - step(0.5, abs(n.y));
   float wallHFrac = clamp(max(0.0, vWallCoord.y) / 28.0, 0.0, 1.0);
   float wallAz = isWall < 0.5 ? 1.0 : (0.92 + 0.30 * dot(nXZ, cDir) + 0.14 * dot(nXZ, cPerp));
   float heightGrad = isWall < 0.5 ? 1.0 : (0.82 + 0.26 * smoothstep(0.0, 26.0, max(0.0, vWallCoord.y)));
-  float hemi = max((0.72 + 0.28 * n.y) * wallAz * heightGrad, 0.55);
+  float canyonOpen = (isWall > 0.5 && vStyle <= 3.5) ? bf_canyonSkyOpen(vGroundRel, vLocalH, normalize(vec2(n.x, n.z) + vec2(1e-5))) : 1.0;
+  float hemi = max((0.72 + 0.28 * nLit.y) * wallAz * heightGrad * canyonOpen, 0.40);
 
   // Townscaper 스타일: 상부 차가운 하늘 반구광 + 하부 따뜻한 지면 반사광 분리
   vec3 coolSkyIrr = skyIrr * mix(vec3(1.0), vec3(0.92, 0.97, 1.08), isWall * wallHFrac);
@@ -1042,12 +1080,12 @@ void main() {
   //   ② 이웃 건물 벽 · 지붕이 서로 되비추는 다중 반사 — 협곡에선 하늘빛의 ~12 % 가 더 들어옴(상수로).
   vec3 warmBounceIrr = (skyIrr * 0.30 + directFlat * 0.20) * vec3(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac) * isWall;
   vec3 interRefl = (skyIrr * 0.12 + directFlat * 0.04) * vec3(1.04, 1.0, 0.94) * isWall;
-  vec3 col = alb * groundAo * ((coolSkyIrr + directLit) * hemi + warmBounceIrr + interRefl);
+  vec3 col = alb * groundAo * ((coolSkyIrr + directLit) * hemi + (warmBounceIrr + interRefl) * mix(0.65, 1.0, canyonOpen));
 
   // Sky·Firewatch 스타일: 역광·박명 스치는 프레넬 림라이트
   vec3 viewRay = normalize(vViewDir);
   float cosVS = clamp(dot(viewRay, sun), 0.0, 1.0);
-  float rimEdge = clamp(1.0 - max(0.0, dot(n, -viewRay)), 0.0, 1.0);
+  float rimEdge = clamp(1.0 - max(0.0, dot(nLit, -viewRay)), 0.0, 1.0);
   col += alb * (uSunRadiance * 0.03 + skyIrr * 0.25) * pow(cosVS, 2.4) * pow(rimEdge, 2.2) * (0.4 + 0.6 * wallHFrac);
 
   // 낮 창문 유리 프레넬 하늘·태양 반사 (유리창만 유광 반사)

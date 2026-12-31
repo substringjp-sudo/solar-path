@@ -133,6 +133,55 @@ fn sampleBuildingSunShadow(
   return 1.0 - occ * distFade * sunHighFade;
 }
 
+fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, distM: f32, isRoof: bool, isPontoon: bool) -> vec3<f32> {
+  if (isRoof || isPontoon || distM > 1600.0 || wallCoord.z < 0.5 || wallCoord.w < 0.5) {
+    return N;
+  }
+  let nLen = length(N.xz);
+  if (nLen < 1e-4) {
+    return N;
+  }
+  let nXZ = N.xz / nLen;
+  let tXZ = vec2<f32>(-nXZ.y, nXZ.x);
+  let xy = max(wallCoord.xy, vec2<f32>(0.0));
+  let wallW = max(3.2, wallCoord.z * 3.2);
+  let wallH = max(3.2, wallCoord.w * 3.2);
+  let bevelW = clamp(0.22 + distM * 0.00055, 0.22, 0.62);
+  let bevelFade = 1.0 - smoothstep(950.0, 1600.0, distM);
+  let sideL = 1.0 - smoothstep(0.0, bevelW, xy.x);
+  let sideR = 1.0 - smoothstep(0.0, bevelW, max(0.0, wallW - xy.x));
+  let topB  = 1.0 - smoothstep(0.0, bevelW * 1.25, max(0.0, wallH - xy.y));
+  return normalize(N + vec3<f32>(tXZ.x * (sideR - sideL) * 0.44, topB * 0.50, tXZ.y * (sideR - sideL) * 0.44) * bevelFade);
+}
+
+fn wgSampleBldH(p: vec2<f32>, bldMeta: vec4<f32>) -> f32 {
+  if (bldMeta.y < 0.5 || bldMeta.x <= 1.0) {
+    return 0.0;
+  }
+  let halfM = bldMeta.x;
+  let uv = (p + vec2<f32>(halfM)) / (2.0 * halfM);
+  if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+    return 0.0;
+  }
+  let maxIdx = i32(bldMeta.z) - 1;
+  let tc = clamp(vec2<i32>(uv * bldMeta.z), vec2<i32>(0), vec2<i32>(maxIdx));
+  return textureLoad(bldHeightTex, tc, 0).r;
+}
+
+fn wgCanyonSkyOpen(groundXZ: vec2<f32>, localH: f32, nXZ: vec2<f32>, distM: f32, bldMeta: vec4<f32>) -> f32 {
+  if (bldMeta.y < 0.5 || distM > 1200.0) {
+    return 1.0;
+  }
+  let sideXZ = vec2<f32>(-nXZ.y, nXZ.x);
+  let o1 = smoothstep(0.0, 1.0, (wgSampleBldH(groundXZ + nXZ * 18.0, bldMeta) - localH) / 24.0);
+  let o2 = smoothstep(0.0, 1.0, (wgSampleBldH(groundXZ + nXZ * 42.0, bldMeta) - localH) / 48.0);
+  let o3 = smoothstep(0.0, 1.0, (wgSampleBldH(groundXZ + nXZ * 14.0 + sideXZ * 22.0, bldMeta) - localH) / 32.0);
+  let o4 = smoothstep(0.0, 1.0, (wgSampleBldH(groundXZ + nXZ * 14.0 - sideXZ * 22.0, bldMeta) - localH) / 32.0);
+  let avgOcc = 0.25 * (o1 + o2 + o3 + o4);
+  let distFade = 1.0 - smoothstep(650.0, 1200.0, distM);
+  return mix(1.0, clamp(1.0 - 0.54 * avgOcc, 0.46, 1.0), distFade);
+}
+
 struct BuildingVsIn {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
@@ -846,8 +895,9 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
   // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
   let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
+  let nLit = wgBevelNormal(N, in.wallCoord, distM, isRoof, isPontoon);
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
-  let ndotl = max(dot(N, sunDir), 0.0) * revealDarken;
+  let ndotl = max(dot(nLit, sunDir), 0.0) * revealDarken;
   var terrainShadow: f32 = 1.0;
   if (sunUpGate > 0.001 && (ndotl > 0.001 || glassMask > 0.01)) {
     let surfaceElevM = in.baseElevM + localH;
@@ -909,18 +959,23 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
     }
 
     let sunH = select(vec2<f32>(1.0, 0.0), normalize(sunDir.xz), dot(sunDir.xz, sunDir.xz) > 1e-8);
-    let nXZDir = select(vec2<f32>(1.0, 0.0), normalize(N.xz), dot(N.xz, N.xz) > 1e-8);
+    let nXZDir = select(vec2<f32>(1.0, 0.0), normalize(nLit.xz), dot(nLit.xz, nLit.xz) > 1e-8);
+    let nXZRaw = select(vec2<f32>(1.0, 0.0), normalize(N.xz), dot(N.xz, N.xz) > 1e-8);
     let rawWallAz = ${S.wallAzBase.toFixed(2)} + ${S.wallAzSunAmp.toFixed(2)} * dot(nXZDir, sunH) + ${S.wallAzPerpAmp.toFixed(2)} * dot(nXZDir, vec2<f32>(-sunH.y, sunH.x));
     let wallAz = mix(1.0, rawWallAz, smoothstep(0.08, 0.72, cloudShadow));
-    let hemi = clamp(0.66 * wallAz * verticalLift, 0.46, 1.08);
+    let canyonOpen = select(wgCanyonSkyOpen(in.worldPos.xz, localH, nXZRaw, distM, bldExtra.shadowMeta), 1.0, isPontoon);
+    let bevelSkyLift = 1.0 + 0.24 * max(0.0, nLit.y);
+    let hemi = clamp(0.66 * wallAz * verticalLift * bevelSkyLift * canyonOpen, 0.34, 1.14);
 
     let wallHFrac = clamp(wallY / 28.0, 0.0, 1.0);
     let coolSkyIrr = light.skyIrr * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.08), wallHFrac);
     let warmBounceIrr = (light.skyIrr * ${S.wallWarmBounce.sky.toFixed(2)} + directFlat * ${S.wallWarmBounce.sun.toFixed(2)}) * vec3<f32>(1.16, 0.98, 0.78) * (1.0 - 0.45 * wallHFrac);
     let interRefl = (light.skyIrr * ${S.wallInterRefl.sky.toFixed(2)} + directFlat * ${S.wallInterRefl.sun.toFixed(3)}) * vec3<f32>(1.04, 1.0, 0.94);
+    let backWrap = pow(clamp(dot(rd, sunDir), 0.0, 1.0), 3.0) * (0.28 + 0.72 * wallHFrac) * sunUpGate;
+    let skyWrapIrr = light.skyIrr * (0.14 * backWrap);
 
     albedo *= (1.0 + 0.14 * parapetRim - 0.14 * corniceShadow);
-    diffuseIrr = (directSun * clamp(verticalLift, 0.85, 1.08) + coolSkyIrr * hemi + warmBounceIrr + interRefl) * groundAo;
+    diffuseIrr = (directSun * clamp(verticalLift, 0.85, 1.08) + coolSkyIrr * hemi + (warmBounceIrr + interRefl) * mix(0.65, 1.0, canyonOpen) + skyWrapIrr) * groundAo;
   }
 
   var surfaceRad = albedo * diffuseIrr * (1.0 / PI) + emission;

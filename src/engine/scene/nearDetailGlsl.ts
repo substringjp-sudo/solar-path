@@ -247,7 +247,7 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   bool isCurtain = abs(arch - 1.0) < 0.5 || abs(arch - 2.0) < 0.5 || abs(arch - 5.0) < 0.5;
   bool office = isCurtain || abs(arch - 4.0) < 0.5;
   vec3 ray = nd_wallRay();
-  float recessM = isCurtain ? 0.06 : ((abs(arch - 3.0) < 0.5 || abs(arch - 6.0) < 0.5) ? 0.30 : 0.22);
+  float recessM = isCurtain ? 0.09 : ((abs(arch - 3.0) < 0.5 || abs(arch - 6.0) < 0.5) ? 0.36 : 0.28);
   vec2 fp = f + ray.xy / ray.z * (recessM / ${CELL});
   float mO = nd_box(f.x, r.x, r.y, fw.x) * nd_box(f.y, r.z, r.w, fw.y);
   float mP = nd_box(fp.x, r.x, r.y, fw.x) * nd_box(fp.y, r.z, r.w, fw.y) * step(1e-3, mO);
@@ -354,22 +354,25 @@ export const NEAR_WINDOW_LIT_GLSL = /* glsl */ `
     // 아키타입별 유리 틴트(다크 네이비 / 에메랄드·청록 / 쿨 블루그레이 / 깊은 석재 펀치창)
     vec3 paneCol = nw.room.rgb;
     if (abs(ndArch - 1.0) < 0.5) {
-      paneCol = mix(paneCol * 0.55, vec3(0.026, 0.046, 0.082), 0.62);
+      paneCol = mix(paneCol * 0.55, vec3(0.032, 0.052, 0.088), 0.58);
     } else if (abs(ndArch - 2.0) < 0.5) {
-      paneCol = mix(paneCol * 0.65, vec3(0.038, 0.132, 0.118), 0.60);
+      paneCol = mix(paneCol * 0.65, vec3(0.044, 0.136, 0.122), 0.56);
     } else if (abs(ndArch - 4.0) < 0.5 || abs(ndArch - 5.0) < 0.5) {
-      vec3 ribTint = frTone < 0.55 ? vec3(0.042, 0.068, 0.092) : vec3(0.062, 0.060, 0.054);
-      paneCol = mix(paneCol * 0.65, ribTint, 0.52);
+      vec3 ribTint = frTone < 0.55 ? vec3(0.048, 0.072, 0.096) : vec3(0.068, 0.064, 0.058);
+      paneCol = mix(paneCol * 0.65, ribTint, 0.50);
     } else if (abs(ndArch - 3.0) < 0.5 || abs(ndArch - 6.0) < 0.5) {
-      paneCol = mix(paneCol * 0.62, vec3(0.032, 0.040, 0.052), 0.45);
+      paneCol = mix(paneCol * 0.65, vec3(0.042, 0.048, 0.060), 0.40);
     }
+    // 비스듬한 시선에서는 벽 두께에 창문 어두운 면이 가려 외벽 그늘 톤으로 자연스럽게 닫히게 함
+    vec3 ndRayObl = nd_wallRay();
+    float ndOblique = isCurtainArch ? 1.0 : smoothstep(0.14, 0.42, ndRayObl.z);
     float hs = 1.0 - nw.headShadow * ndFade;
     vec3 a = litAlb * (1.0 - 0.20 * nw.slab * ndFade);
     a *= 1.0 - 0.28 * nw.ledgeShade * ndFade;
     a = mix(a, litAlb * 1.16, nw.ledge * ndFade);
     a = mix(a, litAlb * nw.revealShade, nw.reveal * ndFade);
     a = mix(a, frameCol * mix(1.0, hs, 0.65), nw.frame * ndFade);
-    a = mix(a, paneCol * hs, gl);
+    a = mix(a, mix(litAlb * nw.revealShade, paneCol * hs, ndOblique), gl);
     float directWin = litDirect * (1.0 - 0.78 * nw.reveal * ndFade * (1.0 - nw.sill)) * (1.0 - 0.50 * nw.headShadow * (nw.frame + nw.glass) * ndFade);
     gl_FragColor = vec4(sqrt(clamp(a, 0.0, 1.0)), directWin);
     if (gl > 0.03) {
