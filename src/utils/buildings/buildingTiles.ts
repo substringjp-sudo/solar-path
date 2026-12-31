@@ -1483,7 +1483,7 @@ export function rasterBuildingHeightJs(pick: BuildingPickIndex, halfM: number, s
 }
 
 /** `BuildingMeshData` -> Three.js `BufferGeometry` 래퍼 */
-export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.BufferGeometry {
+export function createBuildingThreeGeometry(data: Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));

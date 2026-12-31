@@ -7,7 +7,7 @@ let bad = 0;
 const check = (name, fn) => { try { const m = fn(); console.log(`PASS ${name}${m ? ` — ${m}` : ''}`); } catch (e) { bad++; console.log(`FAIL ${name} — ${String(e.message).split('\n')[0]}`); } };
 const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cells-')), 'm.cjs');
 execFileSync('npx', ['esbuild', `${ROOT}/src/utils/terrain/viewCells.ts`, '--bundle', '--format=cjs', '--platform=node', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
-const { sortTrianglesByCell, buildingCells, chunkCells, cellKeyOf, viewWedge, pushVisibleCells, sortGridBySector, pushVisibleSectors } = require(out);
+const { sortTrianglesByCell, buildingCells, chunkCells, splitCells, cellKeyOf, viewWedge, pushVisibleCells, sortGridBySector, pushVisibleSectors } = require(out);
 let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const D = Math.PI / 180;
@@ -42,6 +42,12 @@ const sweep = (cells, at) => () => {
   return `카메라 ${poses}개, 평균 ${(100 * drawn / poses / n).toFixed(0)} % 만 그림`;
 };
 check('건물: 화면 안의 정점은 모두, 한 번씩만', sweep(bCells, idx));
+check('가까운 칸을 빼면 그 정점은 그리지 않음', () => {
+  const { near, far } = splitCells(bCells, 0, 0, 700), out = new Set(near.flatMap((c) => Array.from({ length: bCells.count[c] }, (_, i) => bCells.start[c] + i)));
+  assert(near.length > 1 && far.n + near.length === bCells.n);
+  for (let q = 0; q < 300; q++) { const o = []; pushVisibleCells(far, camera().w, 0, 0, 0, o); for (let i = 0; i < o.length; i += 2) for (let v = o[i]; v < o[i] + o[i + 1]; v++) assert(!out.has(v), '빼 둔 칸을 그림'); }
+  return `칸 ${bCells.n} 가운데 ${near.length} 뺌`;
+});
 check('도로(색인): 화면 안의 정점은 모두, 한 번씩만', sweep(sorted.cells, sorted.indices));
 check('상판 조각: 화면 안의 정점은 모두, 한 번씩만', sweep(chunkCells(P, 0, nV), idx));
 check('정렬해도 삼각형이 그대로', () => { const key = (a) => Array.from({ length: a.length / 3 }, (_, t) => `${a[3 * t]},${a[3 * t + 1]},${a[3 * t + 2]}`).sort().join('|'); assert.equal(key(sorted.indices), key(idx)); });

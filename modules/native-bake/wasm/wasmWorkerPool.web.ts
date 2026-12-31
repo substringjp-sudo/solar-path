@@ -22,6 +22,7 @@ export type WasmWorkerOp =
   | 'buildRoads'
   | 'buildFarLights'
   | 'packBuildingMesh'
+  | 'refineNearWalls'
   | 'buildingHeightTex'
   | 'flattenDemPatch'
   | 'horizonProfile'
@@ -149,6 +150,11 @@ function runOp(op, a) {
     case 'packBuildingMesh': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_pack_building_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'refineNearWalls': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_refine_near_walls(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildBuildings': {

@@ -90,6 +90,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
 #include "building_pack_bake.h"
+#include "near_walls_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -886,6 +887,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativePackBuildingMesh(JNIEnv* env,
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 가까운 건물의 벽 · 지붕을 잘게 나눔 (near_walls_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeRefineNearWalls(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto refined = bake::refineNearWalls(in.data(), in.size());
+  if (refined.empty() || refined.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)refined.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)refined.size(), reinterpret_cast<const jbyte*>(refined.data()));
   return arr;
 }
 

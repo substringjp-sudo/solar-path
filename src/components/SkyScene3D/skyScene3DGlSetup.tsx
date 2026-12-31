@@ -28,7 +28,7 @@ import { createSceneComposer, assignLayer, DEFAULT_SOFT_SCALE, LAYER_MID, LAYER_
 import { attachPrecipitationField, attachToyboxField, type GK0, type GlState } from './skyScene3DGlShared';
 
 export function glStage0(k: GK0) {
-  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, farHorizonFieldRef, farHorizonKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundYRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene } = k;
+  const { gl, glRef, animFrameRef, isLoopRunningRef, rendererRef, demPatchRef, demMaskPatchRef, demLoadedKeyRef, demLoadingKeyRef, farHorizonFieldRef, farHorizonKeyRef, urbanLoadedKeyRef, buildingLoadedKeyRef, buildingRetryCountRef, cloudShadowTexRef, cloudShadowKeyRef, prewarmCancelRef, prewarmedDayKeyRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volBusyRef, volFailedRef, volHasSceneRef, volPendingRef, volKeyRef, volQualityRef, volSizeRef, volViewRef, lastAppliedTuningRef, lastCityLightValRef, lastVolCityLightRef, layoutSizeRef, glScaleRef, syncGlDrawingBufferSize, bufSizeRef, sceneRef, fovRef, cameraRef, groundYRef, terrainFieldRef, buildingFieldRef, setBuildingSyncTick, seaPlaneRef, compassGroupRef, simRef, sunRef, moonRef, milkyWayRef, starFieldRef, pixelRatioRef, sceneWidthRef, celestialPathsRef, composerRef, updateScene, sceneDirtyRef, requestRender } = k;
   const gst = {} as GlState;
 
     perfMark('GL:컨텍스트 받음');
@@ -315,7 +315,7 @@ export function glStage0(k: GK0) {
     assignLayer(farHorizonField.litMesh, LAYER_TERRAIN_LIT);
     farHorizonFieldRef.current = farHorizonField;
 
-    const buildingField = createBuildingField({ eyeHeightM: 1.6 });
+    const buildingField = createBuildingField({ eyeHeightM: 1.6, onSwap: () => { sceneDirtyRef.current = true; requestRender(4); } });
     buildingField.mesh.renderOrder = -0.475;
     scene.add(buildingField.mesh);
     assignLayer(buildingField.mesh, LAYER_MID);

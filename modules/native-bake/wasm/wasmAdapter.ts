@@ -26,6 +26,7 @@ export interface WasmBakeNativeLike {
   buildRoads(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildFarLights(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   packBuildingMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  refineNearWalls(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildBuildings(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<Uint8Array | null>;
   buildingHeightTex(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Uint8Array | null;
   buildingHeightTexAsync(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<Uint8Array | null>;
@@ -83,6 +84,7 @@ interface EmscriptenBakeModule {
   _wasm_build_roads(inPtr: number, inLen: number): number;
   _wasm_build_far_lights(inPtr: number, inLen: number): number;
   _wasm_pack_building_mesh(inPtr: number, inLen: number): number;
+  _wasm_refine_near_walls(inPtr: number, inLen: number): number;
   _wasm_build_buildings(elemCount: number, scPtr: number, metaPtr: number, metaLen: number, coordPtr: number, coordLen: number): number;
   _wasm_building_height_tex(count: number, size: number, halfM: number, topHPtr: number, rsPtr: number, ringPtr: number, ringLen: number): number;
   _wasm_flatten_dem_patch(
@@ -205,6 +207,11 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     packBuildingMesh: async (inputBytes) => {
       const p = allocU8(inputBytes);
       try { return readOut(mod._wasm_pack_building_mesh(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    refineNearWalls: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_refine_near_walls(p, inputBytes.byteLength)); }
       finally { freeAll(p); }
     },
     buildFarLights: async (inputBytes) => {
@@ -365,6 +372,7 @@ function createPoolBackedAdapter(
     buildRoads: (inputBytes) => pool.call('buildRoads', [inputBytes]),
     buildFarLights: (inputBytes) => pool.call('buildFarLights', [inputBytes]),
     packBuildingMesh: (inputBytes) => pool.call('packBuildingMesh', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    refineNearWalls: (inputBytes) => pool.call('refineNearWalls', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     buildBuildings: (elemCount, scalars, metaBytes, coordBytes) =>
       pool.call('buildBuildings', [elemCount, scalars, metaBytes, coordBytes]),
     buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>

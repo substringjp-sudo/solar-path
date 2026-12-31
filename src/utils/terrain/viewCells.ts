@@ -102,6 +102,7 @@ export function pushVisibleCells(cells: ViewCells, w: ViewWedge, offX: number, o
     // 사이에 낀 안 보이는 칸은 작으면 이어 그림(호출 수를 줄임). 다른 고리의 칸은 두 번 그려지므로 끊음.
     let s = -1, e = 0, gap = 0;
     for (let c = 0; c < n; c++) {
+      if (c > 0 && start[c] !== start[c - 1] + count[c - 1]) gap = JOIN_GAP + 1;   // 빼 둔 칸(`splitCells`)은 건너뛰고 끊음
       if (ring[c] === k) {
         if (s < 0 || gap > JOIN_GAP) { if (s >= 0) out.push(base + s, e - s); s = start[c]; }
         e = start[c] + count[c]; gap = 0;
@@ -135,6 +136,17 @@ export function buildingCells(d: { positions: Float32Array; groundPos: Float32Ar
     i = k;
   }
   return { n: start.length, start: new Uint32Array(start), count: new Uint32Array(start.map((s, c) => (c + 1 < start.length ? start[c + 1] : nV) - s)), box: new Float32Array(box) };
+}
+
+/** 눈에서 reachM 안쪽에 걸치는 칸의 번호(near)와 나머지 칸(far). */
+export function splitCells(c: ViewCells, eastM: number, southM: number, reachM: number): { near: number[]; far: ViewCells } {
+  const near: number[] = [], keep: number[] = [], b = c.box;
+  for (let i = 0; i < c.n; i++) {
+    const dx = Math.max(b[i * 4] - eastM, 0, eastM - b[i * 4 + 2]), dz = Math.max(b[i * 4 + 1] - southM, 0, southM - b[i * 4 + 3]);
+    (dx * dx + dz * dz < reachM * reachM ? near : keep).push(i);
+  }
+  if (!near.length) return { near, far: c };
+  return { near, far: { n: keep.length, start: Uint32Array.from(keep, (i) => c.start[i]), count: Uint32Array.from(keep, (i) => c.count[i]), box: Float32Array.from(keep.flatMap((i) => [...b.subarray(i * 4, i * 4 + 4)])) } };
 }
 
 /** 이어진 삼각형 묶음(다리 상판처럼 작은 메시)을 순서 그대로 두고 조각마다 범위를 잽니다. */

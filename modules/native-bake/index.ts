@@ -61,6 +61,7 @@ export interface NativeBakeNative {
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
+  refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -714,6 +715,15 @@ export async function nativeBuildRoads(pack: () => Uint8Array): Promise<Uint8Arr
   if (typeof b?.buildRoads !== 'function') return null;
   const res = await bytesFrom((v) => b.buildRoads!(v), pack());
   return res?.byteLength ? res : null;
+}
+
+export function nativeCanRefineNearWalls(): boolean {
+  return typeof getBackend()?.refineNearWalls === 'function';
+}
+/** 가까운 벽 다듬기(near_walls_bake.h). 핵이 준비되지 않았으면 곧바로 null(부른 쪽이 그 자리에서 JS 로). 입력 버퍼는 넘겨 버림. 실패하면 null 로 풀림 */
+export function nativeRefineNearWalls(pack: () => Uint8Array): Promise<Uint8Array | null> | null {
+  const b = nativeCanRefineNearWalls() ? getBackend() : null;
+  return b ? bytesFrom((v) => b.refineNearWalls!(v), pack()) : null;
 }
 
 /** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */

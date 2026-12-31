@@ -159,6 +159,15 @@ function createAdapter(mod) {
                 freeAll(p);
             }
         },
+        refineNearWalls: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_refine_near_walls(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         buildFarLights: async (inputBytes) => {
             const p = allocU8(inputBytes);
             try {

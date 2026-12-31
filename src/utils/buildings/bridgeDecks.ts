@@ -1347,21 +1347,14 @@ export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly
   lastDeckMesh = { decks, portals, mesh };
 }
 
-/** 건물 기하 뒤에 상판을 붙입니다. 건물 정점의 비율은 0(= 상판 아님). */
-export function appendDeckMesh(geo: THREE.BufferGeometry, deck: DeckMesh | null): void {
-  const nB = geo.getAttribute('position')?.count ?? 0, nD = deck?.vertexCount ?? 0;
-  const join = (name: string, size: number, add: Float32Array | undefined) => {
-    const old = geo.getAttribute(name)?.array as Float32Array | undefined;
-    const out = new Float32Array((nB + nD) * size);
-    if (old) out.set(old, 0);
-    if (add) out.set(add, nB * size);
-    geo.setAttribute(name, new THREE.BufferAttribute(out, size));
-  };
-  if (deck) {
-    join('position', 3, deck.positions); join('normal', 3, deck.normals); join('aGroundPos', 2, deck.groundPos);
-    join('aWallCoord', 4, deck.wallCoords); join('aStyle', 1, deck.styles);
-  }
-  join('aDeckAB', 4, deck?.deckAB); join('aDeckT', 1, deck?.deckT); join('aDeckEnd', 3, deck?.deckEnd);
+/** 상판 기하. 건물 정점에는 aDeck* 이 없고, 없는 정점 값은 0 이라 `aDeckT` 0(= 상판 아님)이 됩니다. */
+export function createDeckGeometry(d: DeckMesh): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const put = (name: string, size: number, a: Float32Array | undefined) => geo.setAttribute(name, new THREE.BufferAttribute(a ?? new Float32Array(d.vertexCount * size), size));
+  put('position', 3, d.positions); put('normal', 3, d.normals); put('aGroundPos', 2, d.groundPos); put('aWallCoord', 4, d.wallCoords); put('aStyle', 1, d.styles);
+  put('aDeckAB', 4, d.deckAB); put('aDeckT', 1, d.deckT); put('aDeckEnd', 3, d.deckEnd);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
+  return geo;
 }
 
 /** 정점 셰이더: 상판이면 두 둑의 땅 높이를 잇는 직선, 아니면 그 자리 땅. `bf_groundElev` 뒤에 끼웁니다. */
