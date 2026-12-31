@@ -1297,7 +1297,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         eyeM,
         latDeg: curEye.lat,
         lonDeg: curEye.lon,
-        buildings: Math.hypot(eyeE, eyeS) < 1 ? bldPickRef.current : null,
+        buildings: bldPickRef.current,
+        buildingEyeOffset: { eastM: eyeE, southM: eyeS },
         exactGround,
       });
       return { x, y, w: rect.width || canvasSizeRef.current.w, h: rect.height || canvasSizeRef.current.h, target };

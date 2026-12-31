@@ -278,12 +278,15 @@ export function useSky3D2(c: C2) {
     const eye = ground + (eyeHeightRef.current ?? 1.6);
     // 처음 닿는 지형이나 건물(utils/pickTarget.ts). 건물 층이 꺼져 있으면 건물은 고르지 않습니다. 먼 대상은 손끝 12 px 여유.
     const here = eyeCoords();
+    const bldOrigin = c.bldCenterRef?.current;
+    const bldOff = here && bldOrigin ? localOffsetM({ latitude: bldOrigin.lat, longitude: bldOrigin.lng }, here.latitude, here.longitude) : null;
     return pickTargetAt({
       sample,
       eyeM: eye,
       azDeg,
       elDeg,
       buildings: layersRef.current?.buildings ? mergedBuildingRef.current?.pick ?? null : null,
+      buildingEyeOffset: bldOff ? { eastM: bldOff.eastM, southM: -bldOff.northM } : undefined,
       tolDeg: (12 * cam.fov) / vh,
       toLatLon: here ? (e, s) => offsetLatLon(here.latitude, here.longitude, e, -s) : undefined,
     });

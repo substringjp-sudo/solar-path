@@ -145,6 +145,7 @@ export function pickWebGpuTarget(args: {
   latDeg: number;
   lonDeg: number;
   buildings: BuildingPickIndex | null;
+  buildingEyeOffset?: { eastM: number; southM: number };
   exactGround?: boolean;
 }): PickedTarget | null {
   const { azDeg, elDeg } = screenPointToAzEl(args.x, args.y, args.width, args.height, args.cam);
@@ -155,6 +156,7 @@ export function pickWebGpuTarget(args: {
     azDeg,
     elDeg,
     buildings: args.buildings,
+    buildingEyeOffset: args.buildingEyeOffset,
     tolDeg: args.exactGround ? 0 : Math.min(2.5, degPerPx * 14),
     exactGround: args.exactGround,
     toLatLon: makeToLatLon(args.latDeg, args.lonDeg),

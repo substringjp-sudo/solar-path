@@ -110,10 +110,12 @@ export function rayHitBuildings(
   eyeM: number,
   azDeg: number,
   elDeg: number,
-  opts: { maxDistM?: number; minDistM?: number } = {},
+  opts: { maxDistM?: number; minDistM?: number; eyeEastM?: number; eyeSouthM?: number } = {},
 ): BuildingHit | null {
   const maxD = opts.maxDistM ?? 40000;
   const minD = opts.minDistM ?? 3;
+  const eyeE = opts.eyeEastM ?? 0;
+  const eyeS = opts.eyeSouthM ?? 0;
   const dx = Math.sin(azDeg * RAD), dz = -Math.cos(azDeg * RAD);
   const tan = Math.tan(elDeg * RAD);
   const rayZ = (t: number) => eyeM + t * tan + curvatureDropM(t);
@@ -121,7 +123,7 @@ export function rayHitBuildings(
   let bestT = maxD;
   const ts: number[] = [];
   for (let i = 0; i < idx.count; i++) {
-    const cx = idx.cx[i], cz = idx.cz[i], rad = idx.rad[i];
+    const cx = idx.cx[i] - eyeE, cz = idx.cz[i] - eyeS, rad = idx.rad[i];
     const along = cx * dx + cz * dz;
     if (along + rad < minD || along - rad > bestT) continue;
     if (Math.abs(cx * dz - cz * dx) > rad) continue;   // 시선의 지상 투영선이 이 건물 반지름 밖
@@ -130,8 +132,8 @@ export function rayHitBuildings(
     const s0 = idx.ringStart[i], s1 = idx.ringStart[i + 1];
     for (let j = s0; j < s1; j++) {
       const k = j + 1 < s1 ? j + 1 : s0;
-      const ax = idx.ring[2 * j], az = idx.ring[2 * j + 1];
-      const sx = idx.ring[2 * k] - ax, sz = idx.ring[2 * k + 1] - az;
+      const ax = idx.ring[2 * j] - eyeE, az = idx.ring[2 * j + 1] - eyeS;
+      const sx = (idx.ring[2 * k] - eyeE) - ax, sz = (idx.ring[2 * k + 1] - eyeS) - az;
       const den = dx * sz - dz * sx;
       if (Math.abs(den) < 1e-9) continue;
       const t = (ax * sz - az * sx) / den;
