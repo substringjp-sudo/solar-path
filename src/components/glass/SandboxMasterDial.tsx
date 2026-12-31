@@ -533,10 +533,29 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             if (st.onEnterSpace && ds.eyeT >= 0.98 && -g.dx > 52 && !ds.spaceTriggered) {
               ds.spaceTriggered = true;
               hapticTickMajor();
+              setAltitudeLockBorder(false);
               st.onEnterSpace();
               return;
             }
-            const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
+            let nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
+            let lockOn = false;
+            if (nextT > EYE_LOCK_T + 0.004) {
+              if (!ds.allowPast300) {
+                nextT = EYE_LOCK_T;
+                if (!ds.caught300) {
+                  ds.caught300 = true;
+                  hapticTickMajor();
+                }
+              } else {
+                lockOn = true;
+              }
+            } else if (nextT < EYE_LOCK_T - 0.015) {
+              ds.caught300 = false;
+              ds.allowPast300 = false;
+            }
+            setAltitudeLockBorder(lockOn);
+            const val = roundEye(tToValue(nextT, EYE_RANGE));
+            ds.lastEyeVal = val;
             const q = Math.round(nextT * 45);
             if (q !== ds.lastQuant) {
               if (q % 9 === 0) hapticTickMajor();
@@ -545,7 +564,6 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             }
             if (now - ds.lastEmitTs >= 32) {
               ds.lastEmitTs = now;
-              const val = roundEye(tToValue(nextT, EYE_RANGE));
               st.onEyeHeightChange(val);
             }
             return;
