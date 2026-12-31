@@ -63,6 +63,8 @@ export interface WebGpuEarthViewParams {
   showHomePin?: boolean;
   showIsoline?: boolean;
   showNightLights?: boolean;
+  showAurora?: boolean;
+  auroraKp?: number;
   cloudAlpha?: number;
   monthIndex?: number;
   exposure?: number;
@@ -437,7 +439,7 @@ export class WebGpuEarthViews {
     u[24] = moon[0]; u[25] = moon[1]; u[26] = moon[2]; u[27] = p.moonFraction ?? 0.5;
     u[28] = home[0]; u[29] = home[1]; u[30] = home[2]; u[31] = (p.showHomePin ?? true) ? 1 : 0;
     u[32] = this.hasAlbedo ? 1 : 0; u[33] = this.hasSdf ? 1 : 0; u[34] = this.hasElev ? 1 : 0; u[35] = this.hasBathy ? 1 : 0;
-    u[36] = this.hasCloud ? 1 : 0; u[37] = p.exposure ?? 1.0; u[38] = (p.showNightLights ?? true) ? 1 : 0; u[39] = 0;
+    u[36] = this.hasCloud ? 1 : 0; u[37] = p.exposure ?? 1.0; u[38] = (p.showNightLights ?? true) ? 1 : 0; u[39] = (p.showAurora ?? true) ? (p.auroraKp ?? 2.8) : -1.0;
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
     const enc = this.device.createCommandEncoder();

@@ -416,6 +416,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const sublunar = getSublunarPoint(nowDate);
     const moonPhase = getMoonPhase(nowDate);
     const spaceLayers = useCelestialStore.getState().spaceLayers;
+    const auroraInfo = useCelestialStore.getState().auroraInfo;
     const isSat = stage === 'satellite';
     const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
     engine.renderEarthView({
@@ -439,6 +440,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       showHomePin: spaceLayers.myLocation,
       showIsoline: !isSat && spaceLayers.mainLines,
       showNightLights: true,
+      showAurora: !isSat && spaceLayers.aurora,
+      auroraKp: auroraInfo?.kp ?? 2.8,
       cloudAlpha: spaceLayers.globalCloud ? 0.68 : 0.0,
       monthIndex: nowDate.getUTCMonth(),
       exposure: 1.0,

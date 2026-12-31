@@ -26,7 +26,7 @@ struct EarthUniforms {
   homeDir: vec4<f32>,
   // x=hasAlbedoTex, y=hasSdfTex, z=hasElevTex, w=hasBathyTex
   texFlags: vec4<f32>,
-  // x=hasCloudTex, y=exposure, z=nightLightScale, w=pad
+  // x=hasCloudTex, y=exposure, z=nightLightScale, w=auroraKp (<0 means off)
   misc: vec4<f32>,
 };
 
@@ -41,7 +41,10 @@ struct EarthUniforms {
 
 const PI: f32 = 3.14159265359;
 const R_EARTH: f32 = 6371.0;
-const R_ATM: f32 = 6475.0;
+const R_ATM: f32 = 6485.0;
+const TAU_R: vec3<f32> = vec3<f32>(0.052, 0.118, 0.285);
+const TAU_M: vec3<f32> = vec3<f32>(0.032, 0.036, 0.044);
+const MAGP: vec3<f32> = vec3<f32>(-0.15796, 0.98723, 0.04942);
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
@@ -87,15 +90,30 @@ fn hash21(p: vec2<f32>) -> f32 {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+fn noise3Simple(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u2 = f * f * (3.0 - 2.0 * f);
+  let n0 = hash21(i.xy + i.z * 17.3);
+  let n1 = hash21(i.xy + vec2<f32>(1.0, 0.0) + i.z * 17.3);
+  let n2 = hash21(i.xy + vec2<f32>(0.0, 1.0) + i.z * 17.3);
+  let n3 = hash21(i.xy + vec2<f32>(1.0, 1.0) + i.z * 17.3);
+  let m0 = hash21(i.xy + (i.z + 1.0) * 17.3);
+  let m1 = hash21(i.xy + vec2<f32>(1.0, 0.0) + (i.z + 1.0) * 17.3);
+  let m2 = hash21(i.xy + vec2<f32>(0.0, 1.0) + (i.z + 1.0) * 17.3);
+  let m3 = hash21(i.xy + vec2<f32>(1.0, 1.0) + (i.z + 1.0) * 17.3);
+  let a = mix(mix(n0, n1, u2.x), mix(n2, n3, u2.x), u2.y);
+  let b = mix(mix(m0, m1, u2.x), mix(m2, m3, u2.x), u2.y);
+  return mix(a, b, u2.z);
+}
+
 fn starBackdrop(rd: vec3<f32>) -> vec3<f32> {
   var col = vec3<f32>(0.0028, 0.0046, 0.011);
-  let lat = asin(clamp(rd.y, -1.0, 1.0));
-  let lon = atan2(rd.x, rd.z);
-  // 은은한 은하수 띠
   let gal = abs(dot(rd, normalize(vec3<f32>(0.42, 0.78, -0.46))));
   let band = exp(-gal * gal * 22.0);
   col += vec3<f32>(0.016, 0.022, 0.042) * band;
-  // 선명하고 가벼운 절차적 별
+  let lat = asin(clamp(rd.y, -1.0, 1.0));
+  let lon = atan2(rd.x, rd.z);
   let grid = vec2<f32>(lon * 120.0, lat * 120.0);
   let cell = floor(grid);
   let f = fract(grid) - 0.5;
@@ -111,7 +129,118 @@ fn starBackdrop(rd: vec3<f32>) -> vec3<f32> {
   return col;
 }
 
-fn sampleEarthColor(uv: vec2<f32>, n: vec3<f32>) -> vec4<f32> {
+// 태양빛이 대기층과 지구 본그림자(dip 포함)를 지나며 겪는 투과율(적색화) 근사
+fn sunTransmitAt(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+  let r = length(pos);
+  let hKm = max(0.0, r - R_EARTH);
+  let n = pos / max(1.0, r);
+  let sunCos = dot(n, sun);
+  let dip = sqrt(2.0 * hKm / R_EARTH);
+  let vis = smoothstep(-dip - 0.032, -dip + 0.028, sunCos);
+  if (vis <= 0.001) {
+    return vec3<f32>(0.0);
+  }
+  let zRad = acos(clamp(sunCos, -1.0, 1.0));
+  let airmass = clamp(1.0 / (max(sunCos + 0.06, 0.0) + 0.15 * pow(max(1.63 - zRad, 0.05), 1.25)), 1.0, 38.0);
+  let tau = (TAU_R * exp(-hKm / 10.0) + TAU_M * exp(-hKm / 2.2)) * airmass;
+  return exp(-tau) * vis;
+}
+
+// 8스텝 대기 껍질 적분: Rayleigh + Mie 전방 산란 + 반태양 박명호(비너스의 띠/지구 그림자) + 557.7nm 녹색 대기광
+fn integrateAtmosphere(ro: vec3<f32>, rd: vec3<f32>, tStart: f32, tEnd: f32, sun: vec3<f32>) -> vec4<f32> {
+  let segLen = max(0.0, tEnd - tStart);
+  if (segLen <= 0.01) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+  let steps = 8;
+  let ds = segLen / f32(steps);
+  let cosT = dot(rd, sun);
+  let pR = 0.75 * (1.0 + cosT * cosT);
+  let g = 0.78;
+  let g2 = g * g;
+  let pM = (1.0 - g2) / max(0.02, 4.0 * PI * pow(1.0 + g2 - 2.0 * g * cosT, 1.5));
+
+  var accum = vec3<f32>(0.0);
+  var tauView = vec3<f32>(0.0);
+  for (var i = 0; i < steps; i++) {
+    let t = tStart + (f32(i) + 0.5) * ds;
+    let p = ro + rd * t;
+    let r = length(p);
+    let hKm = max(0.0, r - R_EARTH);
+    let n = p / max(1.0, r);
+    let sunCos = dot(n, sun);
+
+    let rhoR = exp(-hKm / 11.5);
+    let rhoM = exp(-hKm / 3.2);
+    let dTauR = TAU_R * rhoR * (ds / 85.0);
+    let dTauM = TAU_M * rhoM * (ds / 85.0);
+    tauView += dTauR + dTauM;
+
+    let transView = exp(-tauView);
+    let transSun = sunTransmitAt(p, sun);
+    let scatter = (dTauR * pR * vec3<f32>(0.85, 0.96, 1.25) + dTauM * pM * vec3<f32>(1.15, 0.92, 0.72) * 3.4);
+    accum += transView * transSun * scatter * 1.38;
+
+    // 557.7nm 산소 녹색 대기광 (~92km 밤 쪽 지평선 띠)
+    let nightL = 1.0 - smoothstep(-0.28, -0.08, sunCos);
+    let agBand = exp(-pow((hKm - 92.0) / 11.0, 2.0)) * nightL;
+    accum += vec3<f32>(0.08, 0.58, 0.24) * agBand * (ds / 950.0) * 0.42;
+
+    // 지구 반대편(반태양) 박명호: 분홍빛 비너스의 띠(8~85km) + 짙은 푸른 지구 그림자 쐐기(0~32km)
+    let psiDeg = asin(clamp(-sunCos, 0.0, 1.0)) * (180.0 / PI);
+    let wedge = exp(-psiDeg / 12.0) * smoothstep(0.04, -0.04, sunCos);
+    let pinkProf = smoothstep(8.0, 38.0, hKm) * (1.0 - smoothstep(55.0, 100.0, hKm));
+    let blueProf = 1.0 - smoothstep(0.0, 32.0, hKm);
+    accum += wedge * (vec3<f32>(0.96, 0.46, 0.62) * 0.14 * pinkProf + vec3<f32>(0.12, 0.28, 0.72) * 0.20 * blueProf) * (ds / 460.0);
+  }
+  let avgT = clamp(dot(exp(-tauView), vec3<f32>(0.3333)), 0.0, 1.0);
+  return vec4<f32>(accum, avgT);
+}
+
+// Kp 지수 기반 오로라 (지자기 극 타원, 557.7nm 초록 + 630nm 빨강 + 질소 분홍/청보라)
+fn auroraEmission(nE: vec3<f32>, sunDot: f32, nv: f32, tHours: f32) -> vec3<f32> {
+  if (u.misc.w < 0.0) {
+    return vec3<f32>(0.0);
+  }
+  let kp = clamp(u.misc.w, 0.0, 9.0);
+  let sunAltDeg = asin(clamp(sunDot, -1.0, 1.0)) * (180.0 / PI);
+  let dark = 1.0 - smoothstep(-13.0, -5.0, sunAltDeg);
+  if (dark < 0.01) {
+    return vec3<f32>(0.0);
+  }
+  let gm = asin(clamp(abs(dot(nE, MAGP)), 0.0, 1.0)) * (180.0 / PI);
+  let pn = nE - MAGP * dot(nE, MAGP);
+  let sun = normalize(u.sunDir.xyz);
+  let ps = sun - MAGP * dot(sun, MAGP);
+  let cosPhi = dot(pn, ps) / max(length(pn) * length(ps), 1e-4);
+  let n01 = 0.5 * (1.0 - cosPhi);
+  let center = 69.0 - 1.6 * kp + 8.0 * (1.0 - n01);
+  let width = (2.0 + 0.35 * kp) * (0.8 + 0.45 * n01);
+  let x = (gm - center) / width;
+  let band = exp(-x * x);
+  let redDiff = smoothstep(6.0, 9.0, kp) * exp(-pow((gm - (center - 9.0)) / 7.0, 2.0)) * n01;
+  if (band + redDiff < 0.01) {
+    return vec3<f32>(0.0);
+  }
+  let lonA = atan2(nE.x, nE.z);
+  let cur = noise3Simple(nE * 22.0 + vec3<f32>(tHours * 0.18, 0.0, tHours * 0.11));
+  let rays = noise3Simple(vec3<f32>(lonA * 24.0, gm * 2.2, tHours * 0.35));
+  let level = 0.22 + 0.78 * smoothstep(0.5, 6.0, kp);
+  let mlt = 0.32 + 0.68 * smoothstep(0.30, 1.0, n01);
+  let strc = (0.30 + 0.70 * smoothstep(0.2, 0.7, cur)) * (0.45 + 0.90 * rays);
+  let vis = dark * smoothstep(0.03, 0.28, nv);
+  let amp = band * level * mlt * strc * vis;
+  let red = smoothstep(0.1, 1.6, x) * (0.18 + 0.62 * smoothstep(3.0, 8.0, kp));
+  let pink = smoothstep(-0.1, -1.5, x) * smoothstep(4.5, 8.0, kp) * 0.85;
+  let twBlue = smoothstep(-16.0, -9.0, sunAltDeg) * (1.0 - smoothstep(-9.0, -2.0, sunAltDeg));
+  var colA = vec3<f32>(0.10, 1.0, 0.40) * (1.0 - 0.65 * clamp(red + pink, 0.0, 1.0))
+    + vec3<f32>(0.95, 0.10, 0.16) * red
+    + vec3<f32>(1.0, 0.28, 0.62) * pink;
+  colA = mix(colA, vec3<f32>(0.38, 0.40, 1.0), twBlue * 0.55);
+  return colA * amp * 0.62 + vec3<f32>(0.85, 0.10, 0.14) * redDiff * level * mix(1.0, strc, 0.4) * vis * 0.32;
+}
+
+fn sampleEarthColor(uv: vec2<f32>) -> vec4<f32> {
   // rgb = linear albedo, a = land mask [0..1]
   var land = 0.0;
   if (u.texFlags.y > 0.5) {
@@ -122,18 +251,18 @@ fn sampleEarthColor(uv: vec2<f32>, n: vec3<f32>) -> vec4<f32> {
   if (u.texFlags.w > 0.5) {
     bathy = textureSampleLevel(bathyTex, sampLinear, uv, 0.0).r;
   }
-  let deepSea = vec3<f32>(0.006, 0.020, 0.062);
-  let midSea = vec3<f32>(0.012, 0.056, 0.132);
-  let shelfSea = vec3<f32>(0.028, 0.128, 0.195);
-  var seaCol = mix(midSea, deepSea, smoothstep(0.08, 0.78, bathy));
-  seaCol = mix(shelfSea, seaCol, smoothstep(0.0, 0.16, bathy));
+  // Beer-Lambert 해수 수심 투과/흡수 (청록 대륙붕 → 짙은 심해)
+  let sigma = vec3<f32>(0.38, 0.10, 0.042);
+  let waterTrans = exp(-sigma * (bathy * 16.0));
+  let deepSea = vec3<f32>(0.005, 0.018, 0.056);
+  let shelfSand = vec3<f32>(0.045, 0.195, 0.235);
+  let seaCol = mix(deepSea, shelfSand, waterTrans.g * 0.72 + waterTrans.b * 0.28);
 
   var col = seaCol;
   if (u.texFlags.x > 0.5) {
     let texSrgb = textureSampleLevel(albedoTex, sampLinear, uv, 0.0).rgb;
     let texLin = pow(max(texSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
-    // 육지는 실제 위성영상 그대로, 바다는 깊은 색감 보존 + 해안선 수심 블렌딩
-    col = mix(mix(seaCol, texLin * 1.12, 0.36), texLin * 1.08, land);
+    col = mix(mix(seaCol, texLin * 1.12, 0.34), texLin * 1.08, land);
   } else {
     let fallbackLand = vec3<f32>(0.11, 0.16, 0.09);
     col = mix(seaCol, fallbackLand, land);
@@ -143,8 +272,8 @@ fn sampleEarthColor(uv: vec2<f32>, n: vec3<f32>) -> vec4<f32> {
 
 fn srgbEncode(x: vec3<f32>) -> vec3<f32> {
   let c = max(x, vec3<f32>(0.0));
-  let mapped = c / (c + vec3<f32>(0.85));
-  return pow(clamp(mapped * 1.18, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+  let mapped = (c * (2.51 * c + vec3<f32>(0.03))) / (c * (2.43 * c + vec3<f32>(0.59)) + vec3<f32>(0.14));
+  return pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
 }
 
 @fragment
@@ -166,29 +295,22 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   var col = starBackdrop(rd);
 
-  // 대기 림(지평선 뒤/가장자리 푸른 산란)
-  var atmRim = vec3<f32>(0.0);
+  // 대기 껍질 광학 적분
+  var atm = vec4<f32>(0.0, 0.0, 0.0, 1.0);
   if (hitA.y > 0.0) {
     let tStart = max(hitA.x, 0.0);
     let tEnd = select(hitA.y, hitE.x, hitEarth);
-    let segLen = max(0.0, tEnd - tStart);
-    let midP = ro + rd * ((tStart + tEnd) * 0.5);
-    let midH = max(0.0, length(midP) - R_EARTH);
-    let midN = normalize(midP);
-    let sunDotM = dot(midN, sun);
-    let dayW = smoothstep(-0.22, 0.25, sunDotM);
-    let sunsetW = exp(-sunDotM * sunDotM * 26.0) * smoothstep(-0.28, 0.08, sunDotM);
-    let optical = clamp(segLen / 1800.0, 0.0, 1.0) * exp(-midH / 28.0);
-    let dayAir = mix(vec3<f32>(0.16, 0.42, 0.98), vec3<f32>(0.98, 0.44, 0.16), sunsetW * 0.72);
-    atmRim = dayAir * optical * (0.10 + 1.35 * dayW);
+    atm = integrateAtmosphere(ro, rd, tStart, tEnd, sun);
   }
 
   if (!hitEarth) {
-    // 우주 배경 + 태양 광륜 + 실제 달 방향 원반(위상 포함) + 대기 광륜
+    // 태양 원반·글레어: 대기 림을 통과할 때 atm.a 만큼 붉게 소광·감쇠
     let sunCos = dot(rd, sun);
-    let sunHalo = pow(max(sunCos, 0.0), 420.0) * 1.4 + pow(max(sunCos, 0.0), 24.0) * 0.10;
+    let limbTrans = select(vec3<f32>(1.0), vec3<f32>(atm.a * 0.6 + 0.4, atm.a * 0.9, atm.a * atm.a), hitA.y > 0.0);
+    let sunHalo = (pow(max(sunCos, 0.0), 480.0) * 2.2 + pow(max(sunCos, 0.0), 32.0) * 0.14) * limbTrans;
     col += vec3<f32>(1.0, 0.92, 0.78) * sunHalo;
 
+    // 실제 달 방향 원반(위상 포함)
     let moonCos = clamp(dot(rd, moon), -1.0, 1.0);
     let moonAng = acos(moonCos);
     let moonR = 0.022;
@@ -208,14 +330,14 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       col += vec3<f32>(0.75, 0.82, 0.96) * moonHalo;
     }
 
-    col += atmRim * 1.15;
+    col += atm.rgb;
     return vec4<f32>(srgbEncode(col * u.misc.y), 1.0);
   }
 
   let p = ro + rd * hitE.x;
   let n = normalize(p);
   let uv = earthDirToUv(n);
-  let surf = sampleEarthColor(uv, n);
+  let surf = sampleEarthColor(uv);
   var alb = surf.rgb;
   let land = surf.a;
 
@@ -240,12 +362,12 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let viewDir = -rd;
   let nv = max(dot(n, viewDir), 0.0);
 
-  // 낮 조명(산맥 음영 포함) + 황혼 따뜻한 띠 + 야간 달빛
+  // 낮 조명(산맥 음영 포함) + 대기 적색화 + 야간 달빛
   let sunsetBand = exp(-sunDot * sunDot * 52.0);
   let sunCol = mix(vec3<f32>(1.0, 0.96, 0.90), vec3<f32>(1.0, 0.52, 0.24), sunsetBand * 0.78);
   let moonNdl = max(dot(nLit, moon), 0.0);
-  let moonGlow = vec3<f32>(0.10, 0.16, 0.28) * moonNdl * moonFrac * smoothstep(0.08, -0.15, sunDot) * 0.48;
-  var surfaceCol = alb * (0.018 + (0.08 * twilight + 1.48 * ndl) * sunCol + moonGlow);
+  let moonGlow = vec3<f32>(0.10, 0.16, 0.28) * moonNdl * moonFrac * smoothstep(0.08, -0.15, sunDot) * 0.52;
+  var surfaceCol = alb * (0.016 + (0.08 * twilight + 1.48 * ndl) * sunCol + moonGlow);
 
   // 바다 태양 반사 하이라이트
   if (land < 0.85 && sunDot > -0.02) {
@@ -269,10 +391,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     var cityLum = 0.0;
     if (u.camRight.w > 0.5) {
       cityLum = textureSampleLevel(nightTex, sampLinear, uv, 0.0).r;
-      // 비선형 감마 확장으로 중소도시와 대도시 대비를 자연스럽게 표현
       cityLum = pow(clamp(cityLum, 0.0, 1.0), 0.72) * 1.15;
     } else {
-      // nightTex 로딩 전 가벼운 절차적 해안/저위도 점광 폴백
       let latAbs = abs(n.y);
       let coast = smoothstep(0.0, 0.45, land) * (1.0 - smoothstep(0.55, 0.95, land));
       let n1 = hash21(floor(uv * vec2<f32>(420.0, 210.0)));
@@ -282,16 +402,16 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     surfaceCol += cityTint * cityLum * nightW * 0.95;
   }
 
-  // 대기 원근 산란(프레넬 림 + 위성 모드 지평선 연무)
-  let fresnel = pow(1.0 - nv, select(3.2, 2.5, isSat));
-  let limbColor = mix(vec3<f32>(0.20, 0.50, 1.0), vec3<f32>(1.0, 0.46, 0.20), sunsetBand * 0.72);
-  let limbAmt = fresnel * (0.06 + 0.92 * smoothstep(-0.18, 0.22, sunDot)) * select(0.85, 0.62, isSat);
-  surfaceCol = mix(surfaceCol, limbColor * (0.55 + 0.55 * twilight), clamp(limbAmt, 0.0, 0.85));
+  // 오로라 (지자기 극 타원, 밤 쪽)
+  surfaceCol += auroraEmission(n, sunDot, nv, u.camFwd.w);
+
+  // 표면 위 대기 껍질 적분(Rayleigh+Mie+비너스의 띠+대기광) 합성
+  surfaceCol = surfaceCol * mix(0.72, 1.0, atm.a) + atm.rgb * select(0.92, 0.65, isSat);
   if (isSat) {
-    let satHaze = clamp((1.0 - nv) * (0.16 + 0.42 * smoothstep(20.0, 200.0, altKm)), 0.0, 0.62);
+    let satHaze = clamp((1.0 - nv) * (0.14 + 0.38 * smoothstep(20.0, 200.0, altKm)), 0.0, 0.58);
+    let limbColor = mix(vec3<f32>(0.20, 0.50, 1.0), vec3<f32>(1.0, 0.46, 0.20), sunsetBand * 0.72);
     surfaceCol = mix(surfaceCol, limbColor * (0.12 + 0.68 * twilight), satHaze);
   }
-  surfaceCol += atmRim * 0.35;
 
   // 황혼 일몰 등시선 하이라이트(우주 모드에서 지구 표면 위 태양 고도 0° 경계)
   if (u.camUp.w > 0.5 && !isSat) {
