@@ -712,7 +712,20 @@ export function packSilSide(sign: number, halfWidthM: number, axisE: number, axi
   return sign * (Math.max(1, Math.round(halfWidthM * 10)) + 0.98 * Math.min(0.9999, (((a % q) + q) % q) / q));
 }
 
-/** 읽은 원거리 타일에서 건물당 대략 층별 1개씩 야간 창문 불빛 좌표를 추출합니다. */
+/** 먼 윤곽의 지붕 꼴: 0 평평 · 1 뾰족 · 2 둥긂 · 3 비탈 */
+export function farRoofKind(shape: string | undefined): number {
+  switch ((shape ?? '').toLowerCase().trim()) {
+    case 'pyramidal': case 'cone': case 'onion': case 'spire': return 1;
+    case 'dome': case 'round': return 2;
+    case 'gabled': case 'hipped': case 'mansard': case 'gambrel': case 'skillion': case 'saltbox': return 3;
+    default: return 0;
+  }
+}
+
+/** 한 번에 그리는 먼 도로 가로등 한도 */
+export const FAR_LAMPS_MAX = 120000;
+
+/** (C++ 짝: far_lights_bake.h buildFarLights — 한쪽을 고치면 `far-lights` 비교를 돌릴 것) 읽은 원거리 타일에서 건물당 대략 층별 1개씩 야간 창문 불빛 좌표를 추출합니다. */
 export function buildFarBuildingLights(
   tiles: Iterable<FarTileData>,
   lat0: number,
@@ -820,11 +833,11 @@ export function buildFarBuildingLights(
       ? baseHalfW
       : Math.max(5.2, Math.min(isCluster ? 28.0 : 18.0, (baseHalfW / numCols) * 1.18));
 
-    const rs = (b.roofShape ?? '').toLowerCase().trim();
+    const roofKind = farRoofKind(b.roofShape);
     const parsedRoofH = b.roofHeight ? parseFloat(b.roofHeight) : NaN;
-    const isPointedRoof = rs === 'pyramidal' || rs === 'cone' || rs === 'onion' || rs === 'spire';
-    const isDomeRoof = rs === 'dome' || rs === 'round';
-    const isSlopedRoof = rs === 'gabled' || rs === 'hipped' || rs === 'mansard' || rs === 'gambrel' || rs === 'skillion' || rs === 'saltbox';
+    const isPointedRoof = roofKind === 1;
+    const isDomeRoof = roofKind === 2;
+    const isSlopedRoof = roofKind === 3;
     const hasShapedRoof = isPointedRoof || isDomeRoof || isSlopedRoof;
     const rawRoofH = Number.isFinite(parsedRoofH) && parsedRoofH > 0.5
       ? parsedRoofH
@@ -976,7 +989,7 @@ export function buildFarRoadLamps(
 ): Float32Array | null {
   const innerM = opts.innerM ?? FAR_INNER_M;
   const outerM = opts.outerM ?? FAR_OUTER_M;
-  const maxLamps = opts.maxLamps ?? 120000;
+  const maxLamps = opts.maxLamps ?? FAR_LAMPS_MAX;
   const out: number[] = [];
   let count = 0;
   for (const t of tiles) {
@@ -1033,9 +1046,7 @@ export function unpackFarLightBundle(
 ): { lights: FarBuildingLightData | null; lamps: Float32Array | null } | null {
   try {
     if (raw.byteLength < 16) return null;
-    const aligned = raw.byteOffset % 4 === 0
-      ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
-      : new Uint8Array(raw).buffer;
+    const aligned = raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength ? raw.buffer : new Uint8Array(raw).buffer;
     const hdr = new Uint32Array(aligned, 0, 4);
     if (hdr[0] !== FAR_LIGHT_MAGIC) return null;
     const count = hdr[1];

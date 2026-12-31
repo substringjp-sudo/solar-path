@@ -860,45 +860,16 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
   return arr;
 }
 
-// 원거리 건물 불빛 + 실루엣 + 가로등 → FRL1 바이너리 번들. 취소 시 nullptr.
-// ints = [bldgCount, lampPairCount]
-// scalars = [lat0, lon0, floorHeightM, maxFloorsPerBldg, maxPoints, innerM, outerM, maxLamps]
+// 먼 건물 불빛 · 윤곽 · 가로등 → FRL3 (far_lights_bake.h)
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray bldgBytes, jbyteArray lampBytes, jlong gen) {
-  if (!intsArr || !scalarsArr || env->GetArrayLength(intsArr) < 2 || env->GetArrayLength(scalarsArr) < 8) return nullptr;
-  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_BUILDINGS, gen > 0 ? (uint64_t)gen : 0ULL);
-  if (cancel.isCancelled()) return nullptr;
-  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
-  int bldgCount = iv[0], lampPairCount = iv[1];
-  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
-  if (bldgCount < 0 || lampPairCount < 0) return nullptr;
-
-  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
-  double scalars[8];
-  std::memcpy(scalars, sc, sizeof(scalars));
-  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
-
-  std::vector<float> bldgs;
-  if (bldgCount > 0 && bldgBytes && env->GetArrayLength(bldgBytes) >= (jsize)((size_t)bldgCount * 5 * sizeof(float))) {
-    bldgs.resize((size_t)bldgCount * 5);
-    env->GetByteArrayRegion(bldgBytes, 0, (jsize)(bldgs.size() * sizeof(float)), reinterpret_cast<jbyte*>(bldgs.data()));
-  }
-  std::vector<float> lamps;
-  if (lampPairCount > 0 && lampBytes && env->GetArrayLength(lampBytes) >= (jsize)((size_t)lampPairCount * 2 * sizeof(float))) {
-    lamps.resize((size_t)lampPairCount * 2);
-    env->GetByteArrayRegion(lampBytes, 0, (jsize)(lamps.size() * sizeof(float)), reinterpret_cast<jbyte*>(lamps.data()));
-  }
-
-  auto packed = bake::buildFarLightsAndLampsPacked(
-      bldgs.empty() ? 0 : bldgCount,
-      lamps.empty() ? 0 : lampPairCount,
-      scalars,
-      bldgs.empty() ? nullptr : bldgs.data(),
-      lamps.empty() ? nullptr : lamps.data(),
-      cancel);
-  if (packed.empty() || cancel.isCancelled()) return nullptr;
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildFarLights(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
 }

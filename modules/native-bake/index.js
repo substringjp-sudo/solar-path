@@ -50,7 +50,7 @@ exports.nativeCanvasCloudShadowSync = nativeCanvasCloudShadowSync;
 exports.nativeCanvasCloudShadowAsync = nativeCanvasCloudShadowAsync;
 exports.nativeCanvasRgbaToLuma = nativeCanvasRgbaToLuma;
 exports.nativeCanvasPackOpticalMasks = nativeCanvasPackOpticalMasks;
-exports.nativeBuildFarLightsRaw = nativeBuildFarLightsRaw;
+exports.nativeBuildFarLights = nativeBuildFarLights;
 exports.nativeBuildCityLightPointsAsync = nativeBuildCityLightPointsAsync;
 exports.nativeBakeGlobalCloudGridSync = nativeBakeGlobalCloudGridSync;
 exports.nativeBakeGlobalCloudGridAsync = nativeBakeGlobalCloudGridAsync;
@@ -1230,45 +1230,13 @@ async function nativeCanvasPackOpticalMasks(args) {
         return null;
     }
 }
-/** 원거리 건물 야간 불빛·실루엣·가로등 FRL1 바이너리 번들(비동기 C++ 워커). 미지원/취소/실패 시 null. */
-async function nativeBuildFarLightsRaw(args) {
+/** 먼 건물 불빛 · 윤곽 · 가로등(far_lights_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+async function nativeBuildFarLights(pack) {
     const b = await getBackendAsync();
     if (typeof b?.buildFarLights !== 'function')
         return null;
-    const activeGen = resolveActiveGen('buildings', args.gen ?? -1);
-    if (activeGen === null)
-        return null;
-    try {
-        const bldgBytes = args.bldgCount > 0
-            ? new Uint8Array(args.bldgData.buffer, args.bldgData.byteOffset, args.bldgCount * 5 * 4)
-            : EMPTY_U8;
-        const lampBytes = args.lampPairCount > 0
-            ? new Uint8Array(args.lampData.buffer, args.lampData.byteOffset, args.lampPairCount * 2 * 4)
-            : EMPTY_U8;
-        const maxPts = args.maxPoints !== undefined && Number.isFinite(args.maxPoints) ? args.maxPoints : 0;
-        const scalars = [
-            args.lat0,
-            args.lon0,
-            args.floorHeightM ?? 3.2,
-            args.maxFloorsPerBldg ?? 24,
-            maxPts,
-            args.innerM,
-            args.outerM,
-            args.maxLamps ?? 120000,
-        ];
-        const res = await b.buildFarLights([args.bldgCount, args.lampPairCount], scalars, bldgBytes, lampBytes, activeGen);
-        if (activeGen > 0 && jsChannelGen.buildings !== activeGen)
-            return null;
-        const raw = toRawBytes(res);
-        if (!raw || raw.byteLength < 16)
-            return null;
-        const out = new Uint8Array(raw.byteLength);
-        out.set(raw);
-        return out;
-    }
-    catch {
-        return null;
-    }
+    const res = await bytesFrom((v) => b.buildFarLights(v), pack());
+    return res?.byteLength ? res : null;
 }
 /** 원거리 + 틈메우기 도시 불빛 점(비동기 C++ 워커). 미지원/취소/실패 시 null. */
 async function nativeBuildCityLightPointsAsync(args) {

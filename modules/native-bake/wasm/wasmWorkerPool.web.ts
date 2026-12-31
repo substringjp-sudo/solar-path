@@ -20,6 +20,7 @@ export type WasmWorkerOp =
   | 'buildDeckMesh'
   | 'buildBakedBuildings'
   | 'buildRoads'
+  | 'buildFarLights'
   | 'flattenDemPatch'
   | 'horizonProfile'
   | 'rasterizeUrbanMask'
@@ -129,6 +130,11 @@ function runOp(op, a) {
     case 'buildRoads': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_roads(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildFarLights': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_far_lights(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildBuildings': {

@@ -23,6 +23,7 @@
 #include "../android/src/main/cpp/building_bake.h"
 #include "../android/src/main/cpp/deck_mesh_bake.h"
 #include "../android/src/main/cpp/baked_buildings.h"
+#include "../android/src/main/cpp/far_lights_bake.h"
 #include "../android/src/main/cpp/road_mesh_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
 #include "../android/src/main/cpp/urban_bake.h"
@@ -167,6 +168,11 @@ WASM_EXPORT uint32_t wasm_build_baked_buildings(const uint8_t* inBytes, uint32_t
 
 WASM_EXPORT uint32_t wasm_build_roads(const uint8_t* inBytes, uint32_t inLen) {
   g_out = bake::buildRoads(inBytes, inLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_far_lights(const uint8_t* inBytes, uint32_t inLen) {
+  g_out = bake::buildFarLights(inBytes, inLen);
   return (uint32_t)g_out.size();
 }
 

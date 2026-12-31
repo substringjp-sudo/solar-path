@@ -997,9 +997,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (!active || !engineRef.current || !profile) return;
         horizonCacheRef.current = { key: `${latDeg.toFixed(4)}_${lonDeg.toFixed(4)}_${Math.round(eyeM)}`, prof: profile };
 
-        let appliedWaveCount = 0;
-        let waveApplying = false;
-        let lastWaveAt = 0;
+        let waveShown = false, finalStarted = false;
         const baseOpts = {
           lat: latDeg,
           lon: lonDeg,
@@ -1020,25 +1018,19 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             ...baseOpts,
             forceRefresh,
             onProgress: (p) => {
-              if (!active || !engineRef.current || waveApplying) return;
-              const now = Date.now();
-              const firstWave = appliedWaveCount === 0 && p.tilesDone >= Math.min(4, p.tilesTotal);
-              const secondWave = appliedWaveCount > 0 && appliedWaveCount < 12 && p.tilesDone >= Math.min(12, p.tilesTotal);
-              const nextWave = appliedWaveCount >= 12 && p.tilesDone - appliedWaveCount >= 12 && now - lastWaveAt >= 1200;
-              if (firstWave || secondWave || nextWave) {
-                appliedWaveCount = p.tilesDone;
-                lastWaveAt = now;
-                waveApplying = true;
+              if (!active || !engineRef.current) return;
+              // 가까운 12타일이 오면 한 번만 먼저 보이고, 나머지는 다 온 뒤 한 번에(WebGL 쪽과 같은 규칙)
+              if (!waveShown && p.tilesDone >= 12 && p.tilesDone < p.tilesTotal) {
+                waveShown = true;
                 void buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg)
                   .then(({ lights, lamps }) => {
-                    if (!active || !engineRef.current) return;
+                    if (!active || finalStarted || !engineRef.current) return;
                     engineRef.current.setFarCity(lights);
                     engineRef.current.setFarLamps(lamps);
                     setFarBldCount(lights?.silCount ?? 0);
                     wakeFullRate(1200);
                   })
-                  .catch(() => {})
-                  .finally(() => { waveApplying = false; });
+                  .catch(() => {});
               }
             },
           });
@@ -1072,7 +1064,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           if (!active || !engineRef.current) return;
           const nl = getCachedNightLights();
           const nightLights = hasNightLightData(nl) ? nl : (lightMap ?? null);
-          const { lights, lamps } = await buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg, {
+          finalStarted = true;
+          const { lights, lamps, raw } = await buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg, {
             synthetic: nightLights || cityField
               ? { sample, eyeM, ground0, profile, nightLights, cityField }
               : undefined,
@@ -1083,7 +1076,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           setFarBldCount(lights?.silCount ?? 0);
           wakeFullRate(1500);
           if (res.failed === 0 && !res.truncated && nightPatch) {
-            void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps);
+            void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, raw);
           }
         } catch { /* ignore */ }
       })

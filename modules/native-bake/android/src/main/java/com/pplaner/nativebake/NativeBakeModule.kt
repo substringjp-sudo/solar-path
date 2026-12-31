@@ -53,7 +53,7 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray, gen: Long): ByteArray?
   private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
-  private external fun nativeBuildFarLights(ints: IntArray, scalars: DoubleArray, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
@@ -331,11 +331,7 @@ class NativeBakeModule : Module() {
         nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes, activeGen)
       }
     }
-    AsyncFunction("buildFarLights") { ints: List<Int>, scalars: List<Double>, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Double ->
-      runLatestWins(CH_BUILDINGS, gen) { activeGen ->
-        nativeBuildFarLights(ints.toIntArray(), scalars.toDoubleArray(), bldgBytes, lampBytes, activeGen)
-      }
-    }
+    AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
     AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildCityLightPoints(ints.toIntArray(), scalars.toDoubleArray(), mapBytes, occBytes, activeGen)

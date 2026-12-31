@@ -151,14 +151,14 @@ function defaultBlock(bin: number, h: number): FarBuildingCandidate {
 }
 
 /** 받은 타일에서 밝기별 밀도와 실제 뭉치를 모읍니다. */
-export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySet<string> | TileCoverage, lightOf: (lat: number, lon: number, e: number, s: number) => number,
-  land: (e: number, s: number) => number | null, lat0: number, lon0: number): LearnedCity {
+function* learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySet<string> | TileCoverage, lightOf: (lat: number, lon: number, e: number, s: number) => number,
+  land: (e: number, s: number) => number | null, lat0: number, lon0: number): Generator<void, LearnedCity> {
   const cov: TileCoverage = covered instanceof Set ? buildTileCoverageFromKeys(covered) : (covered as TileCoverage);
   const nB = LIGHT_BINS.length;
   const cells = new Array<number>(nB).fill(0), pool: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []), tall: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []);
   const lowCells = Array.from({ length: nB }, () => new Set<string>());
   const seen = new Set<string>();
-  for (const t of tiles) for (const p of t.picks) {
+  for (const t of tiles) { yield; for (const p of t.picks) {
     if (p.distM < LEARN_FROM_M || p.distM > FAR_CLUSTER_MAX_DIST_M || !cov.keys.has(t.key)) continue;
     const it = p.item;
     // 공중 부양 상부 파트(minHeightM > 1m), 특수 랜드마크 형상, 초고층(>120m)은 일반 시가지 분포 학습에서 제외
@@ -171,17 +171,17 @@ export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySe
     if (b < 0) continue;
     if (it.heightM >= TALL_M) tall[b].push(it);
     else { pool[b].push(it); lowCells[b].add(`${Math.floor(e / BASE_CELL_M)}:${Math.floor(s / BASE_CELL_M)}`); }
-  }
+  } }
   // 확률의 분모: 같은 범위에서 받은 타일 안의 지을 만한 칸. 네 칸에 하나만 세어도 충분합니다.
   const step = BASE_CELL_M * 2, mLat = 111320, mLon = 111320 * Math.max(0.05, Math.cos(lat0 * RAD));
-  for (let s = -FAR_CLUSTER_MAX_DIST_M; s <= FAR_CLUSTER_MAX_DIST_M; s += step) for (let e = -FAR_CLUSTER_MAX_DIST_M; e <= FAR_CLUSTER_MAX_DIST_M; e += step) {
+  for (let s = -FAR_CLUSTER_MAX_DIST_M; s <= FAR_CLUSTER_MAX_DIST_M; s += step) { yield; for (let e = -FAR_CLUSTER_MAX_DIST_M; e <= FAR_CLUSTER_MAX_DIST_M; e += step) {
     const d2 = e * e + s * s;
     if (d2 < LEARN_FROM_M ** 2 || d2 > FAR_CLUSTER_MAX_DIST_M ** 2) continue;
     const lat = lat0 - s / mLat, lon = lon0 + e / mLon;
     if (!isLatLonCovered(cov, lat, lon)) continue;
     const b = binOf(lightOf(lat, lon, e, s));
     if (b >= 0 && land(e, s) != null) cells[b] += 4;
-  }
+  } }
   const known = (b: number) => cells[b] >= MIN_CELLS_PER_BIN && pool[b].length >= MIN_BLOCKS_PER_BIN;
   const prob = pool.map((_, b) => (known(b) ? Math.min(0.95, lowCells[b].size / cells[b]) : DEFAULT_PROB[b]));
   const tallProb = tall.map((list, b) => (known(b) ? Math.min(0.6, list.length / cells[b]) : 0));
@@ -194,7 +194,24 @@ export function learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySe
   return { prob, pool, tallProb, tall };
 }
 
-export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Block[] {
+/** `syntheticSteps` 를 한 번에 끝까지 */
+export function buildSyntheticFarCityBlocks(tiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Block[] {
+  const steps = syntheticSteps(tiles, lat0, lon0, opts);
+  for (;;) { const r = steps.next(); if (r.done) return r.value; }
+}
+
+/** 땅 높이를 화면 스레드에서 읽어야 해서, 짧게 나눠 하며 사이사이 화면에 차례를 넘깁니다. 결과는 한 번에 한 것과 같습니다. */
+export async function buildSyntheticFarCityBlocksAsync(tiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Promise<Block[]> {
+  const steps = syntheticSteps(tiles, lat0, lon0, opts);
+  for (let t = Date.now(); ;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    if (Date.now() - t >= SLICE_MS) { await new Promise((go) => setTimeout(go, 0)); t = Date.now(); }
+  }
+}
+const SLICE_MS = 8;
+
+function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Generator<void, Block[]> {
   const cf = opts.cityField && opts.cityField.patch.length > 0 ? opts.cityField : null;
   const nl = !cf && opts.nightLights && opts.nightLights.data.length > 0 ? opts.nightLights : null;
   if (!cf && !nl) return [];
@@ -205,7 +222,7 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
   const land = (e: number, s: number) => buildableElevM(sample, e, s, maxElevM);
   const tiles = Array.isArray(existingTiles) ? (existingTiles as FarTileData[]) : Array.from(existingTiles);
   const cov = buildTileCoverage(tiles);
-  const { prob, pool, tallProb, tall } = learnCity(tiles, cov, lightOf, land, lat0, lon0);
+  const { prob, pool, tallProb, tall } = yield* learnCity(tiles, cov, lightOf, land, lat0, lon0);
   const profile = opts.profile && opts.profile.nDist * opts.profile.distStepM >= outerM
     ? opts.profile : buildHorizonProfile(sample, opts.eyeM, { maxDistM: outerM });
 
@@ -220,7 +237,7 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
     const iy0 = Math.floor((lat0 - toM / 111320) / stepLat), iy1 = Math.ceil((lat0 + toM / 111320) / stepLat);
     const dLon = toM / (111320 * Math.max(0.05, Math.cos(lat0 * RAD)));
     const ix0 = Math.floor((lon0 - dLon) / stepLon), ix1 = Math.ceil((lon0 + dLon) / stepLon);
-    for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+    for (let iy = iy0; iy <= iy1; iy++) { yield; for (let ix = ix0; ix <= ix1; ix++) {
       // 해시 씨앗은 작은 정수로(위경도 칸 번호가 커서 sin 해시가 뭉개짐)
       const hx = ((ix % 4099) + 4099) % 4099, hy = ((iy % 4093) + 4093) % 4093;
       const lat = (iy + 0.25 + 0.5 * hash01(hx, hy, 11.3)) * stepLat, lon = (ix + 0.25 + 0.5 * hash01(hx, hy, 29.7)) * stepLon;
@@ -252,7 +269,7 @@ export function buildSyntheticFarCityBlocks(existingTiles: Iterable<FarTileData>
         },
         distM, azDeg, visibleDeg, keep: hash01(hx, hy, 107.3) / (0.25 + Math.min(2, light)),
       });
-    }
+    } }
     fromM = toM;
   }
   // 한도를 넘으면 밝은 곳을 우선 남기며 솎습니다(주택가가 먼저 성겨짐).
