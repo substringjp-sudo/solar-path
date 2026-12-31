@@ -8,10 +8,34 @@ const fs = require('fs'), os = require('os'), path = require('path'), zlib = req
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs');
-fs.writeFileSync(f('e.ts'), `export { buildRoadGraphDeckMesh } from '${ROOT}/src/utils/buildings/roadGraphMesh';\nexport { packDeckInput, unpackDeckMesh } from '${ROOT}/src/utils/buildings/deckMeshNative';\nexport { buildDeckRibbons, thinRibbon } from '${ROOT}/src/utils/buildings/deckRibbons';`);
+fs.writeFileSync(f('e.ts'), `export { buildRoadGraphDeckMesh } from '${ROOT}/src/utils/buildings/roadGraphMesh';\nexport { packDeckInput, unpackDeckMesh } from '${ROOT}/src/utils/buildings/deckMeshNative';\nexport { packDeckVerts } from '${ROOT}/src/utils/buildings/meshVerts';\nexport { buildDeckRibbons, thinRibbon } from '${ROOT}/src/utils/buildings/deckRibbons';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', ...['expo', 'react-native', 'expo-modules-core'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 execFileSync('clang++', ['-std=c++17', '-O2', '-ffp-contract=off', '-pthread', path.join(ROOT, 'modules/native-bake/test/deck_mesh_main.cpp'), '-o', f('bin')], { stdio: 'inherit' });
-const { buildRoadGraphDeckMesh, packDeckInput, unpackDeckMesh, buildDeckRibbons, thinRibbon } = require(f('m.cjs'));
+const { buildRoadGraphDeckMesh, packDeckInput, unpackDeckMesh, packDeckVerts, buildDeckRibbons, thinRibbon } = require(f('m.cjs'));
+
+/** 점검용 실수 메시('DKM1') */
+function floatsOf(raw) {
+  const n = new Uint32Array(raw.buffer, raw.byteOffset, 2)[1], m = { styles: new Float32Array(n).fill(4) };
+  let at = raw.byteOffset + 16;
+  for (const [k, size] of [['positions', 3], ['normals', 3], ['groundPos', 2], ['wallCoords', 4], ['deckAB', 4], ['deckT', 1], ['deckEnd', 3]]) { m[k] = new Float32Array(raw.buffer, at, n * size); at += n * size * 4; }
+  return m;
+}
+/** 정수 정점을 셰이더(DECK_UNPACK_GLSL)와 같은 뜻으로 풀어 실수와 견준 가장 큰 차이(m; 가로는 눈금 한 칸의 몫) */
+function packedGap(js, q) {
+  const g = { xz: 0, y: 0, elev: 0, wall: 0, end: 0, code: 0 }, up = (k, v) => { g[k] = Math.max(g[k], Math.abs(v)); };
+  for (let i = 0; i < js.vertexCount; i++) {
+    const o = q.ints.subarray(i * 16, i * 16 + 16), fl = o[7], s = 4 ** ((fl >> 1) & 3) / 32, kind = (fl >> 3) & 3, t = js.deckT[i], a = i * 3, w = i * 4;
+    up('xz', (o[0] * s - js.positions[a]) / s); up('xz', (o[2] * s - js.positions[a + 2]) / s); up('xz', (o[4] * s - js.groundPos[i * 2]) / s); up('xz', (o[5] * s - js.groundPos[i * 2 + 1]) / s);
+    up('y', o[1] / 100 - js.positions[a + 1]);
+    up('elev', (kind === 0 ? 0 : kind === 1 ? 10000 + (((fl >> 5) & 7) * 65536 + o[3] + 12768) / 100 : kind === 2 ? 3 + o[3] / 100 : o[3] / 16000) - t);
+    if (kind === 3) { up('xz', (o[14] * s - js.deckAB[w + 2]) / s); up('xz', (o[15] * s - js.deckAB[w + 3]) / s); up('xz', (o[12] * s - js.deckEnd[a]) / s); }
+    else if (kind) { up('end', o[12] / 200 - js.deckEnd[a]); up('end', o[13] / 200 - js.deckEnd[a + 1]); if (js.deckAB[w] !== js.groundPos[i * 2] || js.deckAB[w + 3] !== js.groundPos[i * 2 + 1]) g.xz = Infinity; }
+    if (kind) up('end', o[6] / 1000 - js.deckEnd[a + 2]);
+    up('wall', o[8] / 512 - js.wallCoords[w]); up('wall', ((fl >> 8) * 65536 + o[9] + 32768) / 64 - 100 - js.wallCoords[w + 1]); up('wall', o[10] / 512 - js.wallCoords[w + 2]); up('code', o[11] / 32 - js.wallCoords[w + 3]);
+    for (let c = 0; c < 3; c++) up('end', (q.bytes[w + c] / 127 - js.normals[a + c]) / 4);
+  }
+  return g;
+}
 
 /** 다리 형식 · 철도 · 지하차도(제 높이 / 땅 기준) · 막힌 교각 · 터널 입구 · 모든 부속물 */
 function synthetic() {
@@ -53,16 +77,19 @@ const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'
   const real = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'fixtures/deck-mesh/shibuya.json.gz'))));
   for (const [name, s] of [['시부야역 둘레', real], ['합성 도로', synthetic()]]) {
     let t = Date.now();
-    const js = buildRoadGraphDeckMesh(s.decks, s.portals, s), jsMs = Date.now() - t, input = packDeckInput(s.decks, s.portals, s);
+    const js = buildRoadGraphDeckMesh(s.decks, s.portals, s), jsMs = Date.now() - t, input = packDeckInput(s.decks, s.portals, s, 1);
     fs.writeFileSync(f('in'), input);
     const cppMs = execFileSync(f('bin'), [f('in'), f('out')]).toString();
     t = Date.now();
     const w = viaWasm(input), wMs = Date.now() - t;
     check(Object.entries(KEYS).every(([k, n]) => js[k].length === js.vertexCount * n), `${name} — JS 정점 ${js.vertexCount}, 속성 길이가 모두 맞음`);
     for (const [how, raw, ms] of [['C++', new Uint8Array(fs.readFileSync(f('out'))), cppMs], ['WASM', w, wMs]]) {
-      const m = unpackDeckMesh(raw), diff = Object.keys(KEYS).filter((k) => !m || !Buffer.from(js[k].buffer).equals(Buffer.from(m[k].buffer, m[k].byteOffset, m[k].byteLength)));
+      const m = floatsOf(raw), diff = Object.keys(KEYS).filter((k) => !m || !Buffer.from(js[k].buffer).equals(Buffer.from(m[k].buffer, m[k].byteOffset, m[k].byteLength)));
       check(!diff.length, `${name} — ${how} ${ms} ms(JS ${jsMs} ms)${diff.length ? ` 다른 속성 ${diff.join()}` : ' 비트까지 같음'}`);
     }
+    const q = packDeckVerts(js), c = unpackDeckMesh(viaWasm(packDeckInput(s.decks, s.portals, s))), g = packedGap(js, q);
+    check(c.vertexCount === q.vertexCount && Buffer.from(q.ints.buffer).equals(Buffer.from(c.ints.buffer, c.ints.byteOffset, c.ints.byteLength)) && Buffer.from(q.bytes.buffer).equals(Buffer.from(c.bytes.buffer, c.bytes.byteOffset, c.bytes.byteLength)), `${name} — 그리는 정수 정점(36 B)이 JS · C++ 바이트까지 같음`);
+    check(g.xz <= 0.501 && g.y <= 0.0051 && g.elev <= 0.006 && g.wall <= 0.0079 && g.end <= 0.0026 && g.code <= 0.0157, `${name} — 정수로 줄인 차이: 가로 ${g.xz.toFixed(2)} 칸 · y ${(g.y * 100).toFixed(2)} cm · 높이 ${(g.elev * 100).toFixed(2)} cm · 겉칠 ${(g.wall * 100).toFixed(2)} cm`);
   }
   // 뺀 단면은 남은 두 단면을 이은 선에서 1 cm 안
   let before = 0, after = 0, worst = 0;

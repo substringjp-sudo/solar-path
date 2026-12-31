@@ -913,7 +913,7 @@ export class WebGpuSceneWorld {
       wallCoords: makeVb(wallCoords, 'ForeScape.BldWallVB'),
       styles: makeVb(styles, 'ForeScape.BldStyleVB'),
       vertexCount: totalVerts,
-      cells: [...(mesh.vertexCount ? [buildingCells(mesh)] : []), ...(pontoon ? [chunkCells(pontoon.positions, mesh.vertexCount, pontoon.vertexCount)] : [])],
+      cells: [...(mesh.vertexCount ? [buildingCells(mesh)] : []), ...(pontoon ? [chunkCells((k, axis) => pontoon.positions[k * 3 + axis], mesh.vertexCount, pontoon.vertexCount)] : [])],
       buildingCount: mesh.buildingCount,
     };
   }

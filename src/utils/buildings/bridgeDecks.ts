@@ -19,6 +19,7 @@ import {
 import { decodeRoadTile } from '../terrain/roadTilePack';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
+import { DECK_UNPACK_GLSL, packDeckVerts, type DeckVerts } from './meshVerts';
 import { buildRoadGraphDeckMesh } from './roadGraphMesh';
 
 export interface BridgeMvtLoader {
@@ -1336,63 +1337,53 @@ export type DeckMesh = {
 };
 
 /** 상판 및 터널 포탈 메시. 그래프 기반 통합 3D 도로 메시 빌더(`roadGraphMesh.ts`)에 위임합니다. */
-export function buildDeckMesh(decks: readonly BridgeDeck[], portals?: readonly TunnelPortal[]): DeckMesh | null {
-  if (lastDeckMesh?.decks !== decks || lastDeckMesh.portals !== portals) rememberDeckMesh(decks, portals, buildRoadGraphDeckMesh(decks, portals, deckPropsMap.get(decks)));
+export function buildDeckMesh(decks: readonly BridgeDeck[], portals?: readonly TunnelPortal[]): DeckVerts | null {
+  if (lastDeckMesh?.decks !== decks || lastDeckMesh.portals !== portals) {
+    const m = buildRoadGraphDeckMesh(decks, portals, deckPropsMap.get(decks));
+    rememberDeckMesh(decks, portals, m && packDeckVerts(m));
+  }
   return lastDeckMesh!.mesh;
 }
 
 /** 마지막으로 만든 메시 하나 — 도로를 받을 때 미리 만들어 두고(deckMeshNative.ts prebuildDeckMesh), 건물을 다시 합칠 때마다 새로 만들지 않게 */
-let lastDeckMesh: { decks: readonly BridgeDeck[]; portals?: readonly TunnelPortal[]; mesh: DeckMesh | null } | null = null;
-export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly TunnelPortal[] | undefined, mesh: DeckMesh | null): void {
+let lastDeckMesh: { decks: readonly BridgeDeck[]; portals?: readonly TunnelPortal[]; mesh: DeckVerts | null } | null = null;
+export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly TunnelPortal[] | undefined, mesh: DeckVerts | null): void {
   lastDeckMesh = { decks, portals, mesh };
 }
 
-/** 상판 기하. 건물 정점에는 aDeck* 이 없고, 없는 정점 값은 0 이라 `aDeckT` 0(= 상판 아님)이 됩니다. */
-export function createDeckGeometry(d: DeckMesh): THREE.BufferGeometry {
-  const geo = new THREE.BufferGeometry();
-  const put = (name: string, size: number, a: Float32Array | undefined) => geo.setAttribute(name, new THREE.BufferAttribute(a ?? new Float32Array(d.vertexCount * size), size));
-  put('position', 3, d.positions); put('normal', 3, d.normals); put('aGroundPos', 2, d.groundPos); put('aWallCoord', 4, d.wallCoords); put('aStyle', 1, d.styles);
-  put('aDeckAB', 4, d.deckAB); put('aDeckT', 1, d.deckT); put('aDeckEnd', 3, d.deckEnd);
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
-  return geo;
-}
-
 /** 정점 셰이더: 상판이면 두 둑의 땅 높이를 잇는 직선, 아니면 그 자리 땅. `bf_groundElev` 뒤에 끼웁니다. */
-export const DECK_ELEV_GLSL = /* glsl */ `
-attribute vec4 aDeckAB;
-attribute float aDeckT;
-attribute vec3 aDeckEnd;   // 끝점(동 · 남)과 그 땅 높이를 따르는 비중
-// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
+export const DECK_ELEV_GLSL = /* glsl */ `${DECK_UNPACK_GLSL}// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
 float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
-  if (aDeckT < 0.5) return bf_groundElev(g);
-  if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
-    float h = (aDeckT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
+  if (aDeckEnd.y < 0.5) { dkAB = aDeckAB; dkT = aDeckT; dkEnd = vec3(0.0); }   // 가로등: 실수 속성 그대로
+  if (dkT < 0.5) return bf_groundElev(g);
+  if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
+    float h = (dkT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
-    if (aDeckEnd.z < -0.5) return bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
-    if (aDeckEnd.z > 0.2 && aDeckEnd.z < 0.4) return h - aDeckEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, aDeckEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
-    if (aDeckEnd.z > 0.5) {
-      h = mix(bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, aDeckEnd.x));
+    if (dkEnd.z < -0.5) return bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
+    if (dkEnd.z > 0.2 && dkEnd.z < 0.4) return h - dkEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, dkEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
+    if (dkEnd.z > 0.5) {
+      h = mix(bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);
     }
     return h;
   }
-  if (aDeckT >= 2.5) {
+  if (dkT >= 2.5) {
     // 상판 가장자리(gOwn)의 노이즈 DEM 둔덕에 상판이 계단처럼 밀려 올라가지 않도록 중심선 고도 + 띄움을 그대로 씁니다.
-    float h = bf_groundElev(aDeckAB.xy - eyeOffset) + (aDeckT - 3.0);
+    float h = bf_groundElev(dkAB.xy - eyeOffset) + (dkT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  float h = mix(bf_groundElev(aDeckAB.xy - eyeOffset), bf_groundElev(aDeckAB.zw - eyeOffset), aDeckT - 1.0);
-  if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
+  float h = mix(bf_groundElev(dkAB.xy - eyeOffset), bf_groundElev(dkAB.zw - eyeOffset), dkT - 1.0);
+  if (dkEnd.z > 0.0) h = mix(h, bf_groundElev(dkEnd.xy - eyeOffset), dkEnd.z);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 // 그림자 지도(rasterizeDeck…)와 같은 기준의 띄움(m). 지금 땅과의 차이로 재면 구운 땅과 어긋난 만큼 상판이 제 그림자를 받습니다.
 float bf_deckLocalH(float h, float ground, float y) {
-  if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) return aDeckEnd.x > 0.0 ? max(0.0, aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
-  return aDeckT >= 2.5 ? max(0.0, aDeckT - 3.0 + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
+  if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) return dkEnd.x > 0.0 ? max(0.0, dkEnd.x + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
+  return dkT >= 2.5 ? max(0.0, dkT - 3.0 + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
 }
 // 땅에 닿는 상판 끝·지하차도만 지형과 깜박이지 않게 아주 살짝 당깁니다(건물과 같은 반경 기준인 고가·승강장·옹벽·방음벽·전철주는 당기지 않음).
 float bf_deckPull(float d) {
-  if (aDeckT < 0.5 || abs(aDeckEnd.z) < 0.01) return 0.0;
+  if (aDeckEnd.y < 0.5 || dkT < 0.5 || abs(dkEnd.z) < 0.01) return 0.0;
   return mix(0.03, 0.015, smoothstep(400.0, 1800.0, d));
 }
 `;

@@ -130,7 +130,7 @@ float bf_ringRadius(float distM) {
 
 void main() {
   #ifdef TERRAIN_WINDOW_OUT
-  if (abs(normal.y) > 0.5 && aStyle < 3.5) {
+  if (abs(normal.y) > 0.5 && aStyle < 3.5 && aDeckEnd.y < 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -139,6 +139,7 @@ void main() {
   vec2 ground = aGroundPos;
   vec4 wall = aWallCoord;
   float style = aStyle;
+  if (bf_deckUnpack(pos, ground, wall)) style = 4.0;
   if (aTile > 0.5) {
     vec4 o = uBldTile[int(aTile + 0.5) - 1];
     pos = vec3(o.x + position.x * o.z * ${(1 / BAKED_XZ).toFixed(4)}, position.y / ${BAKED_Y}.0, o.y + position.z * o.w * ${(1 / BAKED_XZ).toFixed(4)});
@@ -185,15 +186,15 @@ void main() {
   vStyle = floor(style + 0.001);
   vWallMode = max(0.0, style - vStyle);
   vGroundRel = g;
-  vLocalH = aDeckT >= 0.5 ? bf_deckLocalH(h, bf_groundElev(g), pos.y) : pos.y;
-  vDeckElev = aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)} && aDeckEnd.x > 0.0 ? h : -9999.0;
+  vLocalH = dkT >= 0.5 ? bf_deckLocalH(h, bf_groundElev(g), pos.y) : pos.y;
+  vDeckElev = dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)} && dkEnd.x > 0.0 ? h : -9999.0;
   vWeatherUv = dem_uv(gCenter);
   vWeatherIn = uDemValid > 0.5 ? dem_inside(gCenter) : 0.0;
 
   vec4 wp = modelMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
   // 긴 상판 조각 안에서도 차선 · 그림자 자리가 원근대로 이어지게 w 를 실제 거리로(화면 자리와 깊이는 그대로, 땅의 입체 도로와 같음)
-  if (aDeckT >= 0.5) gl_Position *= vSlantM / r;
+  if (dkT >= 0.5) gl_Position *= vSlantM / r;
 }
 `;
 

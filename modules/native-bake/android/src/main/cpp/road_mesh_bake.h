@@ -10,6 +10,7 @@
 #include <string>
 #include <tuple>
 #include "deck_ribbon_bake.h"
+#include "mesh_verts_bake.h"
 
 namespace bake {
 namespace road {
@@ -824,7 +825,7 @@ static inline int cellKey(double x, double z) {
   const int i = (int)clamp(std::floor(x / m) + 128, 0, 255), j = (int)clamp(std::floor(z / m) + 128, 0, 255);
   return (fine ? 0 : 65536) + (spread(i) | (spread(j) << 1));
 }
-/** [정점 수, 색인 수, 칸 수, 0] 정점 f32 × 8 · 칸 순서 색인 u32 · 칸마다 start, count u32 · 범위 f32 × 4 */
+/** [정점 수, 색인 수, 칸 수, 0] 정점 i16 × 8(mesh_verts_bake.h) · 칸 순서 색인 u32 · 칸마다 start, count u32 · 범위 f32 × 4 */
 static std::vector<uint8_t> packMesh(const Writer& w) {
   const size_t nT = w.idx.size() / 3;
   std::vector<int> slotOf(131072, -1), slot(nT), keys;
@@ -838,14 +839,15 @@ static std::vector<uint8_t> packMesh(const Writer& w) {
     auto& o = box[s];
     for (const float* p : {a, b, c}) { o[0] = std::min(o[0], p[0]); o[1] = std::min(o[1], p[1]); o[2] = std::max(o[2], p[0]); o[3] = std::max(o[3], p[1]); }
   }
-  const size_t n = keys.size(), nV = w.v.size() * 4, nI = w.idx.size() * 4;
+  const size_t n = keys.size(), nVert = w.v.size() / FLOATS, nV = nVert * mverts::ROAD_INTS * 2, nI = w.idx.size() * 4;
   Ids order(n);
   for (size_t i = 0; i < n; i++) order[i] = (int)i;
   std::sort(order.begin(), order.end(), [&](int a, int b) { return keys[a] < keys[b]; });
   std::vector<uint8_t> out(16 + nV + nI + n * 24);
-  const uint32_t head[4] = {(uint32_t)(w.v.size() / FLOATS), (uint32_t)w.idx.size(), (uint32_t)n, 0};
+  const uint32_t head[4] = {(uint32_t)nVert, (uint32_t)w.idx.size(), (uint32_t)n, 0};
   std::memcpy(out.data(), head, 16);
-  if (nV) std::memcpy(out.data() + 16, w.v.data(), nV);
+  int16_t* vert = reinterpret_cast<int16_t*>(out.data() + 16);
+  for (size_t i = 0; i < nVert; i++) mverts::packRoad(&w.v[i * FLOATS], vert + i * mverts::ROAD_INTS);
   uint32_t* idx = reinterpret_cast<uint32_t*>(out.data() + 16 + nV);
   uint32_t *start = idx + w.idx.size(), *count = start + n;
   float* bx = reinterpret_cast<float*>(count + n);

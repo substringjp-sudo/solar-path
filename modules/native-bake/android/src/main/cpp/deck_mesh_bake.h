@@ -8,6 +8,7 @@
  */
 #include <cstring>
 #include "deck_ribbon_bake.h"
+#include "mesh_verts_bake.h"
 
 namespace bake {
 namespace deck {
@@ -37,6 +38,17 @@ struct Mesh {
     const float a[20] = {(float)p.x, (float)p.y, (float)p.z, (float)n.x, (float)n.y, (float)n.z, (float)gx, (float)gz,
                          (float)w.v[0], (float)w.v[1], (float)w.v[2], (float)w.v[3], (float)ax, (float)az, (float)bx, (float)bz, (float)t, (float)e0, (float)e1, (float)e2};
     v.insert(v.end(), a, a + 20);
+  }
+  /** 그리는 정점(mesh_verts_bake.h): 머리 16 B ['DKM2', 정점 수, 0, 0] + i16 × 16 전부 + i8 × 4 전부 */
+  std::vector<uint8_t> packInts() const {
+    const size_t n = v.size() / 20;
+    std::vector<uint8_t> out(16 + n * 36);
+    const uint32_t head[4] = {0x324d4b44U, (uint32_t)n, 0, 0};
+    std::memcpy(out.data(), head, 16);
+    int16_t* o = reinterpret_cast<int16_t*>(out.data() + 16);
+    int8_t* b = reinterpret_cast<int8_t*>(o + n * mverts::DECK_INTS);
+    for (size_t i = 0; i < n; i++) mverts::packDeck(&v[i * 20], o + i * mverts::DECK_INTS, b + i * 4);
+    return out;
   }
   std::vector<uint8_t> pack() const {
     const size_t n = v.size() / 20;
@@ -720,7 +732,7 @@ static inline std::vector<uint8_t> buildDeckMeshPacked(const double* data, size_
   for (const Portal& p : in.portals) emitPortal(M, p);
   for (const PropLine& l : in.lines) emitPropLine(M, l);
   for (const PropPoint& p : in.points) emitPropPoint(M, p);
-  return M.pack();
+  return in.packed ? M.packInts() : M.pack();
 }
 
 }  // namespace bake

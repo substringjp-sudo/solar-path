@@ -49,7 +49,7 @@ check('가까운 칸을 빼면 그 정점은 그리지 않음', () => {
   return `칸 ${bCells.n} 가운데 ${near.length} 뺌`;
 });
 check('도로(색인): 화면 안의 정점은 모두, 한 번씩만', sweep(sorted.cells, sorted.indices));
-check('상판 조각: 화면 안의 정점은 모두, 한 번씩만', sweep(chunkCells(P, 0, nV), idx));
+check('상판 조각: 화면 안의 정점은 모두, 한 번씩만', sweep(chunkCells((k, axis) => P[k * 3 + axis], 0, nV), idx));
 check('정렬해도 삼각형이 그대로', () => { const key = (a) => Array.from({ length: a.length / 3 }, (_, t) => `${a[3 * t]},${a[3 * t + 1]},${a[3 * t + 2]}`).sort().join('|'); assert.equal(key(sorted.indices), key(idx)); });
 check('땅 격자: 보이는 방위의 조각은 모두, 한 번씩만', () => {
   const S = 160, R = 20, g = new Uint32Array(S * R * 6), dirOf = (v) => { const a = ((v % S) / S) * 2 * Math.PI, d = 2 * 1.5 ** Math.floor(v / S); return [Math.sin(a) * d, -Math.cos(a) * d]; };

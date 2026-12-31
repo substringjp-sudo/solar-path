@@ -8,9 +8,9 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs'), B = `${ROOT}/src/utils/buildings`;
-fs.writeFileSync(f('e.ts'), `export { buildRoadMesh, buildRoadMeshAsync } from '${B}/roadMesh';\nexport { rasterRoadMask } from '${B}/roadMask';\nexport { rasterRoadMasksNative } from '${B}/roadMeshNative';\nexport { decodeRoadTile, encodeRoadPack } from '${ROOT}/src/utils/terrain/roadTilePack';\nexport { nativeBuildRoads } from '${ROOT}/modules/native-bake';`);
+fs.writeFileSync(f('e.ts'), `export { buildRoadMesh, buildRoadMeshAsync } from '${B}/roadMesh';\nexport { packRoadVerts, unpackRoadVerts, packGridVerts } from '${B}/meshVerts';\nexport { rasterRoadMask } from '${B}/roadMask';\nexport { rasterRoadMasksNative } from '${B}/roadMeshNative';\nexport { decodeRoadTile, encodeRoadPack } from '${ROOT}/src/utils/terrain/roadTilePack';\nexport { nativeBuildRoads } from '${ROOT}/modules/native-bake';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:@=${ROOT}/src`, ...['expo', 'react-native', 'expo-modules-core', 'expo-asset', 'expo-constants'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_PATH: path.join(ROOT, 'node_modules') } });
-const { buildRoadMesh, buildRoadMeshAsync, rasterRoadMask, rasterRoadMasksNative, decodeRoadTile, encodeRoadPack, nativeBuildRoads } = require(f('m.cjs'));
+const { packRoadVerts, unpackRoadVerts, packGridVerts, buildRoadMesh, buildRoadMeshAsync, rasterRoadMask, rasterRoadMasksNative, decodeRoadTile, encodeRoadPack, nativeBuildRoads } = require(f('m.cjs'));
 
 const LAT = 37.5665, LON = 126.978, KX = 111320 * Math.cos((LAT * Math.PI) / 180);
 const CLASSES = ['minor', 'tertiary', 'service', 'secondary', 'minor', 'primary', 'trunk'], WIDTH = { minor: 6, service: 4, tertiary: 9, secondary: 14, primary: 22, trunk: 18, motorway: 20, rail: 5 };
@@ -59,7 +59,8 @@ function gap(a, b) {
   for (let i = 0; i < a.indices.length; i++) if (a.indices[i] !== b.indices[i]) return Infinity;
   if (!close([...a.cells.start], b.cells.start, 0) || !close([...a.cells.count], b.cells.count, 0) || !close([...a.cells.box], b.cells.box, 1e-3)) return Infinity;
   let m = 0;
-  for (let i = 0; i < a.vertices.length; i++) m = Math.max(m, Math.abs(a.vertices[i] - b.vertices[i]));
+  const p = unpackRoadVerts(a.vertices), q = unpackRoadVerts(b.vertices);   // 반올림 자리가 갈린 한 칸까지는 같은 것으로 봄
+  for (let i = 0; i < p.length; i++) m = Math.max(m, Math.abs(p[i] - q[i]) / (i % 8 < 2 ? Math.max(1, Math.abs(p[i]) / 500) : 1));
   return m;
 }
 
@@ -84,12 +85,27 @@ function gap(a, b) {
     ['좌측통행(도쿄), 먼 도로 없이', { ...scene(35.66, 139.7), far: null }, null, null], ['빈 도로 + 마당만', { ...scene(LAT, LON), ground: [], decks: [], far: null }, null, { footprints }],
   ]) {
     const js = buildRoadMesh(s, h, ap), t = Date.now(), c = await buildRoadMeshAsync(s, h, ap, () => false), g = gap(js, c);
-    check(g < 1e-4, `${name} — 정점 ${js?.vertices.length / 8}, 삼각형 ${js?.indices.length / 3}: 가장 큰 차이 ${g}, C++ ${Date.now() - t} ms`);
+    check(g < 0.063, `${name} — 정점 ${js?.vertices.length / 8}, 삼각형 ${js?.indices.length / 3}: 가장 큰 차이 ${g}, C++ ${Date.now() - t} ms`);
   }
   check((await buildRoadMeshAsync({ ...scene(LAT, LON), ground: [], decks: [], far: null }, null, null, () => false)) === null, '그릴 것이 없으면 null');
 
   const specs = [{ size: 512, halfM: 4000, sdfHalfPx: 2.75 }, { size: 256, halfM: 3200, sdfHalfPx: 1 }], masks = await rasterRoadMasksNative(ground, specs);
   check(specs.every((m, i) => Buffer.from(rasterRoadMask(ground, m.size, m.halfM, m.sdfHalfPx).data).equals(Buffer.from(masks[i]))), '도로 지도 두 장이 바이트까지 같음');
+
+  // 정수로 줄인 차이: 가까운 도로 · 산 위 · 긴 도로 · 먼 리본 · 땅 격자
+  const v = [], at = (i, a, b) => a + (b - a) * ((i * 0.61803) % 1);
+  for (let i = 0; i < 20000; i++) {
+    const far = i % 3 === 0, R = far ? 29000 : 1100;
+    v.push(at(i, -R, R), at(i * 7, -R, R), i % 4 ? at(i * 3, -100, 3899.37) : -9999.96, at(i, 6, far ? 500 : 60) + 1024 * (i % 8), at(i * 5, -60, 60), far ? at(i, -3.1415, 3.1415) : at(i, 0, 6000), at(i * 11, 0, 60), far ? 16385 + 64 * (i % 64) + (i % 2) * 32768 : i % 16384);
+  }
+  const src = Float32Array.from(v), dst = unpackRoadVerts(packRoadVerts(src)), worst = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < src.length; i++) { const c = i % 8, r = Math.max(Math.abs(src[i - c]), Math.abs(src[i - c + 1])); worst[c] = Math.max(worst[c], Math.abs(src[i] - dst[i]) / (c < 2 ? Math.max(1, r / 256) : 1)); }
+  check(worst[0] < 0.0157 && worst[1] < 0.0157 && worst[2] < 0.0053 && worst[3] < 0.126 && worst[4] < 0.002 && worst[5] < 0.0315 && worst[6] < 0.0079 && worst[7] === 0, `도로 정점 16 B: 자리 ${(worst[0] * 100).toFixed(1)} cm(256 m 안) · 높이 ${(worst[2] * 100).toFixed(1)} cm · 가로 ${(worst[4] * 100).toFixed(1)} cm · 거리 ${(worst[5] * 100).toFixed(1)} cm`);
+  const grid = Float32Array.from({ length: 3000 }, (_, i) => (i % 3 === 1 ? at(i, 1, 480) : at(i, -55000, 55000))), gq = new Int16Array(8000);
+  packGridVerts(grid, gq);
+  let gw = 0;
+  for (let i = 0; i < 1000; i++) for (const [c, lo, hi, k] of [[0, 0, 4, 256], [1, 1, 6, 16384], [2, 2, 5, 256]]) gw = Math.max(gw, Math.abs((gq[i * 8 + hi] * 65536 + gq[i * 8 + lo] + 32768) / k - grid[i * 3 + c]) * k);
+  check(gw <= 0.51, `땅 격자: 가장 큰 차이 ${gw.toFixed(2)} 칸(자리 1/256 m, 반경 1/16384)`);
 
   const junk = new Uint8Array(24 + 72);
   new Uint32Array(junk.buffer, 0, 6).set([9, 0, 0, 0, 0, 0]);

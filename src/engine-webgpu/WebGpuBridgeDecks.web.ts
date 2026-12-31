@@ -3,7 +3,8 @@
  *
  * `riversOn()` 이 꺼져 있거나 상판이 없으면 버퍼를 만들지 않고 `encode` 에서 바로 반환합니다.
  */
-import { buildDeckMesh, deckAt, DECK_LAMPS_MAX, type BridgeDeck, type DeckMesh, type TunnelPortal } from '../utils/buildings/bridgeDecks';
+import { buildDeckMesh, deckAt, DECK_LAMPS_MAX, type BridgeDeck, type TunnelPortal } from '../utils/buildings/bridgeDecks';
+import { DECK_INTS } from '../utils/buildings/meshVerts';
 import { LAMP_ARM_REACH_M } from '../utils/buildings/roadLampAlign';
 import { BRIDGE_DECKS_WGSL } from './shaders/bridgeDecks.wgsl';
 import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
@@ -15,40 +16,8 @@ import {
   type MinimalGPURenderPassEncoder,
 } from './webgpuTypes';
 
-// position(3) + normal(3) + wallCoord(4) + deckAB(4) + deckT(1) + deckEnd(3) = 18 floats (72 bytes)
-const VERTEX_FLOATS = 18;
-const VERTEX_STRIDE_BYTES = VERTEX_FLOATS * 4;
 const DECK_LAMP_UNIFORM_BYTES = DECK_LAMPS_MAX * 4 * 4;
 const LAMP_DECK_PAD_M = 6;
-
-function interleaveDeckVertices(mesh: DeckMesh): Float32Array {
-  const count = mesh.vertexCount;
-  const out = new Float32Array(count * VERTEX_FLOATS);
-  for (let i = 0; i < count; i++) {
-    const o = i * VERTEX_FLOATS;
-    const i3 = i * 3;
-    const i4 = i * 4;
-    out[o] = mesh.positions[i3];
-    out[o + 1] = mesh.positions[i3 + 1];
-    out[o + 2] = mesh.positions[i3 + 2];
-    out[o + 3] = mesh.normals[i3];
-    out[o + 4] = mesh.normals[i3 + 1];
-    out[o + 5] = mesh.normals[i3 + 2];
-    out[o + 6] = mesh.wallCoords[i4];
-    out[o + 7] = mesh.wallCoords[i4 + 1];
-    out[o + 8] = mesh.wallCoords[i4 + 2];
-    out[o + 9] = mesh.wallCoords[i4 + 3];
-    out[o + 10] = mesh.deckAB[i4];
-    out[o + 11] = mesh.deckAB[i4 + 1];
-    out[o + 12] = mesh.deckAB[i4 + 2];
-    out[o + 13] = mesh.deckAB[i4 + 3];
-    out[o + 14] = mesh.deckT[i];
-    out[o + 15] = mesh.deckEnd[i3];
-    out[o + 16] = mesh.deckEnd[i3 + 1];
-    out[o + 17] = mesh.deckEnd[i3 + 2];
-  }
-  return out;
-}
 
 export class WebGpuBridgeDecks {
   private readonly device: MinimalGPUDevice;
@@ -56,7 +25,7 @@ export class WebGpuBridgeDecks {
   private readonly lampUniformBuffer: MinimalGPUBuffer;
   private readonly lampBindGroup: unknown;
   private readonly lampData = new Float32Array(DECK_LAMPS_MAX * 4);
-  private vertexBuffer: MinimalGPUBuffer | null = null;
+  private vertexBuffers: MinimalGPUBuffer[] = [];
   private vertexCount = 0;
   private decks: BridgeDeck[] | null = null;
   private nearLamps: { xz: Float32Array; dirs: Float32Array | null } | null = null;
@@ -97,17 +66,8 @@ export class WebGpuBridgeDecks {
         module,
         entryPoint: 'vsMain',
         buffers: [
-          {
-            arrayStride: VERTEX_STRIDE_BYTES,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
-              { shaderLocation: 2, offset: 24, format: 'float32x4' },
-              { shaderLocation: 3, offset: 40, format: 'float32x4' },
-              { shaderLocation: 4, offset: 56, format: 'float32' },
-              { shaderLocation: 5, offset: 60, format: 'float32x3' },
-            ],
-          },
+          { arrayStride: DECK_INTS * 2, attributes: [0, 1, 2, 3].map((n) => ({ shaderLocation: n, offset: n * 8, format: 'sint16x4' })) },
+          { arrayStride: 4, attributes: [{ shaderLocation: 4, offset: 0, format: 'snorm8x4' }] },
         ],
       },
       fragment: {
@@ -142,14 +102,11 @@ export class WebGpuBridgeDecks {
     this.decks = hasDecks ? [...decks!] : [];
     const mesh = buildDeckMesh(decks ?? [], portals ?? undefined);   // 사본이 아니라 원본을 — 딸린 부속 구조물 · 땅 도로를 이 목록으로 찾음
     if (mesh && mesh.vertexCount > 0) {
-      const interleaved = interleaveDeckVertices(mesh);
-      const buf = this.device.createBuffer({
-        label: 'ForeScape.BridgeDecksVB',
-        size: Math.max(VERTEX_STRIDE_BYTES, interleaved.byteLength),
-        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+      this.vertexBuffers = [mesh.ints, mesh.bytes].map((data, n) => {
+        const buf = this.device.createBuffer({ label: `ForeScape.BridgeDecksVB${n}`, size: data.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
+        this.device.queue.writeBuffer(buf, 0, data);
+        return buf;
       });
-      this.device.queue.writeBuffer(buf, 0, interleaved);
-      this.vertexBuffer = buf;
       this.vertexCount = mesh.vertexCount;
     }
     this.refreshLampUniforms();
@@ -194,20 +151,18 @@ export class WebGpuBridgeDecks {
   }
 
   encode(pass: MinimalGPURenderPassEncoder, worldBindGroup: unknown, shadowBindGroup: unknown): void {
-    if (this.disposed || !this.pipeline || !this.vertexBuffer || this.vertexCount <= 0) return;
+    if (this.disposed || !this.pipeline || !this.vertexBuffers.length || this.vertexCount <= 0) return;
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, worldBindGroup);
     pass.setBindGroup(1, this.lampBindGroup);
     pass.setBindGroup(2, shadowBindGroup);
-    pass.setVertexBuffer(0, this.vertexBuffer);
+    this.vertexBuffers.forEach((b, n) => pass.setVertexBuffer(n, b));
     pass.draw(this.vertexCount, 1, 0, 0);
   }
 
   private destroyVertexBuffer(): void {
-    if (this.vertexBuffer) {
-      try { this.vertexBuffer.destroy(); } catch { /* ignore */ }
-      this.vertexBuffer = null;
-    }
+    for (const b of this.vertexBuffers) { try { b.destroy(); } catch { /* ignore */ } }
+    this.vertexBuffers = [];
     this.vertexCount = 0;
   }
 

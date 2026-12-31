@@ -70,6 +70,7 @@ struct Input {
   std::vector<PropLine> lines;
   std::vector<PropPoint> points;
   std::vector<Ground> ground;
+  bool packed = true;
 };
 
 /** packDeckInput(deckMeshNative.ts)이 쓴 double 줄을 읽습니다. 길이가 맞지 않으면 false */
@@ -84,7 +85,9 @@ static inline bool readDeckInput(const double* d, size_t len, Input& in) {
     out.resize(n);
     for (size_t k = 0; k < n; k++) { out[k] = {d[i], d[i + 1]}; i += 2; }
   };
-  if (next() != 1) return false;
+  const double format = next();   // 1 = 실수 메시(점검용), 2 = 그리는 정수 정점
+  if (format != 1 && format != 2) return false;
+  in.packed = format == 2;
   const size_t nDeck = count(), nPortal = count(), nLine = count(), nPoint = count(), nGround = count();
   if (!ok) return false;
   in.decks.resize(nDeck);

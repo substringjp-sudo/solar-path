@@ -6,7 +6,8 @@ import { nativeBuildRoads } from '../../../modules/native-bake';
 import { isRailClass } from '../terrain/rdn1TileCodec';
 import type { FarRoadLine, FarRoadSet } from './farRoads';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge } from './roadGraph';
-import { ROAD_FLOATS, type RoadBlocker, type RoadMesh } from './roadSurfaceMesh';
+import { ROAD_INTS } from './meshVerts';
+import type { RoadBlocker, RoadMesh } from './roadSurfaceMesh';
 
 const MESH = 1, MASK = 2;
 
@@ -77,12 +78,12 @@ export function unpackRoadMesh(raw: Uint8Array): RoadMesh | null | undefined {
   if (raw.byteLength < 16) return undefined;
   const b = raw.byteOffset % 4 ? raw.slice() : raw;
   const [nV, nI, n] = new Uint32Array(b.buffer, b.byteOffset, 3);
-  if (b.byteLength !== 16 + nV * ROAD_FLOATS * 4 + nI * 4 + n * 24) return undefined;
+  if (b.byteLength !== 16 + nV * ROAD_INTS * 2 + nI * 4 + n * 24) return undefined;
   if (nI === 0) return null;
   let at = b.byteOffset + 16;
   const next = (bytes: number) => { const o = at; at += bytes; return o; };
   return {
-    vertices: new Float32Array(b.buffer, next(nV * ROAD_FLOATS * 4), nV * ROAD_FLOATS),
+    vertices: new Int16Array(b.buffer, next(nV * ROAD_INTS * 2), nV * ROAD_INTS),
     indices: new Uint32Array(b.buffer, next(nI * 4), nI),
     cells: { n, start: new Uint32Array(b.buffer, next(n * 4), n), count: new Uint32Array(b.buffer, next(n * 4), n), box: new Float32Array(b.buffer, next(n * 16), n * 4) },
   };

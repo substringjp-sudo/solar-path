@@ -150,13 +150,13 @@ export function splitCells(c: ViewCells, eastM: number, southM: number, reachM: 
 }
 
 /** 이어진 삼각형 묶음(다리 상판처럼 작은 메시)을 순서 그대로 두고 조각마다 범위를 잽니다. */
-export function chunkCells(positions: ArrayLike<number>, first: number, vertexCount: number, chunk = 3000): ViewCells {
+export function chunkCells(at: (vertex: number, axis: 0 | 2) => number, first: number, vertexCount: number, chunk = 3000): ViewCells {
   const n = Math.ceil(vertexCount / chunk), start = new Uint32Array(n), count = new Uint32Array(n), box = new Float32Array(n * 4);
   for (let c = 0; c < n; c++) {
     const a = c * chunk, b = Math.min(vertexCount, a + chunk);
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let k = a; k < b; k++) {
-      const x = positions[3 * k], z = positions[3 * k + 2];
+      const x = at(k, 0), z = at(k, 2);
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
       if (z < z0) z0 = z;

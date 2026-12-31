@@ -72,7 +72,8 @@ const eqList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
         const g = o.geometry, arr = [];
         o.onBeforeRender(null, null, cam, g);
         if (g.drawRange.count) arr.push(g.drawRange.start, g.drawRange.count);
-        o.onAfterRender({ getContext: () => ({ drawArrays: (_m, a, b) => arr.push(a, b) }) }, null, cam, g);
+        const multi = { multiDrawArraysWEBGL: (_m, st, i0, ct, j0, n) => { for (let i = 0; i < n; i++) arr.push(st[i0 + i], ct[j0 + i]); } };
+        o.onAfterRender({ getContext: () => ({ drawArrays: (_m, a, b) => arr.push(a, b), getExtension: () => multi }) }, null, cam, g);
         for (let i = 0; i < arr.length; i += 2) list.push({ get: (n) => g.getAttribute(n).array, start: arr[i], count: arr[i + 1] });
       }
       return tris(list);

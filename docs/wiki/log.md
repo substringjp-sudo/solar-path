@@ -1,3 +1,4 @@
+- 2026-12-31 · perf(gpu) — 도로(32 → 16 B) · 다리(84 → 36 B) 정점을 정수로, 보이는 칸을 `WEBGL_multi_draw` 로 묶어 그림(웹). 시부야 그리기 호출 1,141 → 42, 정점 버퍼 379 → 315 MB. 폰 · 실제 GPU 미확인 — [성능](performance.md)
 - 2026-12-31 · perf(gpu) — 미리 구운 타일이 없는 모든 지역의 건물 정점도 정수 24 B 로(C++ `building_verts_bake.h`). 시부야 건물 357 → 165 MB, 정점 버퍼 전체 571 → 379 MB. 폰 · 실제 GPU · WebGPU 화면 미확인 — [성능](performance.md)
 - 2026-12-31 · audit(load) — 받기 · 처리 · 그리기 점검: 시부야 GPU 정점 버퍼 571 MB(서울 188), 건물 정점이 실수 52 B 인 것이 가장 큼. 압축 방식 · 압축 텍스처는 이득이 작음. 고친 것 없음 — [성능](performance.md)
 - 2026-12-31 · data(R2) — 서울 먼 땅 고도 `kr_seoul_far_dem_v1.pmtiles`(6.85 MB)를 서버에 올리고 목록에 `kr-seoul-far-dem` 층을 더함. 앱 · 웹은 미배포라 아직 쓰지 않음 — [성능](performance.md)

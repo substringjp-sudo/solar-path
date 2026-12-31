@@ -4,18 +4,19 @@
  * 계산은 roadGraphMesh.ts 와 같고(tools/precompute/verify-deck-mesh.js 가 비교), 네이티브가 없으면 null 을 돌려 JS 로 넘어갑니다.
  */
 import { nativeBuildDeckMesh } from '../../../modules/native-bake';
-import { DECK_STYLE, deckSurroundings, rememberDeckMesh, type BridgeDeck, type DeckMesh, type DeckSurroundings, type TunnelPortal } from './bridgeDecks';
+import { deckSurroundings, rememberDeckMesh, type BridgeDeck, type DeckSurroundings, type TunnelPortal } from './bridgeDecks';
+import { DECK_INTS, type DeckVerts } from './meshVerts';
 
-const FORMAT = 1, MAGIC = 0x314d4b44;   // 'DKM1'
+const MAGIC = 0x324d4b44;   // 'DKM2'
 const BRIDGE = ['', 'arch', 'truss', 'cable-stayed', 'suspension'];
 const LINE = ['', 'platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier'];
 const POINT = ['', 'gantry', 'toll_booth'];
 const kindOf = (names: readonly string[], v: string | undefined) => Math.max(0, names.indexOf(v ?? ''));
 
-/** 순서 · 플래그 비트는 readDeckInput 과 같아야 함 */
-export function packDeckInput(decks: readonly BridgeDeck[], portals: readonly TunnelPortal[], props: DeckSurroundings | undefined): Float64Array {
+/** 순서 · 플래그 비트는 readDeckInput 과 같아야 함. format 2 = 그리는 정수 정점, 1 = 실수 메시(점검용) */
+export function packDeckInput(decks: readonly BridgeDeck[], portals: readonly TunnelPortal[], props: DeckSurroundings | undefined, format = 2): Float64Array {
   const lines = props?.propLines ?? [], points = props?.propPoints ?? [], ground = props?.ground ?? [];
-  const o: number[] = [FORMAT, decks.length, portals.length, lines.length, points.length, ground.length];
+  const o: number[] = [format, decks.length, portals.length, lines.length, points.length, ground.length];
   const xz = (pts: readonly { x: number; z: number }[]) => { for (const p of pts) o.push(p.x, p.z); };
   const nums = (a: readonly (number | null)[]) => { for (const v of a) o.push(v ?? NaN); };
   for (const d of decks) {
@@ -35,18 +36,14 @@ export function packDeckInput(decks: readonly BridgeDeck[], portals: readonly Tu
 }
 
 /** 결과가 틀린 모양이면 undefined, 그릴 것이 없으면 null */
-export function unpackDeckMesh(raw: Uint8Array): DeckMesh | null | undefined {
+export function unpackDeckMesh(raw: Uint8Array): DeckVerts | null | undefined {
   if (raw.byteLength < 16) return undefined;
   const bytes = raw.byteOffset % 4 ? raw.slice() : raw;
   const [magic, n] = new Uint32Array(bytes.buffer, bytes.byteOffset, 2);
-  if (magic !== MAGIC || bytes.byteLength !== 16 + n * 80) return undefined;
+  if (magic !== MAGIC || bytes.byteLength !== 16 + n * 36) return undefined;
   if (n === 0) return null;
-  let at = bytes.byteOffset + 16;
-  const take = (size: number) => { const a = new Float32Array(bytes.buffer, at, n * size); at += n * size * 4; return a; };
-  return {
-    positions: take(3), normals: take(3), groundPos: take(2), wallCoords: take(4), deckAB: take(4), deckT: take(1), deckEnd: take(3),
-    styles: new Float32Array(n).fill(DECK_STYLE), buildingCount: 0, vertexCount: n,
-  };
+  const at = bytes.byteOffset + 16;
+  return { ints: new Int16Array(bytes.buffer, at, n * DECK_INTS), bytes: new Int8Array(bytes.buffer, at + n * DECK_INTS * 2, n * 4), vertexCount: n };
 }
 
 /**

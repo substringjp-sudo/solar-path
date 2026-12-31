@@ -4,6 +4,7 @@ import { buildBuildingApronMesh, type BuildingApronInput } from './buildingApron
 import { buildFarRoadMesh, loadFarRoads, withTileLines, type FarRoadSet } from './farRoads';
 import { buildRoadMeshNative } from './roadMeshNative';
 import { isLeftDrive, isYellowCentre } from './roadLampAlign';
+import { packRoadVerts } from './meshVerts';
 import { sortTrianglesByCell } from '../terrain/viewCells';
 import { buildNearRoadMesh, ROAD_FLOATS, ROAD_NEAR_M, RoadMeshWriter, type RoadMesh } from './roadSurfaceMesh';
 
@@ -49,7 +50,7 @@ function* build(
   }, w);
   yield* buildFarRoadMesh(s.ground, s.far && withTileLines(s.far, s.lat, s.lon), w);
   const m = w.mesh();
-  return m ? { vertices: m.vertices, ...(yield* sortTrianglesByCell(m.indices, m.vertices, ROAD_FLOATS, 1)) } : null;
+  return m ? { vertices: packRoadVerts(m.vertices), ...(yield* sortTrianglesByCell(m.indices, m.vertices, ROAD_FLOATS, 1)) } : null;
 }
 
 /** 한 번에 굽기(점검 도구용). */

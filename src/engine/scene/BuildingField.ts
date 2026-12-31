@@ -19,6 +19,7 @@ import {
 import { createBuildingLayers } from './buildingLayers';
 import { BAKED_TILE_SLOTS } from '../../utils/buildings/bakedTileCodec';
 import { buildDeckHeightTexture, buildDeckMesh, createEmptyDeckHeightTexture, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import type { DeckVerts } from '../../utils/buildings/meshVerts';
 import { buildWaterPontoonMesh } from '../../utils/buildings/waterPontoons';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
@@ -488,7 +489,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   const NEAR_LAMP_RADIUS_M = 435;
 
   let rawBuildingData: BuildingMeshData | null = null;
-  let deckMesh: DeckMesh | null = null;      // 다리 · 고가 상판
+  let deckMesh: DeckVerts | null = null;      // 다리 · 고가 상판
   let pontoonMesh: DeckMesh | null = null;   // 수면 위 건물 부유 콘크리트 폰툰
   let deckLampDx = 0, deckLampDz = 0;        // 가로등 좌표(포장 지도 기준) → 건물 좌표
   let pontoonDx = Number.NaN, pontoonDz = Number.NaN;

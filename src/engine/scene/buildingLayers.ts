@@ -9,11 +9,11 @@
 import * as THREE from 'three';
 import { unpackBakedCells, type PackedBuildings } from '../../utils/buildings/bakedBuildings';
 import { BAKED_BYTES, BAKED_INTS } from '../../utils/buildings/bakedTileCodec';
-import { createDeckGeometry, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import type { DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { DECK_INTS, deckStep, joinDeckVerts, packDeckVerts, type DeckVerts } from '../../utils/buildings/meshVerts';
 import { createBuildingThreeGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import { farVertsOf } from '../../utils/buildings/farVerts';
 import { joinWalls, REFINE_RADIUS_M, refineWalls, type RefinedWalls, type WallRun } from '../../utils/buildings/nearWalls';
-import { concatDeckMeshes } from '../../utils/buildings/waterPontoons';
 import { buildingCells, chunkCells, pushVisibleCells, splitCells, type ViewCells } from '../../utils/terrain/viewCells';
 import { nearDetailOn } from './terrainLook';
 import { drawVisibleRanges } from './viewCulling';
@@ -32,6 +32,15 @@ function createPackedGeometry(p: PackedBuildings): THREE.BufferGeometry {
   geo.setAttribute('normal', new THREE.InterleavedBufferAttribute(bytes, 3, 0, true));
   geo.setAttribute('aStyle', new THREE.InterleavedBufferAttribute(bytes, 1, 3, true));
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
+  return geo;
+}
+
+function createDeckGeometry(d: DeckVerts): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry(), ints = new THREE.InterleavedBuffer(d.ints, DECK_INTS), bytes = new THREE.InterleavedBuffer(d.bytes, 4);
+  for (const [name, size, at] of [['position', 3, 0], ['aDeckT', 1, 3], ['aGroundPos', 2, 4], ['aDeckEnd', 2, 6], ['aWallCoord', 4, 8], ['aDeckAB', 4, 12]] as const) geo.setAttribute(name, new THREE.InterleavedBufferAttribute(ints, size, at));
+  geo.setAttribute('normal', new THREE.InterleavedBufferAttribute(bytes, 3, 0, true));
+  geo.setAttribute('aStyle', new THREE.InterleavedBufferAttribute(bytes, 1, 3, true));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
   return geo;
 }
 
@@ -67,7 +76,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   /** 화면에 있는 것과, 그것을 다듬은 눈 자리 */
   let shown: BuildingMeshData | null = null, shownE = Number.NaN, shownS = Number.NaN;
   let running = false, queued = false, disposed = false;
-  let deckParts: [DeckMesh | null, DeckMesh | null] = [null, null];
+  let deckParts: [DeckVerts | null, DeckMesh | null] = [null, null];
 
   const setNear = (geo: THREE.BufferGeometry, c: ViewCells | null) => {
     const old = parents[0].geometry;
@@ -142,12 +151,12 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
       wantE = eye.x; wantS = eye.y;
       if (refineWalls.isAsync()) kick(); else start();
     },
-    setDecks: (a: DeckMesh | null, b: DeckMesh | null) => {
+    setDecks: (a: DeckVerts | null, b: DeckMesh | null) => {
       if (deckParts[0] === a && deckParts[1] === b) return;
       deckParts = [a, b];
-      const all = concatDeckMeshes(a, b);
+      const all = joinDeckVerts(a, b && packDeckVerts(b));
       decks.upload(all && all.vertexCount > 0 ? createDeckGeometry(all) : null);
-      decks.draw(all ? chunkCells(all.positions, 0, all.vertexCount) : null);
+      decks.draw(all ? chunkCells((k, axis) => all.ints[k * DECK_INTS + axis] * deckStep(all.ints, k), 0, all.vertexCount) : null);
     },
     dispose: () => {
       disposed = true; data = shown = null;

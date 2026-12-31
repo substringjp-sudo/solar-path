@@ -14,9 +14,10 @@ const check = async (name, fn) => { try { const m = await fn(); console.log(`PAS
 const N = 256, T = 15, C = N / 2;
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'road-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';\nexport { laneField, LANES_OF_FIELD } from '${ROOT}/src/utils/buildings/roadLampAlign';`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads, ROAD_MAX_GRADE } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\nexport { unpackRoadVerts } from '${ROOT}/src/utils/buildings/meshVerts';\nexport { buildRoadMesh } from '${ROOT}/src/utils/buildings/roadMesh';\nexport { mergeSidePortals } from '${ROOT}/src/utils/buildings/bridgeDecks';\nexport { buildDeckRibbons } from '${ROOT}/src/utils/buildings/deckRibbons';\nexport { laneField, LANES_OF_FIELD } from '${ROOT}/src/utils/buildings/roadLampAlign';`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
-  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE, buildRoadMesh, mergeSidePortals, buildDeckRibbons, laneField, LANES_OF_FIELD } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_MAX_GRADE, ROAD_SOLVE_HEADER, ROAD_FLOATS, ROAD_DRAPE_T, ROAD_DRAPE_BASE, buildRoadMesh, unpackRoadVerts, mergeSidePortals, buildDeckRibbons, laneField, LANES_OF_FIELD } = require(out);
+  const floats = (m) => ({ ...m, vertices: unpackRoadVerts(m.vertices) });
   /** 앱 · 웹과 같은 통로(C++/WASM)로. water 는 칸마다 0/1. */
   const gradeRoads = async (h, roads, water, head) => {
     const rgba = new Uint8Array(N * N * 4);
@@ -104,7 +105,7 @@ const N = 256, T = 15, C = N / 2;
     assert(over < 0, `땅이 노면보다 ${over.toFixed(2)} m 높음`); assert(steep <= 0.13, `기울기 ${steep}`);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const e = (x + 0.5 - C) * T, s = (y + 0.5 - C) * T; if (Math.min(Math.abs(e), Math.abs(s)) > 60) assert(r.heights[y * N + x] === plain.heights[y * N + x], `${x},${y}`); }
     const edge = (r, cls) => ({ pts: [0, 2].map((k) => ({ x: r.pts[k], z: r.pts[k + 1] })), widthM: r.widthM, cls, noSidewalk: false, oneway: false, bridge: false, ramp: false, lanes: 2, snapM: 0.5 });
-    const m = buildRoadMesh({ lat: 37.5, lon: 127, ground: [edge(roads[0], 'primary'), edge(roads[1], 'minor')], decks: [], far: null, complete: true }, v), nv = m.vertices.length / ROAD_FLOATS;
+    const m = floats(buildRoadMesh({ lat: 37.5, lon: 127, ground: [edge(roads[0], 'primary'), edge(roads[1], 'minor')], decks: [], far: null, complete: true }, v)), nv = m.vertices.length / ROAD_FLOATS;
     assert(m.vertices.every(Number.isFinite) && m.indices.every((i) => i < nv), '메시');
     // 교차로 밖의 윗면 정점은 푼 노면 높이 + 보도 턱 안
     let off = 0, seen = 0;
@@ -121,7 +122,7 @@ const N = 256, T = 15, C = N / 2;
     const edge = (pts, cls) => ({ pts, widthM: 14, cls, noSidewalk: false, oneway: false, bridge: false, ramp: false, lanes: 2, snapM: 0.5 });
     // 동서 길의 서쪽 절반만 높이 25 m 를 앎. 동쪽 절반과 남북 길은 땅에 붙음
     const rows = Float32Array.from([-60, -40, -20, 0].flatMap((e, k) => [e, 5, 25, k === 3 ? -7 : 7]));
-    const m = buildRoadMesh({ lat: 35.66, lon: 139.7, ground: [edge([{ x: -60, z: 5 }, { x: 60, z: 5 }], 'primary'), edge([{ x: 30, z: -60 }, { x: 30, z: 60 }], 'minor')], decks: [], far: null, complete: true }, rows);
+    const m = floats(buildRoadMesh({ lat: 35.66, lon: 139.7, ground: [edge([{ x: -60, z: 5 }, { x: 60, z: 5 }], 'primary'), edge([{ x: 30, z: -60 }, { x: 30, z: 60 }], 'minor')], decks: [], far: null, complete: true }, rows));
     let set = 0, drape = 0, lo = Infinity, hi = -Infinity;
     for (let i = 0; i < m.vertices.length; i += ROAD_FLOATS) {
       const y = m.vertices[i + 2], up = y < ROAD_DRAPE_T ? y - ROAD_DRAPE_BASE : y - 25;
