@@ -13,6 +13,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef,
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as THREE from 'three';
 import SunCalc from 'suncalc';
+import { getMoonPhase, getSublunarPoint } from '../../utils/astronomy/celestial';
 import { computeNightWindowGlow, computeNightWindowRate } from '../../engine/scene/BuildingField';
 import { mergeBuildingsAsync, promotedFarMeshAsync } from '../../engine/scene/SkyScene3DHelpers';
 import { TERRAIN_LOOK } from '../../engine/scene/terrainLook';
@@ -411,6 +412,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)) * (180 / Math.PI);
     const gmst = ((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360;
     const subLon = ((((ra - gmst) % 360) + 540) % 360) - 180;
+    const nowDate = new Date(L.dateMs);
+    const sublunar = getSublunarPoint(nowDate);
+    const moonPhase = getMoonPhase(nowDate);
+    const spaceLayers = useCelestialStore.getState().spaceLayers;
     const isSat = stage === 'satellite';
     const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
     engine.renderEarthView({
@@ -426,12 +431,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       fovDeg: isSat ? 52 : 38,
       subsolarLatDeg: subLat,
       subsolarLonDeg: subLon,
+      sublunarLatDeg: sublunar.latitude,
+      sublunarLonDeg: sublunar.longitude,
+      moonFraction: moonPhase.fraction,
       homeLatDeg: L.latDeg,
       homeLonDeg: L.lonDeg,
-      showHomePin: true,
-      showIsoline: !isSat,
-      cloudAlpha: 0.68,
-      monthIndex: new Date(L.dateMs).getUTCMonth(),
+      showHomePin: spaceLayers.myLocation,
+      showIsoline: !isSat && spaceLayers.mainLines,
+      showNightLights: true,
+      cloudAlpha: spaceLayers.globalCloud ? 0.68 : 0.0,
+      monthIndex: nowDate.getUTCMonth(),
       exposure: 1.0,
       timeSec: (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001,
       onAssetLoaded: () => {

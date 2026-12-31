@@ -6,6 +6,8 @@
  * - assets/earth/*.png 에셋을 브라우저 네이티브 `createImageBitmap` + `copyExternalImageToTexture`로
  *   비동기 업로드하며, 로딩 전에도 1×1 폴백 텍스처로 즉시 첫 프레임을 그립니다.
  */
+import { hasNightLightData, sampleNightByte } from '../utils/buildings/cityLightMap';
+import { loadNightLights } from '../utils/buildings/nightLightsAsset';
 import { EARTH_GLOBE_WGSL } from './shaders/earthGlobe.wgsl';
 import { WebGpuSatelliteMesh } from './WebGpuSatelliteMesh.web';
 import {
@@ -60,6 +62,7 @@ export interface WebGpuEarthViewParams {
   homeLonDeg: number;
   showHomePin?: boolean;
   showIsoline?: boolean;
+  showNightLights?: boolean;
   cloudAlpha?: number;
   monthIndex?: number;
   exposure?: number;
@@ -337,6 +340,49 @@ export class WebGpuEarthViews {
     this.loadSlot(ELEV_ASSET, (tex) => { this.elevTex.destroy(); this.elevTex = tex; this.hasElev = true; });
     this.loadSlot(BATHY_ASSET, (tex) => { this.bathyTex.destroy(); this.bathyTex = tex; this.hasBathy = true; });
     this.loadSlot(CLOUD_ASSET, (tex) => { this.cloudTex.destroy(); this.cloudTex = tex; this.hasCloud = true; });
+    this.loadNightLightsSlot();
+  }
+
+  private loadNightLightsSlot(): void {
+    void loadNightLights()
+      .then((nl) => {
+        if (!nl || this.disposed || !hasNightLightData(nl)) return;
+        const dw = Math.min(2048, nl.w);
+        const dh = Math.min(1024, nl.h);
+        const rgba = new Uint8Array(dw * dh * 4);
+        for (let y = 0; y < dh; y++) {
+          const sy = Math.floor((y / dh) * nl.h);
+          for (let x = 0; x < dw; x++) {
+            const sx = Math.floor((x / dw) * nl.w);
+            const v = sampleNightByte(nl, sx, sy);
+            const o = (y * dw + x) * 4;
+            rgba[o] = v;
+            rgba[o + 1] = v;
+            rgba[o + 2] = v;
+            rgba[o + 3] = 255;
+          }
+        }
+        const tex = this.device.createTexture({
+          size: [dw, dh, 1],
+          format: 'rgba8unorm',
+          usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST | GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+        });
+        this.device.queue.writeTexture(
+          { texture: tex },
+          rgba,
+          { bytesPerRow: dw * 4, rowsPerImage: dh },
+          [dw, dh, 1],
+        );
+        if (this.disposed) { tex.destroy(); return; }
+        this.nightTex.destroy();
+        this.nightTex = tex;
+        this.hasNight = true;
+        this.rebuildBindGroup();
+        this.onAssetLoaded?.();
+      })
+      .catch(() => {
+        // 야간 불빛 로딩 실패 시 절차적 폴백 유지
+      });
   }
 
   private ensureAlbedoMonth(monthIndex: number): void {
@@ -391,7 +437,7 @@ export class WebGpuEarthViews {
     u[24] = moon[0]; u[25] = moon[1]; u[26] = moon[2]; u[27] = p.moonFraction ?? 0.5;
     u[28] = home[0]; u[29] = home[1]; u[30] = home[2]; u[31] = (p.showHomePin ?? true) ? 1 : 0;
     u[32] = this.hasAlbedo ? 1 : 0; u[33] = this.hasSdf ? 1 : 0; u[34] = this.hasElev ? 1 : 0; u[35] = this.hasBathy ? 1 : 0;
-    u[36] = this.hasCloud ? 1 : 0; u[37] = p.exposure ?? 1.0; u[38] = 0; u[39] = 0;
+    u[36] = this.hasCloud ? 1 : 0; u[37] = p.exposure ?? 1.0; u[38] = (p.showNightLights ?? true) ? 1 : 0; u[39] = 0;
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
     const enc = this.device.createCommandEncoder();

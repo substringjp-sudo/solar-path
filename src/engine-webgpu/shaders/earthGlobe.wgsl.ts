@@ -26,7 +26,7 @@ struct EarthUniforms {
   homeDir: vec4<f32>,
   // x=hasAlbedoTex, y=hasSdfTex, z=hasElevTex, w=hasBathyTex
   texFlags: vec4<f32>,
-  // x=hasCloudTex, y=exposure, z=pad, w=pad
+  // x=hasCloudTex, y=exposure, z=nightLightScale, w=pad
   misc: vec4<f32>,
 };
 
@@ -155,6 +155,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * (ndc.x * aspect * tanY) + u.camUp.xyz * (ndc.y * tanY));
   let ro = u.camPos.xyz;
   let sun = normalize(u.sunDir.xyz);
+  let moon = normalize(u.moonDir.xyz);
+  let moonFrac = clamp(u.moonDir.w, 0.0, 1.0);
   let altKm = u.camPos.w;
   let isSat = u.viewport.w > 0.5;
 
@@ -182,10 +184,30 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   }
 
   if (!hitEarth) {
-    // 우주 배경 + 대기 광륜 + 태양 원반 살짝
+    // 우주 배경 + 태양 광륜 + 실제 달 방향 원반(위상 포함) + 대기 광륜
     let sunCos = dot(rd, sun);
     let sunHalo = pow(max(sunCos, 0.0), 420.0) * 1.4 + pow(max(sunCos, 0.0), 24.0) * 0.10;
     col += vec3<f32>(1.0, 0.92, 0.78) * sunHalo;
+
+    let moonCos = clamp(dot(rd, moon), -1.0, 1.0);
+    let moonAng = acos(moonCos);
+    let moonR = 0.022;
+    if (moonAng < moonR * 2.5) {
+      let disc = 1.0 - smoothstep(moonR * 0.88, moonR * 1.04, moonAng);
+      let moonHalo = exp(-pow(moonAng / (moonR * 1.8), 2.0)) * 0.14 * (0.25 + 0.75 * moonFrac);
+      let mEast = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), moon));
+      let mUp = normalize(cross(moon, mEast));
+      let localX = dot(rd - moon * moonCos, mEast) / moonR;
+      let localY = dot(rd - moon * moonCos, mUp) / moonR;
+      let r2 = clamp(localX * localX + localY * localY, 0.0, 1.0);
+      let mNormal = normalize(-moon * sqrt(max(0.0, 1.0 - r2)) + mEast * localX + mUp * localY);
+      let mLit = smoothstep(-0.08, 0.12, dot(mNormal, sun));
+      let maria = 0.82 + 0.18 * sin(localX * 5.2 + localY * 3.1);
+      let moonCol = vec3<f32>(0.88, 0.90, 0.95) * maria * (0.04 + 1.05 * mLit);
+      col = mix(col, moonCol, disc);
+      col += vec3<f32>(0.75, 0.82, 0.96) * moonHalo;
+    }
+
     col += atmRim * 1.15;
     return vec4<f32>(srgbEncode(col * u.misc.y), 1.0);
   }
@@ -218,10 +240,12 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let viewDir = -rd;
   let nv = max(dot(n, viewDir), 0.0);
 
-  // 낮 조명(산맥 음영 포함) + 황혼 따뜻한 띠
+  // 낮 조명(산맥 음영 포함) + 황혼 따뜻한 띠 + 야간 달빛
   let sunsetBand = exp(-sunDot * sunDot * 52.0);
   let sunCol = mix(vec3<f32>(1.0, 0.96, 0.90), vec3<f32>(1.0, 0.52, 0.24), sunsetBand * 0.78);
-  var surfaceCol = alb * (0.018 + (0.08 * twilight + 1.48 * ndl) * sunCol);
+  let moonNdl = max(dot(nLit, moon), 0.0);
+  let moonGlow = vec3<f32>(0.10, 0.16, 0.28) * moonNdl * moonFrac * smoothstep(0.08, -0.15, sunDot) * 0.48;
+  var surfaceCol = alb * (0.018 + (0.08 * twilight + 1.48 * ndl) * sunCol + moonGlow);
 
   // 바다 태양 반사 하이라이트
   if (land < 0.85 && sunDot > -0.02) {
@@ -231,7 +255,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   }
 
   // 구름 층 (해 뜨고 지는 경계에서 주황빛으로 물듦)
-  if (u.texFlags.x > 0.5 && u.misc.x > 0.5) {
+  if (u.texFlags.x > 0.5 && u.misc.x > 0.5 && u.sunDir.w > 0.005) {
     let cld = textureSampleLevel(cloudTex, sampLinear, uv, 0.0).r;
     let cldMask = smoothstep(0.18, 0.82, cld) * u.sunDir.w;
     let cldCol = mix(vec3<f32>(0.90, 0.93, 0.98), vec3<f32>(1.0, 0.58, 0.30), sunsetBand * 0.85);
@@ -239,12 +263,14 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     surfaceCol = mix(surfaceCol, cldLit, cldMask * select(0.76, 0.55, isSat));
   }
 
-  // 야간 도시 불빛
-  let nightW = smoothstep(0.06, -0.14, sunDot);
-  if (nightW > 0.005 && land > 0.15) {
+  // 야간 도시 불빛 (실제 lights_v1.bin 텍스처 우선)
+  let nightW = smoothstep(0.06, -0.14, sunDot) * u.misc.z;
+  if (nightW > 0.005 && land > 0.12) {
     var cityLum = 0.0;
     if (u.camRight.w > 0.5) {
       cityLum = textureSampleLevel(nightTex, sampLinear, uv, 0.0).r;
+      // 비선형 감마 확장으로 중소도시와 대도시 대비를 자연스럽게 표현
+      cityLum = pow(clamp(cityLum, 0.0, 1.0), 0.72) * 1.15;
     } else {
       // nightTex 로딩 전 가벼운 절차적 해안/저위도 점광 폴백
       let latAbs = abs(n.y);
@@ -252,7 +278,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
       let n1 = hash21(floor(uv * vec2<f32>(420.0, 210.0)));
       cityLum = coast * smoothstep(0.72, 0.98, n1) * (1.0 - smoothstep(0.65, 0.92, latAbs)) * 0.45;
     }
-    surfaceCol += vec3<f32>(1.0, 0.68, 0.32) * cityLum * nightW * 0.85;
+    let cityTint = mix(vec3<f32>(1.0, 0.60, 0.24), vec3<f32>(1.0, 0.84, 0.56), clamp(cityLum, 0.0, 1.0));
+    surfaceCol += cityTint * cityLum * nightW * 0.95;
   }
 
   // 대기 원근 산란(프레넬 림 + 위성 모드 지평선 연무)
