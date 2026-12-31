@@ -43,9 +43,13 @@ bool bf_isBehindTerrain(float slantM, bool isBldLight) {
   return dKm > terKm * tol + pad;
 }
 `;
+import { BAKED_STYLE, BAKED_TILE_SLOTS, BAKED_U, BAKED_XZ, BAKED_Y } from '../../utils/buildings/bakedTileCodec';
 import { DECK_ABS_T_THRESHOLD, DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
 /** 상판 정점의 깊이만 앞으로(셰이더의 `d` 를 씁니다). */
 export const DECK_PULL = ' - bf_deckPull(d)';
+/** 건물마다의 난수 씨앗(색 · 창문 · 외장). 자리를 2 m 칸으로 끊어, 몇 cm 의 반올림 차이로 같은 건물의 모습이 바뀌지 않게 합니다(WebGPU 의 bSeed 와 같은 칸). */
+export const BUILDING_SEED_GLSL = (pos: string) => `fract(floor(${pos} * 0.5) * 0.0346) * 97.0`;
+
 /** 다리·고가 상판 및 터널 포탈 높이. */
 export const deckElev = (g: string, eyeOffset: string): string => `bf_deckElev(${g}, g, ${eyeOffset})`;
 
@@ -59,7 +63,9 @@ ${GROUND_PROJECT_GLSL}
 attribute vec2 aGroundPos;
 attribute vec4 aWallCoord;
 attribute float aStyle;
+attribute float aTile;   // 미리 만든 건물 타일의 자리 번호. 보통 기하에는 이 속성이 없어 0
 
+uniform vec3  uBldTile[${BAKED_TILE_SLOTS}];
 uniform float uObsElevM;
 uniform float uEyeHeightM;
 uniform float uBlendInner;
@@ -129,7 +135,18 @@ void main() {
     return;
   }
   #endif
-  vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
+  vec3 pos = position;
+  vec2 ground = aGroundPos;
+  vec4 wall = aWallCoord;
+  float style = aStyle;
+  if (aTile > 0.5) {
+    vec3 o = uBldTile[int(aTile + 0.5) - 1];
+    pos = vec3(o.x + position.x * o.z * ${(1 / BAKED_XZ).toFixed(4)}, position.y / ${BAKED_Y}.0, o.y + position.z * ${(1 / BAKED_XZ).toFixed(4)});
+    ground = o.xy + aGroundPos * vec2(o.z, 1.0) * ${(1 / BAKED_XZ).toFixed(4)};
+    wall = vec4(aWallCoord.x / ${BAKED_U}.0, aWallCoord.y / ${BAKED_Y}.0, aWallCoord.zw);
+    style = aStyle * ${(127 / BAKED_STYLE).toFixed(2)};
+  }
+  vec2 g = pos.xz - uBldEyeOffset;
   float d = max(length(g), 0.1);
   float r = bf_ringRadius(d)${DECK_PULL};
   #ifdef TERRAIN_WINDOW_OUT
@@ -138,10 +155,10 @@ void main() {
   r -= 0.008;
   #endif
 
-  // 건물 중심 지반 고도에 상대 높이(position.y)를 더해 경사지 위에서도 옥상이 수평을 유지
-  vec2 gCenter = aGroundPos - uBldEyeOffset;
+  // 건물 중심 지반 고도에 상대 높이(pos.y)를 더해 경사지 위에서도 옥상이 수평을 유지
+  vec2 gCenter = ground - uBldEyeOffset;
   float baseElevM = ${deckElev('gCenter', 'uBldEyeOffset')};
-  float h = baseElevM + position.y;
+  float h = baseElevM + pos.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
 
   vec3 p = gp_project(g, h, eyeElevM, r);
@@ -150,8 +167,8 @@ void main() {
   vDistM = d;
   vNormalW = normalize(normal);
   vViewDir = p;
-  vBuildPos = aGroundPos;
-  vWallCoord = aWallCoord;
+  vBuildPos = ground;
+  vWallCoord = wall;
   vec2 nXZ = vec2(normal.x, normal.z);
   float nXZLen = length(nXZ);
   if (abs(normal.y) <= 0.5 && nXZLen > 1e-4) {
@@ -159,16 +176,16 @@ void main() {
     vec2 tXZ = vec2(-nXZ.y, nXZ.x);
     vWallPlane = vec3(
       dot(g, nXZ),
-      aWallCoord.x - dot(g, tXZ),
-      (baseElevM + position.y - aWallCoord.y) - eyeElevM
+      wall.x - dot(g, tXZ),
+      (baseElevM + pos.y - wall.y) - eyeElevM
     );
   } else {
     vWallPlane = vec3(0.0);
   }
-  vStyle = floor(aStyle + 0.001);
-  vWallMode = max(0.0, aStyle - vStyle);
+  vStyle = floor(style + 0.001);
+  vWallMode = max(0.0, style - vStyle);
   vGroundRel = g;
-  vLocalH = aDeckT >= 0.5 ? bf_deckLocalH(h, bf_groundElev(g), position.y) : position.y;
+  vLocalH = aDeckT >= 0.5 ? bf_deckLocalH(h, bf_groundElev(g), pos.y) : pos.y;
   vDeckElev = aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)} && aDeckEnd.x > 0.0 ? h : -9999.0;
   vWeatherUv = dem_uv(gCenter);
   vWeatherIn = uDemValid > 0.5 ? dem_inside(gCenter) : 0.0;

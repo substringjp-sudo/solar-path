@@ -22,6 +22,7 @@ export interface WasmBakeNativeLike {
   farSunMap(ints: number[], scalars: number[], ringPts: number[]): Uint8Array | null;
   farSunMapAsync(ints: number[], scalars: number[], ringPts: number[]): Promise<Uint8Array | null>;
   buildDeckMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildBakedBuildings(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildBuildings(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<Uint8Array | null>;
   buildingHeightTex(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Uint8Array | null;
   flattenDemPatch(
@@ -74,6 +75,7 @@ interface EmscriptenBakeModule {
   _wasm_barnes_macro(ivPtr: number, scPtr: number, smPtr: number): number;
   _wasm_far_sun_map(ivPtr: number, scPtr: number, rpPtr: number): number;
   _wasm_build_deck_mesh(inPtr: number, inLen: number): number;
+  _wasm_build_baked_buildings(inPtr: number, inLen: number): number;
   _wasm_build_buildings(elemCount: number, scPtr: number, metaPtr: number, metaLen: number, coordPtr: number, coordLen: number): number;
   _wasm_building_height_tex(count: number, size: number, halfM: number, topHPtr: number, rsPtr: number, ringPtr: number, ringLen: number): number;
   _wasm_flatten_dem_patch(
@@ -181,6 +183,11 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     buildDeckMesh: async (inputBytes) => {
       const p = allocU8(inputBytes);
       try { return readOut(mod._wasm_build_deck_mesh(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildBakedBuildings: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_baked_buildings(p, inputBytes.byteLength)); }
       finally { freeAll(p); }
     },
     buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
@@ -325,6 +332,7 @@ function createPoolBackedAdapter(
     farSunMap: (ints, scalars, ringPts) => getSync()?.farSunMap(ints, scalars, ringPts) ?? null,
     farSunMapAsync: (ints, scalars, ringPts) => pool.call('farSunMap', [ints, scalars, ringPts]),
     buildDeckMesh: (inputBytes) => pool.call('buildDeckMesh', [inputBytes]),
+    buildBakedBuildings: (inputBytes) => pool.call('buildBakedBuildings', [inputBytes]),
     buildBuildings: (elemCount, scalars, metaBytes, coordBytes) =>
       pool.call('buildBuildings', [elemCount, scalars, metaBytes, coordBytes]),
     buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>

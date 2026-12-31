@@ -79,6 +79,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "macro_farsun_bake.h"
 #include "building_bake.h"
 #include "deck_mesh_bake.h"
+#include "baked_buildings.h"
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
@@ -279,6 +280,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildDeckMesh(JNIEnv* env, jo
   std::vector<double> in((size_t)len / sizeof(double));
   env->GetByteArrayRegion(inBytes, 0, len, reinterpret_cast<jbyte*>(in.data()));
   const auto packed = bake::buildDeckMeshPacked(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 미리 만든 건물 타일(baked_buildings.h) → 그래픽카드용 정점. 입력 = bakedBuildings.ts 가 이은 타일들
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBakedBuildings(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildBakedBuildings(in.data(), in.size());
   if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;

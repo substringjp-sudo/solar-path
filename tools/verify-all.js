@@ -57,6 +57,7 @@ const STEPS = [
   { name: 'canvas(C++↔JS)', ...node('tools/precompute/verify-canvas.js') },
   { name: 'city-raster(C++↔JS)', ...node('tools/precompute/verify-city-raster.js') },
   { name: 'deck-mesh(C++↔JS)', ...node('tools/precompute/verify-deck-mesh.js') },
+  { name: 'baked-buildings', ...node('tools/precompute/verify-baked-buildings.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },
   { name: 'wasm', ...node('modules/native-bake/wasm/verify-wasm.mjs') },

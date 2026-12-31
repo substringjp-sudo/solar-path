@@ -18,6 +18,7 @@ export type WasmWorkerOp =
   | 'farSunMap'
   | 'buildBuildings'
   | 'buildDeckMesh'
+  | 'buildBakedBuildings'
   | 'flattenDemPatch'
   | 'horizonProfile'
   | 'rasterizeUrbanMask'
@@ -117,6 +118,11 @@ function runOp(op, a) {
     case 'buildDeckMesh': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_deck_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildBakedBuildings': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_baked_buildings(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildBuildings': {

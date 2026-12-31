@@ -26,6 +26,7 @@ exports.nativeGzipAsync = nativeGzipAsync;
 exports.nativeGunzipAsync = nativeGunzipAsync;
 exports.nativeBuildBuildings = nativeBuildBuildings;
 exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
+exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -590,13 +591,9 @@ async function nativeGunzipAsync(gzBytes) {
     }
 }
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
-async function nativeBuildDeckMesh(pack) {
-    const b = await getBackendAsync();
-    if (typeof b?.buildDeckMesh !== 'function')
-        return null;
+async function bytesFrom(call, input) {
     try {
-        const input = pack();
-        const res = await b.buildDeckMesh(new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+        const res = await call(input);
         if (res instanceof Uint8Array)
             return res;
         if (res instanceof ArrayBuffer)
@@ -606,6 +603,17 @@ async function nativeBuildDeckMesh(pack) {
     catch {
         return null;
     }
+}
+async function nativeBuildDeckMesh(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildDeckMesh !== 'function')
+        return null;
+    const input = pack();
+    return bytesFrom((v) => b.buildDeckMesh(v), new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+}
+async function nativeBuildBakedBuildings(input) {
+    const b = await getBackendAsync();
+    return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings(v), input) : null;
 }
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();

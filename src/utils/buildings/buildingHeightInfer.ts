@@ -127,29 +127,31 @@ export function inferLowRiseHeightM(opts: {
   return Math.max(4.0, Math.min(maxForArea, baseH + jitter * (area < 60 ? 0.4 : 0.8)));
 }
 
-function approxRingMetricsM(
-  geom: Array<{ lat: number; lon: number }>,
-  centerLat: number,
-  centerLon: number,
-): { cx: number; cz: number; areaM2: number } {
+/** 주변 밀도를 세는 칸의 가로 기준 위도 간격(°) — 이 띠 안에서는 칸이 경위도에 고정 */
+const LAT_BAND_DEG = 0.1;
+
+/**
+ * 자리는 관측자와 무관한 지구 고정 미터(칸 번호용), 넓이는 건물 자리의 위도로 잽니다.
+ * 같은 건물은 어디서 보든, 미리 구워도 같은 높이로 추론됩니다.
+ */
+function approxRingMetricsM(geom: Array<{ lat: number; lon: number }>): { cx: number; cz: number; areaM2: number } {
+  const lat0 = geom[0].lat, lon0 = geom[0].lon;
   const mPerDegLat = 111320;
-  const mPerDegLon = 111320 * Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+  const mPerDegLon = 111320 * Math.max(0.2, Math.cos((lat0 * Math.PI) / 180));
   const n = geom.length;
-  let sx = 0;
-  let sz = 0;
-  let area2 = 0;
+  let sLon = 0, sLat = 0, area2 = 0;
   for (let i = 0; i < n; i++) {
-    const a = geom[i];
-    const b = geom[(i + 1) % n];
-    const ax = (a.lon - centerLon) * mPerDegLon;
-    const az = -(a.lat - centerLat) * mPerDegLat;
-    const bx = (b.lon - centerLon) * mPerDegLon;
-    const bz = -(b.lat - centerLat) * mPerDegLat;
-    sx += ax;
-    sz += az;
-    area2 += ax * bz - bx * az;
+    const a = geom[i], b = geom[(i + 1) % n];
+    sLon += a.lon - lon0; sLat += a.lat - lat0;
+    area2 += (a.lon - lon0) * (b.lat - lat0) - (b.lon - lon0) * (a.lat - lat0);
   }
-  return { cx: sx / n, cz: sz / n, areaM2: Math.abs(area2) * 0.5 };
+  const lat = lat0 + sLat / n, lon = lon0 + sLon / n;
+  const band = Math.round(lat / LAT_BAND_DEG) * LAT_BAND_DEG;
+  return {
+    cx: lon * 111320 * Math.max(0.2, Math.cos((band * Math.PI) / 180)),
+    cz: -lat * mPerDegLat,
+    areaM2: Math.abs(area2) * 0.5 * mPerDegLat * mPerDegLon,
+  };
 }
 
 function medianOf(values: number[]): number | undefined {
@@ -164,8 +166,6 @@ function medianOf(values: number[]): number | undefined {
  */
 export function applyLowRiseHeightInference(
   elements: InferableBuildingElement[],
-  centerLat: number,
-  centerLon: number,
 ): void {
   if (elements.length === 0) return;
   const CELL_M = 100;
@@ -180,7 +180,7 @@ export function applyLowRiseHeightInference(
       metrics[i] = null;
       continue;
     }
-    const m = approxRingMetricsM(geom, centerLat, centerLon);
+    const m = approxRingMetricsM(geom);
     const rawH = el.tags?.height != null ? parseFloat(el.tags.height) : undefined;
     const minHRaw = el.tags?.min_height ?? el.tags?.['building:min_height'];
     const minH = minHRaw != null ? parseFloat(minHRaw) : 0;
@@ -242,7 +242,7 @@ export function applyLowRiseHeightInference(
       neighborDensity: density,
       neighborMedianH: medianH,
       bClass,
-      seed: hash01(m.cx, m.cz),
+      seed: hash01(elements[i].geometry![0].lon * 1e5, elements[i].geometry![0].lat * 1e5),
     });
     const tags = elements[i].tags ?? (elements[i].tags = {});
     tags.height = inferred.toFixed(2);

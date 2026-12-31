@@ -9,6 +9,8 @@
  */
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
+import type { PackedBuildings } from '../utils/buildings/bakedBuildings';
+import { BAKED_BYTES, BAKED_INTS, BAKED_TILE_SLOTS, BAKED_XZ, BAKED_Y } from '../utils/buildings/bakedTileCodec';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
 import { maskNearBuildingPaveChannel } from '../utils/buildings/buildingAprons';
 import { buildWaterPontoonMesh } from '../utils/buildings/waterPontoons';
@@ -54,7 +56,14 @@ const TERRAIN_EXTRA_FLOATS = 24 + PIT_VEC4S * 4;   // 뒤쪽 = 지하차도 구�
 const TERRAIN_EXTRA_BYTES = TERRAIN_EXTRA_FLOATS * 4;
 // BuildingExtraUniforms: 4 x vec4<f32> = 16 floats = 64 bytes (bldHeightMeta + roofRegion + climateSnow + farCityMeta)
 const BLD_SHADOW_UNIFORM_FLOATS = 16;
-const BLD_SHADOW_UNIFORM_BYTES = BLD_SHADOW_UNIFORM_FLOATS * 4;
+/** 매 프레임 쓰는 앞부분 뒤에 미리 만든 건물 타일의 원점들(건물을 바꿀 때만 씀) */
+const BLD_TILE_OFFSET = BLD_SHADOW_UNIFORM_FLOATS * 4;
+const BLD_SHADOW_UNIFORM_BYTES = BLD_TILE_OFFSET + BAKED_TILE_SLOTS * 16;
+const BAKED_PLACE = { shaderLocation: 0, offset: 0, format: 'sint16x4' };
+const BAKED_VERTEX_BUFFERS = [
+  { arrayStride: BAKED_INTS * 2, attributes: [BAKED_PLACE, { shaderLocation: 1, offset: 8, format: 'sint16x2' }, { shaderLocation: 2, offset: 12, format: 'sint16x4' }] },
+  { arrayStride: BAKED_BYTES, attributes: [{ shaderLocation: 3, offset: 0, format: 'snorm8x4' }] },
+];
 import { BUILDING_HEIGHT_HALF_M } from '../utils/buildings/buildingTiles';
 const TERRAIN_SPOKES = 160;
 const BLD_HEIGHT_SIZE = 512;
@@ -86,12 +95,25 @@ struct BldHeightVsOut {
 };
 
 @vertex
-fn vsMain(@location(0) position: vec3<f32>) -> BldHeightVsOut {
+fn vsMain(@location(0) position: vec3<f32>) -> BldHeightVsOut { return fromAbove(position); }
+
+fn fromAbove(position: vec3<f32>) -> BldHeightVsOut {
   var out: BldHeightVsOut;
   let invHalf = ${(1 / BLD_HEIGHT_HALF_M).toFixed(8)};
   out.pos = vec4<f32>(position.x * invHalf, -position.z * invHalf, 0.0, 1.0);
   out.localY = position.y;
   return out;
+}
+
+// 미리 만든 타일(정수 정점): 먼 쪽 건물 유니폼의 bldTile 자리(앞 vec4 4개 뒤)
+struct BakedTiles { skip: array<vec4<f32>, 4>, tile: array<vec4<f32>, ${BAKED_TILE_SLOTS}> };
+@group(0) @binding(0) var<uniform> baked: BakedTiles;
+
+@vertex
+fn vsBaked(@location(0) place: vec4<i32>) -> BldHeightVsOut {
+  let o = baked.tile[place.w - 1];
+  let xz = o.xy + vec2<f32>(place.xz) * vec2<f32>(o.z, 1.0) / ${BAKED_XZ}.0;
+  return fromAbove(vec3<f32>(xz.x, f32(place.y) / ${BAKED_Y}.0, xz.y));
 }
 
 @fragment
@@ -181,6 +203,8 @@ interface BuildingGpuBuffers {
   styles: MinimalGPUBuffer;
   cells: ViewCells[];
   vertexCount: number;
+  /** 높이맵에 넣을 정점 수(떠 있는 폰툰 제외) */
+  heightVerts: number;
   buildingCount: number;
 }
 
@@ -242,6 +266,11 @@ export class WebGpuSceneWorld {
   private readonly buildingShadowData = new Float32Array(BLD_SHADOW_UNIFORM_FLOATS);
   private terrainPipeline: unknown = null;
   private buildingPipeline: unknown = null;
+  /** 미리 만든 먼 쪽 건물(정수 정점) */
+  private bakedPipeline: unknown = null;
+  private baked: { of: PackedBuildings; ints: MinimalGPUBuffer; bytes: MinimalGPUBuffer } | null = null;
+  private bakedHeightPipeline: unknown = null;
+  private bakedHeightBindGroup: unknown = null;
   private farSilPipeline: unknown = null;
   private bldHeightBakePipeline: unknown = null;
   private readonly terrainShade: WebGpuTerrainShade;
@@ -448,19 +477,20 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BuildingsWGSL',
       code: BUILDINGS_WGSL,
     });
-    void createRenderPipelineAsyncSafe(device, {
+    const floatBuffers = [
+      { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+      { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] },
+      { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+      { arrayStride: 16, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] },
+      { arrayStride: 4, attributes: [{ shaderLocation: 4, offset: 0, format: 'float32' }] },
+    ];
+    for (const [entryPoint, buffers] of [['vsMain', floatBuffers], ['vsBaked', BAKED_VERTEX_BUFFERS]] as const) void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BuildingsPipeline',
       layout: buildingPipelineLayout,
       vertex: {
         module: buildingModule,
-        entryPoint: 'vsMain',
-        buffers: [
-          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
-          { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] },
-          { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
-          { arrayStride: 16, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] },
-          { arrayStride: 4, attributes: [{ shaderLocation: 4, offset: 0, format: 'float32' }] },
-        ],
+        entryPoint,
+        buffers,
       },
       fragment: {
         module: buildingModule,
@@ -477,7 +507,8 @@ export class WebGpuSceneWorld {
         depthCompare: 'greater',
       },
     }).then((p) => {
-      if (!this.disposed) this.buildingPipeline = p;
+      if (this.disposed) return;
+      if (entryPoint === 'vsMain') this.buildingPipeline = p; else this.bakedPipeline = p;
     });
 
     // 3) 원거리 건물 실루엣 + 야간 창문 파이프라인 (900m ~ 30km, buildingPipelineLayout 으로 bldHeightTex·farCityMeta 공유)
@@ -523,13 +554,15 @@ export class WebGpuSceneWorld {
       label: 'ForeScape.BldHeightBakeWGSL',
       code: BLD_HEIGHT_BAKE_WGSL,
     });
-    void createRenderPipelineAsyncSafe(device, {
+    const heightBuffers = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
+    const bakedHeightBuffers = [{ arrayStride: BAKED_INTS * 2, attributes: [BAKED_PLACE] }];
+    for (const [entryPoint, buffers] of [['vsMain', heightBuffers], ['vsBaked', bakedHeightBuffers]] as const) void createRenderPipelineAsyncSafe(device, {
       label: 'ForeScape.BldHeightBakePipeline',
       layout: 'auto',
       vertex: {
         module: bldHeightBakeModule,
-        entryPoint: 'vsMain',
-        buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+        entryPoint,
+        buffers,
       },
       fragment: {
         module: bldHeightBakeModule,
@@ -547,9 +580,17 @@ export class WebGpuSceneWorld {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
     }).then((p) => {
       if (this.disposed) return;
-      this.bldHeightBakePipeline = p;
-      if (this.buildingBuffers && this.rawBuildingMesh && this.rawBuildingMesh.vertexCount > 0) {
-        this.bakeBuildingHeightMapOnGpu(this.buildingBuffers.positions, this.rawBuildingMesh.vertexCount);
+      if (entryPoint === 'vsMain') this.bldHeightBakePipeline = p;
+      else {
+        this.bakedHeightPipeline = p;
+        this.bakedHeightBindGroup = device.createBindGroup({
+          label: 'ForeScape.BakedHeightBindGroup',
+          layout: (p as { getBindGroupLayout: (i: number) => unknown }).getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: this.buildingShadowUniformBuffer } }],
+        });
+      }
+      if (this.buildingBuffers) {
+        this.bakeBuildingHeightMapOnGpu();
         this.bldHeightValid = true;
         this.terrainShade.invalidate();
       }
@@ -813,6 +854,23 @@ export class WebGpuSceneWorld {
     try { prevNature.destroy(); } catch { /* ignore */ }
   }
 
+  /** 미리 만든 건물 정점을 그대로 올립니다. 폰툰 · 다리만 바뀌었으면 다시 올리지 않습니다. */
+  private syncBaked(packed: PackedBuildings | null): void {
+    if (this.baked?.of === packed || (!this.baked && !packed)) return;
+    try { this.baked?.ints.destroy(); this.baked?.bytes.destroy(); } catch { /* ignore */ }
+    this.baked = null;
+    if (!packed) return;
+    const upload = (data: Int16Array | Int8Array, label: string) => {
+      const buf = this.device.createBuffer({ label, size: data.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
+      this.device.queue.writeBuffer(buf, 0, data);
+      return buf;
+    };
+    const org = new Float32Array(BAKED_TILE_SLOTS * 4);
+    for (let i = 0; i < BAKED_TILE_SLOTS; i++) org.set(packed.tiles.subarray(i * 3, i * 3 + 3), i * 4);
+    this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, BLD_TILE_OFFSET, org);
+    this.baked = { of: packed, ints: upload(packed.ints, 'ForeScape.BakedBldVB'), bytes: upload(packed.bytes, 'ForeScape.BakedBldNormVB') };
+  }
+
   private rebuildBuildingVertexBuffers(mesh: BuildingMeshData): void {
     this.destroyBuildingBuffers();
     const baseStyles = mesh.styles && mesh.styles.length === mesh.vertexCount
@@ -847,6 +905,7 @@ export class WebGpuSceneWorld {
     };
 
     this.buildingBuffers = {
+      heightVerts: mesh.vertexCount,
       positions: makeVb(positions, 'ForeScape.BldPosVB'),
       normals: makeVb(normals, 'ForeScape.BldNormVB'),
       groundPos: makeVb(groundPos, 'ForeScape.BldGroundVB'),
@@ -858,8 +917,9 @@ export class WebGpuSceneWorld {
     };
   }
 
-  private bakeBuildingHeightMapOnGpu(positionsVb: MinimalGPUBuffer | null, vertexCount: number): void {
+  private bakeBuildingHeightMapOnGpu(): void {
     if (!this.bldHeightBakePipeline) return;
+    const b = this.buildingBuffers;
     const enc = this.device.createCommandEncoder({ label: 'ForeScape.BldHeightBakeEncoder' });
     const pass = enc.beginRenderPass({
       label: 'ForeScape.BldHeightBakePass',
@@ -872,10 +932,16 @@ export class WebGpuSceneWorld {
         },
       ],
     });
-    if (positionsVb && vertexCount > 0) {
+    if (b && b.heightVerts > 0) {
       pass.setPipeline(this.bldHeightBakePipeline);
-      pass.setVertexBuffer(0, positionsVb);
-      pass.draw(vertexCount, 1, 0, 0);
+      pass.setVertexBuffer(0, b.positions);
+      pass.draw(b.heightVerts, 1, 0, 0);
+    }
+    if (this.baked && this.bakedHeightPipeline) {
+      pass.setPipeline(this.bakedHeightPipeline);
+      pass.setBindGroup(0, this.bakedHeightBindGroup);
+      pass.setVertexBuffer(0, this.baked.ints);
+      pass.draw(this.baked.of.vertexCount, 1, 0, 0);
     }
     pass.end();
     this.device.queue.submit([enc.finish()]);
@@ -884,6 +950,7 @@ export class WebGpuSceneWorld {
   setBuildings(mesh: BuildingMeshData | null): void {
     if (this.disposed) return;
     this.rawBuildingMesh = mesh;
+    this.syncBaked(mesh?.packed ?? null);
     this.destroyBuildingBuffers();
     this.bridgeDecks.setDecks(mesh?.bridges, mesh?.tunnelPortals);
     this.streetLamps.setDecks(mesh?.bridges);
@@ -906,10 +973,10 @@ export class WebGpuSceneWorld {
       this.deckHeightValid = false;
     }
 
-    if (!mesh || mesh.vertexCount <= 0) {
+    if (!mesh || (mesh.vertexCount <= 0 && !mesh.packed)) {
       this.farCityInnerM = 900;
       this.farCityFadeIn1M = 1050;
-      this.bakeBuildingHeightMapOnGpu(null, 0);
+      this.bakeBuildingHeightMapOnGpu();
       this.bldHeightValid = false;
       this.rebuildTerrainBindGroup();
       this.rebuildBuildingShadowBindGroup();
@@ -927,7 +994,7 @@ export class WebGpuSceneWorld {
     this.farCityFadeIn1M = Math.max(1050, endM + 50);
 
     this.rebuildBuildingVertexBuffers(mesh);
-    this.bakeBuildingHeightMapOnGpu(this.buildingBuffers?.positions ?? null, mesh.vertexCount);
+    this.bakeBuildingHeightMapOnGpu();
     this.bldHeightValid = true;
     this.rebuildTerrainBindGroup();
     this.rebuildBuildingShadowBindGroup();
@@ -1169,6 +1236,16 @@ export class WebGpuSceneWorld {
       for (const c of b.cells) pushVisibleCells(c, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
       for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
     }
+    if (showBuildings && this.bakedPipeline && this.baked) {
+      pass.setPipeline(this.bakedPipeline);
+      pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.buildingShadowBindGroup);
+      pass.setVertexBuffer(0, this.baked.ints);
+      pass.setVertexBuffer(1, this.baked.bytes);
+      const ranges: number[] = [];
+      pushVisibleCells(this.baked.of.cells, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
+      for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
+    }
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
     const fs = this.farSilBuffers;
@@ -1214,6 +1291,7 @@ export class WebGpuSceneWorld {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.syncBaked(null);
     this.destroyBuildingBuffers();
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();

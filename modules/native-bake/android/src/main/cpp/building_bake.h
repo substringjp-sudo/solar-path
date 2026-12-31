@@ -407,6 +407,8 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
 
   double mPerDegLat = 111320.0;
   double mPerDegLon = 111320.0 * std::cos((centerLat * M_PI) / 180.0);
+  // 음수 반경 = 타일 미리 굽기: 보는 자리가 없으므로 모든 건물을 -maxRadiusM 만큼 떨어진 것으로 보고 만듦(거리로 버리지 않음)
+  const bool tileBake = maxRadiusM < 0.0;
   double maxR2 = maxRadiusM * maxRadiusM;
   int region = bld_detail::roofRegionCode(centerLat, centerLon);
 
@@ -471,9 +473,9 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       }
       cx /= (double)rawPts.size();
       cz /= (double)rawPts.size();
-      double distSq = cx * cx + cz * cz;
+      double distSq = tileBake ? maxR2 : cx * cx + cz * cz;
       if (distSq > maxR2) continue;
-      if (distSq < 9.0 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
+      if (!tileBake && (distSq < 9.0 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5))) continue;
       if (topH <= minH + 0.5) continue;
 
       double baseH = minH > 0.2 ? minH : -bld_detail::SKIRT_DEPTH_M;
@@ -482,7 +484,9 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
       double areaM2 = std::fabs(rawArea);
       if (distSq > 550.0 * 550.0 && areaM2 < 26.0 && topH < 6.0) continue;
 
-      int styleId = styleHint >= 0 ? styleHint : bld_detail::classifyStyleAuto(topH, areaM2, cx, cz);
+      // 겉모습 씨앗은 건물 첫 점의 경위도(약 1 m 단위) — 어디서 보든, 미리 구워도 같은 건물은 같은 모습
+      const double seedX = coords[1] * 1e5, seedZ = -coords[0] * 1e5;
+      int styleId = styleHint >= 0 ? styleHint : bld_detail::classifyStyleAuto(topH, areaM2, seedX, seedZ);
       oriented.assign(rawPts.begin(), rawPts.end());
       if (!ccw) std::reverse(oriented.begin(), oriented.end());
 
@@ -499,7 +503,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
 
       int roofShape = ((distSq > 420.0 * 420.0 || minH > 0.2) && roofHint < 0)
           ? 0
-          : (roofHint >= 0 ? roofHint : bld_detail::classifyRoofAuto(styleId, topH, areaM2, cx, cz, region));
+          : (roofHint >= 0 ? roofHint : bld_detail::classifyRoofAuto(styleId, topH, areaM2, seedX, seedZ, region));
 
       double span = std::min(maxX - minX, maxZ - minZ);
       double maxRoofH = std::max(0.4, topH - minH - 0.1);
@@ -901,7 +905,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
               out.pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
               out.pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
             };
-            double rh = bld_detail::jsMod1Abs(std::sin(cx * 0.419 + cz * 0.317) * 43758.5453);
+            double rh = bld_detail::jsMod1Abs(std::sin(seedX * 0.419 + seedZ * 0.317) * 43758.5453);
             double hx = std::min(span * 0.20, 5.2);
             double hz = std::min(span * 0.16, 4.0);
             if (rh < 0.88) {

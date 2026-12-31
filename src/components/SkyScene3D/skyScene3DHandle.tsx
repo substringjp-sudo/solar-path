@@ -195,6 +195,7 @@ export function useSky3D1(c: C1) {
         applyCityLights(lat, lng);
         const bytes = meshData
           ? meshData.positions.byteLength + meshData.normals.byteLength + meshData.groundPos.byteLength + meshData.wallCoords.byteLength
+            + (meshData.packed ? meshData.packed.ints.byteLength + meshData.packed.bytes.byteLength : 0)
           : 0;
         return {
           planned: lastTotal,

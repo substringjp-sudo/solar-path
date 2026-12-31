@@ -53,7 +53,8 @@ function wallRun(d: WallSrc, i: number): number {
   return mask === 0xF ? 6 : 3;
 }
 
-const FAR_SKIP_R2 = 650 * 650;
+export const REFINE_RADIUS_M = 650;
+const FAR_SKIP_R2 = REFINE_RADIUS_M * REFINE_RADIUS_M;
 
 export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts = {}): BuildingMeshData {
   const eyeE = Number.isFinite(opts.eyeEastM) ? opts.eyeEastM! : 0;

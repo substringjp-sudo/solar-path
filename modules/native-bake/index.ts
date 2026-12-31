@@ -34,6 +34,7 @@ export interface NativeBakeNative {
   gunzipAsync?(gzBytes: Uint8Array): Promise<unknown>;
   buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildDeckMesh?(inputBytes: Uint8Array): Promise<unknown>;
+  buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
@@ -671,19 +672,29 @@ export interface NativeBuildingMeshOut {
   vertexCount: number;
 }
 
-/** 고가 · 다리 · 램프 메시(deck_mesh_bake.h). 입력 만들기도 비싸므로 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
-export async function nativeBuildDeckMesh(pack: () => Float64Array): Promise<Uint8Array | null> {
-  const b = await getBackendAsync();
-  if (typeof b?.buildDeckMesh !== 'function') return null;
+async function bytesFrom(call: (b: Uint8Array) => Promise<unknown>, input: Uint8Array): Promise<Uint8Array | null> {
   try {
-    const input = pack();
-    const res = await b.buildDeckMesh(new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+    const res = await call(input);
     if (res instanceof Uint8Array) return res;
     if (res instanceof ArrayBuffer) return new Uint8Array(res);
     return ArrayBuffer.isView(res) ? new Uint8Array(res.buffer, res.byteOffset, res.byteLength) : null;
   } catch {
     return null;
   }
+}
+
+/** 고가 · 다리 · 램프 메시(deck_mesh_bake.h). 입력 만들기도 비싸므로 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildDeckMesh(pack: () => Float64Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildDeckMesh !== 'function') return null;
+  const input = pack();
+  return bytesFrom((v) => b.buildDeckMesh!(v), new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+}
+
+/** 미리 만든 건물 타일들 → 그래픽카드용 정점(baked_buildings.h). 미지원 · 실패 시 null */
+export async function nativeBuildBakedBuildings(input: Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings!(v), input) : null;
 }
 
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
