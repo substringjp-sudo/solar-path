@@ -839,16 +839,18 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
           out.pushTri(a.x, eaveH, a.z, c.x, eaveH, c.z, b.x, eaveH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
         }
         // 근·중거리 평지붕 건물에 옥상 난간(파라펫) + 옥탑 기계실/실외기 박스를 절차적으로 추가
-        if (distSq <= 480.0 * 480.0 && topH >= 8.5 && areaM2 >= 75.0 && minH <= 0.2) {
-          double paraH = styleId == 3 ? 0.65 : (topH >= 30.0 ? 1.15 : 0.90);
+        bool nearRoof = distSq <= 480.0 * 480.0 && topH >= 8.5 && areaM2 >= 75.0 && minH <= 0.2;
+        bool midRoof = !nearRoof && distSq <= 900.0 * 900.0 && topH >= 12.0 && areaM2 >= 140.0 && minH <= 0.2;
+        if (nearRoof || midRoof) {
+          double paraH = styleId == 3 ? 0.72 : (topH >= 30.0 ? 1.35 : 1.05);
           double paraTop = eaveH + paraH;
           bool flatStar = bld_detail::isStarShapedCCW(oriented, cx, cz);
           std::vector<bld_detail::Pt2> pIn;
-          if (flatStar) {
+          if (nearRoof && flatStar) {
             pIn.resize(oriented.size());
             for (size_t i = 0; i < oriented.size(); i++) {
               double d = std::hypot(cx - oriented[i].x, cz - oriented[i].z);
-              double f = d > 1e-3 ? std::min(0.16, 0.35 / d) : 0.0;
+              double f = d > 1e-3 ? std::min(0.16, 0.38 / d) : 0.0;
               pIn[i] = { oriented[i].x + (cx - oriented[i].x) * f, oriented[i].z + (cz - oriented[i].z) * f };
             }
           }
@@ -862,7 +864,7 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
             double nx = ez / eLen, nz = -ex / eLen;
             out.pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
             out.pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            if (flatStar) {
+            if (nearRoof && flatStar) {
               const auto& ai = pIn[i];
               const auto& bi = pIn[j];
               out.pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
@@ -900,19 +902,19 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
               out.pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
             };
             double rh = bld_detail::jsMod1Abs(std::sin(cx * 0.419 + cz * 0.317) * 43758.5453);
-            double hx = std::min(span * 0.20, 5.0);
-            double hz = std::min(span * 0.16, 3.8);
-            if (rh < 0.78) {
-              double ph = topH >= 28.0 ? (3.2 + rh * 2.2) : (2.2 + rh * 1.1);
+            double hx = std::min(span * 0.20, 5.2);
+            double hz = std::min(span * 0.16, 4.0);
+            if (rh < 0.88) {
+              double ph = topH >= 28.0 ? (3.5 + rh * 2.4) : (2.4 + rh * 1.2);
               emitRoofBox(cx, cz, eaveH, eaveH + ph, hx, hz);
             }
-            if (areaM2 >= 260.0 && span >= 14.0) {
+            if (nearRoof && areaM2 >= 220.0 && span >= 12.5) {
               double hx2 = std::min(2.2, span * 0.08);
               double hz2 = std::min(1.5, span * 0.06);
               double shift = hx + hx2 + 1.0;
               if (shift + hx2 < span * 0.42) {
                 double sgn = rh < 0.5 ? 1.0 : -1.0;
-                emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.3 + rh * 0.5, hx2, hz2);
+                emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.4 + rh * 0.6, hx2, hz2);
               }
             }
           }

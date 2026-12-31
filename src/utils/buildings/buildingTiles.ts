@@ -1161,15 +1161,16 @@ export function buildMergedBuildingGeometry(
         pushTri(a.x, eaveH, a.z, c.x, eaveH, c.z, b.x, eaveH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
       }
       // 근·중거리 평지붕 건물에 옥상 난간(파라펫) + 옥탑 기계실/실외기 박스를 절차적으로 올려 스카이라인 디테일을 보강
-      const detailR2 = IS_WEB ? 720 * 720 : 480 * 480;
-      if (distSq <= detailR2 && topH >= 8.5 && areaM2 >= 75 && minH <= 0.2) {
-        const paraH = styleId === 3 ? 0.65 : topH >= 30 ? 1.15 : 0.90;
+      const nearRoof = distSq <= 480 * 480 && topH >= 8.5 && areaM2 >= 75 && minH <= 0.2;
+      const midRoof = !nearRoof && distSq <= 900 * 900 && topH >= 12 && areaM2 >= 140 && minH <= 0.2;
+      if (nearRoof || midRoof) {
+        const paraH = styleId === 3 ? 0.72 : topH >= 30 ? 1.35 : 1.05;
         const paraTop = eaveH + paraH;
         const flatStar = isStarShapedCCW(oriented, cx, cz);
-        const pIn = flatStar
+        const pIn = nearRoof && flatStar
           ? oriented.map((p) => {
             const d = Math.hypot(cx - p.x, cz - p.z);
-            const f = d > 1e-3 ? Math.min(0.16, 0.35 / d) : 0;
+            const f = d > 1e-3 ? Math.min(0.16, 0.38 / d) : 0;
             return { x: p.x + (cx - p.x) * f, z: p.z + (cz - p.z) * f };
           })
           : null;
@@ -1217,19 +1218,19 @@ export function buildMergedBuildingGeometry(
             pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
           };
           const rh = Math.abs(Math.sin(cx * 0.419 + cz * 0.317) * 43758.5453) % 1;
-          const hx = Math.min(span * 0.20, 5.0);
-          const hz = Math.min(span * 0.16, 3.8);
-          if (rh < 0.78) {
-            const ph = topH >= 28 ? 3.2 + rh * 2.2 : 2.2 + rh * 1.1;
+          const hx = Math.min(span * 0.20, 5.2);
+          const hz = Math.min(span * 0.16, 4.0);
+          if (rh < 0.88) {
+            const ph = topH >= 28 ? 3.5 + rh * 2.4 : 2.4 + rh * 1.2;
             emitRoofBox(cx, cz, eaveH, eaveH + ph, hx, hz);
           }
-          if (areaM2 >= 260 && span >= 14) {
+          if (nearRoof && areaM2 >= 220 && span >= 12.5) {
             const hx2 = Math.min(2.2, span * 0.08);
             const hz2 = Math.min(1.5, span * 0.06);
             const shift = hx + hx2 + 1.0;
             if (shift + hx2 < span * 0.42) {
               const sgn = rh < 0.5 ? 1 : -1;
-              emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.3 + rh * 0.5, hx2, hz2);
+              emitRoofBox(cx + ax * shift * sgn, cz + az * shift * sgn, eaveH, eaveH + 1.4 + rh * 0.6, hx2, hz2);
             }
           }
         }
@@ -1474,7 +1475,7 @@ import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCode
 export { packBuildingMeshData, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v14_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v15_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1485,7 +1486,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = packBuildingMeshData(data);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v14_${key}`, gz);
+    writeAuxBinaryCache(`bldmesh_v15_${key}`, gz);
   } catch { /* ignore */ }
 }
 

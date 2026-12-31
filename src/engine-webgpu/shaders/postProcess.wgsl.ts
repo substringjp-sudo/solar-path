@@ -52,11 +52,19 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let exposure = post.params.x * textureLoad(gainTex, vec2<i32>(0, 0), 0).r;
   var hdr = textureSampleLevel(hdrTex, linearSamp, in.uv, 0.0).rgb * exposure;
 
-  // 태양 원반 · 아주 밝은 점 둘레의 가벼운 번짐
+  // 태양 원반 · 아주 밝은 점 둘레의 가벼운 번짐 + 밝은 하늘↔어두운 실루엣 경계 1~2px 빛 번짐
   let d = post.texel.xy * 2.5;
-  hdr += (brightPass(in.uv + vec2<f32>(d.x, 0.0), exposure) + brightPass(in.uv - vec2<f32>(d.x, 0.0), exposure)
-    + brightPass(in.uv + vec2<f32>(0.0, d.y), exposure) + brightPass(in.uv - vec2<f32>(0.0, d.y), exposure)
-    + brightPass(in.uv + d, exposure) + brightPass(in.uv - d, exposure)) * (post.params.w / 6.0);
+  let b0 = brightPass(in.uv + vec2<f32>(d.x, 0.0), exposure);
+  let b1 = brightPass(in.uv - vec2<f32>(d.x, 0.0), exposure);
+  let b2 = brightPass(in.uv + vec2<f32>(0.0, d.y), exposure);
+  let b3 = brightPass(in.uv - vec2<f32>(0.0, d.y), exposure);
+  let b4 = brightPass(in.uv + d, exposure);
+  let b5 = brightPass(in.uv - d, exposure);
+  let bAvg = (b0 + b1 + b2 + b3 + b4 + b5) * (1.0 / 6.0);
+  let hdrLuma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let bLuma = dot(bAvg, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let silHal = smoothstep(0.08, 0.45, bLuma - hdrLuma) * 0.08;
+  hdr += bAvg * (post.params.w + silHal);
 
   var mapped = volToneChromaMap(hdr);
 

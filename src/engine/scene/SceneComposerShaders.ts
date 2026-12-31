@@ -302,8 +302,10 @@ void main() {
     }
     vec3 hAvg = (h0 + h1 + h2 + h3) * 0.25;
     float hPeak = max(hAvg.r, max(hAvg.g, hAvg.b));
+    float cLuma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float halMask = smoothstep(0.68, 0.96, hPeak);
-    c += hAvg * vec3(1.04, 0.94, 0.84) * (halMask * 0.065);
+    float silHal = smoothstep(0.18, 0.56, hPeak - cLuma) * smoothstep(0.45, 0.85, hPeak) * 0.055;
+    c += hAvg * vec3(1.04, 0.94, 0.84) * (halMask * 0.065) + hAvg * silHal;
 
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(luma), c, 0.90);
