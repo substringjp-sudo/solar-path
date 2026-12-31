@@ -222,7 +222,7 @@ async function loadNearTransportFromZoom(
   const plazas: Float32Array[] = [];
   const wanted = new Set(['transportation', 'landuse']);
   // 받기는 한꺼번에 시작하고, 쓰는 차례는 그대로 둡니다(결과가 같게)
-  const jobs = tileListForRadius(lat, lon, reach, zoom).map((tc) => ({ tc, job: fetchMvtTileRaw(tc, { signal }).catch(() => null) }));
+  const jobs = tileListForRadius(lat, lon, reach, zoom).map((tc) => ({ tc, job: fetchMvtTileRaw(tc, { signal, lite: zoom < 14 }).catch(() => null) }));
   for (const { tc, job } of jobs) {
     const raw = await job;
     if (signal?.aborted || !raw) continue;

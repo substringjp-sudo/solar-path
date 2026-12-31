@@ -19,6 +19,7 @@ function createPackedGeometry(p: PackedBuildings): THREE.BufferGeometry {
   geo.setAttribute('aWallCoord', new THREE.InterleavedBufferAttribute(ints, 4, 6));
   geo.setAttribute('normal', new THREE.InterleavedBufferAttribute(bytes, 3, 0, true));
   geo.setAttribute('aStyle', new THREE.InterleavedBufferAttribute(bytes, 1, 3, true));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
   return geo;
 }
 

@@ -396,7 +396,7 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
   for (int c = 0; c < cmdCount; c++) {
     if ((c & 31) == 0 && cancel.isCancelled()) return {};
     int op = (int)cmdMeta[c * 4];
-    if (op > 2) continue;
+    if (op > 2 && op != 9) continue;
     int n = (int)cmdMeta[c * 4 + 3];
     if (n < 3 || cmdOff[c] + (size_t)n * 2 > coordFloatCount) continue;
     const float* pts = cmdCoords + cmdOff[c];
@@ -416,6 +416,10 @@ static std::vector<uint8_t> rasterizeUrbanMaskPacked(
       if (lc >= 1 && lc <= 4) {
         fillPolygonRgbaChannelCpp(landcover.data(), size, halfM, lc - 1, pts, n, 255, xs);
       }
+    } else if (op == 9) {
+      fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 255, xs);
+      fillPolygonXZCpp(bldCover.data(), bldSize, halfM, pts, n, 255, xs);
+      fillPolygonXZCpp(bGrid.data(), pSize, pHalf, pts, n, 255, xs);
     } else if (op == 2) {
       fillPolygonXZCpp(grid.data(), size, halfM, pts, n, 255, xs);
       fillPolygonXZCpp(bldCover.data(), bldSize, halfM, pts, n, 255, xs);
@@ -817,9 +821,18 @@ static std::vector<uint8_t> rasterizeUrbanMaskFromPbfPacked(
     int ty = tileMeta[t * 4 + 2];
     int len = tileMeta[t * 4 + 3];
     if (len <= 0) return;
+    // 줌 13 과 14 가 섞여 오면(가벼운 타일) 14 는 건물 윤곽만, 13 의 점지도는 14 가 덮는 사분면을 뺌
+    bool inner = false;
+    int skip = 0;
+    for (int o = 0; o < tileCount; o++) {
+      const int *m = tileMeta + o * 4;
+      if (m[3] <= 0) continue;
+      if (m[0] == z - 1 && m[1] == tx >> 1 && m[2] == ty >> 1) inner = true;
+      if (m[0] == z + 1 && m[1] >> 1 == tx && m[2] >> 1 == ty) skip |= 1 << ((m[2] & 1) * 2 + (m[1] & 1));
+    }
     mvt::extractUrbanCommandsFromPbfTile(
         tileBytes + tileOff[t], (size_t)len,
-        z, tx, ty, centerLat, centerLon, mPerDegLat, mPerDegLon, perTile[t]);
+        z, tx, ty, centerLat, centerLon, mPerDegLat, mPerDegLon, perTile[t], inner, skip);
   }, cancel)) return {};
   if (cancel.isCancelled()) return {};
 

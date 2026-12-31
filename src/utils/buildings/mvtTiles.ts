@@ -6,6 +6,7 @@
  */
 import { isBrowserRuntime, isReactNativeRuntime } from '../browserRuntime';
 import { gunzipSync, gzipSync } from 'fflate';
+import { BAKED_FROM_M } from './bakedTileCodec';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import {
   getMvtDiskCacheAdapter,
@@ -15,7 +16,7 @@ import {
 } from '../cache/binaryCache';
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
-import { fetchCustomMvtTile } from '../geo/geoTileRouter';
+import { fetchCustomMvtLiteTile, fetchCustomMvtTile } from '../geo/geoTileRouter';
 import { createInFlightShare } from '../geo/inFlightShare';
 import { loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { applyRoadGraph, type RoadMask } from './roadMask';
@@ -450,12 +451,34 @@ async function fetchBinaryBytes(url: string, signal: AbortSignal): Promise<Uint8
  */
 export async function fetchMvtTileRaw(
   tile: TileCoord,
-  opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean } = {},
+  opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean; lite?: boolean } = {},
 ): Promise<Uint8Array> {
   const { signal, cache, forceRefresh } = opts;
+  if (opts.lite) {
+    const lite = await fetchLiteTile(tile, signal, forceRefresh);
+    if (lite) return lite;
+  }
   return shareInFlight(`${tile.z}/${tile.x}/${tile.y}|${cache !== false ? 1 : 0}${forceRefresh ? 1 : 0}`, signal,
     (sig) => loadMvtTileRaw(tile, { signal: sig, cache, forceRefresh }));
 }
+
+/** 가벼운 타일(건물 없는 땅 · 줌 14 는 건물 윤곽만). 서버에 없으면 null → 온전한 타일. 온전한 타일을 이미 갖고 있으면 받지 않음 */
+async function fetchLiteTile(tile: TileCoord, signal?: AbortSignal, forceRefresh = false): Promise<Uint8Array | null> {
+  const key = `${tile.z}/${tile.x}/${tile.y}`, name = `lite1/${key}`;
+  const have = forceRefresh ? undefined : rawTileCache.get(name) ?? rawTileCache.get(key);
+  if (have) return have;
+  return shareInFlight(name, signal, async (sig) => {
+    const disk = getMvtDiskCacheAdapter(), saved = forceRefresh ? null : await disk?.read(name).catch(() => null);
+    const got = saved?.length ? saved : await fetchCustomMvtLiteTile(tile.z, tile.x, tile.y, sig);
+    if (!got) return new Uint8Array(0);
+    const bytes = got[0] === 0x1f && got[1] === 0x8b ? (await nativeGunzipAsync(got)) ?? gunzipSync(got) : got;
+    rememberRawTile(name, bytes);
+    if (got !== saved) try { disk?.write(name, got); } catch { /* 저장 실패는 다음에 다시 받음 */ }
+    return bytes;
+  }).then((b) => (b.length ? b : null)).catch((err) => { if (signal?.aborted) throw err; return null; });
+}
+/** 건물이 점지도로만 든 가벼운 타일인가(필드 15 가 맨 앞) */
+const isLiteTile = (raw: Uint8Array) => raw[0] === 0x7a;
 
 async function loadMvtTileRaw(
   tile: TileCoord,
@@ -734,7 +757,7 @@ async function unpackUrbanMaskAsync(compressed: Uint8Array): Promise<UrbanMaskRe
  */
 export const mvtBridgeLoader: BridgeMvtLoader = {
   tileListForRadius,
-  fetchMvtTileRaw,
+  fetchMvtTileRaw: (tc) => fetchMvtTileRaw(tc, { lite: tc.z < 14 }),   // 도로 · 물만 봄
   decodeMvtTile,
   tilePointToLonLat,
   roadWidthM: ROAD_WIDTH_M,
@@ -764,7 +787,7 @@ async function buildUrbanMask(
   const size = opts.size ?? 256;
   const z = 13;
   const forceRefresh = Boolean(opts.forceRefresh);
-  const maskCacheKey = `urban_mask_v14_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
+  const maskCacheKey = `urban_mask_v15_${z}_${lat.toFixed(5)}_${lon.toFixed(5)}_${halfM}_${size}_${PAVE_SIZE}`;
   if (!forceRefresh) {
     const memHit = urbanMaskMemCache.get(maskCacheKey);
     if (memHit) {
@@ -805,16 +828,22 @@ async function buildUrbanMask(
   const fetched = await Promise.all(
     tiles.map(async (tc) => {
       try {
-        const raw = await fetchMvtTileRaw(tc, { signal: opts.signal, forceRefresh });
+        const raw = await fetchMvtTileRaw(tc, { signal: opts.signal, forceRefresh, lite: true });
         return { tc, raw };
       } catch {
         return null;
       }
     }),
   );
+  // 가벼운 타일에는 건물이 점지도뿐이라, 윤곽이 필요한 안쪽만 줌 14 로. 3D 건물이 어차피 받는 타일(1 km)은 온전한 것을 나눠 씀
+  const slim = new Set(fetched.flatMap((t) => (t && isLiteTile(t.raw) ? [`${t.tc.x}/${t.tc.y}`] : [])));
+  const own = new Set(tileListForRadius(lat, lon, BAKED_FROM_M, 14).map((t) => `${t.x}/${t.y}`));
+  const inner = tileListForRadius(lat, lon, FOOTPRINT_MAX_M, 14).filter((t) => slim.has(`${t.x >> 1}/${t.y >> 1}`));
+  const outlines = await Promise.all(inner.map(async (tc) => ({ tc, raw: await fetchMvtTileRaw(tc, { signal: opts.signal, forceRefresh, lite: !own.has(`${tc.x}/${tc.y}`) }).catch(() => null) })));
   perfEnd(tFetch);
   if (opts.signal?.aborted) return null;
-  const okTiles = fetched.filter((t): t is NonNullable<typeof t> => t !== null);
+  const okTiles: { tc: TileCoord; raw: Uint8Array }[] = fetched.filter((t): t is NonNullable<typeof t> => t !== null);
+  const missing = tiles.length - okTiles.length + outlines.filter((t) => !t.raw).length;
   if (okTiles.length === 0) return null;
   const tRaster = perfStart('MVT', `decode+rasterizeUrban(size=${size}, pave=${PAVE_SIZE})`);
 
@@ -827,11 +856,13 @@ async function buildUrbanMask(
     centerLon: lon,
     halfM,
     pHalf: PAVE_HALF_M,
-    tiles: okTiles.map(({ tc, raw }) => ({ z: tc.z, x: tc.x, y: tc.y, bytes: raw })),
+    tiles: [...okTiles, ...outlines.filter((t): t is { tc: TileCoord; raw: Uint8Array } => t.raw !== null)].map(({ tc, raw }) => ({ z: tc.z, x: tc.x, y: tc.y, bytes: raw })),
   });
 
   // 2순위 폴백: 구버전 네이티브/WASM 환경에서는 JS MVT 디코드 후 명령 버퍼를 전달
   if (!packedRaw && !opts.signal?.aborted) {
+    // JS 는 점지도를 읽지 않으므로 온전한 타일로 바꿔 놓고 시작
+    for (const t of okTiles) if (isLiteTile(t.raw)) t.raw = await fetchMvtTileRaw(t.tc, { signal: opts.signal, forceRefresh }).catch(() => t.raw);
     const toLocal = (tc: TileCoord, u: number, v: number, ext: number) => {
       const ll = tilePointToLonLat(tc.x, tc.y, tc.z, u, v, ext);
       return {
@@ -967,7 +998,7 @@ async function buildUrbanMask(
     perfEnd(tRaster, 'unavailable');
     return null;
   }
-  const result = unpackUrbanMaskRaw(packedRaw, tiles.length - okTiles.length);
+  const result = unpackUrbanMaskRaw(packedRaw, missing);
   if (!result) {
     perfEnd(tRaster, 'unpack_err');
     return null;

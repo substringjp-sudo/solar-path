@@ -1476,6 +1476,7 @@ export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.Buffe
   geo.setAttribute('aGroundPos', new THREE.BufferAttribute(data.groundPos, 2));
   geo.setAttribute('aWallCoord', new THREE.BufferAttribute(data.wallCoords, 4));
   geo.setAttribute('aStyle', new THREE.BufferAttribute(data.styles ?? new Float32Array(data.vertexCount), 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
   return geo;
 }
 

@@ -172,6 +172,7 @@ class ReactNativeXhrSource implements Source {
 
 export type GeoTileKind =
   | 'mvt'
+  | 'mvt-lite'
   | 'dem'
   | 'satellite'
   | 'landcover'
@@ -197,7 +198,7 @@ export interface GeoTileLayerEntry {
   maxZoom: number;
   version?: string;
   priority?: number;
-  /** 다시 싼 층(roads-pack)만: 바탕이 된 도로 파일 이름. 도로를 새로 구웠는데 이 층이 옛것이면 쓰지 않습니다 */
+  /** 다시 싼 층(`REPACKED`)만: 바탕이 된 파일 이름. 바탕을 새로 구웠는데 이 층이 옛것이면 쓰지 않습니다 */
   source?: string;
 }
 
@@ -206,6 +207,9 @@ export interface GeoTileManifest {
   updatedAt?: string;
   layers: GeoTileLayerEntry[];
 }
+
+/** 다시 싼 층 → 바탕 층 */
+const REPACKED: Partial<Record<GeoTileKind, GeoTileKind>> = { 'roads-pack': 'roads', 'mvt-lite': 'mvt' };
 
 const MANIFEST_TIMEOUT_MS = 5000;
 const MANIFEST_RETRY_MS = 60_000;
@@ -291,7 +295,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
             (
-              l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
+              l.kind === 'mvt' || l.kind === 'mvt-lite' || l.kind === 'dem' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
               l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' || l.kind === 'far-lod' || l.kind === 'bldmesh' ||
               l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads' || l.kind === 'roads-pack'
@@ -301,7 +305,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
             l.bbox.length === 4
           ))
           .map((l) => ({ ...l, url: resolveEntryUrl(l.url, url) }))
-          .filter((l, _, all) => l.kind !== 'roads-pack' || all.some((r) => r.kind === 'roads' && r.url.split('/').pop() === l.source))
+          .filter((l, _, all) => !REPACKED[l.kind] || all.some((r) => r.kind === REPACKED[l.kind] && r.url.split('/').pop() === l.source))
           .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)),
       };
       cachedManifest = normalized;
@@ -452,6 +456,11 @@ export async function fetchCustomMvtTile(
   miss?: { failed: boolean },
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('mvt', z, x, y, signal, miss);
+}
+
+/** 첫 화면에 쓰는 것만 남긴 벡터 지도(`tools/geo/lite-mvt-tiles.ts`). 줌 9~13 = 건물 없는 땅 + 건물 점지도, 줌 14 = 건물 윤곽만. 없으면 null */
+export async function fetchCustomMvtLiteTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  return fetchFromArchive('mvt-lite', z, x, y, signal);
 }
 
 /**
