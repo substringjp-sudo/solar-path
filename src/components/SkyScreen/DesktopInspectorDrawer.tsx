@@ -22,6 +22,8 @@ import { DesktopInspectorShootTab, type DesktopInspectorShootTabProps } from './
 type Lang = 'ko' | 'en' | 'ja';
 export type DesktopInspectorTab = 'general' | 'shoot' | 'optics';
 
+import type { ViewStage } from '../../utils/scene/stageDialConfig';
+
 export interface DesktopInspectorDrawerProps {
   visible: boolean;
   activeTab: DesktopInspectorTab;
@@ -34,6 +36,7 @@ export interface DesktopInspectorDrawerProps {
   eyeH: number;
   exposureEv: number;
   spaceMode: boolean;
+  viewStage: ViewStage;
   layers: LayerState;
   skySettings: SkySettings;
   farStatus: FarStatus | null;
@@ -51,6 +54,7 @@ export interface DesktopInspectorDrawerProps {
   onChangeZoom: (next: number) => void;
   onChangeEyeH: (next: number) => void;
   onChangeExposure: (next: number) => void;
+  onEnterSatellite: () => void;
   onEnterSpace: () => void;
   onLandToGround: () => void;
   onToggleLayer: (key: keyof LayerState) => void;
@@ -114,8 +118,8 @@ const LAYER_DEFS: { key: keyof LayerState; i18nKey: any; Icon: any; color: strin
 ];
 
 const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
-  language, teleX, eyeH, exposureEv, spaceMode, layers, skySettings, farStatus, savedScenes,
-  onChangeZoom, onChangeEyeH, onChangeExposure, onEnterSpace, onLandToGround,
+  language, teleX, eyeH, exposureEv, viewStage, layers, skySettings, farStatus, savedScenes,
+  onChangeZoom, onChangeEyeH, onChangeExposure, onEnterSatellite, onEnterSpace, onLandToGround,
   onToggleLayer, onChangeSkySettings, onLoadFarBuildings, onOpenScene, onOpenSceneSheet,
 }) => {
   const farLoading = farStatus?.state === 'loading';
@@ -145,12 +149,15 @@ const GeneralTabContent: React.FC<DesktopInspectorDrawerProps> = ({
           onChange={onChangeExposure}
         />
         <View style={styles.stageRow}>
-          <TouchableOpacity style={[styles.stageBtn, !spaceMode && styles.stageBtnActive]} activeOpacity={0.75} onPress={onLandToGround}>
-            <Text style={[styles.stageBtnText, !spaceMode && styles.stageBtnTextActive]}>{L3(language, '지상 시점', 'Ground', '地上')}</Text>
+          <TouchableOpacity style={[styles.stageBtn, viewStage === 'ground' && styles.stageBtnActive]} activeOpacity={0.75} onPress={onLandToGround}>
+            <Text style={[styles.stageBtnText, viewStage === 'ground' && styles.stageBtnTextActive]}>{L3(language, '지상', 'Ground', '地上')}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.stageBtn, spaceMode && styles.stageBtnActive]} activeOpacity={0.75} onPress={onEnterSpace}>
-            <Sparkles size={12} color={spaceMode ? '#0F172A' : '#CBD5E1'} />
-            <Text style={[styles.stageBtnText, spaceMode && styles.stageBtnTextActive]}>{L3(language, '우주 시점', 'Space', '宇宙')}</Text>
+          <TouchableOpacity style={[styles.stageBtn, viewStage === 'satellite' && styles.stageBtnActive]} activeOpacity={0.75} onPress={onEnterSatellite}>
+            <Text style={[styles.stageBtnText, viewStage === 'satellite' && styles.stageBtnTextActive]}>{L3(language, '위성', 'Sat', '衛星')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.stageBtn, viewStage === 'space' && styles.stageBtnActive]} activeOpacity={0.75} onPress={onEnterSpace}>
+            <Sparkles size={12} color={viewStage === 'space' ? '#0F172A' : '#CBD5E1'} />
+            <Text style={[styles.stageBtnText, viewStage === 'space' && styles.stageBtnTextActive]}>{L3(language, '우주', 'Space', '宇宙')}</Text>
           </TouchableOpacity>
         </View>
       </View>

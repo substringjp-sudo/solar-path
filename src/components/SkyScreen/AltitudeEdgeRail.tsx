@@ -3,10 +3,11 @@
  * 평상시 반투명 눈금·점만 보이며 드래그 시 불투명해지고 고도 배지를 표시, 짧은 탭(<6px)은 가장 가까운 앵커로 스냅합니다.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, Text, View } from 'react-native';
+import { PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { color, mono } from '../../theme/tokens';
 import { clamp, clamp01 } from '../../utils/math';
+import { EYE_PITCH_LOCK_M } from '../../utils/navigation/zoomContinuum';
 import { EYE_RANGE, roundEye, tToValue, valueToT, type DialRange } from '../../utils/scene/sandboxDials';
 import { roundSpaceDist, type ViewStage } from '../../utils/scene/stageDialConfig';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
@@ -26,11 +27,17 @@ const GROUND_RANGE: DialRange = EYE_RANGE;
 const SAT_RANGE: DialRange = { min: 20, max: 200 };
 const SPACE_RANGE: DialRange = { min: 1500, max: 40000 };
 
-const ANCHORS = [0.0, T_GROUND_MAX, T_SAT_MAX, T_MAX] as const;
+/** 지상 상하 각도 자유 조절 상한(300m)의 레일 진행도. */
+export const T_GROUND_LOCK = valueToT(EYE_PITCH_LOCK_M, GROUND_RANGE) * T_GROUND_MAX;
+
+const ANCHORS = [0.0, T_GROUND_LOCK, T_GROUND_MAX, T_SAT_MAX, T_MAX] as const;
 const MINOR_TICKS: readonly number[] = Array.from({ length: 15 }, (_, i) => (i + 1) / 16)
   .filter((t) => ANCHORS.every((a) => Math.abs(t - a) > 0.025));
 
 const gestureBlock = (on: boolean) => useCelestialStore.getState().setGestureBlocked(on);
+const setLockBorder = (on: boolean) => useCelestialStore.getState().setAltitudeLockBorder(on);
+
+type DetentGate = null | 'ground300' | 'sat200';
 
 export interface AltitudeEdgeRailProps {
   language: Language;
@@ -49,6 +56,7 @@ export interface AltitudeEdgeRailProps {
 
 interface RailCallbackState {
   viewStage: ViewStage;
+  eyeH: number;
   stateT: number;
   onChangeEyeH: (nextM: number) => void;
   onEnterSpace?: () => void;
@@ -64,6 +72,13 @@ interface RailTrackState {
   lastTickStep: number;
   lastBand: ViewStage;
   crossed: { sat: boolean; space: boolean; land: boolean };
+  /** 이번 제스처 시작 시점에 이미 해당 경계에서 한 번 걸렸는지 여부. */
+  allowPastGround300: boolean;
+  allowPastSat200: boolean;
+  /** 이번 제스처 중 경계에 새로 걸린 상태(다음 제스처에서 해제·빨간 테두리 진입). */
+  caughtGate: DetentGate;
+  /** 현재 빨간 테두리가 켜진 상태인지. */
+  lockActive: boolean;
 }
 
 /** 현재 단계와 고도/거리에서 레일 진행도 t ∈ [0, 1] 를 계산합니다. */
@@ -111,11 +126,76 @@ function bandOfT(t: number): ViewStage {
   return t <= T_GROUND_MAX ? 'ground' : t <= T_SAT_MAX ? 'satellite' : 'space';
 }
 
-function applyAltitudeTarget(rawT: number, isFinal: boolean, cb: RailCallbackState, st: RailTrackState): void {
-  const t = clamp01(rawT);
+function applyDetentClamp(
+  rawT: number,
+  cb: RailCallbackState,
+  st: RailTrackState,
+): { t: number; gate: DetentGate; lockActive: boolean } {
+  const clamped = clamp01(rawT);
+
+  // 지상 → 300m 초과 구간 진입 시 한 번 걸리게 처리
+  if (cb.viewStage === 'ground') {
+    if (clamped > T_GROUND_LOCK + 0.004) {
+      if (!st.allowPastGround300) {
+        if (st.caughtGate !== 'ground300') {
+          hapticTickMajor();
+          st.caughtGate = 'ground300';
+        }
+        return { t: T_GROUND_LOCK, gate: 'ground300', lockActive: false };
+      }
+      return { t: clamped, gate: null, lockActive: true };
+    }
+    if (clamped < T_GROUND_LOCK - 0.01) {
+      st.caughtGate = null;
+      st.allowPastGround300 = false;
+    }
+    return { t: clamped, gate: st.caughtGate === 'ground300' ? 'ground300' : null, lockActive: false };
+  }
+
+  // 위성 → 우주(지구본) 경계(200km)에서 한 번 걸리게 처리
+  if (cb.viewStage === 'satellite') {
+    if (clamped > T_SAT_MAX + 0.004) {
+      if (!st.allowPastSat200) {
+        if (st.caughtGate !== 'sat200') {
+          hapticTickMajor();
+          st.caughtGate = 'sat200';
+        }
+        return { t: T_SAT_MAX, gate: 'sat200', lockActive: false };
+      }
+      return { t: clamped, gate: null, lockActive: true };
+    }
+    if (clamped < T_SAT_MAX - 0.02) {
+      st.caughtGate = null;
+      st.allowPastSat200 = false;
+    }
+    return { t: clamped, gate: st.caughtGate === 'sat200' ? 'sat200' : null, lockActive: false };
+  }
+
+  return { t: clamped, gate: null, lockActive: false };
+}
+
+function applyAltitudeTarget(
+  rawT: number,
+  isFinal: boolean,
+  cb: RailCallbackState,
+  st: RailTrackState,
+): { t: number; gate: DetentGate; lockActive: boolean } {
+  const gated = applyDetentClamp(rawT, cb, st);
+  const t = gated.t;
   const now = Date.now();
-  if (!isFinal && now - st.lastEmitMs < EMIT_THROTTLE_MS) return;
+  if (!isFinal && now - st.lastEmitMs < EMIT_THROTTLE_MS) {
+    if (st.lockActive !== gated.lockActive) {
+      st.lockActive = gated.lockActive;
+      setLockBorder(gated.lockActive);
+    }
+    return gated;
+  }
   st.lastEmitMs = now;
+
+  if (st.lockActive !== gated.lockActive) {
+    st.lockActive = gated.lockActive;
+    setLockBorder(gated.lockActive);
+  }
 
   const targetBand = bandOfT(t);
   if (targetBand !== st.lastBand) {
@@ -134,7 +214,7 @@ function applyAltitudeTarget(rawT: number, isFinal: boolean, cb: RailCallbackSta
       cb.onLandToGround?.();
     }
     cb.onChangeEyeH(roundEye(tToValue(t / T_GROUND_MAX, GROUND_RANGE)));
-    return;
+    return gated;
   }
 
   if (t <= T_SAT_MAX) {
@@ -145,10 +225,10 @@ function applyAltitudeTarget(rawT: number, isFinal: boolean, cb: RailCallbackSta
         st.lastTransitionMs = now;
         cb.onEnterSpace?.();
       }
-      return;
+      return gated;
     }
     cb.onSatelliteDial?.({ altKm });
-    return;
+    return gated;
   }
 
   const distKm = roundSpaceDist(tToValue((t - T_SAT_MAX) / (T_MAX - T_SAT_MAX), SPACE_RANGE));
@@ -165,6 +245,7 @@ function applyAltitudeTarget(rawT: number, isFinal: boolean, cb: RailCallbackSta
   } else if (cb.viewStage === 'space') {
     cb.onGlobeDial?.({ distKm });
   }
+  return gated;
 }
 
 export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
@@ -173,26 +254,65 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
 }) => {
   const [dragging, setDragging] = useState(false);
   const [dragT, setDragT] = useState(0);
+  const [gateHint, setGateHint] = useState<DetentGate>(null);
+  const [lockLit, setLockLit] = useState(false);
   const stateT = progressFromState(viewStage, eyeH, satAltKm, globeDistKm);
   const displayT = dragging ? dragT : stateT;
 
   const cbRef = useRef<RailCallbackState>({
-    viewStage, stateT, onChangeEyeH, onEnterSpace, onEnterSpaceFromSatellite,
+    viewStage, eyeH, stateT, onChangeEyeH, onEnterSpace, onEnterSpaceFromSatellite,
     onLandToGround, onSatelliteDial, onGlobeDial,
   });
   cbRef.current = {
-    viewStage, stateT, onChangeEyeH, onEnterSpace, onEnterSpaceFromSatellite,
+    viewStage, eyeH, stateT, onChangeEyeH, onEnterSpace, onEnterSpaceFromSatellite,
     onLandToGround, onSatelliteDial, onGlobeDial,
   };
 
   const grantYRef = useRef(0);
   const movedRef = useRef(false);
+  const armedGateRef = useRef<DetentGate>(null);
   const trackRef = useRef<RailTrackState>({
     lastEmitMs: 0, lastTransitionMs: 0, lastTickStep: -1, lastBand: viewStage,
     crossed: { sat: false, space: false, land: false },
+    allowPastGround300: false,
+    allowPastSat200: false,
+    caughtGate: null,
+    lockActive: false,
   });
 
-  useEffect(() => () => { gestureBlock(false); }, []);
+  // 외부에서 고도/단계가 경계 아래로 내려오면 무장 상태 해제
+  useEffect(() => {
+    if (viewStage === 'ground' && eyeH < EYE_PITCH_LOCK_M - 5 && armedGateRef.current === 'ground300') {
+      armedGateRef.current = null;
+    } else if (viewStage === 'satellite' && satAltKm < SAT_RANGE.max - 5 && armedGateRef.current === 'sat200') {
+      armedGateRef.current = null;
+    } else if (viewStage === 'space') {
+      armedGateRef.current = null;
+    }
+  }, [viewStage, eyeH, satAltKm]);
+
+  useEffect(() => () => {
+    gestureBlock(false);
+    setLockBorder(false);
+  }, []);
+
+  const finishGesture = (finalRawT: number | null) => {
+    gestureBlock(false);
+    setDragging(false);
+    const st = trackRef.current;
+    if (finalRawT !== null) {
+      const res = applyAltitudeTarget(finalRawT, true, cbRef.current, st);
+      if (res.gate === 'ground300') armedGateRef.current = 'ground300';
+      else if (res.gate === 'sat200') armedGateRef.current = 'sat200';
+      else if (res.t < T_GROUND_LOCK - 0.01 && cbRef.current.viewStage === 'ground') armedGateRef.current = null;
+      else if (res.t < T_SAT_MAX - 0.02 && cbRef.current.viewStage === 'satellite') armedGateRef.current = null;
+      else if (res.lockActive) armedGateRef.current = null;
+    }
+    st.lockActive = false;
+    setGateHint(null);
+    setLockLit(false);
+    setLockBorder(false);
+  };
 
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -205,11 +325,20 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
       const startY = Number.isFinite(rawY) ? clamp(rawY, 0, RAIL_HEIGHT) : (1 - cb.stateT) * RAIL_HEIGHT;
       grantYRef.current = startY;
       movedRef.current = false;
+      const alreadyAbove300 = cb.viewStage === 'ground' && cb.eyeH >= EYE_PITCH_LOCK_M - 0.5;
+      const allowPastGround300 = armedGateRef.current === 'ground300' || (alreadyAbove300 && cb.eyeH > EYE_PITCH_LOCK_M + 1);
+      const allowPastSat200 = armedGateRef.current === 'sat200';
       trackRef.current = {
         lastEmitMs: 0, lastTransitionMs: trackRef.current.lastTransitionMs, lastTickStep: -1,
         lastBand: bandOfT(cb.stateT),
         crossed: { sat: cb.viewStage !== 'ground', space: cb.viewStage === 'space', land: cb.viewStage === 'ground' },
+        allowPastGround300,
+        allowPastSat200,
+        caughtGate: null,
+        lockActive: false,
       };
+      setGateHint(null);
+      setLockLit(false);
       setDragT(1 - clamp01(startY / RAIL_HEIGHT));
       setDragging(true);
     },
@@ -217,35 +346,42 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
       if (!movedRef.current && Math.hypot(g.dx, g.dy) >= TAP_MOVE_PX) movedRef.current = true;
       if (!movedRef.current) return;
       const nextT = 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT);
-      setDragT(nextT);
-      applyAltitudeTarget(nextT, false, cbRef.current, trackRef.current);
+      const res = applyAltitudeTarget(nextT, false, cbRef.current, trackRef.current);
+      setDragT(res.t);
+      setGateHint(res.gate);
+      setLockLit(res.lockActive);
     },
     onPanResponderRelease: (_e, g) => {
-      gestureBlock(false);
-      setDragging(false);
       const t = movedRef.current
         ? 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT)
         : nearestAnchor(1 - clamp01(grantYRef.current / RAIL_HEIGHT));
       if (!movedRef.current) hapticTickMajor();
-      applyAltitudeTarget(t, true, cbRef.current, trackRef.current);
+      finishGesture(t);
     },
     onPanResponderTerminate: (_e, g) => {
-      gestureBlock(false);
-      setDragging(false);
-      if (movedRef.current) {
-        applyAltitudeTarget(1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT), true, cbRef.current, trackRef.current);
-      }
+      finishGesture(movedRef.current ? 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT) : null);
     },
   })).current;
 
   const thumbY = (1 - clamp01(displayT)) * RAIL_HEIGHT;
-  const badgeText = labelForProgress(displayT, language);
+  const baseLabel = labelForProgress(displayT, language);
+  const badgeText = gateHint === 'ground300'
+    ? L3(language, '300m · 다시 올리면 각도 고정', '300m · Push again: lock pitch', '300m · 再度上げると角度固定')
+    : gateHint === 'sat200'
+      ? L3(language, '위성 200km · 다시 올리면 우주로', 'Sat 200km · Push again: Space', '衛星 200km · 再度上げると宇宙へ')
+      : lockLit
+        ? `${baseLabel} · ${L3(language, '각도 고정', 'Locked', '角度固定')}`
+        : baseLabel;
 
   return (
     <>
       <View
         {...pan.panHandlers}
-        style={[styles.container, { bottom: dockInset + 72, opacity: dragging ? 0.95 : 0.42 }]}
+        style={[
+          styles.container,
+          { bottom: dockInset + 72, opacity: dragging ? 0.96 : 0.48 },
+          Platform.OS === 'web' && ({ cursor: 'ns-resize', userSelect: 'none', touchAction: 'none' } as any),
+        ]}
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={L3(language, '고도 레일', 'Altitude rail', '高度レール')}
@@ -254,8 +390,24 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
         <View pointerEvents="none" style={styles.railLayer}>
           <View style={styles.hairline} />
           {MINOR_TICKS.map((t, i) => <View key={i} style={[styles.minorTick, { top: (1 - t) * RAIL_HEIGHT - 0.5 }]} />)}
-          {ANCHORS.map((t, i) => <View key={i} style={[styles.anchorTick, { top: (1 - t) * RAIL_HEIGHT - 0.75 }]} />)}
-          <View style={[styles.thumb, dragging && styles.thumbActive, { top: thumbY - 4 }]} />
+          {ANCHORS.map((t, i) => (
+            <View
+              key={i}
+              style={[
+                styles.anchorTick,
+                t === T_GROUND_LOCK && styles.lockTick,
+                { top: (1 - t) * RAIL_HEIGHT - 0.75 },
+              ]}
+            />
+          ))}
+          <View
+            style={[
+              styles.thumb,
+              dragging && styles.thumbActive,
+              lockLit && styles.thumbLocked,
+              { top: thumbY - 4 },
+            ]}
+          />
         </View>
       </View>
       {dragging && (
@@ -263,8 +415,8 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
           pointerEvents="none"
           style={[styles.badgeOverlay, { bottom: dockInset + 72 }]}
         >
-          <View style={[styles.badge, { top: clamp(thumbY - 12, 0, RAIL_HEIGHT - 24) }]}>
-            <Text style={styles.badgeText} numberOfLines={1}>{badgeText}</Text>
+          <View style={[styles.badge, lockLit && styles.badgeLocked, gateHint !== null && styles.badgeGate, { top: clamp(thumbY - 12, 0, RAIL_HEIGHT - 24) }]}>
+            <Text style={[styles.badgeText, lockLit && styles.badgeTextLocked]} numberOfLines={1}>{badgeText}</Text>
           </View>
         </View>
       )}
@@ -278,15 +430,20 @@ const styles = StyleSheet.create({
   hairline: { position: 'absolute', right: 4, top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(241, 245, 249, 0.16)' },
   minorTick: { position: 'absolute', right: 4, width: 4, height: 1, backgroundColor: 'rgba(241, 245, 249, 0.48)' },
   anchorTick: { position: 'absolute', right: 4, width: 10, height: 1.5, backgroundColor: 'rgba(241, 245, 249, 0.92)' },
+  lockTick: { backgroundColor: 'rgba(248, 113, 113, 0.9)' },
   thumb: {
     position: 'absolute', right: 2.5, width: 8, height: 8, borderRadius: 4, backgroundColor: color.accent,
     shadowColor: color.accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.9, shadowRadius: 6, elevation: 4,
   },
   thumbActive: { right: 1.5, width: 10, height: 8, borderRadius: 4, shadowRadius: 9 },
+  thumbLocked: { backgroundColor: '#EF4444', shadowColor: '#EF4444' },
   badgeOverlay: { position: 'absolute', left: 16, right: 28, height: RAIL_HEIGHT, zIndex: 18, alignItems: 'flex-end' },
   badge: {
     position: 'absolute', right: 0, height: 24, paddingHorizontal: 8, borderRadius: 4,
     backgroundColor: color.overlay, borderWidth: 1, borderColor: color.borderStrong, justifyContent: 'center', alignItems: 'center',
   },
+  badgeGate: { borderColor: 'rgba(251, 191, 36, 0.72)' },
+  badgeLocked: { backgroundColor: 'rgba(127, 29, 29, 0.9)', borderColor: 'rgba(248, 113, 113, 0.9)' },
   badgeText: { fontFamily: mono, fontSize: 11, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
+  badgeTextLocked: { color: '#FEE2E2' },
 });

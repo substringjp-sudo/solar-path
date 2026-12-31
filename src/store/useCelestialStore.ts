@@ -196,6 +196,8 @@ interface CelestialState extends ClockState {
   /** 지금 보는 시각의 Kp(오로라 근거) — 지구본이 계산해 두고 표시 요소 시트가 보여줌. 저장 안 함. */
   auroraInfo: { kp: number; source: 'observed' | 'estimated' | 'predicted' | 'climatology' } | null; setAuroraInfo: (v: { kp: number; source: 'observed' | 'estimated' | 'predicted' | 'climatology' } | null) => void;
   viewStage: ViewStage; setViewStage: (stage: ViewStage) => void; stageTelemetry: StageViewTelemetry; patchStageTelemetry: (patch: Partial<StageViewTelemetry>) => void;
+  /** 고도 300m 이상 상승 또는 위성→우주 진입 시 카메라 각도 고정 상태를 알리는 뷰 테두리 빨간색 표시(저장 안 함). */
+  altitudeLockBorder: boolean; setAltitudeLockBorder: (on: boolean) => void;
   /** 화면 모드 — 밝은 모드는 패널·창·기록 탭·헤더만 밝힙니다(docs/DESIGN_SYSTEM.md §4.1). 기본은 어둡게. */
   themeMode: 'system' | 'light' | 'dark';
   /** 상단 알림바(StatusBar) 아이콘 색 — 배경은 검은색으로 고정하고 아이콘만 밝게(흰색)/어둡게(검은색) 전환합니다. */
@@ -391,6 +393,7 @@ export const useCelestialStore = create<CelestialState>()(
       setAuroraInfo: (v) => set({ auroraInfo: v }),
       viewStage: 'ground', setViewStage: (stage) => set((st) => (st.viewStage === stage ? st : { viewStage: stage })),
       stageTelemetry: DEFAULT_STAGE_TELEMETRY, patchStageTelemetry: (patch) => set((st) => ({ stageTelemetry: { ...st.stageTelemetry, ...patch } })),
+      altitudeLockBorder: false, setAltitudeLockBorder: (on) => set((st) => (st.altitudeLockBorder === on ? st : { altitudeLockBorder: on })),
       themeMode: 'dark',
       statusBarIcon: 'light',
       graphicsQuality: 'high',

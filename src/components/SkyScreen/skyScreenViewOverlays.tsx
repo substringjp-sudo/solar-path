@@ -259,11 +259,10 @@ export function SkySandboxAlways({ k }: { k: C9 }) {
   const viewStage = useCelestialStore(s => s.viewStage);
   const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
   const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver, sheetOpen, sandboxSheetOpen, sceneRef, eyeH, setEyeH, userChangedEyeRef } = k;
-  if (isDesktop) return null;
   return (
     <>
           {/* 샌드박스 상시 오버레이: stage 안에 두어 SkyFrame 설정 시트/배경막 아래에 놓이도록 배치 (높이·줌은 하단 통합 다이얼로 이동) */}
-          {!isCameraOverlayActive && expertMode && !ascended && !sheetOpen && !sandboxSheetOpen && (
+          {!isDesktop && !isCameraOverlayActive && expertMode && !ascended && !sheetOpen && !sandboxSheetOpen && (
             <View style={[overlayStyles.floatingJoystick, { bottom: dockInset + 12 }]}>
               <MoveStick
                 language={language}
@@ -285,7 +284,7 @@ export function SkySandboxAlways({ k }: { k: C9 }) {
               viewStage={viewStage}
               satAltKm={stageTelemetry.satAltKm}
               globeDistKm={stageTelemetry.globeDistKm}
-              dockInset={dockInset}
+              dockInset={isDesktop ? Math.max(48, dockInset - 28) : dockInset}
               onEnterSpace={() => sceneRef.current?.enterSpace?.()}
               onEnterSpaceFromSatellite={() => sceneRef.current?.enterSpaceFromSatellite?.()}
               onLandToGround={() => sceneRef.current?.landToGround?.()}

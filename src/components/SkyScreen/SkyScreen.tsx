@@ -1,7 +1,11 @@
 
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View, Platform } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, View, Platform } from 'react-native';
 import { LAYER } from '../../theme/layers';
+import { mono } from '../../theme/tokens';
+import { useCelestialStore } from '../../store/useCelestialStore';
+import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
+import { L3 } from '../../utils/ui/i18n';
 
 import { LayerControlModal } from '../SunsetSimulation/LayerControlModal';
 
@@ -62,7 +66,9 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
   const c8 = { ...c7, ...useSkyForecast(c7) };
   const c9 = { ...c8, ...useSkySheet(c8) };
   const { styles, expertMode, language, isLayerModalVisible, setLayerModalVisible, layers, setSkyLayers, skySettings, setSkySettings, isDevPanelOpen, setDevPanelOpen, farStatus, sandboxGearBag, setSandboxGearBag, sandboxGearBagOpen, setSandboxGearBagOpen, loadFarBuildings, minZoomFlashNonce } = c9;
+  const altitudeLockBorder = useCelestialStore((s) => s.altitudeLockBorder);
   const minZoomBorderOpacity = useRef(new Animated.Value(0)).current;
+  const altitudeLockOpacity = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (minZoomFlashNonce <= 0) return;
     minZoomBorderOpacity.stopAnimation();
@@ -82,6 +88,15 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
       }),
     ]).start();
   }, [minZoomFlashNonce, minZoomBorderOpacity]);
+  useEffect(() => {
+    altitudeLockOpacity.stopAnimation();
+    Animated.timing(altitudeLockOpacity, {
+      toValue: altitudeLockBorder ? 0.92 : 0,
+      duration: altitudeLockBorder ? 110 : 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  }, [altitudeLockBorder, altitudeLockOpacity]);
 
   return (
     <View style={styles.container}>
@@ -107,6 +122,43 @@ export const SkyScreen: React.FC<SkyScreenProps> = ({
               },
             ]}
           />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              {
+                borderWidth: 3.5,
+                borderColor: '#EF4444',
+                opacity: altitudeLockOpacity,
+                zIndex: LAYER.hud + 21,
+              },
+            ]}
+          >
+            <View
+              style={{
+                position: 'absolute',
+                top: HEADER_HEIGHT + 12,
+                alignSelf: 'center',
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 6,
+                backgroundColor: 'rgba(127, 29, 29, 0.88)',
+                borderWidth: 1,
+                borderColor: 'rgba(248, 113, 113, 0.85)',
+              }}
+            >
+              <Text
+                style={{
+                  fontFamily: mono,
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: '#FEE2E2',
+                }}
+              >
+                {L3(language, '카메라 각도 고정', 'Pitch locked', 'カメラ角度固定')}
+              </Text>
+            </View>
+          </Animated.View>
         </View>
 
       </View>

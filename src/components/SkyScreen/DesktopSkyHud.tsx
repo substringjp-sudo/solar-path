@@ -13,6 +13,7 @@ import { DesktopBottomBar } from './DesktopBottomBar';
 import { DesktopInspectorDrawer, type DesktopInspectorTab } from './DesktopInspectorDrawer';
 import { formatShutterShort } from './DesktopInspectorShootTab';
 import { SANDBOX_ASTRO_CAPS } from './skyScreenShared';
+import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import type { C9 } from './skyScreenSheet';
 
@@ -157,7 +158,9 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   const eyeHRef = useRef(eyeH);
   eyeHRef.current = eyeH;
 
-  useDesktopWasdMove(isActive && !spaceMode, shutterMoveDriver, eyeH);
+  const viewStage = useCelestialStore((s) => s.viewStage);
+  const inGroundStage = !spaceMode && viewStage === 'ground';
+  useDesktopWasdMove(isActive && inGroundStage, shutterMoveDriver, eyeH);
 
   useEffect(() => {
     if (!expertMode) setExpertMode(true);
@@ -173,7 +176,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
   }, [setEyeH, userChangedEyeRef]);
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isActive || spaceMode) return undefined;
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isActive || !inGroundStage) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -190,7 +193,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isActive, spaceMode, handleChangeEyeH]);
+  }, [isActive, inGroundStage, handleChangeEyeH]);
 
   const handleToggleLayer = useCallback((key: keyof LayerState) => {
     setSkyLayers((prev) => (key === 'paths' ? { ...prev, paths: !prev.paths, labels: !prev.paths } : { ...prev, [key]: !prev[key] }));
@@ -341,6 +344,7 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         eyeH={eyeH}
         exposureEv={sandboxExposure}
         spaceMode={spaceMode}
+        viewStage={viewStage}
         layers={layers}
         skySettings={skySettings}
         farStatus={farStatus}
@@ -358,7 +362,11 @@ export const DesktopSkyHud: React.FC<{ k: C9 }> = ({ k }) => {
         onChangeZoom={setTeleX}
         onChangeEyeH={handleChangeEyeH}
         onChangeExposure={setSandboxExposure}
-        onEnterSpace={() => sceneRef.current?.enterSpace?.()}
+        onEnterSatellite={() => sceneRef.current?.enterSpace?.()}
+        onEnterSpace={() => {
+          if (viewStage === 'ground') sceneRef.current?.enterSpace?.();
+          sceneRef.current?.enterSpaceFromSatellite?.();
+        }}
         onLandToGround={() => sceneRef.current?.landToGround?.()}
         onToggleLayer={handleToggleLayer}
         onChangeSkySettings={setSkySettings}

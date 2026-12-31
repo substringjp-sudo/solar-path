@@ -20,7 +20,11 @@ import { emitScrubTime } from '../../utils/time/liveClock';
 import { hapticTick, hapticTickMajor } from '../../utils/ui/haptics';
 import { dateLabel, dateShort, dragTimeMs, edgeAutoScroll, EDGE_DATE_MAX_DAYS_PER_SEC, EDGE_TIME_MAX_MS_PER_SEC, RULER_WIDTH, timeText } from '../../utils/time/timeRuler';
 import { EYE_RANGE, fmtEye, fmtZoom, roundEye, roundZoom, tToValue, valueToT } from '../../utils/scene/sandboxDials';
+import { EYE_PITCH_LOCK_M } from '../../utils/navigation/zoomContinuum';
+import { useCelestialStore } from '../../store/useCelestialStore';
 import { ISO_STEPS, SHUTTER_STEPS, shutterLabel } from '../../utils/photo/exposureAdvice';
+const EYE_LOCK_T = valueToT(EYE_PITCH_LOCK_M, EYE_RANGE);
+const setAltitudeLockBorder = (on: boolean) => useCelestialStore.getState().setAltitudeLockBorder(on);
 import { ASTRO_DURATION_CHIPS_SEC, formatDurationLabel, nearestDurationChip } from '../../utils/photo/astroCameraUi';
 import { DURATION_MIN_CHOICES, VIDEO_SEC_CHOICES, durationLabel } from '../AstroCamera/TimelapsePanel';
 import { L3 } from '../../utils/ui/i18n';
@@ -192,6 +196,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     });
   }, []);
 
+  const armedHeightLockRef = useRef(false);
   const dragStartRef = useRef<{
     param: SandboxDialParam;
     ms: number;
@@ -202,6 +207,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     minLimitFired: boolean;
     spaceTriggered: boolean;
     eyeT: number;
+    lastEyeVal: number;
+    allowPast300: boolean;
+    caught300: boolean;
     stageVal: number;
     stageLastVal: number;
     isoIdx: number;
@@ -219,6 +227,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
     minLimitFired: false,
     spaceTriggered: false,
     eyeT: 0,
+    lastEyeVal: 1.6,
+    allowPast300: false,
+    caught300: false,
     stageVal: 0,
     stageLastVal: 0,
     isoIdx: 0,
@@ -355,6 +366,9 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             minLimitFired: false,
             spaceTriggered: false,
             eyeT: valueToT(st.eyeHeightM, EYE_RANGE),
+            lastEyeVal: st.eyeHeightM,
+            allowPast300: armedHeightLockRef.current || st.eyeHeightM > EYE_PITCH_LOCK_M + 1,
+            caught300: false,
             stageVal,
             stageLastVal: stageVal,
             isoIdx,
@@ -601,14 +615,18 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           } else if (ds.param === 'zoom') {
             st.onZoomChange(ds.lastZoomVal);
           } else if (ds.param === 'height' && !ds.spaceTriggered) {
-            const nextT = Math.max(0, Math.min(1, ds.eyeT - g.dx / 240));
-            st.onEyeHeightChange(roundEye(tToValue(nextT, EYE_RANGE)));
-          } else { handleStageDialRelease(ds, st.stageTelemetry, st); }
+            if (ds.caught300) armedHeightLockRef.current = true;
+            else if (ds.lastEyeVal < EYE_PITCH_LOCK_M - 5) armedHeightLockRef.current = false;
+            else if (ds.lastEyeVal > EYE_PITCH_LOCK_M + 1) armedHeightLockRef.current = true;
+            setAltitudeLockBorder(false);
+            st.onEyeHeightChange(ds.lastEyeVal);
+          } else { setAltitudeLockBorder(false); handleStageDialRelease(ds, st.stageTelemetry, st); }
         },
         onPanResponderTerminate: () => {
           stopAutoScroll();
           markDragEnd();
           setDialDragging(false);
+          setAltitudeLockBorder(false);
           const st = stateRef.current;
           st.bumpInteraction();
           const ds = dragStartRef.current;

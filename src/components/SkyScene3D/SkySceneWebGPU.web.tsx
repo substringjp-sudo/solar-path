@@ -375,6 +375,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   // 위성/지구본 단계 변경 시 호스트 콜백 동기화
   const enterSpaceStage = useCallback((next: 'ground' | 'satellite' | 'globe') => {
     setSpaceStage(next);
+    useCelestialStore.getState().setViewStage(next === 'globe' ? 'space' : next);
     onAscendedChange?.(next !== 'ground');
     onSpaceModeChange?.(next === 'globe');
     if (next === 'ground') {
