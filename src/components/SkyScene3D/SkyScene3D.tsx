@@ -78,6 +78,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     onPickTarget,
     onContextMenuPick,
     pickedTarget = null,
+    previewTarget = null,
   },
   ref
 ) => {
@@ -135,13 +136,23 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         <><OffscreenSunEdgeIndicator ref={sunEdgeRef} /><BottomCompassRuler ref={compassRulerRef} /></>
       )}
 
-      {/* 선택된 건물·산/지형 파란 외곽 띠 (지상 관측 뷰) */}
+      {/* 선택된 건물·산/지형 파란 외곽 띠 + 웹 우클릭 초록 프리뷰 (지상 관측 뷰) */}
       {pickedTarget && zoomProgressState <= P_FOV_END + 0.05 && (
         <PickedOutlineOverlay
           picked={pickedTarget}
           width={sceneW}
           height={sceneH}
           cam={{ az: cameraAzimuth, el: cameraElevation, fov: cameraFov }}
+          tone="selected"
+        />
+      )}
+      {previewTarget && zoomProgressState <= P_FOV_END + 0.05 && (
+        <PickedOutlineOverlay
+          picked={previewTarget}
+          width={sceneW}
+          height={sceneH}
+          cam={{ az: cameraAzimuth, el: cameraElevation, fov: cameraFov }}
+          tone="preview"
         />
       )}
 

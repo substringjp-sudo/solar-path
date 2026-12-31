@@ -154,6 +154,8 @@ export interface SkyScene3DProps {
   onContextMenuPick?: (info: SkyContextMenuPick) => void;
   /** 고른 대상 — 화면에 표시(고리)합니다. null 이면 표시 없음. */
   pickedTarget?: PickedTarget | null;
+  /** 웹 우클릭 컨텍스트 메뉴 프리뷰 대상 — 초록 바닥 파동 · 수직 점선 · 객체 테두리 표시. */
+  previewTarget?: PickedTarget | null;
   /**
    * 땅 위 눈 높이(m, 기본 1.6). 지형·건물·구름이 이 높이의 눈으로 다시 그려집니다. 위성으로 올라갈 때는 이 높이에서 출발합니다.
    */

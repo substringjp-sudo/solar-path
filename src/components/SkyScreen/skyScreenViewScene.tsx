@@ -67,6 +67,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           onPickTarget={(t) => { pendingSceneTargetRef.current = null; setPicked(t); }}
           onContextMenuPick={Platform.OS === 'web' && !isCameraOverlayActive ? (info) => setWebContextMenu(info) : undefined}
           pickedTarget={picked}
+          previewTarget={Platform.OS === 'web' && !isCameraOverlayActive && !ascended ? (k.webContextMenu?.target ?? null) : null}
           trackingTarget={trackingTarget}
           onSelectTrackingTarget={setTrackingTarget}
           fullScreen={true}

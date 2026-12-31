@@ -175,6 +175,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     onPickTarget,
     onContextMenuPick,
     pickedTarget = null,
+    previewTarget = null,
     registerPrimary = false,
     onFallbackToWebGL,
   } = props;
@@ -324,6 +325,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     trackingTarget,
     pickEnabled,
     pickedTarget,
+    previewTarget,
     obs: (Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined) as CloudData | undefined,
     wx,
     onPickTarget,
@@ -357,6 +359,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     trackingTarget,
     pickEnabled,
     pickedTarget,
+    previewTarget,
     obs: (Array.isArray(interpolatedWeather) ? interpolatedWeather[0] : undefined) as CloudData | undefined,
     wx,
     onPickTarget,
@@ -736,9 +739,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       visible: hudVisible,
       isInteracting: Boolean(input.interacting),
     });
-    if (L.pickedTarget && hudVisible) {
+    if ((L.pickedTarget || L.previewTarget) && hudVisible) {
       const cam = camRef.current;
-      const pt = azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, cam);
+      const pt = L.pickedTarget
+        ? azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, cam)
+        : null;
       setPickedScreenPos((prev) => {
         if (!pt && !prev) return prev;
         if (pt && prev && Math.abs(pt.x - prev.x) < 0.8 && Math.abs(pt.y - prev.y) < 0.8) return prev;
@@ -1675,6 +1680,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           width={sceneW}
           height={sceneH}
           cam={pickedOutlineCam}
+          tone="selected"
+        />
+      )}
+      {previewTarget && (pickedOutlineCam || hudPose) && spaceStage === 'ground' && (
+        <PickedOutlineOverlay
+          picked={previewTarget}
+          width={sceneW}
+          height={sceneH}
+          cam={pickedOutlineCam ?? hudPose}
+          tone="preview"
         />
       )}
       {pickedScreenPos && spaceStage === 'ground' && (

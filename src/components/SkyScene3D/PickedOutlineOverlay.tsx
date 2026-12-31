@@ -4,9 +4,9 @@
  * - 건물: 발자국 폴리곤과 지반/지붕 높이에서 현재 카메라 시점의 실루엣 엣지만 추출해 테두리 전체에 파란 띠 표시
  * - 산/지형: 선택한 지점 주변 능선 샘플(`ridgePts`)을 따라 파란 띠를 그리되 멀어질수록 투명하게 페이드아웃
  */
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Svg, { Line } from 'react-native-svg';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { curvatureDropM } from '../../utils/earth';
 import type { PickedTarget } from '../../utils/terrain/demPick';
 
@@ -23,6 +23,8 @@ interface Props {
   width: number;
   height: number;
   cam: PickedOutlineCam;
+  /** selected: 파란 선택 테두리, preview: 우클릭 초록 프리뷰(테두리 + 바닥 파동 + 수직 점선) */
+  tone?: 'selected' | 'preview';
 }
 
 interface ScreenPt {
@@ -182,24 +184,150 @@ function buildTerrainSegments(picked: PickedTarget, basis: CamBasis): Seg2D[] {
   return segs;
 }
 
-export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam }) => {
+function buildGroundRipplePaths(
+  gx: number,
+  gz: number,
+  groundElevM: number,
+  eyeElevM: number,
+  distM: number,
+  phase: number,
+  basis: CamBasis,
+): Array<{ d: string; opacity: number }> {
+  const maxR = Math.max(8, Math.min(260, distM * 0.036));
+  const rings: Array<{ d: string; opacity: number }> = [];
+  const N = 32;
+  for (const offset of [0, 0.5]) {
+    const p = (phase + offset) % 1;
+    const r = maxR * (0.12 + 0.88 * p);
+    const opacity = Math.pow(Math.max(0, 1 - p), 1.35);
+    if (opacity < 0.03) continue;
+    let d = '';
+    let valid = 0;
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      const pt = projectWorld(gx + Math.cos(a) * r, gz + Math.sin(a) * r, groundElevM, eyeElevM, basis);
+      if (!pt) continue;
+      d += `${valid === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+      valid++;
+    }
+    if (valid >= 8) rings.push({ d: `${d}Z`, opacity });
+  }
+  return rings;
+}
+
+export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam, tone = 'selected' }) => {
+  const isPreview = tone === 'preview';
+  const [ripplePhase, setRipplePhase] = useState(0);
+
+  // 우클릭 프리뷰일 때만 바닥 파동 애니메이션 실행
+  useEffect(() => {
+    if (!isPreview || !picked) return undefined;
+    let rafId = 0;
+    const start = performance.now();
+    const PERIOD_MS = 1800;
+    const tick = (now: number) => {
+      setRipplePhase(((now - start) % PERIOD_MS) / PERIOD_MS);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPreview, picked]);
+
+  const basis = useMemo(
+    () => (picked && width > 0 && height > 0 ? buildBasis(cam, width, height) : null),
+    [picked, width, height, cam.az, cam.el, cam.fov],
+  );
+
   const segs = useMemo(() => {
-    if (!picked || width <= 0 || height <= 0) return [];
-    const basis = buildBasis(cam, width, height);
+    if (!picked || !basis) return [];
     return picked.kind === 'building'
       ? buildBuildingSegments(picked, basis)
       : buildTerrainSegments(picked, basis);
-  }, [picked, width, height, cam.az, cam.el, cam.fov]);
+  }, [picked, basis]);
 
-  if (segs.length === 0) return null;
+  const previewGround = useMemo(() => {
+    if (!isPreview || !picked || !basis) return null;
+    const bld = picked.kind === 'building' ? picked.building : undefined;
+    const gx = bld ? bld.hitPoint.eastM : picked.eastM;
+    const gz = bld ? bld.hitPoint.southM : picked.southM;
+    const groundElevM = bld ? bld.baseElevM : picked.elevM;
+    const beamTopElevM = bld
+      ? bld.topElevM + Math.max(12, bld.heightM * 0.35)
+      : picked.elevM + Math.max(22, Math.min(350, picked.distM * 0.065));
+    const basePt = projectWorld(gx, gz, groundElevM, picked.eyeElevM, basis);
+    const topPt = projectWorld(gx, gz, beamTopElevM, picked.eyeElevM, basis);
+    const rings = buildGroundRipplePaths(gx, gz, groundElevM, picked.eyeElevM, picked.distM, ripplePhase, basis);
+    return { basePt, topPt, rings };
+  }, [isPreview, picked, basis, ripplePhase]);
+
+  if (segs.length === 0 && !previewGround) return null;
 
   const isTerrain = picked?.kind === 'terrain';
+  const glowColor = isPreview ? '#10B981' : '#38BDF8';
+  const coreColor = isPreview ? '#6EE7B7' : '#7DD3FC';
   const glowW = isTerrain ? 7.5 : 6;
   const coreW = isTerrain ? 2.4 : 2.1;
 
   return (
     <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
       <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
+        {/* 1) 우클릭 프리뷰: 바닥면 3D 파동 + 수직 상승 초록 점선 */}
+        {previewGround && (
+          <>
+            {previewGround.rings.map((ring, idx) => (
+              <React.Fragment key={`rp${idx}`}>
+                <Path
+                  d={ring.d}
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth={5}
+                  strokeOpacity={0.32 * ring.opacity}
+                />
+                <Path
+                  d={ring.d}
+                  fill="none"
+                  stroke="#6EE7B7"
+                  strokeWidth={1.8}
+                  strokeOpacity={0.92 * ring.opacity}
+                />
+              </React.Fragment>
+            ))}
+            {previewGround.basePt && previewGround.topPt && (
+              <>
+                <Line
+                  x1={previewGround.basePt.x}
+                  y1={previewGround.basePt.y}
+                  x2={previewGround.topPt.x}
+                  y2={previewGround.topPt.y}
+                  stroke="#10B981"
+                  strokeWidth={5}
+                  strokeOpacity={0.28}
+                  strokeDasharray="6 5"
+                  strokeLinecap="round"
+                />
+                <Line
+                  x1={previewGround.basePt.x}
+                  y1={previewGround.basePt.y}
+                  x2={previewGround.topPt.x}
+                  y2={previewGround.topPt.y}
+                  stroke="#6EE7B7"
+                  strokeWidth={1.9}
+                  strokeOpacity={0.95}
+                  strokeDasharray="6 5"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+            {previewGround.basePt && (
+              <>
+                <Circle cx={previewGround.basePt.x} cy={previewGround.basePt.y} r={6.5} fill="#10B981" fillOpacity={0.3} />
+                <Circle cx={previewGround.basePt.x} cy={previewGround.basePt.y} r={3} fill="#6EE7B7" fillOpacity={0.98} />
+              </>
+            )}
+          </>
+        )}
+
+        {/* 2) 선택/프리뷰 객체 외곽 테두리 띠 */}
         {segs.map((s, idx) => (
           <Line
             key={`g${idx}`}
@@ -207,7 +335,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
             y1={s.y1}
             x2={s.x2}
             y2={s.y2}
-            stroke="#38BDF8"
+            stroke={glowColor}
             strokeWidth={glowW}
             strokeOpacity={0.36 * s.opacity}
             strokeLinecap="round"
@@ -220,7 +348,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
             y1={s.y1}
             x2={s.x2}
             y2={s.y2}
-            stroke="#7DD3FC"
+            stroke={coreColor}
             strokeWidth={coreW}
             strokeOpacity={0.95 * s.opacity}
             strokeLinecap="round"
