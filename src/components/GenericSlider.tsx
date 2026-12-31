@@ -284,11 +284,20 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
     extrapolate: 'clamp',
   });
 
+  // 64px 수치 칩이 슬라이더 양 끝(0%·100%)에서 좌우 박스 밖으로 잘리지 않도록 중심 좌표 클램프
+  const chipMinX = layoutWidth >= 64 ? 32 : layoutWidth / 2;
+  const chipMaxX = layoutWidth >= 64 ? layoutWidth - 32 : layoutWidth / 2;
+  const chipPosition = animatedValue.interpolate({
+    inputRange: [0, 100],
+    outputRange: layoutWidth > 0 ? [chipMinX, chipMaxX] : [PAD, PAD],
+    extrapolate: 'clamp',
+  });
+
   return (
     <View
       ref={trackRef}
       testID={testID}
-      style={[styles.container, thin && { height: 34, paddingHorizontal: PAD }]}
+      style={[styles.container, thin && { height: 34, paddingHorizontal: PAD }, isDragging && styles.containerDragging]}
       onLayout={onLayout}
       {...panResponder.panHandlers}
     >
@@ -346,7 +355,7 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
               style={[
                 styles.chip,
                 {
-                  left: knobPosition,
+                  left: chipPosition,
                   borderColor: color.text,
                   backgroundColor: color.panel,
                   opacity: chipAnim,
@@ -385,7 +394,8 @@ export const GenericSlider: React.FC<GenericSliderProps> = ({
 };
 
 const useStyles = makeStyles((color) => ({
-  container: { height: 44, justifyContent: 'center', width: '100%', paddingHorizontal: 27 },
+  container: { height: 44, justifyContent: 'center', width: '100%', paddingHorizontal: 27, overflow: 'visible', position: 'relative' },
+  containerDragging: { zIndex: 120, elevation: 120 },
   track: { height: 12, borderRadius: 0, width: '100%', position: 'relative', borderWidth: RING.thin, borderColor: color.text, overflow: 'hidden' },
   knob: {
     position: 'absolute',
