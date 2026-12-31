@@ -179,6 +179,7 @@ export type GeoTileKind =
   | 'bldg3d-lod2'
   | 'bldg3d-lod3'
   | 'far-city'
+  | 'far-lod'
   | 'landmarks'
   | 'signals'
   | 'roads';
@@ -288,7 +289,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
             (
               l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
-              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' ||
+              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' || l.kind === 'far-lod' ||
               l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads'
             ) &&
             typeof l.url === 'string' &&
@@ -538,14 +539,24 @@ export async function hasCustomFarCityAt(
   lat: number,
   lon: number,
 ): Promise<{ minZoom: number; maxZoom: number } | null> {
+  return layerNear('far-city', lat, lon);
+}
+
+/** 현재 좌표에 거리별 3단계 먼 건물(FAR2) 층이 있는지. version 은 디스크 캐시 이름에 씁니다. */
+export async function hasCustomFarLodAt(lat: number, lon: number): Promise<{ version: string } | null> {
+  const entry = await layerNear('far-lod', lat, lon);
+  return entry && { version: entry.url.split('/').pop()!.replace(/\W+/g, '_') };   // 새로 구우면 파일 이름의 판 번호가 오름
+}
+
+async function layerNear(kind: GeoTileKind, lat: number, lon: number): Promise<GeoTileLayerEntry | null> {
   const manifest = await loadManifest();
   if (!manifest) return null;
   const pad = 0.02; // ~2 km 여유
   for (const entry of manifest.layers) {
-    if (entry.kind !== 'far-city') continue;
+    if (entry.kind !== kind) continue;
     const [minLon, minLat, maxLon, maxLat] = entry.bbox;
     if (lon + pad < minLon || lon - pad > maxLon || lat + pad < minLat || lat - pad > maxLat) continue;
-    return { minZoom: entry.minZoom, maxZoom: entry.maxZoom };
+    return entry;
   }
   return null;
 }
@@ -558,6 +569,17 @@ export async function fetchCustomFarCityTile(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('far-city', z, x, y, signal);
+}
+
+/** FAR2 타일 바이트. `null` = 그 자리에 없음. miss.failed = 받지 못함(저장 · 확정하면 안 됨). */
+export async function fetchCustomFarLodTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+  miss?: { failed: boolean },
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('far-lod', z, x, y, signal, miss);
 }
 
 let cachedLandmarksBytes: Uint8Array | null = null;

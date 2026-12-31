@@ -23,7 +23,8 @@ import {
   type TileCoord,
 } from './mvtTiles';
 import { decodeFar1Tile } from './far1TileCodec';
-import { fetchCustomFarCityTile, hasCustomFarCityAt } from '../geo/geoTileRouter';
+import { loadFarLod } from './farLodLoad';
+import { fetchCustomFarCityTile, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
 import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
@@ -378,6 +379,13 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
       if (signal) signal.removeEventListener('abort', onParentAbort);
     }
   };
+
+  // 거리별 3단계(FAR2) 층이 있으면 먼저 — 먼 곳은 묶어 둔 칸만 받아 FAR1 의 1/5 ~ 1/8 만 받습니다.
+  if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {
+    const lod = await hasCustomFarLodAt(lat, lon);
+    const res = lod && !signal?.aborted ? await loadFarLod(args, profile, tiles, lod.version, { waitIfPaused, withTimeout: withTileTimeout }) : null;
+    if (res) return res;
+  }
 
   // 사전 베이킹된 원거리 야경빛/실루엣(FAR1) PMTiles가 등록된 권역이면 z=14 MVT 수십~백여 장 대신 z=12/13 FAR1을 먼저 사용합니다.
   if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {

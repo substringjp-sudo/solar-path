@@ -17,6 +17,7 @@ export type WasmWorkerOp =
   | 'barnesMacro'
   | 'farSunMap'
   | 'buildBuildings'
+  | 'buildDeckMesh'
   | 'flattenDemPatch'
   | 'horizonProfile'
   | 'rasterizeUrbanMask'
@@ -112,6 +113,11 @@ function runOp(op, a) {
       const rpPtr = allocF64(a[2]);
       try { return readOut(mod._wasm_far_sun_map(ivPtr, scPtr, rpPtr)); }
       finally { freeAll(ivPtr, scPtr, rpPtr); }
+    }
+    case 'buildDeckMesh': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_deck_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
     }
     case 'buildBuildings': {
       const scPtr = allocF64(a[1]);

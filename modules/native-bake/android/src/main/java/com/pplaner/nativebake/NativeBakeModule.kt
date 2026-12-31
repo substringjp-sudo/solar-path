@@ -36,6 +36,7 @@ class NativeBakeModule : Module() {
   private external fun nativeWaveBakeProfile(ints: IntArray, scalars: DoubleArray, modes: DoubleArray, profile: DoubleArray, gen: Long): ByteArray?
   private external fun nativeBarnesMacro(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
+  private external fun nativeBuildDeckMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
   private external fun nativeFlattenDemPatch(ints: IntArray, scalars: DoubleArray, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray, gen: Long): ByteArray?
@@ -272,6 +273,8 @@ class NativeBakeModule : Module() {
         nativeWaveBakeProfile(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray(), profile.toDoubleArray(), activeGen)
       }
     }
+    // 상판 묶음이 바뀔 때만 부르고, 지난 결과는 JS 쪽이 버림 — 건물 굽기와 채널을 나눠 쓰면 서로 취소하므로 세대 번호는 쓰지 않음
+    AsyncFunction("buildDeckMesh") { inputBytes: ByteArray -> nativeBuildDeckMesh(inputBytes) }
     AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildBuildings(elemCount, scalars.toDoubleArray(), metaBytes, coordBytes, activeGen)

@@ -21,6 +21,7 @@
 #include "../android/src/main/cpp/wave_bake.h"
 #include "../android/src/main/cpp/macro_farsun_bake.h"
 #include "../android/src/main/cpp/building_bake.h"
+#include "../android/src/main/cpp/deck_mesh_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
 #include "../android/src/main/cpp/urban_bake.h"
 #include "../android/src/main/cpp/globe_bake.h"
@@ -145,6 +146,15 @@ WASM_EXPORT uint32_t wasm_build_buildings(
   std::vector<double> coordAligned(nCoordD);
   if (coordLen > 0) std::memcpy(coordAligned.data(), coordBytes, coordLen);
   g_out = bake::buildMergedBuildingsPacked(elemCount, sc[0], sc[1], sc[2], metaAligned.data(), coordAligned.data(), nCoordD);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_deck_mesh(const uint8_t* inBytes, uint32_t inLen) {
+  g_out.clear();
+  if (!inBytes || inLen == 0 || inLen % sizeof(double) != 0) return 0;
+  std::vector<double> in(inLen / sizeof(double));
+  std::memcpy(in.data(), inBytes, inLen);
+  g_out = bake::buildDeckMeshPacked(in.data(), in.size());
   return (uint32_t)g_out.size();
 }
 

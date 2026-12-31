@@ -78,6 +78,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "wave_bake.h"
 #include "macro_farsun_bake.h"
 #include "building_bake.h"
+#include "deck_mesh_bake.h"
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
@@ -266,6 +267,22 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFarSunMap(
 
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 고가 · 다리 · 램프 메시(deck_mesh_bake.h). 입력 = packDeckInput 의 double 줄
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildDeckMesh(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  const jsize len = env->GetArrayLength(inBytes);
+  if (len <= 0 || len % (jsize)sizeof(double) != 0) return nullptr;
+  std::vector<double> in((size_t)len / sizeof(double));
+  env->GetByteArrayRegion(inBytes, 0, len, reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildDeckMeshPacked(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
 }
 

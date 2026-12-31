@@ -459,6 +459,53 @@ function ease(ribbons: readonly (DeckRibbon | null)[], ends: (End | undefined)[]
   });
 }
 
+/** 빼도 되는 단면으로 볼 어긋남(m) */
+const THIN_TOL_M = 0.01;
+/** 옹벽 치마 · 거더가 바뀌는 띄움(roadGraphMesh.ts 의 low · useRailGirder 와 같은 값) */
+export const skirtLiftM = (isRail: boolean) => (isRail ? 3.6 : 2.2);
+
+/**
+ * 앞뒤와 곧게 이어지는 단면을 뺌 — 겹침 계산은 촘촘해야 하지만, 다 정해진 뒤에는 자리 · 폭 · 높이가 THIN_TOL_M 안에서 직선이면 그릴 것이 같습니다(땅에서 띄운 높이는 그림자 · 교각에만 쓰여 20배 느슨하게).
+ * 땅을 따라가는 상판(높이를 모르거나, 땅에 내려앉으며 지금 땅에 맞추는 구간)은 정점마다 땅을 읽으므로 그대로 둡니다.
+ */
+export function thinRibbon(r: DeckRibbon, d: BridgeDeck, landLiftM: number): DeckRibbon {
+  const { n, lifts, absElevM, banksRad } = r;
+  if (n < 3 || d.kind !== 'viaduct' || !lifts || !absElevM || (!d.ownZ && lifts.some((v) => v < landLiftM))) return r;
+  const skirt = skirtLiftM(!!d.isRail), C = 15, vals = new Float64Array(n * C), flag = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    vals.set([
+      r.pts[k].x, r.pts[k].z, r.side[k].x * r.half[1].w[k], r.side[k].z * r.half[1].w[k], r.side[k].x * r.half[0].w[k], r.side[k].z * r.half[0].w[k],
+      r.road[k], r.half[0].w[k], r.half[1].w[k], absElevM[k] + r.fix[k * 3 + 1], absElevM[k] + r.fix[k * 3], absElevM[k] + r.fix[k * 3 + 2],
+      Math.min(lifts[k], 1.5), lifts[k] * 0.05, (banksRad?.[k] ?? 0) * r.half[1].w[k],
+    ], k * C);
+    if (k) flag[k] = r.open[0][k] | (r.open[1][k] << 1) | (r.buried[k] << 2) | (Math.min(lifts[k - 1], lifts[k]) < skirt ? 8 : 0);
+  }
+  const keep = [0];
+  for (let a = 0; a < n - 1;) {
+    let b = a + 1;
+    for (; b + 1 < n && flag[b + 1] === flag[a + 1]; b++) {
+      const L = r.along[b + 1] - r.along[a];
+      let ok = true;
+      for (let k = a + 1; k <= b && ok; k++) {
+        const u = (r.along[k] - r.along[a]) / L;
+        for (let i = 0; i < C && ok; i++) ok = Math.abs(vals[k * C + i] - mix(vals[a * C + i], vals[(b + 1) * C + i], u)) <= THIN_TOL_M;
+      }
+      if (!ok) break;
+    }
+    keep.push(b);
+    a = b;
+  }
+  if (keep.length === n) return r;
+  const at = <T>(a: readonly T[]) => keep.map((k) => a[k]), bytes = (a: Uint8Array) => Uint8Array.from(keep, (k) => a[k]);
+  return {
+    n: keep.length, pts: at(r.pts), t: at(r.t), along: at(r.along), side: at(r.side), road: at(r.road),
+    lifts: at(lifts), absElevM: at(absElevM), banksRad: banksRad && at(banksRad),
+    half: r.half.map((h) => ({ joined: h.joined, w: at(h.w) })),
+    open: [bytes(r.open[0]), bytes(r.open[1])], buried: bytes(r.buried), near: bytes(r.near), beside: [bytes(r.beside[0]), bytes(r.beside[1])],
+    fix: Float32Array.from(keep.flatMap((k) => [r.fix[k * 3], r.fix[k * 3 + 1], r.fix[k * 3 + 2]])),
+  };
+}
+
 /** cut 이 선 마디를 NOSE_M 간격으로 나눈 새 리본. 폭은 틈을 메우기 전(base)에서 다시 시작 */
 function refine(r: DeckRibbon, base: number[][], cut: Uint8Array): DeckRibbon {
   const from: number[] = [0], f: number[] = [0];   // 새 점 = 옛 점 from 과 from+1 사이의 f

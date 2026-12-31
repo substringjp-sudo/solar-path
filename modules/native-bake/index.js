@@ -25,6 +25,7 @@ exports.nativeFarSunMapAsync = nativeFarSunMapAsync;
 exports.nativeGzipAsync = nativeGzipAsync;
 exports.nativeGunzipAsync = nativeGunzipAsync;
 exports.nativeBuildBuildings = nativeBuildBuildings;
+exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -589,6 +590,23 @@ async function nativeGunzipAsync(gzBytes) {
     }
 }
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
+async function nativeBuildDeckMesh(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildDeckMesh !== 'function')
+        return null;
+    try {
+        const input = pack();
+        const res = await b.buildDeckMesh(new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+        if (res instanceof Uint8Array)
+            return res;
+        if (res instanceof ArrayBuffer)
+            return new Uint8Array(res);
+        return ArrayBuffer.isView(res) ? new Uint8Array(res.buffer, res.byteOffset, res.byteLength) : null;
+    }
+    catch {
+        return null;
+    }
+}
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();
     if (typeof b?.buildBuildings !== 'function' || elemCount <= 0)

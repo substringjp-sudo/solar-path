@@ -29,6 +29,7 @@ import { getOverpassUrls } from '../../config/endpoints';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
+import { prebuildDeckMesh } from './deckMeshNative';
 import {
   fetchPlateau3dOverlay,
   mergePlateauIntoBuildingMesh,
@@ -1911,6 +1912,7 @@ export async function buildMergedBuildingGeometryNative(
     maxRadiusM,
     elemMeta.subarray(0, validCount * 7),
     elemCoords.subarray(0, coordIdx),
+    -1,   // 세대 번호 없이: 1차 근거리와 전체가 겹치면 서로 취소해, 취소된 쪽이 메인 스레드에서 JS 로 다시 만들었음
   );
 }
 
@@ -1933,8 +1935,11 @@ export async function fetchNearbyBuildings(
     onBridgesReady?: (b: { bridges: BridgeDeck[]; tunnelPortals?: TunnelPortal[] }) => void;
   } = {},
 ): Promise<BuildingMeshData | null> {
+  const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader).then(async (b) => {
+    if (!opts.signal?.aborted) await prebuildDeckMesh(b.decks, b.portals);
+    return b;
+  });
   if (opts.onBridgesReady) {
-    const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader);
     const mesh = await fetchBuildingMesh(lat, lon, opts);
     if (!mesh) return null;
     void bridgePromise.then((b) => {
@@ -1943,7 +1948,7 @@ export async function fetchNearbyBuildings(
     });
     return mesh;
   }
-  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon, mvtBridgeLoader)]);
+  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), bridgePromise]);
   return mesh ? { ...mesh, bridges: bridges.decks, tunnelPortals: bridges.portals } : null;
 }
 

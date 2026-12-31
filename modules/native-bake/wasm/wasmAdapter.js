@@ -123,6 +123,15 @@ function createAdapter(mod) {
                 freeAll(ivPtr, scPtr, rpPtr);
             }
         },
+        buildDeckMesh: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_deck_mesh(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
             const scPtr = allocF64(scalars);
             const mPtr = allocU8(metaBytes);

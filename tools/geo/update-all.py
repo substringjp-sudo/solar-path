@@ -54,7 +54,7 @@ JP_CITIES = {
 BIG = ("kr", "jp-kanto", "jp-chubu", "jp-kansai", "jp-kyushu")
 # 단계를 시작할 때 비어 있어야 하는 디스크(GB). 어림값입니다.
 NEED_GB = {"pbf": 3, "overture": 12, "mvt": 8, "mvt:big": 18, "dem": 8, "dem:big": 14,
-           "far1": 2, "signals": 2, "roads": 4, "terrain": 4, "plateau": 8}
+           "far1": 2, "far2": 1, "signals": 2, "roads": 4, "terrain": 4, "plateau": 8}
 
 
 def log(msg: str) -> None:
@@ -187,10 +187,19 @@ def adopt(stage: Path, dist: Path, live: dict) -> None:
 
 
 def layer_file(dist: Path, layer_id: str) -> Path | None:
+    """목록에 있는 층의 파일. 로컬에 없으면(GitHub Actions 처럼 새 기계) 서버에서 받습니다."""
     for l in read_manifest(dist / "manifest.json")["layers"]:
         if l["id"] == layer_id:
             p = dist / l["url"].rsplit("/", 1)[-1]
-            return p if p.exists() else None
+            if not p.exists():
+                part = p.with_suffix(".part")
+                url = LIVE_URL.rsplit("/", 1)[0] + "/" + p.name
+                log(f"로컬에 없어 서버에서 받음: {p.name}")
+                if subprocess.run(["curl", "-sSL", "--fail", "--retry", "5", "-o", str(part), url]).returncode:
+                    part.unlink(missing_ok=True)
+                    return None
+                part.replace(p)
+            return p
     return None
 
 
@@ -236,6 +245,8 @@ def needed_layer_ids(remaining: list) -> set:
         cfg = REGIONS[parent]
         if k in ("dem", "far1", "signals", "terrain"):
             need.add(cfg["mvt"]["layerId"])
+        elif k == "far2":
+            need.add(f"{u}-far-city")
         elif k == "roads":
             dem_id = cfg["dem"]["layerId"] if "dem" in cfg else REGIONS[cfg["terrain"]["from"]]["dem"]["layerId"]
             need.add(dem_id)
@@ -298,12 +309,13 @@ def plan(units: list, steps: set) -> list:
         if u in JP_CITIES:
             kinds = ["roads", "terrain"]
         elif u in KR_CITIES:
-            kinds = ["mvt", "far1", "signals", "roads", "terrain"]
+            kinds = ["mvt", "far1", "far2", "signals", "roads", "terrain"]
         elif u == "kr":
             kinds = ["mvt", "dem"]
         else:
-            kinds = ["overture", "mvt", "dem", "far1", "signals"]
-        mine = [(u, k) for k in kinds if k in steps or k == "overture" and "mvt" in steps]
+            kinds = ["overture", "mvt", "dem", "far1", "far2", "signals"]
+        # far2 는 far1 을 바꿔 쓴 것이라 far1 을 구우면 늘 함께
+        mine = [(u, k) for k in kinds if k in steps or k == "overture" and "mvt" in steps or k == "far2" and "far1" in steps]
         if any(k in ("mvt", "dem", "roads", "terrain") for _, k in mine):
             mine.insert(0, (u, "pbf"))
         out += mine
@@ -382,6 +394,12 @@ def do_step(unit: str, kind: str, a, live: dict, workers: int) -> None:
             raise RuntimeError("지도 타일이 로컬에 없음 — mvt 단계를 먼저")
         script, tail = ("build-far1-pmtiles.py", "far-city") if kind == "far1" else ("build-signals-pmtiles.py", "signals")
         run([*py, GEO / script, "--mvt", mvt, "--out", stage, "--prefix", prefix, "--layer-id", f"{unit}-{tail}"], workers)
+    elif kind == "far2":
+        far1 = layer_file(dist, f"{unit}-far-city")
+        if far1 is None:
+            raise RuntimeError("먼 건물(far-city) 파일이 없음 — far1 단계를 먼저")
+        run([*uv("numpy"), GEO / "build-far-lod-pmtiles.py", "--far1", far1, "--out", stage, "--prefix", prefix,
+             "--layer-id", f"{unit}-far-lod", "--workers", workers], workers)
     elif kind == "roads":
         dem_id = cfg["dem"]["layerId"] if "dem" in cfg else REGIONS[cfg["terrain"]["from"]]["dem"]["layerId"]
         dem = layer_file(dist, dem_id)
@@ -411,7 +429,7 @@ def do_step(unit: str, kind: str, a, live: dict, workers: int) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", help="쉼표 목록: kr, kr-cities, jp, jp-cities, 또는 kr-seoul · jp-kanto · jp-tokyo …")
-    ap.add_argument("--steps", default="mvt,dem,far1,signals,roads,terrain")
+    ap.add_argument("--steps", default="mvt,dem,far1,far2,signals,roads,terrain")
     ap.add_argument("--workers", type=int, default=4, help="동시에 쓰는 일꾼 수(기본 4)")
     ap.add_argument("--min-mem", type=int, default=30, help="단계를 시작할 최소 남은 메모리 %% (기본 30)")
     ap.add_argument("--reserve", type=float, default=5, help="단계가 쓰는 것 말고 남겨 둘 디스크 GB (기본 5)")

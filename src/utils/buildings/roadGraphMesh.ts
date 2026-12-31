@@ -6,7 +6,7 @@
  */
 import { laneField } from './roadLampAlign';
 import { fillDeckHoles } from './deckGores';
-import { buildDeckRibbons } from './deckRibbons';
+import { buildDeckRibbons, skirtLiftM, thinRibbon } from './deckRibbons';
 import {
   DECK_ABS_T_BASE,
   UNDERPASS_CURB_H_M,
@@ -144,7 +144,8 @@ export function buildRoadGraphDeckMesh(
         pos.push(x, y, z); nor.push(nx, ny, nz); gnd.push(center.x, center.z); wall.push(...w4);
         ab.push(center.x, center.z, center.x, center.z);
         tt.push(DECK_ABS_T_BASE + (floorZ !== undefined ? floorZ - DECK_LIFT_M : 0));
-        if (floorZ !== undefined) en.push(0.01, wallTop ? y : 0, wallTop ? 0.3 : 0.1);   // 옹벽 윗변은 옆 땅까지만 else en.push(-depthM, 0, -1.0); // 지금 그려지는 땅에서 depthM 아래(DECK_ELEV_GLSL)
+        if (floorZ !== undefined) en.push(0.01, wallTop ? y : 0, wallTop ? 0.3 : 0.1);   // 옹벽 윗변은 옆 땅까지만
+        else en.push(-depthM, 0, -1.0);   // 지금 그려지는 땅에서 depthM 아래(DECK_ELEV_GLSL)
       };
 
       const floorAt = (kk: number) => (rawDeck.ownZ ? rawDeck.absElevM?.[kk] : undefined);
@@ -225,8 +226,9 @@ export function buildRoadGraphDeckMesh(
     }
 
     // 고가 · 다리 · 램프 리본
-    const rb = ribbons[di];
-    if (!rb) continue;
+    const full = ribbons[di];
+    if (!full) continue;
+    const rb = thinRibbon(full, rawDeck, DECK_LAND_M);
     const { n, pts, t: tArr, lifts, absElevM, banksRad, along, side, half, open, buried, fix } = rb;
     const isViaduct = rawDeck.kind === 'viaduct';
     const len = along[n - 1];
@@ -300,7 +302,7 @@ export function buildRoadGraphDeckMesh(
       const sl = Math.hypot(side[k].x, side[k].z) || 1, m = { x: side[k].x / sl, z: side[k].z / sl };
       const low = !isViaduct && Math.min(along[k - 1], len - along[k]) < ABUT_M
         ? -FOOT_M
-        : (isViaduct && segLift < (rawDeck.isRail ? 3.6 : 2.2) ? -EMBANKMENT_SKIRT_M : -thick);
+        : (isViaduct && segLift < skirtLiftM(!!rawDeck.isRail) ? -EMBANKMENT_SKIRT_M : -thick);
       // 윗면은 가운데에서 갈라 두 쪽으로 — 한쪽만 본선에 맞춰 굽는 자리가 비틀리지 않게
       quadW([[k - 1, wM0, 0], [k - 1, 0, 0], [k, 0, 0], [k, wM1, 0]], 0, 1, 0, true);
       quadW([[k - 1, 0, 0], [k - 1, wP0, 0], [k, wP1, 0], [k, 0, 0]], 0, 1, 0, true);
@@ -308,7 +310,7 @@ export function buildRoadGraphDeckMesh(
 
       const ph0 = parapetH(k - 1), ph1 = parapetH(k), rail = ph0 > 0.01 || ph1 > 0.01;
       // 특수 상부구조물이 없는 철교(하천 철교 · 높이 3.6m+ 철도 고가)는 양측 강재 플레이트 거더로 마감
-      const useRailGirder = Boolean(rawDeck.isRail && !hasSpecialStruct && (!isViaduct || segLift >= 3.6));
+      const useRailGirder = Boolean(rawDeck.isRail && !hasSpecialStruct && (!isViaduct || segLift >= skirtLiftM(true)));
       const girderH = !isViaduct ? 1.35 : 1.2;
       if (!half[1].joined && !open[1][k]) {
         if (useRailGirder) {
