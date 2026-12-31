@@ -565,6 +565,19 @@ export const MapPicker = ({
                     latitudeDelta: 0.012,
                     longitudeDelta: 0.012,
                   }}
+                  onPress={(e) => {
+                    const coord = e.nativeEvent?.coordinate;
+                    if (!coord || !Number.isFinite(coord.latitude) || !Number.isFinite(coord.longitude)) return;
+                    const latStr = coord.latitude.toFixed(6);
+                    const lonStr = coord.longitude.toFixed(6);
+                    setLatInput(latStr);
+                    setLonInput(lonStr);
+                    coordBackupRef.current = { lat: latStr, lon: lonStr };
+                    mapRef.current?.animateCamera(
+                      { center: { latitude: coord.latitude, longitude: coord.longitude } },
+                      { duration: 220 },
+                    );
+                  }}
                   onRegionChangeComplete={(region) => {
                     if (!isEditingCoordsRef.current) {
                       const latStr = region.latitude.toFixed(6);
