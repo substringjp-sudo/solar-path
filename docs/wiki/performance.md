@@ -272,7 +272,7 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - ⚠ 벡터 지도를 새로 구우면 이것도 다시 만듦. 항목의 `source` 가 올라가 있는 MVT 파일 이름과 다르면 앱이 쓰지 않음.
 - 검사: `node tools/precompute/verify-lite-mvt.js`(verify 의 `lite-mvt`).
 
-### 먼 땅 고도 바이너리(`dem-far`) — 서울 시험(2026-12-31, 서버 업로드 전)
+### 먼 땅 고도 바이너리(`dem-far`) — 서울 시험(2026-12-31, 서버에 올림 · 앱 배포 전)
 3 km 너머 땅과 능선(줌 7 ~ 9)의 고도를 PNG 대신 작은 바이너리로 받음. 목록에 `dem-far` 층이 없거나 타일이 비면 전과 같은 PNG 를 받음.
 - **거리별 단위**: 3 ~ 55 km(줌 9) 0.25 m, 52 km 너머 능선(줌 8 · 7) 16 m · 32 m. 3 km 안은 그대로. 망원(줌 10)은 아직 PNG.
 - **형식 FDM1**: 이웃 세 화소로 짐작한 값과의 차이를 한 바이트로, 넘치면 따로 16비트. 겉은 gzip. 바다와 땅의 경계(0 · −2 · −3 · −15 m)는 반올림으로 넘어가지 않게 함.
@@ -283,6 +283,9 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - [전후 그림](../evidence/far-dem-binary-1231.jpg)
 - **함께 고친 웹 오류**: 웹의 능선 훑기가 가짜 봉우리를 고친 자료 대신 AWS 원본을 읽고 저장까지 하던 것(`webDemLoader.ts`, 저장 이름 `dem_png_v5_`). 서울 층과 상관없이 모든 지역에 적용됨.
 - ⚠ 먼 땅 고도를 새로 고치면 이것도 다시 만듦. 항목의 `source` 가 올라가 있는 파일 이름과 다르면 앱이 쓰지 않음.
+- **올린 것**(2026-12-31): R2 `geo/kr_seoul_far_dem_v1.pmtiles`, 목록 `kr-seoul-far-dem`. 지금 배포된 앱은 모르는 종류라 건너뜀. 올리기는 `publish-r2.py --only kr-seoul-far-dem`.
+- ⚠ 맥의 `dist/r2-geo` 목록에는 이 층이 없음 → `--only` 없이 전체를 올리면 "서버에 있던 층이 없음"으로 멈춤. `--allow-remove` 로 넘기지 말 것(층이 사라짐).
+- 클라우드 컨테이너에서 올릴 때: `apt-get install rclone`, `env -u AWS_CA_BUNDLE RCLONE_CA_CERT=/root/.ccr/ca-bundle.crt`. 파일 목록 조회가 한 번에 1분 넘게 걸리니 백그라운드로.
 - 검사: `node tools/precompute/verify-far-dem.js`(verify 의 `far-dem`).
 
 ### 도시 지도 C++ 의 숨은 제곱 비용(2026-12-31, 모든 지역)
