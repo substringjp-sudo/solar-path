@@ -1265,15 +1265,27 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       markAdjusting();
     };
 
-    const runPickAtClient = (clientX: number, clientY: number) => {
+    const runPickAtClient = (clientX: number, clientY: number, exactGround = false) => {
       const rect = canvas.getBoundingClientRect();
       const x = clientX - rect.left;
       const y = clientY - rect.top;
       const { near, far } = demBundleRef.current;
       const { eastM: eyeE, southM: eyeS } = eyeOffsetRef.current;
       const curEye = eyeCoordRef.current ?? { lat: liveRef.current.latDeg, lon: liveRef.current.lonDeg };
-      const sample: HeightSampler = (eastM, southM) =>
-        sampleWebGpuDemElevM(near, eastM + eyeE, southM + eyeS) ?? sampleWebGpuDemElevM(far, eastM + eyeE, southM + eyeS);
+      const nearRadius = near ? 0.96 * 0.5 * (near.blockTiles - 1) * near.tileSpanM : 0;
+      const sample: HeightSampler = (eastM, southM) => {
+        const gx = eastM + eyeE;
+        const gz = southM + eyeS;
+        const hNear = sampleWebGpuDemElevM(near, gx, gz);
+        if (hNear == null) return sampleWebGpuDemElevM(far, gx, gz);
+        if (!far || nearRadius <= 0) return hNear;
+        const dist = Math.hypot(gx, gz);
+        const t = Math.max(0, Math.min(1, (dist - nearRadius * 0.78) / (nearRadius * 0.22)));
+        const blend = t * t * (3 - 2 * t);
+        if (blend <= 0.001) return hNear;
+        const hFar = sampleWebGpuDemElevM(far, gx, gz);
+        return hFar == null ? hNear : hNear + (hFar - hNear) * blend;
+      };
       const eyeM = groundElevRef.current + Math.max(0.5, liveRef.current.eyeHeightM);
       const target = pickWebGpuTarget({
         x,
@@ -1286,6 +1298,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         latDeg: curEye.lat,
         lonDeg: curEye.lon,
         buildings: Math.hypot(eyeE, eyeS) < 1 ? bldPickRef.current : null,
+        exactGround,
       });
       return { x, y, w: rect.width || canvasSizeRef.current.w, h: rect.height || canvasSizeRef.current.h, target };
     };
@@ -1334,7 +1347,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const onContextMenu = (e: MouseEvent) => {
       if (spaceStageRef.current !== 'ground' || !liveRef.current.onContextMenuPick) return;
       e.preventDefault();
-      const picked = runPickAtClient(e.clientX, e.clientY);
+      const picked = runPickAtClient(e.clientX, e.clientY, true);
       liveRef.current.onContextMenuPick({
         x: picked.x,
         y: picked.y,

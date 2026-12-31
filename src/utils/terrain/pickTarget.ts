@@ -30,6 +30,8 @@ export interface PickArgs {
   buildings?: BuildingPickIndex | null;
   /** 손끝 여유(°, 화면 픽셀 × 픽셀당 각). 0 이면 정확히 닿은 것만. */
   tolDeg?: number;
+  /** true 면 400m 밖 지형도 봉우리로 스냅하지 않고 시선이 닿은 정확한 땅 좌표를 유지 (웹 우클릭 이동/프리뷰용). */
+  exactGround?: boolean;
   toLatLon?: (eastM: number, southM: number) => { latitude: number; longitude: number } | null;
 }
 
@@ -141,8 +143,8 @@ export function pickTargetAt(a: PickArgs): PickedTarget | null {
   }
   if (!th) return null;
   let { eastM, southM, elevM } = th;
-  // 먼 대상은 가까운 봉우리 꼭대기로 붙입니다(산을 눌렀는데 비탈 한가운데가 잡히지 않게). 가까운 땅은 누른 자리 그대로.
-  if (th.distM > FAR_PICK_M) {
+  // 먼 대상은 가까운 봉우리 꼭대기로 붙입니다(산을 눌렀는데 비탈 한가운데가 잡히지 않게). exactGround 또는 가까운 땅은 누른 자리 그대로.
+  if (!a.exactGround && th.distM > FAR_PICK_M) {
     const pk = climbToPeak(sample, eastM, southM, { maxR: Math.min(250, th.distM * 0.05) });
     if (pk) { eastM = pk.eastM; southM = pk.southM; elevM = pk.elevM; }
   }
