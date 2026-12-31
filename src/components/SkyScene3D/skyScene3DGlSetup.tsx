@@ -462,7 +462,6 @@ export function glStage0(k: GK0) {
 
     attachPrecipitationField(gst, scene, camera, sceneShaderCompiler);
     attachToyboxField(gst, scene, camera, sceneShaderCompiler);
-    updateScene();
 
   return { renderer, scene, camera, terrainField, buildingField, seaPlane, compassGroup, sun, moon, milkyWay, starField, celPaths, composer, sceneShaderCompiler, gst };
 }

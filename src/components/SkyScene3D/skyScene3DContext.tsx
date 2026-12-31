@@ -7,6 +7,7 @@
 
 
 import { useCallback } from 'react';
+import { Platform } from 'react-native';
 
 import { ExpoWebGLRenderingContext } from 'expo-gl';
 
@@ -191,6 +192,13 @@ export function useSky3D3(c: C3) {
   const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
     const k0: GK0 = { ...c, updateScene, gl };
     const k1 = { ...k0, ...(glStage0(k0)) };
+    if (Platform.OS === 'web') {
+      // 장면 만들기와 첫 계산을 다른 차례로 나눔(시작 멈춤). 그 사이 화면이 떼이거나 GL 문맥이 바뀌었으면 그만둠.
+      c.animateRef.current = () => {};   // 문맥을 다시 받은 경우 옛 그리기가 불리지 않게(glStage5 가 새로 넣음)
+      await new Promise((r) => setTimeout(r, 0));
+      if (c.glRef.current !== gl) return;
+    }
+    updateScene();
     const k2 = { ...k1, ...(glStage1(k1)) };
     const k3 = { ...k2, ...(glStage2(k2)) };
     const k4 = { ...k3, ...(glStage3(k3)) };

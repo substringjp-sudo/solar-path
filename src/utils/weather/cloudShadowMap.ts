@@ -33,17 +33,15 @@ import * as THREE from 'three';
 import { LAYER_ALTITUDE_KM, type LayerKey, type LayerSample } from './skyColumn';
 import { nativeCanvasCloudShadowSync } from '../../../modules/native-bake';
 
+/** 층 하나(시작 칸 `base`)의 운량을 방위 · 고도각 이중선형으로 읽습니다. 짝: canvas_bake.h canvasCloudShadowMap */
 function sampleCoverAt(
-  samples: LayerSample[],
-  layer: LayerKey,
+  covers: ArrayLike<number>,
+  base: number,
   azSteps: number,
   elevs: number[],
   azDeg: number,
   elevDeg: number
 ): number {
-  const layerSamples = samples.filter(s => s.layer === layer);
-  if (layerSamples.length === 0) return 0;
-
   const aF = (azDeg / 360) * azSteps;
   const a0 = Math.floor(aF) % azSteps;
   const a1 = (a0 + 1) % azSteps;
@@ -55,10 +53,9 @@ function sampleCoverAt(
   const span = Math.max(1e-6, elevs[e1] - elevs[e0]);
   const et = Math.max(0, Math.min(1, (elevDeg - elevs[e0]) / span));
 
-  const at00 = layerSamples[a0 * elevs.length + e0]?.cover ?? 0;
-  const at01 = layerSamples[a0 * elevs.length + e1]?.cover ?? 0;
-  const at10 = layerSamples[a1 * elevs.length + e0]?.cover ?? 0;
-  const at11 = layerSamples[a1 * elevs.length + e1]?.cover ?? 0;
+  const r0 = base + a0 * elevs.length, r1 = base + a1 * elevs.length;
+  const at00 = covers[r0 + e0], at01 = covers[r0 + e1];
+  const at10 = covers[r1 + e0], at11 = covers[r1 + e1];
 
   return (
     (at00 * (1 - et) + at01 * et) * (1 - at) + (at10 * (1 - et) + at11 * et) * at
@@ -110,32 +107,41 @@ export function cloudTransmittanceAt(
   southM: number,
   input: CloudShadowInput,
 ): number {
-  const { samples, azSteps, elevs, sunAltDeg, sunAzDeg, tauFor } = input;
+  return transmittanceSampler(input)(eastM, southM);
+}
+
+/** 화소마다 같은 표본을 다시 거르지 않게, 층별 표 · 해 방향 · 투과율을 한 번만 구해 둔 `cloudTransmittanceAt`. */
+function transmittanceSampler(input: CloudShadowInput): (eastM: number, southM: number) => number {
+  const { azSteps, elevs, sunAltDeg, sunAzDeg, tauFor } = input;
   // 해가 지평선 근처·아래여도 무늬를 끄지 않습니다(옛 0.5° 컷은 해질녘 땅 위 구름 그늘을 한 번에 지웠음).
   // 직달 0 은 지형 셰이더의 해 원반 가시도(sunDiscUp)가 맡고, 여기선 그늘 길이만 낮은 해(≥0.06°)로 묶습니다.
   const tanAlt = Math.tan(Math.max(sunAltDeg, 0.06) * D2R);
   // ⚠ 씬 규약과 같은 방위 → 지상 방향: 동 = sin A, 남 = −cos A.
   const sunE = Math.sin(sunAzDeg * D2R);
   const sunS = -Math.cos(sunAzDeg * D2R);
-
-  let t = 1;
-  for (const layer of LAYERS) {
-    const H = LAYER_ALTITUDE_KM[layer] * 1000;
-    const reach = H / Math.max(tanAlt, 1e-3);
-    const qe = eastM + sunE * reach;
-    const qs = southM + sunS * reach;
-    const r = Math.hypot(qe, qs);
-    // 관측자 기준 방위·고도각으로 되돌립니다.
-    let az = Math.atan2(qe, -qs) * R2D;
-    if (az < 0) az += 360;
-    const elev = r < 1 ? 90 : Math.atan2(H, r) * R2D;
-    // 격자 밖(수평선보다 낮은 각)은 가장자리 값으로 물러납니다.
-    const e = Math.min(Math.max(elev, elevs[0]), elevs[elevs.length - 1]);
-    const cover = sampleCoverAt(samples, layer, azSteps, elevs, az, e);
-    const through = Math.exp(-Math.min(8, Math.max(0, tauFor(layer))));
-    t *= 1 - cover * (1 - through);
-  }
-  return Math.min(1, Math.max(0, t));
+  const { covers } = packCloudShadowCovers(input.samples, azSteps, elevs.length);
+  const layers = LAYERS.map((layer, li) => ({
+    H: LAYER_ALTITUDE_KM[layer] * 1000,
+    base: li * azSteps * elevs.length,
+    through: Math.exp(-Math.min(8, Math.max(0, tauFor(layer)))),
+  }));
+  return (eastM, southM) => {
+    let t = 1;
+    for (const { H, base, through } of layers) {
+      const reach = H / Math.max(tanAlt, 1e-3);
+      const qe = eastM + sunE * reach;
+      const qs = southM + sunS * reach;
+      const r = Math.hypot(qe, qs);
+      // 관측자 기준 방위·고도각으로 되돌립니다.
+      let az = Math.atan2(qe, -qs) * R2D;
+      if (az < 0) az += 360;
+      const elev = r < 1 ? 90 : Math.atan2(H, r) * R2D;
+      // 격자 밖(수평선보다 낮은 각)은 가장자리 값으로 물러납니다.
+      const e = Math.min(Math.max(elev, elevs[0]), elevs[elevs.length - 1]);
+      t *= 1 - sampleCoverAt(covers, base, azSteps, elevs, az, e) * (1 - through);
+    }
+    return Math.min(1, Math.max(0, t));
+  };
 }
 
 /**
@@ -186,13 +192,14 @@ export function computeCloudShadowMapJs(
 ): { rgba: Uint8Array; relTrans: Float32Array } {
   const rgba = new Uint8Array(px * px * 4);
   const relTrans = new Float32Array(px * px);
-  const atObs = Math.max(0.05, cloudTransmittanceAt(0, 0, input));
+  const at = transmittanceSampler(input);
+  const atObs = Math.max(0.05, at(0, 0));
   const step = (2 * halfM) / px;
   for (let j = 0; j < px; j++) {
     const southM = -halfM + (j + 0.5) * step;
     for (let i = 0; i < px; i++) {
       const eastM = -halfM + (i + 0.5) * step;
-      const t = cloudTransmittanceAt(eastM, southM, input) / atObs;
+      const t = at(eastM, southM) / atObs;
       relTrans[j * px + i] = t;
       const o = (j * px + i) * 4;
       const v = Math.round(Math.min(4, Math.max(0, t)) * (255 / 4));
@@ -229,23 +236,7 @@ export function buildCloudShadowTexture(
   if (nativeRes) {
     data.set(nativeRes.rgba);
   } else {
-    // 발밑의 절대 투과율. 이걸로 나눠 상대값을 만듭니다 (위 주석 참고).
-    const atObs = Math.max(0.05, cloudTransmittanceAt(0, 0, input));
-
-    const step = (2 * halfM) / px;
-    for (let j = 0; j < px; j++) {
-      // ⚠ 행 j 는 **남쪽** 축입니다. DataTexture 는 뒤집지 않으므로 행 0 이
-      //   v=0 이고, 셰이더의 uv.y = 남/(2·half) + 0.5 와 그대로 맞습니다.
-      const southM = -halfM + (j + 0.5) * step;
-      for (let i = 0; i < px; i++) {
-        const eastM = -halfM + (i + 0.5) * step;
-        const t = cloudTransmittanceAt(eastM, southM, input) / atObs;
-        const o = (j * px + i) * 4;
-        // 0~4 를 0~255 에 담습니다. 셰이더가 4 를 곱해 되돌립니다.
-        const v = Math.round(Math.min(4, Math.max(0, t)) * (255 / 4));
-        data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 255;
-      }
-    }
+    data.set(computeCloudShadowMapJs(input, px, halfM).rgba);
   }
   tex.colorSpace = THREE.NoColorSpace;   // 투과율입니다 — 색이 아닙니다.
   tex.minFilter = THREE.LinearFilter;

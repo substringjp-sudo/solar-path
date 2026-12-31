@@ -285,6 +285,13 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - **수치**(헤드리스 웹, 서울시청, 두 번씩): 이 일이 화면 스레드를 쓴 시간 399 · 386 → 141 · 150 ms(남은 것 = 채우는 시가지 약 95, 가로등 다리 찾기 약 50). 전체 멈춤 합은 4.7 · 4.1 → 4.1 · 3.9 s 로 재는 오차와 비슷함.
 - **같은지**: 불빛 36만 · 윤곽 3만 개에서 다른 값 2개(최대 6e-8, sin 의 마지막 자리). 검사: `node tools/precompute/verify-far-lights.js`(verify 의 `far-lights`).
 
+### 웹 시작 멈춤 나누기(2026-12-31, 웹 전체)
+페이지를 열자마자 화면이 한 덩어리로 0.64~0.72 s 멈추던 것을 여러 조각으로 나눔. 가장 긴 조각 0.16~0.17 s.
+- **순서**: 로딩 그림 → 다음 차례에 본문(`App.tsx` `bodyReady`) → 다음 차례에 3D(`SkySceneHost.tsx` `mountScene`) → 장면 만들기(`glStage0`)와 첫 계산(`updateScene`)도 다른 차례(`skyScene3DContext.tsx`). 신호는 `hooks/useAfterFirstPaint.ts`(startTransition 이라 React 도 짧게 나눠 그림). 폰은 처음부터 true 라 순서가 그대로.
+- **구름 그늘 지도(JS)**: 화소마다 표본 전체를 거르던 것을 층별 표 한 번으로(`cloudShadowMap.ts` transmittanceSampler). C++ 와 바이트까지 같음(`verify-canvas.js`), 브라우저에서 0.10~0.21 s 들던 일. JS 로 굽는 모든 곳에 적용.
+- **측정**(서울시청, 헤드리스 웹, 번갈아 3번): 로딩 그림이 뜨는 때 1.1~1.26 → 0.41~0.44 s, 2.5 s 안 멈춤 합 1.17~1.24 → 0.95~0.97 s. 3D 첫 장은 1.07~1.22 → 1.25~1.38 s 로 약 0.15~0.2 s 늦어짐(로딩창에 가려 안 보임). 로딩창이 걷히는 때는 약 26 s 로 같음(소프트웨어 GPU 라 25 s 상한에 걸림).
+- 남은 가장 긴 조각은 합성기 첫 셰이더 준비(`getUniforms` 약 0.1 s). WebGPU 화면 · 실제 GPU 미확인.
+
 ### 건물 높이 지도를 별도 스레드로(2026-12-31, 모든 지역)
 그림자 · 겹침 판정에 쓰는 건물 높이 지도(웹 1024², 폰 512²)는 이미 C++ 였지만 건물을 올릴 때마다 화면 스레드에서 바로 계산했음. 이제 올리기 직전에 별도 스레드에서 만들어 둠. WebGPU 쪽은 이 지도를 쓰지 않음.
 - **길**: `buildingTiles.ts` withBuildingHeight → `buildingHeightTexAsync`(웹 워커 · Android) → `setBuildings` 안의 buildBuildingHeightTexture 가 꺼내 씀. 메시와 높이 지도가 함께 바뀌므로 어긋나는 순간이 없음.
