@@ -50,6 +50,7 @@ import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { targetPointAt, type HeightSampler } from '../../utils/terrain/demPick';
+import { curvatureDropM } from '../../utils/earth';
 import { buildHorizonProfile, skylineAngleDeg, type HorizonProfile } from '../../utils/terrain/horizon';
 import { ensureNightLightsForLocation, getCachedNightLights, loadNightLights } from '../../utils/buildings/nightLightsAsset';
 import { hasNightLightData, lightAt } from '../../utils/buildings/cityLightMap';
@@ -741,8 +742,13 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     });
     if ((L.pickedTarget || L.previewTarget) && hudVisible) {
       const cam = camRef.current;
-      const pt = L.pickedTarget
-        ? azElToScreenPoint(L.pickedTarget.azDeg, L.pickedTarget.elDeg, input.width, input.height, cam)
+      const liveEyeElevM = groundElevRef.current + Math.max(0.5, L.eyeHeightM);
+      const pk = L.pickedTarget;
+      const liveElDeg = pk
+        ? (Math.atan2(pk.elevM - liveEyeElevM - curvatureDropM(pk.distM), Math.max(1, pk.distM)) * 180) / Math.PI
+        : 0;
+      const pt = pk
+        ? azElToScreenPoint(pk.azDeg, liveElDeg, input.width, input.height, cam)
         : null;
       setPickedScreenPos((prev) => {
         if (!pt && !prev) return prev;
@@ -750,10 +756,16 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         return pt;
       });
       setPickedOutlineCam((prev) => {
-        if (prev && Math.abs(prev.az - cam.az) < 0.04 && Math.abs(prev.el - cam.el) < 0.04 && Math.abs(prev.fov - cam.fov) < 0.04) {
+        if (
+          prev &&
+          Math.abs(prev.az - cam.az) < 0.04 &&
+          Math.abs(prev.el - cam.el) < 0.04 &&
+          Math.abs(prev.fov - cam.fov) < 0.04 &&
+          Math.abs((prev.eyeElevM ?? 0) - liveEyeElevM) < 0.05
+        ) {
           return prev;
         }
-        return { az: cam.az, el: cam.el, fov: cam.fov };
+        return { az: cam.az, el: cam.el, fov: cam.fov, eyeElevM: liveEyeElevM };
       });
     } else {
       setPickedScreenPos((prev) => (prev === null ? prev : null));
@@ -1702,7 +1714,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           picked={previewTarget}
           width={sceneW}
           height={sceneH}
-          cam={pickedOutlineCam ?? hudPose}
+          cam={pickedOutlineCam ?? { ...hudPose, eyeElevM: groundElevRef.current + Math.max(0.5, eyeHeightM) }}
           tone="preview"
         />
       )}

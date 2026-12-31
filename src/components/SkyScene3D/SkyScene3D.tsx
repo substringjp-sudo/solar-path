@@ -142,7 +142,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           picked={pickedTarget}
           width={sceneW}
           height={sceneH}
-          cam={{ az: cameraAzimuth, el: cameraElevation, fov: cameraFov }}
+          cam={{
+            az: cameraAzimuth,
+            el: cameraElevation,
+            fov: cameraFov,
+            eyeElevM: (c6.savedGroundElevRef?.current ?? (pickedTarget.eyeElevM - 1.6)) + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+          }}
           tone="selected"
         />
       )}
@@ -151,7 +156,12 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           picked={previewTarget}
           width={sceneW}
           height={sceneH}
-          cam={{ az: cameraAzimuth, el: cameraElevation, fov: cameraFov }}
+          cam={{
+            az: cameraAzimuth,
+            el: cameraElevation,
+            fov: cameraFov,
+            eyeElevM: (c6.savedGroundElevRef?.current ?? (previewTarget.eyeElevM - 1.6)) + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+          }}
           tone="preview"
         />
       )}

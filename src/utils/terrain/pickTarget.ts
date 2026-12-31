@@ -80,6 +80,9 @@ function sampleLocalRidge(
   az0: number,
   el0: number,
   distM: number,
+  east0: number,
+  south0: number,
+  elev0: number,
 ): PickedRidgePoint[] {
   if (!(distM >= 20)) return [];
   const spanDeg = Math.max(2.6, Math.min(10.5, (Math.atan2(Math.max(110, distM * 0.14), distM) * 180) / Math.PI));
@@ -95,26 +98,34 @@ function sampleLocalRidge(
       const t = k / halfSteps;
       const az = ((az0 + dir * t * spanDeg) % 360 + 360) % 360;
       let bestEl = -Infinity;
+      let bestE = 0;
+      let bestS = 0;
+      let bestH = 0;
       for (let ri = 0; ri <= rSamples; ri++) {
         const d = minR + ((maxR - minR) * ri) / rSamples;
         const [e, s] = groundXZ(az, d);
         const h = sample(e, s);
         if (h == null) continue;
         const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
-        if (el > bestEl) bestEl = el;
+        if (el > bestEl) {
+          bestEl = el;
+          bestE = e;
+          bestS = s;
+          bestH = h;
+        }
       }
       if (!Number.isFinite(bestEl)) break;
       // 인접 방위에서 급격히 다른 산/계곡으로 튀면 추적을 멈춰 자연스럽게 페이드 종료
       if (Math.abs(bestEl - prevEl) > 2.8) break;
       prevEl = bestEl;
-      pts.push({ azDeg: az, elDeg: bestEl, t });
+      pts.push({ azDeg: az, elDeg: bestEl, t, eastM: bestE, southM: bestS, elevM: bestH });
     }
     return pts;
   };
 
   const left = traceSide(-1).reverse();
   const right = traceSide(1);
-  return [...left, { azDeg: az0, elDeg: el0, t: 0 }, ...right];
+  return [...left, { azDeg: az0, elDeg: el0, t: 0, eastM: east0, southM: south0, elevM: elev0 }, ...right];
 }
 
 function buildingTarget(a: PickArgs, idx: BuildingPickIndex, hit: BuildingHit): PickedTarget {
@@ -162,6 +173,6 @@ export function pickTargetAt(a: PickArgs): PickedTarget | null {
     if (pk) { eastM = pk.eastM; southM = pk.southM; elevM = pk.elevM; }
   }
   const tp = targetPointAt(sample, eyeM, eastM, southM, elevM, a.toLatLon);
-  const ridgePts = sampleLocalRidge(sample, eyeM, tp.azDeg, tp.elDeg, tp.distM);
+  const ridgePts = sampleLocalRidge(sample, eyeM, tp.azDeg, tp.elDeg, tp.distM, tp.eastM, tp.southM, tp.elevM);
   return { kind: 'terrain', ...tp, eyeElevM: eyeM, ridgePts };
 }

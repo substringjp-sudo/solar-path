@@ -192,6 +192,9 @@ export interface PickedRidgePoint {
   azDeg: number;
   elDeg: number;
   t: number;
+  eastM?: number;
+  southM?: number;
+  elevM?: number;
 }
 
 /**

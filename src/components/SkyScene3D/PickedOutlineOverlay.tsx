@@ -16,6 +16,8 @@ export interface PickedOutlineCam {
   az: number;
   el: number;
   fov: number;
+  /** 실시간 카메라 눈 해발(m). 생략 시 picked.eyeElevM 사용 */
+  eyeElevM?: number;
 }
 
 interface Props {
@@ -94,7 +96,7 @@ interface Seg2D {
   opacity: number;
 }
 
-function buildBuildingSegments(picked: PickedTarget, basis: CamBasis): Seg2D[] {
+function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
   const bld = picked.building;
   const ring = bld?.ringXZ;
   if (!bld || !ring || ring.length < 3) return [];
@@ -141,10 +143,10 @@ function buildBuildingSegments(picked: PickedTarget, basis: CamBasis): Seg2D[] {
     const mz = (a[1] + b[1]) * 0.5;
     wallVis[i] = nx * mx + nz * mz < 0;
   }
-  const roofVis = picked.eyeElevM > bld.topElevM - curvatureDropM(Math.hypot(cx, cz));
+  const roofVis = eyeElevM > bld.topElevM - curvatureDropM(Math.hypot(cx, cz));
 
-  const topScr = pts.map(([x, z]) => projectWorld(x, z, bld.topElevM, picked.eyeElevM, basis));
-  const botScr = pts.map(([x, z]) => projectWorld(x, z, bld.baseElevM, picked.eyeElevM, basis));
+  const topScr = pts.map(([x, z]) => projectWorld(x, z, bld.topElevM, eyeElevM, basis));
+  const botScr = pts.map(([x, z]) => projectWorld(x, z, bld.baseElevM, eyeElevM, basis));
 
   const segs: Seg2D[] = [];
   const push = (a: ScreenPt | null, b: ScreenPt | null) => {
@@ -166,10 +168,15 @@ function buildBuildingSegments(picked: PickedTarget, basis: CamBasis): Seg2D[] {
   return segs;
 }
 
-function buildTerrainSegments(picked: PickedTarget, basis: CamBasis): Seg2D[] {
+function buildTerrainSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
   const ridge = picked.ridgePts;
   if (!ridge || ridge.length < 2) return [];
-  const projected = ridge.map((p) => ({ pt: projectAzEl(p.azDeg, p.elDeg, basis), t: p.t }));
+  const projected = ridge.map((p) => ({
+    pt: p.eastM != null && p.southM != null && p.elevM != null
+      ? projectWorld(p.eastM, p.southM, p.elevM, eyeElevM, basis)
+      : projectAzEl(p.azDeg, p.elDeg, basis),
+    t: p.t,
+  }));
   const segs: Seg2D[] = [];
   for (let i = 0; i < projected.length - 1; i++) {
     const a = projected[i];
@@ -238,12 +245,14 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
     [picked, width, height, cam.az, cam.el, cam.fov],
   );
 
+  const liveEyeElevM = cam.eyeElevM ?? picked?.eyeElevM ?? 0;
+
   const segs = useMemo(() => {
     if (!picked || !basis) return [];
     return picked.kind === 'building'
-      ? buildBuildingSegments(picked, basis)
-      : buildTerrainSegments(picked, basis);
-  }, [picked, basis]);
+      ? buildBuildingSegments(picked, liveEyeElevM, basis)
+      : buildTerrainSegments(picked, liveEyeElevM, basis);
+  }, [picked, basis, liveEyeElevM]);
 
   const previewGround = useMemo(() => {
     if (!isPreview || !picked || !basis) return null;
@@ -254,11 +263,11 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
     const beamTopElevM = bld
       ? bld.topElevM + Math.max(12, bld.heightM * 0.35)
       : picked.elevM + Math.max(22, Math.min(350, picked.distM * 0.065));
-    const basePt = projectWorld(gx, gz, groundElevM, picked.eyeElevM, basis);
-    const topPt = projectWorld(gx, gz, beamTopElevM, picked.eyeElevM, basis);
-    const rings = buildGroundRipplePaths(gx, gz, groundElevM, picked.eyeElevM, picked.distM, ripplePhase, basis);
+    const basePt = projectWorld(gx, gz, groundElevM, liveEyeElevM, basis);
+    const topPt = projectWorld(gx, gz, beamTopElevM, liveEyeElevM, basis);
+    const rings = buildGroundRipplePaths(gx, gz, groundElevM, liveEyeElevM, picked.distM, ripplePhase, basis);
     return { basePt, topPt, rings };
-  }, [isPreview, picked, basis, ripplePhase]);
+  }, [isPreview, picked, basis, liveEyeElevM, ripplePhase]);
 
   if (segs.length === 0 && !previewGround) return null;
 
