@@ -490,12 +490,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     }
   }, [onAscendedChange, onSpaceModeChange, onChangeEyeHeight, wakeFullRate]);
 
-  const { globeCelestialData, allTerminators, cloudRing, cloudRingCenter } = useSkyGlobeOverlays({
-    isActive: isActive && spaceStage === 'globe',
-    overlayLive: spaceStage === 'globe',
+  useSkyGlobeOverlays({
+    isActive: false,
+    overlayLive: false,
     overlayPrewarm: false,
-    overlayWarm: spaceStage === 'globe',
-    zoomProgressState: spaceStage === 'globe' ? P_MAP_MOUNT + 0.5 : 0,
+    overlayWarm: false,
+    zoomProgressState: 0,
     currentTime: currentTime instanceof Date ? currentTime : new Date(dateMs),
     location,
     prewarmMinuteRef,

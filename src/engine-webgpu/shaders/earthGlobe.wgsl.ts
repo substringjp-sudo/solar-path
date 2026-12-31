@@ -183,7 +183,8 @@ fn integrateAtmosphere(ro: vec3<f32>, rd: vec3<f32>, tStart: f32, tEnd: f32, sun
 
     // 557.7nm 산소 녹색 대기광 (~92km 밤 쪽 지평선 띠)
     let nightL = 1.0 - smoothstep(-0.28, -0.08, sunCos);
-    let agBand = exp(-pow((hKm - 92.0) / 11.0, 2.0)) * nightL;
+    let agX = (hKm - 92.0) / 11.0;
+    let agBand = exp(-(agX * agX)) * nightL;
     accum += vec3<f32>(0.08, 0.58, 0.24) * agBand * (ds / 950.0) * 0.42;
 
     // 지구 반대편(반태양) 박명호: 분홍빛 비너스의 띠(8~85km) + 짙은 푸른 지구 그림자 쐐기(0~32km)
@@ -218,7 +219,8 @@ fn auroraEmission(nE: vec3<f32>, sunDot: f32, nv: f32, tHours: f32) -> vec3<f32>
   let width = (2.0 + 0.35 * kp) * (0.8 + 0.45 * n01);
   let x = (gm - center) / width;
   let band = exp(-x * x);
-  let redDiff = smoothstep(6.0, 9.0, kp) * exp(-pow((gm - (center - 9.0)) / 7.0, 2.0)) * n01;
+  let rdX = (gm - (center - 9.0)) / 7.0;
+  let redDiff = smoothstep(6.0, 9.0, kp) * exp(-(rdX * rdX)) * n01;
   if (band + redDiff < 0.01) {
     return vec3<f32>(0.0);
   }
@@ -415,7 +417,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
 
   // 황혼 일몰 등시선 하이라이트(우주 모드에서 지구 표면 위 태양 고도 0° 경계)
   if (u.camUp.w > 0.5 && !isSat) {
-    let isoLine = exp(-pow(sunDot / 0.009, 2.0));
+    let isoX = sunDot / 0.009;
+    let isoLine = exp(-(isoX * isoX));
     surfaceCol = mix(surfaceCol, vec3<f32>(1.0, 0.62, 0.22) * 1.45, isoLine * 0.78);
   }
 
@@ -426,7 +429,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     let core = 1.0 - smoothstep(pinR * 0.45, pinR * 0.85, hd);
     let pulse = 0.5 + 0.5 * sin(u.camFwd.w * 2.8);
     let ringR = pinR * (1.7 + 1.2 * pulse);
-    let ring = exp(-pow((hd - ringR) / (pinR * 0.28), 2.0)) * (1.0 - pulse * 0.45);
+    let rX = (hd - ringR) / (pinR * 0.28);
+    let ring = exp(-(rX * rX)) * (1.0 - pulse * 0.45);
     surfaceCol = mix(surfaceCol, vec3<f32>(0.22, 0.82, 1.0) * 1.6, clamp(core + ring * 0.7, 0.0, 1.0));
   }
 

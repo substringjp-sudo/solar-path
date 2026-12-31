@@ -138,7 +138,8 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     let core = 1.0 - smoothstep(pinR * 0.45, pinR * 0.85, hd);
     let pulse = 0.5 + 0.5 * sin(u.camFwd.w * 2.8);
     let ringR = pinR * (1.7 + 1.2 * pulse);
-    let ring = exp(-pow((hd - ringR) / (pinR * 0.28), 2.0)) * (1.0 - pulse * 0.45);
+    let rX = (hd - ringR) / (pinR * 0.28);
+    let ring = exp(-(rX * rX)) * (1.0 - pulse * 0.45);
     col = mix(col, vec3<f32>(0.22, 0.82, 1.0) * 1.6, clamp(core + ring * 0.7, 0.0, 1.0));
   }
 
