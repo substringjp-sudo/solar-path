@@ -25,7 +25,7 @@ import { loadBakedBuildings, type PackedBuildings } from './bakedBuildings';
 import { BAKED_FROM_M } from './bakedTileCodec';
 import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
-import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
@@ -1377,17 +1377,38 @@ export function buildBuildingHeightTexture(
   size = BUILDING_HEIGHT_TEX_SIZE,
 ): { texture: THREE.DataTexture; halfM: number } | null {
   if (!pick || pick.count <= 0) return null;
-  const natRgba = nativeBuildingHeightTexSync(pick.count, size, halfM, pick.topH, pick.ringStart, pick.ring);
-  if (natRgba) {
-    const texture = new THREE.DataTexture(natRgba, size, size, THREE.RGBAFormat);
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
-    texture.wrapS = THREE.ClampToEdgeWrapping;
-    texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.needsUpdate = true;
-    return { texture, halfM };
-  }
+  const own = halfM === BUILDING_HEIGHT_HALF_M && size === BUILDING_HEIGHT_TEX_SIZE ? readyHeights.get(pick) : undefined;
+  if (own) readyHeights.delete(pick);
+  const rgba = own ?? nativeBuildingHeightTexSync(pick.count, size, halfM, pick.topH, pick.ringStart, pick.ring) ?? rasterBuildingHeightJs(pick, halfM, size);
+  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return { texture, halfM };
+}
+
+/** 별도 스레드에서 미리 만들어 둔 높이 지도. buildBuildingHeightTexture 가 한 번 꺼내 씀 */
+const readyHeights = new WeakMap<BuildingPickIndex, Uint8Array>();
+/** 다른 굽기에 밀려 이만큼 늦으면 기다리지 않음(그때는 올리면서 만듦) */
+const HEIGHT_WAIT_MS = 400;
+
+/** 건물을 화면에 올리기(setBuildings) 직전에 거쳐, 높이 지도를 별도 스레드에서 미리 만들어 둡니다. 받은 것을 그대로 돌려주며 실패하지 않습니다. */
+export async function withBuildingHeight<T extends { pick?: BuildingPickIndex } | null>(data: T): Promise<T> {
+  const pick = data?.pick;
+  if (!pick || pick.count <= 0 || readyHeights.has(pick)) return data;
+  const job = nativeBuildingHeightTexAsync(pick.count, BUILDING_HEIGHT_TEX_SIZE, BUILDING_HEIGHT_HALF_M, pick.topH, pick.ringStart, pick.ring);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const rgba = await Promise.race([job, new Promise<null>((r) => { timer = setTimeout(() => r(null), HEIGHT_WAIT_MS); })]);
+  clearTimeout(timer);
+  if (rgba) readyHeights.set(pick, rgba);
+  return data;
+}
+
+/** terrain_bake.h rasterizeBuildingHeightRgba 의 JS 짝(핵이 없을 때) */
+export function rasterBuildingHeightJs(pick: BuildingPickIndex, halfM: number, size: number): Uint8Array {
   const hGrid = new Float32Array(size * size);
   const scale = size / (2 * halfM);
   const xs: number[] = [];
@@ -1458,14 +1479,7 @@ export function buildBuildingHeightTexture(
     }
   }
 
-  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return { texture, halfM };
+  return rgba;
 }
 
 /** `BuildingMeshData` -> Three.js `BufferGeometry` 래퍼 */

@@ -284,3 +284,11 @@ V8(데스크톱 Node · 크롬) 수치. 기기(Hermes · 모바일 GPU)는 측�
 - **빈 곳을 채우는 시가지**(`farCitySynth.ts`)는 땅 높이를 화면 스레드에서 읽어야 해서 JS 에 두고, 8 ms 씩 나눠 함(결과 같음).
 - **수치**(헤드리스 웹, 서울시청, 두 번씩): 이 일이 화면 스레드를 쓴 시간 399 · 386 → 141 · 150 ms(남은 것 = 채우는 시가지 약 95, 가로등 다리 찾기 약 50). 전체 멈춤 합은 4.7 · 4.1 → 4.1 · 3.9 s 로 재는 오차와 비슷함.
 - **같은지**: 불빛 36만 · 윤곽 3만 개에서 다른 값 2개(최대 6e-8, sin 의 마지막 자리). 검사: `node tools/precompute/verify-far-lights.js`(verify 의 `far-lights`).
+
+### 건물 높이 지도를 별도 스레드로(2026-12-31, 모든 지역)
+그림자 · 겹침 판정에 쓰는 건물 높이 지도(웹 1024², 폰 512²)는 이미 C++ 였지만 건물을 올릴 때마다 화면 스레드에서 바로 계산했음. 이제 올리기 직전에 별도 스레드에서 만들어 둠. WebGPU 쪽은 이 지도를 쓰지 않음.
+- **길**: `buildingTiles.ts` withBuildingHeight → `buildingHeightTexAsync`(웹 워커 · Android) → `setBuildings` 안의 buildBuildingHeightTexture 가 꺼내 씀. 메시와 높이 지도가 함께 바뀌므로 어긋나는 순간이 없음.
+- ⚠ 건물을 `setBuildings` 로 올리는 새 길을 만들면 그 앞에 withBuildingHeight 를 둠(안 두면 결과는 같고 화면 스레드에서 계산).
+- 다른 굽기에 밀리면 0.4 s 까지만 기다리고 전처럼 올리면서 만듦.
+- **수치**(헤드리스 웹, 서울시청, 두 번씩): 화면 스레드 106 · 102 → 18 · 8 ms(세 번 만드는 합). 건물이 나오는 때는 약 0.05 ~ 0.23 s 늦어짐. 전체 멈춤 합은 4.6 · 4.6 → 4.6 · 4.6 s 로 차이가 안 보임.
+- 검사: `node tools/precompute/verify-building-height.js`(verify 의 `building-height`, C++ 와 JS 바이트까지 같음).

@@ -331,6 +331,9 @@ class NativeBakeModule : Module() {
         nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes, activeGen)
       }
     }
+    AsyncFunction("buildingHeightTexAsync") { count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray ->
+      nativeBuildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes)
+    }
     AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
     AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->

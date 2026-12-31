@@ -181,6 +181,17 @@ function createAdapter(mod) {
                 freeAll(tPtr, rsPtr, rPtr);
             }
         },
+        buildingHeightTexAsync: async (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
+            const tPtr = allocU8(topHBytes);
+            const rsPtr = allocU8(ringStartBytes);
+            const rPtr = allocU8(ringBytes);
+            try {
+                return readOut(mod._wasm_building_height_tex(count, size, halfM, tPtr, rsPtr, rPtr, ringBytes.byteLength));
+            }
+            finally {
+                freeAll(tPtr, rsPtr, rPtr);
+            }
+        },
         flattenDemPatch: async (ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes) => {
             const ivPtr = allocI32(ints);
             const scPtr = allocF64(scalars);

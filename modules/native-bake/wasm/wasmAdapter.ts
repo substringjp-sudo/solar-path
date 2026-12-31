@@ -27,6 +27,7 @@ export interface WasmBakeNativeLike {
   buildFarLights(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildBuildings(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<Uint8Array | null>;
   buildingHeightTex(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Uint8Array | null;
+  buildingHeightTexAsync(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<Uint8Array | null>;
   flattenDemPatch(
     ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array,
     waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array,
@@ -218,6 +219,13 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_building_height_tex(count, size, halfM, tPtr, rsPtr, rPtr, ringBytes.byteLength)); }
       finally { freeAll(tPtr, rsPtr, rPtr); }
     },
+    buildingHeightTexAsync: async (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
+      const tPtr = allocU8(topHBytes);
+      const rsPtr = allocU8(ringStartBytes);
+      const rPtr = allocU8(ringBytes);
+      try { return readOut(mod._wasm_building_height_tex(count, size, halfM, tPtr, rsPtr, rPtr, ringBytes.byteLength)); }
+      finally { freeAll(tPtr, rsPtr, rPtr); }
+    },
     flattenDemPatch: async (ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes) => {
       const ivPtr = allocI32(ints);
       const scPtr = allocF64(scalars);
@@ -353,6 +361,8 @@ function createPoolBackedAdapter(
       pool.call('buildBuildings', [elemCount, scalars, metaBytes, coordBytes]),
     buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>
       getSync()?.buildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes) ?? null,
+    buildingHeightTexAsync: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>
+      pool.call('buildingHeightTex', [count, size, halfM, topHBytes, ringStartBytes, ringBytes]),
     flattenDemPatch: (ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes) =>
       pool.call('flattenDemPatch', [ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes]),
     horizonProfile: (ints, scalars, fineRgba, farRgba) =>

@@ -22,7 +22,7 @@ import { type DemPatch } from '../../utils/terrain/demTiles';
 import { type TerrainFieldHandle } from '../../engine';
 import { type FarHorizonFieldHandle } from '../../engine';
 import { type BuildingFieldHandle } from '../../engine';
-import { type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import { withBuildingHeight, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
@@ -129,7 +129,7 @@ export function useSky3D0(c: C0) {
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       if (res.fetched === 0) return;
       const pMerge = perfBegin('랜드마크:건물 합치기(C++)');
-      const merged = await mergeBuildingsAsync(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted);
+      const merged = await withBuildingHeight(await mergeBuildingsAsync(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted));
       perfEnd(pMerge);
       if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
       mergedBuildingRef.current = merged;

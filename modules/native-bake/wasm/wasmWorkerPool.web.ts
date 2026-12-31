@@ -21,6 +21,7 @@ export type WasmWorkerOp =
   | 'buildBakedBuildings'
   | 'buildRoads'
   | 'buildFarLights'
+  | 'buildingHeightTex'
   | 'flattenDemPatch'
   | 'horizonProfile'
   | 'rasterizeUrbanMask'
@@ -131,6 +132,13 @@ function runOp(op, a) {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_roads(p, a[0].byteLength)); }
       finally { freeAll(p); }
+    }
+    case 'buildingHeightTex': {
+      const tPtr = allocU8(a[3]);
+      const rsPtr = allocU8(a[4]);
+      const rPtr = allocU8(a[5]);
+      try { return readOut(mod._wasm_building_height_tex(a[0], a[1], a[2], tPtr, rsPtr, rPtr, a[5].byteLength)); }
+      finally { freeAll(tPtr, rsPtr, rPtr); }
     }
     case 'buildFarLights': {
       const p = allocU8(a[0]);

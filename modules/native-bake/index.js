@@ -51,6 +51,7 @@ exports.nativeCanvasCloudShadowAsync = nativeCanvasCloudShadowAsync;
 exports.nativeCanvasRgbaToLuma = nativeCanvasRgbaToLuma;
 exports.nativeCanvasPackOpticalMasks = nativeCanvasPackOpticalMasks;
 exports.nativeBuildFarLights = nativeBuildFarLights;
+exports.nativeBuildingHeightTexAsync = nativeBuildingHeightTexAsync;
 exports.nativeBuildCityLightPointsAsync = nativeBuildCityLightPointsAsync;
 exports.nativeBakeGlobalCloudGridSync = nativeBakeGlobalCloudGridSync;
 exports.nativeBakeGlobalCloudGridAsync = nativeBakeGlobalCloudGridAsync;
@@ -702,6 +703,19 @@ function nativeBuildingHeightTexSync(count, size, halfM, topH, ringStart, ring) 
         const rgba = new Uint8Array(raw.length);
         rgba.set(raw);
         return rgba;
+    }
+    catch {
+        return null;
+    }
+}
+/** nativeBuildingHeightTexSync 와 같은 결과를 별도 스레드에서. 미지원/실패 시 null. */
+async function nativeBuildingHeightTexAsync(count, size, halfM, topH, ringStart, ring) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildingHeightTexAsync !== 'function' || count <= 0)
+        return null;
+    const u8 = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    try {
+        return toBytes(await b.buildingHeightTexAsync(count, size, halfM, u8(topH), u8(ringStart), u8(ring)), size * size * 4);
     }
     catch {
         return null;

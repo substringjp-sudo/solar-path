@@ -59,6 +59,7 @@ const STEPS = [
   { name: 'deck-mesh(C++↔JS)', ...node('tools/precompute/verify-deck-mesh.js') },
   { name: 'baked-buildings', ...node('tools/precompute/verify-baked-buildings.js') },
   { name: 'road-mesh(C++↔JS)', ...node('tools/precompute/verify-road-mesh.js') },
+  { name: 'building-height(C++↔JS)', ...node('tools/precompute/verify-building-height.js') },
   { name: 'far-lights(C++↔JS)', ...node('tools/precompute/verify-far-lights.js') },
   { name: 'lite-mvt', ...node('tools/precompute/verify-lite-mvt.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },

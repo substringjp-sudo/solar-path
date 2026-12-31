@@ -37,6 +37,7 @@ export interface NativeBakeNative {
   buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   buildRoads?(inputBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
+  buildingHeightTexAsync?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<unknown>;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
   horizonProfileAsync?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): Promise<unknown>;
@@ -790,6 +791,20 @@ export function nativeBuildingHeightTexSync(
     const rgba = new Uint8Array(raw.length);
     rgba.set(raw);
     return rgba;
+  } catch {
+    return null;
+  }
+}
+
+/** nativeBuildingHeightTexSync 와 같은 결과를 별도 스레드에서. 미지원/실패 시 null. */
+export async function nativeBuildingHeightTexAsync(
+  count: number, size: number, halfM: number, topH: Float32Array, ringStart: Uint32Array, ring: Float32Array,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildingHeightTexAsync !== 'function' || count <= 0) return null;
+  const u8 = (a: Float32Array | Uint32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  try {
+    return toBytes(await b.buildingHeightTexAsync(count, size, halfM, u8(topH), u8(ringStart), u8(ring)), size * size * 4);
   } catch {
     return null;
   }
