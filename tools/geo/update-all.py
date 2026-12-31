@@ -209,16 +209,51 @@ def remove(path: Path, why: str) -> None:
     log(f"정리: {path} {size:.2f} GB ({why})")
 
 
-def superseded(dist: Path) -> list:
-    """목록이 더는 가리키지 않고, R2 에 같은 크기로 올라가 있는 옛 판."""
+def remote_sizes() -> dict:
+    """R2 저장소의 파일명 → 바이트 크기 맵. 실패하면 빈 딕셔너리."""
     try:
         out = subprocess.run(["rclone", "lsjson", REMOTE, "--files-only"], env={**os.environ, "PATH": ENV_PATH},
                              capture_output=True, text=True, timeout=120, check=True).stdout
-    except (OSError, subprocess.SubprocessError):
+        return {o["Name"]: o["Size"] for o in json.loads(out)}
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return {}
+
+
+def superseded(dist: Path) -> list:
+    """목록이 더는 가리키지 않고, R2 에 같은 크기로 올라가 있는 옛 판."""
+    remote = remote_sizes()
+    if not remote:
         return []
-    remote = {o["Name"]: o["Size"] for o in json.loads(out)}
     used = {l["url"].rsplit("/", 1)[-1] for l in read_manifest(dist / "manifest.json")["layers"]}
     return [p for p in sorted(dist.glob("*.pmtiles")) if p.name not in used and remote.get(p.name) == p.stat().st_size]
+
+
+def needed_layer_ids(remaining: list) -> set:
+    """남은 단계들이 입력으로 읽는 layerId 집합."""
+    need: set = set()
+    for u, k in remaining:
+        parent = parent_of(u)
+        cfg = REGIONS[parent]
+        if k in ("dem", "far1", "signals", "terrain"):
+            need.add(cfg["mvt"]["layerId"])
+        elif k == "roads":
+            dem_id = cfg["dem"]["layerId"] if "dem" in cfg else REGIONS[cfg["terrain"]["from"]]["dem"]["layerId"]
+            need.add(dem_id)
+    return need
+
+
+def prune_uploaded(dist: Path, keep_layer_ids: set) -> None:
+    """R2 에 같은 크기로 올라가 있고 남은 단계가 쓰지 않는 로컬 .pmtiles 를 지웁니다."""
+    remote = remote_sizes()
+    if not remote:
+        return
+    layers = read_manifest(dist / "manifest.json")["layers"]
+    keep_files = {l["url"].rsplit("/", 1)[-1] for l in layers if l["id"] in keep_layer_ids}
+    for p in sorted(dist.glob("*.pmtiles")):
+        if p.name in keep_files:
+            continue
+        if remote.get(p.name) == p.stat().st_size:
+            remove(p, "R2 업로드 완료 · 다음 단계 미사용")
 
 
 def ensure_disk(need: float, dist: Path, keep: set) -> None:
@@ -386,6 +421,8 @@ def main() -> int:
     ap.add_argument("--dist", type=Path, default=ROOT / "dist/r2-geo")
     ap.add_argument("--plateau", action="store_true", help="일본 PLATEAU 3D 건물 가운데 아직 없는 곳을 더함")
     ap.add_argument("--upload", action="store_true", help="끝나면 publish-r2.py --upload")
+    ap.add_argument("--upload-each", action="store_true", help="각 단계가 끝날 때마다 바로 R2 에 올림(중간에 멈춰도 반영됨)")
+    ap.add_argument("--prune-uploaded", action="store_true", help="R2 에 올라갔고 남은 단계가 쓰지 않는 로컬 .pmtiles 를 즉시 지움")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     a.dist = a.dist.resolve()
@@ -440,7 +477,7 @@ def main() -> int:
     failed, ran = [], set()
     try:
         live = sync_live(a.dist)
-        for u, k in todo:
+        for idx, (u, k) in enumerate(todo):
             sk = key(u, k)
             if sk in ran or done(u, k):
                 continue
@@ -463,6 +500,12 @@ def main() -> int:
                 if k not in ("pbf", "overture"):
                     state[sk] = datetime.datetime.now().isoformat(timespec="seconds")
                     state_path.write_text(json.dumps(state, indent=1))
+                    if a.upload_each:
+                        run([sys.executable, GEO / "publish-r2.py", "--upload", "--src", a.dist], a.workers)
+                        live = sync_live(a.dist)
+                        if a.prune_uploaded:
+                            pending = [t for t in todo[idx + 1:] if key(*t) not in ran and not done(*t)]
+                            prune_uploaded(a.dist, needed_layer_ids(pending))
             except KeyboardInterrupt:
                 log("멈춤. 같은 명령으로 이어서 할 수 있습니다.")
                 return 130
@@ -474,6 +517,10 @@ def main() -> int:
                 ensure_disk(NEED_GB["plateau"] + a.reserve, a.dist, set())
                 run([sys.executable, GEO / "sync-plateau-regions.py", "--tier", "major", "--skip-existing",
                      "--clean-cache", "--out", a.dist], a.workers)
+                if a.upload_each:
+                    run([sys.executable, GEO / "publish-r2.py", "--upload", "--src", a.dist], a.workers)
+                    if a.prune_uploaded:
+                        prune_uploaded(a.dist, set())
             except Exception as e:  # noqa: BLE001
                 log(f"실패 plateau: {e}")
                 failed.append(f"plateau: {e}")
@@ -486,7 +533,7 @@ def main() -> int:
         log("  ✗ " + f)
     if failed:
         return 1
-    if a.upload:
+    if a.upload and not a.upload_each:
         run([sys.executable, GEO / "publish-r2.py", "--upload", "--src", a.dist], a.workers)
     else:
         log("올리기: python3 tools/geo/publish-r2.py (점검) → --upload")

@@ -1,0 +1,107 @@
+name: Geo PMTiles Incremental Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Regions to update (e.g. jp-tokyo,jp-osaka or jp or jp-cities)"
+        required: true
+        default: "jp-tokyo"
+      steps:
+        description: "Comma-separated steps (mvt,dem,far1,signals,roads,terrain)"
+        required: false
+        default: "roads,terrain"
+      workers:
+        description: "Worker count"
+        required: false
+        default: "2"
+      max_age:
+        description: "Skip steps finished within N days (0 = rebuild)"
+        required: false
+        default: "0"
+      plateau:
+        description: "Also run sync-plateau-regions.py --tier major"
+        type: boolean
+        required: false
+        default: false
+      upload_r2:
+        description: "Upload each step immediately to R2 and prune local .pmtiles"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: geo-update
+  cancel-in-progress: false
+
+jobs:
+  update-geo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    steps:
+      - name: Maximize free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install geo CLI tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool rclone curl jq build-essential libsqlite3-dev zlib1g-dev
+          if ! command -v tippecanoe >/dev/null 2>&1; then
+            git clone --depth 1 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+            make -C /tmp/tippecanoe -j"$(nproc)"
+            sudo make -C /tmp/tippecanoe install
+            rm -rf /tmp/tippecanoe
+          fi
+
+      - name: Set up Python and uv
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Restore OSM & update state cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/osm-extract
+            .cache/update/state.json
+          key: geo-cache-${{ inputs.only }}-${{ github.run_id }}
+          restore-keys: |
+            geo-cache-${{ inputs.only }}-
+            geo-cache-
+
+      - name: Run update-all.py (incremental upload & prune)
+        env:
+          RCLONE_REMOTE: r2
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.plateau }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --plateau"
+          fi
+          if [ "${{ inputs.upload_r2 }}" = "true" ]; then
+            if [ -z "$RCLONE_CONFIG_R2_ACCESS_KEY_ID" ] || [ -z "$RCLONE_CONFIG_R2_SECRET_ACCESS_KEY" ] || [ -z "$RCLONE_CONFIG_R2_ENDPOINT" ]; then
+              echo "::error::R2 secrets (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ENDPOINT) are required when upload_r2=true."
+              exit 1
+            fi
+            EXTRA_ARGS="$EXTRA_ARGS --upload-each --prune-uploaded"
+          fi
+          python3 tools/geo/update-all.py \
+            --only "${{ inputs.only }}" \
+            --steps "${{ inputs.steps }}" \
+            --workers "${{ inputs.workers }}" \
+            --max-age "${{ inputs.max_age }}" \
+            --reserve 3 \
+            $EXTRA_ARGS
