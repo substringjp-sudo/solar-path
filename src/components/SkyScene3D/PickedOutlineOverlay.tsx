@@ -7,7 +7,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { Info, Navigation } from '../ui/icons';
+import { Info, Navigation, X } from '../ui/icons';
 import { curvatureDropM } from '../../utils/earth';
 import type { PickedTarget } from '../../utils/terrain/demPick';
 
@@ -31,6 +31,7 @@ export interface PickedOutlineCam {
 export interface PickedQuickActions {
   onMove: () => void;
   onDetail: () => void;
+  onClear: () => void;
   moveLabel: string;
   detailLabel: string;
   topInset?: number;
@@ -341,7 +342,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
     if (!quickActions || dismissedTarget === picked || isPreview || !verticalGuide || width <= 0 || height <= 0) return null;
     const anchor = verticalGuide.basePt ?? verticalGuide.topPt;
     if (!anchor) return null;
-    const POP_W = 184;
+    const POP_W = 220;
     const POP_H = 38;
     const topMin = (quickActions.topInset ?? 0) + 12;
     const bottomMax = Math.max(topMin + POP_H, height - (quickActions.bottomInset ?? 0) - POP_H - 12);
@@ -488,6 +489,15 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
             <Info size={13} color="#E2E8F0" />
             <Text style={popupStyles.btnText} numberOfLines={1}>{quickActions.detailLabel}</Text>
           </TouchableOpacity>
+          <View style={popupStyles.divider} />
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={popupStyles.closeBtn}
+            onPress={quickActions.onClear}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
+          >
+            <X size={14} color="#94A3B8" />
+          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -530,5 +540,11 @@ const popupStyles = StyleSheet.create({
     width: 1,
     height: 18,
     backgroundColor: 'rgba(148, 163, 184, 0.32)',
+  },
+  closeBtn: {
+    width: 34,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
