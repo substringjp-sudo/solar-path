@@ -65,7 +65,6 @@ uniform vec4  uBiomeParams;
 varying vec2 vGround;
 varying vec3 vP;
 varying vec2 vShell;   // x 들어 올린 높이 · y 그 자리 나무 키
-varying vec4 vAhead;   // 시선 쪽으로 20 · 50 · 110 · 240 m 앞의 땅 높이 − 여기 땅 높이
 varying vec3 vSlopeElev;   // xy 땅 기울기(동 · 남) · z 고도
 
 float cs_fineWeight(vec2 g) {
@@ -91,13 +90,12 @@ void main() {
   float cover = cs_cover(g);
   cover = max(cover, max(max(cs_cover(g + vec2(reach, 0.0)), cs_cover(g - vec2(reach, 0.0))), max(cs_cover(g + vec2(0.0, reach)), cs_cover(g - vec2(0.0, reach)))));
   if (cover < 0.12 || d > ${f(CANOPY_FAR_M)}) {   // 숲이 아니면 땅 높이만(껍질이 땅에 붙어 화소에서 버려짐)
-    vShell = vec2(0.0); vAhead = vec4(0.0); vGround = g; vSlopeElev = vec3(0.0);
+    vShell = vec2(0.0); vGround = g; vSlopeElev = vec3(0.0);
   }
   float h = cs_elev(g);
   float e = max(10.0, d * 0.02);
   vec2 dir = g / d, side = vec2(-dir.y, dir.x);
-  vec4 ahead = vec4(cs_elev(g + dir * 20.0), cs_elev(g + dir * 50.0), cs_elev(g + dir * 110.0), cs_elev(g + dir * 240.0)) - h;
-  float sR = (h + ahead.x - cs_elev(g - dir * 20.0)) / 40.0, sS = (cs_elev(g + side * e) - cs_elev(g - side * e)) / (2.0 * e);
+  float sR = (cs_elev(g + dir * 20.0) - cs_elev(g - dir * 20.0)) / 40.0, sS = (cs_elev(g + side * e) - cs_elev(g - side * e)) / (2.0 * e);
   vec2 grad = dir * sR + side * sS;
 
   // 나무 키: 온대 숲 16 m, 기후 · 수목한계선에 따라. 바위 절벽과 물가 모래에는 없음.
@@ -114,7 +112,6 @@ void main() {
 
   vGround = g;
   vShell = vec2(lift, tall);
-  vAhead = ahead;
   vSlopeElev = vec3(grad, h);
   vP = gp_project(g, h + lift, eyeElevM, position.y);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(vP, 1.0));
@@ -137,6 +134,8 @@ ${AMB_TILE_GLSL}
 ${TERRAIN_SKY_DIR_GLSL}
 #endif
 ${TERRAIN_NOISE_GLSL}
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
 ${COVER_GLSL}
 ${FOREST_PALETTE_GLSL}
 uniform sampler2D uCrownTex;
@@ -144,10 +143,8 @@ uniform mat4  projectionMatrix;
 uniform float uCanopyPixRad;
 uniform vec2  uNoiseEyeOffset;
 uniform float uDepthOnly;
-uniform float uDemValid;
-uniform vec2  uDemObs;
-uniform float uDemSpanM;
-uniform float uDemBlock;
+uniform float uObsElevM;
+uniform float uBlendInner;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
 uniform float uSunAzRad;
@@ -177,16 +174,52 @@ uniform float uSurfaceWeatherValid;
 varying vec2 vGround;
 varying vec3 vP;
 varying vec2 vShell;
-varying vec4 vAhead;
 varying vec3 vSlopeElev;
 
 float gLod, gLeaf;   // gLeaf = 가까운 나무에만 잎 뭉치 결(0..1)
 float gRay;
-/** 시선이 u 만큼 더 갔을 때 땅 위 높이(m) */
+float gRayY0;
+vec2  gDirE;
+float gH0, gH20, gH50, gH110, gH240;
+bool  gHas20, gHas50, gHas110, gHas240;   // 필요한 거리 구간만 지연 조회(대부분 화소는 20 m 안에서 끝남)
+
+float cs_fineWeightF(vec2 g) {
+  float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
+  float rp = dem_probeRadiusM();
+  return valid * (1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g)));
+}
+float cs_elevF(vec2 g) {
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
+  if (!hasFine && !hasFar) return uObsElevM;
+  float w = hasFine ? (hasFar ? cs_fineWeightF(g) : 1.0) : 0.0;
+  float a = 0.0, b = 0.0;
+  if (w > 0.001) a = dem_elevation(dem_uv(dem_inside(g) > 0.5 ? g : dem_clampGround(g)));
+  if (w < 0.999) b = demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g)));
+  return mix(b, a, w);
+}
+/** 시선이 u 만큼 더 갔을 때 실제 DEM 기준 땅 위 높이(m) — 능선 삼각형 보간 오차 제거 */
 float cs_over(float u) {
-  float t = u < 20.0 ? vAhead.x * (u / 20.0) : u < 50.0 ? mix(vAhead.x, vAhead.y, (u - 20.0) / 30.0)
-          : u < 110.0 ? mix(vAhead.y, vAhead.z, (u - 50.0) / 60.0) : mix(vAhead.z, vAhead.w, (u - 110.0) / 130.0);
-  return vShell.x + gRay * u - t;
+  float h;
+  if (u <= 0.001) {
+    h = gH0;
+  } else if (u < 20.0) {
+    if (!gHas20) { gH20 = cs_elevF(vGround + gDirE * 20.0); gHas20 = true; }
+    h = mix(gH0, gH20, u / 20.0);
+  } else if (u < 50.0) {
+    if (!gHas20) { gH20 = cs_elevF(vGround + gDirE * 20.0); gHas20 = true; }
+    if (!gHas50) { gH50 = cs_elevF(vGround + gDirE * 50.0); gHas50 = true; }
+    h = mix(gH20, gH50, (u - 20.0) / 30.0);
+  } else if (u < 110.0) {
+    if (!gHas50) { gH50 = cs_elevF(vGround + gDirE * 50.0); gHas50 = true; }
+    if (!gHas110) { gH110 = cs_elevF(vGround + gDirE * 110.0); gHas110 = true; }
+    h = mix(gH50, gH110, (u - 50.0) / 60.0);
+  } else {
+    if (!gHas110) { gH110 = cs_elevF(vGround + gDirE * 110.0); gHas110 = true; }
+    if (!gHas240) { gH240 = cs_elevF(vGround + gDirE * 240.0); gHas240 = true; }
+    h = mix(gH110, gH240, min((u - 110.0) / 130.0, 1.5));
+  }
+  return gRayY0 + gRay * u - h;
 }
 /** x = 나무갓 높이(m, 숲이 아니면 0), y = 나무마다 다른 값 */
 vec2 cs_crown(vec2 g) {
@@ -206,23 +239,30 @@ void main() {
   vec3  dir = normalize(vP);
   float flat_ = max(length(dir.xz), 1e-4);
   vec2  e = dir.xz / flat_;
+  gDirE = e;
   gRay = dir.y / flat_ + d / ${EARTH_RADIUS_EFFECTIVE_M_GLSL};
+  gRayY0 = vSlopeElev.z + vShell.x;
+  gH0 = cs_elevF(vGround);
+  gHas20 = false; gHas50 = false; gHas110 = false; gHas240 = false;
   float pix = max(0.05, d * uCanopyPixRad / flat_);
   gLod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
 
   gLeaf = 1.0 - smoothstep(0.18, 0.55, pix);
 
   // 껍질 안으로 걷기: 갓 위로 뜬 높이만큼 크게, 닿을 듯하면 잘게
-  float u = 0.0, prev = 0.0, y = vShell.x;
-  float lip = 1.0 / (abs(gRay - vAhead.x / 20.0) + 1.1), minStep = max(0.45, pix * 0.7), maxStep = 6.0 + pix * 2.0;
+  float u = 0.0, prev = 0.0, y = gRayY0 - gH0;
+  float lip = 1.0 / (abs(gRay - dot(vSlopeElev.xy, e)) + 1.1), minStep = max(0.45, pix * 0.7), maxStep = 6.0 + pix * 2.0;
   bool hit = false;
+  bool seenForest = cs_cover(vGround) >= 0.20;
   vec2 c = vec2(0.0);
   for (int i = 0; i < CANOPY_STEPS; i++) {
     float was = y;
     y = cs_over(u);
     if (y <= 0.05) { hit = true; break; }
-    if (y > tall && y > was) discard;   // 갓 위로 빠져나감
+    // 숲 바깥 경계 삼각형에서 안쪽 숲까지 닿기 전에 조기 버림되는 것을 방지
+    if (y > tall && y > was && (seenForest || u > 24.0)) discard;   // 갓 위로 빠져나감
     c = cs_crown(vGround + e * u);
+    if (c.x > 0.01) seenForest = true;
     if (y <= c.x) { hit = true; break; }
     prev = u;
     u += clamp((y - c.x) * lip, minStep * (1.0 + 0.16 * float(i)), maxStep * (1.0 + 0.10 * float(i)));

@@ -39,8 +39,7 @@ struct CanopyVsOut {
   @location(0) groundXZ: vec2<f32>,
   @location(1) worldPos: vec3<f32>,
   @location(2) shell: vec2<f32>,       // x 들어 올린 높이 · y 나무 키
-  @location(3) ahead: vec4<f32>,       // 시선 쪽 20 · 50 · 110 · 240 m 앞 땅 높이 − 여기
-  @location(4) slopeElev: vec3<f32>,   // xy 땅 기울기 · z 고도
+  @location(3) slopeElev: vec3<f32>,   // xy 땅 기울기 · z 고도
 };
 
 @vertex
@@ -54,8 +53,7 @@ fn vsCanopy(@location(0) local: vec2<f32>) -> CanopyVsOut {
   let dir = local / d;
   let side = vec2<f32>(-dir.y, dir.x);
   let e = max(10.0, d * 0.02);
-  let ahead = vec4<f32>(sampleDemElevM(g + dir * 20.0), sampleDemElevM(g + dir * 50.0), sampleDemElevM(g + dir * 110.0), sampleDemElevM(g + dir * 240.0)) - h;
-  let sR = (h + ahead.x - sampleDemElevM(g - dir * 20.0)) / 40.0;
+  let sR = (sampleDemElevM(g + dir * 20.0) - sampleDemElevM(g - dir * 20.0)) / 40.0;
   let sS = (sampleDemElevM(g + side * e) - sampleDemElevM(g - side * e)) / (2.0 * e);
   let grad = dir * sR + side * sS;
   let bio = clamp(terrainExtra.biomeMeta, vec4<f32>(0.0), vec4<f32>(1.0));   // x 건조 · y 화산 · z 열대 · w 아한대
@@ -68,21 +66,35 @@ fn vsCanopy(@location(0) local: vec2<f32>) -> CanopyVsOut {
   let lift = tall * smoothstep(0.12, 0.30, cover);
   out.groundXZ = g;
   out.shell = vec2<f32>(lift, tall);
-  out.ahead = ahead;
   out.slopeElev = vec3<f32>(grad, h);
   out.worldPos = vec3<f32>(g.x, h + lift - earthCurvatureDrop(g), g.y);
   out.pos = projectWorld(out.worldPos);
   return out;
 }
 
-struct Ray { lift: f32, tall: f32, slope: f32, ahead: vec4<f32>, lod: f32, leaf: f32 };
+struct Ray { rayY0: f32, tall: f32, slope: f32, g0: vec2<f32>, e: vec2<f32>, h0: f32, h20: f32, h50: f32, h110: f32, h240: f32, hMask: u32, lod: f32, leaf: f32 };
 
-fn csOver(ray: Ray, u: f32) -> f32 {
-  var t = mix(ray.ahead.z, ray.ahead.w, (u - 110.0) / 130.0);
-  if (u < 20.0) { t = ray.ahead.x * (u / 20.0); }
-  else if (u < 50.0) { t = mix(ray.ahead.x, ray.ahead.y, (u - 20.0) / 30.0); }
-  else if (u < 110.0) { t = mix(ray.ahead.y, ray.ahead.z, (u - 50.0) / 60.0); }
-  return ray.lift + ray.slope * u - t;
+fn csOver(ray: ptr<function, Ray>, u: f32) -> f32 {
+  var h = (*ray).h0;
+  if (u > 0.001) {
+    if (u < 20.0) {
+      if (((*ray).hMask & 1u) == 0u) { (*ray).h20 = sampleDemElevM((*ray).g0 + (*ray).e * 20.0); (*ray).hMask |= 1u; }
+      h = mix((*ray).h0, (*ray).h20, u / 20.0);
+    } else if (u < 50.0) {
+      if (((*ray).hMask & 1u) == 0u) { (*ray).h20 = sampleDemElevM((*ray).g0 + (*ray).e * 20.0); (*ray).hMask |= 1u; }
+      if (((*ray).hMask & 2u) == 0u) { (*ray).h50 = sampleDemElevM((*ray).g0 + (*ray).e * 50.0); (*ray).hMask |= 2u; }
+      h = mix((*ray).h20, (*ray).h50, (u - 20.0) / 30.0);
+    } else if (u < 110.0) {
+      if (((*ray).hMask & 2u) == 0u) { (*ray).h50 = sampleDemElevM((*ray).g0 + (*ray).e * 50.0); (*ray).hMask |= 2u; }
+      if (((*ray).hMask & 4u) == 0u) { (*ray).h110 = sampleDemElevM((*ray).g0 + (*ray).e * 110.0); (*ray).hMask |= 4u; }
+      h = mix((*ray).h50, (*ray).h110, (u - 50.0) / 60.0);
+    } else {
+      if (((*ray).hMask & 4u) == 0u) { (*ray).h110 = sampleDemElevM((*ray).g0 + (*ray).e * 110.0); (*ray).hMask |= 4u; }
+      if (((*ray).hMask & 8u) == 0u) { (*ray).h240 = sampleDemElevM((*ray).g0 + (*ray).e * 240.0); (*ray).hMask |= 8u; }
+      h = mix((*ray).h110, (*ray).h240, min((u - 110.0) / 130.0, 1.5));
+    }
+  }
+  return (*ray).rayY0 + (*ray).slope * u - h;
 }
 fn csCrown(ray: Ray, w: vec2<f32>) -> vec2<f32> {
   let t = textureSampleLevel(crownTex, crownSamp, w / ${f(CROWN_TILE_M)}, ray.lod);
@@ -106,27 +118,32 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   let e = rd.xz / flatLen;
   let pix = max(0.05, d * 2.0 * world.camUp.w / max(world.haze.w, 1.0) / flatLen);
   var ray: Ray;
-  ray.lift = in.shell.x;
+  ray.rayY0 = in.slopeElev.z + in.shell.x;
   ray.tall = in.shell.y;
   // 땅이 둥글게 가라앉는 몫만큼 시선이 땅에서 뜸
   ray.slope = rd.y / flatLen + (earthCurvatureDrop(in.groundXZ + e * 50.0) - earthCurvatureDrop(in.groundXZ)) / 50.0;
-  ray.ahead = in.ahead;
+  ray.g0 = in.groundXZ;
+  ray.e = e;
+  ray.h0 = sampleDemElevM(in.groundXZ);
+  ray.hMask = 0u;
   ray.lod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
   ray.leaf = 1.0 - smoothstep(0.18, 0.55, pix);
 
   var u = 0.0;
   var prev = 0.0;
-  var y = ray.lift;
-  let lip = 1.0 / (abs(ray.slope - ray.ahead.x / 20.0) + 1.1);
+  var y = ray.rayY0 - ray.h0;
+  let lip = 1.0 / (abs(ray.slope - dot(in.slopeElev.xy, e)) + 1.1);
   let minStep = max(0.45, pix * 0.7);
   let maxStep = 6.0 + pix * 2.0;
   var hit = false;
+  var seenForest = csCover(in.groundXZ) >= 0.20;
   for (var i = 0; i < 28; i++) {
     let was = y;
-    y = csOver(ray, u);
+    y = csOver(&ray, u);
     if (y <= 0.05) { hit = true; break; }
-    if (y > ray.tall && y > was) { discard; }
+    if (y > ray.tall && y > was && (seenForest || u > 24.0)) { discard; }
     let c = csCrown(ray, in.groundXZ + e * u);
+    if (c.x > 0.01) { seenForest = true; }
     if (y <= c.x) { hit = true; break; }
     prev = u;
     u += clamp((y - c.x) * lip, minStep * (1.0 + 0.16 * f32(i)), maxStep * (1.0 + 0.10 * f32(i)));
@@ -136,11 +153,11 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
     var a = prev;
     for (var i = 0; i < 4; i++) {
       let m = 0.5 * (a + u);
-      if (csOver(ray, m) <= max(0.05, csCrown(ray, in.groundXZ + e * m).x)) { u = m; } else { a = m; }
+      if (csOver(&ray, m) <= max(0.05, csCrown(ray, in.groundXZ + e * m).x)) { u = m; } else { a = m; }
     }
   }
   let g = in.groundXZ + e * u;
-  y = csOver(ray, u);
+  y = csOver(&ray, u);
   let c = csCrown(ray, g);
   if (y <= 0.3 && csCover(g) < 0.20) { discard; }
 
