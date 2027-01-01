@@ -296,6 +296,7 @@ static bool joinRiversToSea(
   constexpr float SHUT_RATE = 0.1f;                        // 좁은 물길 안에서 섞이는 빠르기(트인 바다 = 1)
   constexpr float RIVER_FALL = 0.015f, RIVER_JOIN_M = 300.0f;   // 강 수면을 0 m 까지 내리는 기울기 · 가장 먼 거리
   constexpr float BED_FALL = 0.02f, BED_JOIN_M = 400.0f;       // 바다 바닥이 깊어지는 기울기 · 거리
+  constexpr float EDGE_FALL = 0.05f;                           // 물가 칸은 더 빨리 해안선 비탈로 돌아감(셰이더가 땅 비탈로 보는 6% 아래)
   const size_t N2 = (size_t)n * n;
   const float T = (float)texelM;
   std::vector<uint8_t> mouth(N2, 0);                       // 강물과 맞닿은 바다 칸(1 = 아직 안 묶음)
@@ -379,7 +380,7 @@ static bool joinRiversToSea(
     put(k, std::max(0.05f, heights[k] * t * t * (3.0f - 2.0f * t)));
   });
   walk(true, BED_JOIN_M, [&](size_t k, float g) {
-    if (dist[k] > T) put(k, std::max(heights[k], -(0.05f + BED_FALL * g)));     // 물가 칸은 해안선 비탈 그대로
+    put(k, std::max(heights[k], -(0.05f + (dist[k] > T ? BED_FALL : EDGE_FALL) * g)));
   });
   return true;
 }

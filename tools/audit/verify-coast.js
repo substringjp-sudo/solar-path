@@ -62,7 +62,7 @@ const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수
   const clear = (s) => { const i = Math.round(C - 0.5), j = Math.round(s / T + C - 0.5); return (r.alpha[j * N + i] - 208) / 47; };
   check('강어귀 수면 · 바닥이 계단 없이 이어짐', () => {
     let m = 0;
-    for (let s = -900; s < 600; s += T) m = Math.max(m, Math.abs(at(r.after, 0, s + T) - at(r.after, 0, s)) / T);
+    for (const e of [-52.5, 0, 52.5]) for (let s = -900; s < -60; s += T) m = Math.max(m, Math.abs(at(r.after, e, s + T) - at(r.after, e, s)) / T);   // 가운데와 물가 칸
     assert(m < 0.06, `기울기 ${(m * 100).toFixed(1)}%`);
     return `가장 가파른 곳 ${(m * 100).toFixed(1)}%`;
   });
