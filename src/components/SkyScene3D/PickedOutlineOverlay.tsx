@@ -18,6 +18,8 @@ export interface PickedOutlineCam {
   fov: number;
   /** 실시간 카메라 눈 해발(m). 생략 시 picked.eyeElevM 사용 */
   eyeElevM?: number;
+  /** 카메라 setViewOffset 세로 오프셋 비율 (WebGL 해·달 정렬 시 사용) */
+  offsetYFrac?: number;
 }
 
 interface Props {
@@ -42,6 +44,7 @@ interface CamBasis {
   aspect: number;
   width: number;
   height: number;
+  offsetYFrac: number;
 }
 
 function buildBasis(cam: PickedOutlineCam, width: number, height: number): CamBasis {
@@ -58,7 +61,7 @@ function buildBasis(cam: PickedOutlineCam, width: number, height: number): CamBa
   const upZ = rightX * fwdY;
   const aspect = Math.max(1, width) / Math.max(1, height);
   const tanY = Math.tan(Math.max(1, Math.min(140, cam.fov)) * 0.5 * DEG2RAD);
-  return { fwdX, fwdY, fwdZ, rightX, rightZ, upX, upY, upZ, tanY, aspect, width, height };
+  return { fwdX, fwdY, fwdZ, rightX, rightZ, upX, upY, upZ, tanY, aspect, width, height, offsetYFrac: cam.offsetYFrac ?? 0 };
 }
 
 function projectDir(dx: number, dy: number, dz: number, b: CamBasis): ScreenPt | null {
@@ -69,7 +72,7 @@ function projectDir(dx: number, dy: number, dz: number, b: CamBasis): ScreenPt |
   if (cx < -2.6 || cx > 2.6 || cy < -2.6 || cy > 2.6) return null;
   return {
     x: (cx * 0.5 + 0.5) * b.width,
-    y: (0.5 - cy * 0.5) * b.height,
+    y: (0.5 - cy * 0.5 - b.offsetYFrac) * b.height,
   };
 }
 
@@ -242,7 +245,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
 
   const basis = useMemo(
     () => (picked && width > 0 && height > 0 ? buildBasis(cam, width, height) : null),
-    [picked, width, height, cam.az, cam.el, cam.fov],
+    [picked, width, height, cam.az, cam.el, cam.fov, cam.offsetYFrac],
   );
 
   const liveEyeElevM = cam.eyeElevM ?? picked?.eyeElevM ?? 0;

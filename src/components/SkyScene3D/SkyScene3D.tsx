@@ -146,7 +146,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             az: cameraAzimuth,
             el: cameraElevation,
             fov: cameraFov,
-            eyeElevM: (c6.savedGroundElevRef?.current ?? (pickedTarget.eyeElevM - 1.6)) + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+            eyeElevM: c6.groundYRef.current + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+            offsetYFrac: c6.viewCenterOffsetYFracRef?.current ?? 0,
           }}
           tone="selected"
         />
@@ -160,7 +161,8 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
             az: cameraAzimuth,
             el: cameraElevation,
             fov: cameraFov,
-            eyeElevM: (c6.savedGroundElevRef?.current ?? (previewTarget.eyeElevM - 1.6)) + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+            eyeElevM: c6.groundYRef.current + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
+            offsetYFrac: c6.viewCenterOffsetYFracRef?.current ?? 0,
           }}
           tone="preview"
         />
