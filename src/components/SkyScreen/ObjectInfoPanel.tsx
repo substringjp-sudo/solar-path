@@ -65,9 +65,9 @@ export const ObjectInfoPanel: React.FC<Props> = ({
   sidePanel = false,
   onClear,
 }) => {
-  const [expanded, setExpanded] = useState(Boolean(sidePanel));
+  const [expanded, setExpanded] = useState(true);
   useEffect(() => {
-    setExpanded(Boolean(sidePanel));
+    setExpanded(true);
   }, [target.latitude, target.longitude, target.kind, sidePanel]);
 
   const sunSep = angularSeparationDeg(target.azDeg, target.elDeg, sun.azDeg, sun.altDeg);

@@ -52,6 +52,7 @@ export function syncVolMotionAndAscent(
     fov: number;
     dtSec: number;
     isAscending: boolean;
+    isEyeMoving?: boolean;
     isLowSpec: boolean;
     userMaxRes: number;
     isInteracting?: boolean;
@@ -63,7 +64,7 @@ export function syncVolMotionAndAscent(
   },
 ): boolean {
   const {
-    az, el, fov, dtSec, isAscending, isLowSpec, userMaxRes,
+    az, el, fov, dtSec, isAscending, isEyeMoving = false, isLowSpec, userMaxRes,
     isInteracting = false, isSettled = false, autoRes = true, cloudCover = 1, gov = null,
     surfaceScale = 1,
   } = opts;
@@ -108,13 +109,15 @@ export function syncVolMotionAndAscent(
     return resChanged;
   }
 
-  // 1) 우주 상승 중 해상도 캡(#1) — 최우선
-  if (isAscending) {
+  // 1) 우주 상승 · 모바일 지상/비행 이동 중 임시 해상도 캡 — 멈추면 원래 해상도로 복원
+  const mobileEyeMoveCap = isEyeMoving && Platform.OS !== 'web';
+  if (isAscending || mobileEyeMoveCap) {
     state.promotedRes = null;
     if (state.savedAscentRes === null) {
       state.savedAscentRes = gov ? gov.scale : curScreenScale();
     }
-    const capped = Math.min(state.savedAscentRes, Platform.OS === 'web' ? 0.75 : 0.3);
+    const capTarget = isAscending ? (Platform.OS === 'web' ? 0.75 : 0.3) : 0.32;
+    const capped = Math.min(state.savedAscentRes, capTarget);
     if (curScreenScale() > capped + 1e-3) setRes(capped);
     return resChanged;
   }

@@ -18,7 +18,7 @@ import { P_FOV_END, cameraPoseForProgress } from '../../utils/navigation/zoomCon
 import type { GK1 } from './skyScene3DGlSetup';
 
 export function glStage1(k: GK1) {
-  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundYRef, eyeGroundElevRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
+  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundYRef, eyeGroundElevRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, eyeMovingRef, gst } = k;
 
 
     // Render loop
@@ -263,6 +263,7 @@ export function glStage1(k: GK1) {
         if (farVisible) {
           const farInteracting =
             isSlidingRef.current ||
+            eyeMovingRef.current ||
             volInteractingRef.current ||
             performance.now() < trackingActiveUntilRef.current;
           farHorizonFieldRef.current.notifyCamera(effectiveAz, camera.fov, camera.aspect, farInteracting);
@@ -272,6 +273,7 @@ export function glStage1(k: GK1) {
         const bc = bldCenterRef.current;
         const bldFresh = buildingLoadedKeyRef.current !== null || buildingFieldRef.current.hasGeometry();
         const bOff = curEye ? localOffsetM({ latitude: bc.lat, longitude: bc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
+        buildingFieldRef.current.setMoving?.(eyeMovingRef.current);
         buildingFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
         buildingFieldRef.current.setEyeOffset(bOff.eastM, -bOff.northM); buildingFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
         const bldInRange = Math.hypot(bOff.eastM, bOff.northM) < 2500;
@@ -294,7 +296,7 @@ export function glStage1(k: GK1) {
         }
         if (!volDrewRef.current) { seaPlaneRef.current.distMesh.visible = false; seaPlaneRef.current.litMesh.visible = false; }
       }
-      const fastShadow = isSlidingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
+      const fastShadow = isSlidingRef.current || eyeMovingRef.current || volInteractingRef.current || performance.now() < trackingActiveUntilRef.current;
       const bakeMs = bakeTerrainFrame(rendererRef.current, terrainFieldRef.current, buildingFieldRef.current, fastShadow) ?? 0;
       return { altitudeM, effectiveAz, effectiveElev, bakeMs };
     };

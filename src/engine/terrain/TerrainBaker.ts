@@ -188,7 +188,8 @@ export function createTerrainBaker(
         const obs = u.uDemObs?.value as { x: number; y: number } | undefined;
         const qo = (x: number) => Math.round(x / 0.0025);
         ridgeKey = `${patchSerial}|${q(u.uSunAzRad.value)}|${u.uEyeHeightM.value}|${obs ? `${qo(obs.x)},${qo(obs.y)}` : ''}`;
-        needRidge = ridgeKey !== bakedRidgeKey;
+        // 이동·드래그 중(skipShadeBake)에는 이미 구워진 릿지 섀도우가 있으면 15m 단위 GPU 재베이크를 건너뛰고 정지 직후 갱신
+        needRidge = ridgeKey !== bakedRidgeKey && !(skipShadeBake && u.uSunShadowValid.value > 0.5);
       }
       shadeKey = u.uDemValid?.value > 0.5 && anyDirectShadow
         ? `${patchSerial}|${u.uShadow.value > 0.5 ? 1 : 0}|${sunActive ? qs(u.uSunAzRad.value) : 'n'}|${moonActive ? qs(u.uMoonAzRad.value) : 'n'}`

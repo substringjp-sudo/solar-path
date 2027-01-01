@@ -7,6 +7,7 @@ import { perfAction } from '../../utils/perf/appPerf';
 import { Platform, StyleSheet, View, Text, Image, Dimensions } from 'react-native';
 import { Play, Square } from '../ui/icons';
 import { SkySceneHost } from '../SkyScene3D/SkySceneHost';
+import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
 
@@ -64,10 +65,26 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           }
           toyboxMode={expertMode && !ascended && !isCameraOverlayActive ? toyboxMode : null}
           pickEnabled={expertMode && !isCameraOverlayActive}
-          onPickTarget={(t) => { pendingSceneTargetRef.current = null; setPicked(t); }}
+          onPickTarget={(t) => { pendingSceneTargetRef.current = null; k.setPickedDetailOpen(false); setPicked(t); }}
           onContextMenuPick={Platform.OS === 'web' && !isCameraOverlayActive ? (info) => setWebContextMenu(info) : undefined}
           pickedTarget={picked}
           previewTarget={Platform.OS === 'web' && !isCameraOverlayActive && !ascended ? (k.webContextMenu?.target ?? null) : null}
+          pickQuickActions={
+            Platform.OS !== 'web' && picked && !k.pickedDetailOpen && !isCameraOverlayActive && !ascended
+              ? {
+                  moveLabel: L3(k.language, '이동하기', 'Move here', 'ここへ移動'),
+                  detailLabel: L3(k.language, '상세보기', 'Details', '詳細'),
+                  onMove: () => {
+                    const pt = targetPointOf(picked);
+                    if (pt) {
+                      k.setPickedDetailOpen(false);
+                      k.glide.start({ latitude: pt.latitude, longitude: pt.longitude });
+                    }
+                  },
+                  onDetail: () => k.setPickedDetailOpen(true),
+                }
+              : null
+          }
           trackingTarget={trackingTarget}
           onSelectTrackingTarget={setTrackingTarget}
           fullScreen={true}

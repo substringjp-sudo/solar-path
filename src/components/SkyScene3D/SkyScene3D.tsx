@@ -79,6 +79,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     onContextMenuPick,
     pickedTarget = null,
     previewTarget = null,
+    pickQuickActions = null,
   },
   ref
 ) => {
@@ -172,6 +173,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           height={outlineH}
           cam={outlineCam}
           tone="selected"
+          quickActions={pickQuickActions && !c6.eyeMovingRef.current ? { ...pickQuickActions, topInset, bottomInset } : null}
         />
       )}
       {previewTarget && zoomProgressState <= P_FOV_END + 0.05 && (
@@ -192,20 +194,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
         const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
 
         return celestialLabels.map(lbl => {
-          if (lbl.id === 'pick') {
-            if (!pickedTarget) return null;
-            return (
-              <TouchableOpacity
-                key="pick"
-                activeOpacity={0.75}
-                hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
-                onPress={() => onPickTarget?.(null)}
-                style={[styles.pickRing, { left: lbl.x - 15, top: lbl.y - 15 }]}
-              >
-                <View style={styles.pickDot} />
-              </TouchableOpacity>
-            );
-          }
+          if (lbl.id === 'pick') return null;
           const isTrackingThis = trackingTarget === lbl.id;
           const rawX = Math.max(8, Math.min(sceneW - LBL_W - 8, lbl.x - 18));
           const preferredY = lbl.y >= 46 ? lbl.y - 34 : lbl.y + 18;

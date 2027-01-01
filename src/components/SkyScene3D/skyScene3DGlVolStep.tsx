@@ -32,6 +32,7 @@ export function glStage3(k: GK3) {
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
   let lastVolScrubbing = false;
   let lastSlidingMissKey = '';
+  let mobileEyeMoveVolSkip = 0;
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -425,7 +426,7 @@ export function glStage3(k: GK3) {
           const qSunStep = Platform.OS === 'web' ? (isSlidingNow ? 4 : 20) : (isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20));
           const lightDirKey = lightDirKeyOf(sunAltRef.current, sunAzRef.current, qSunStep, terrainFieldRef.current, buildingFieldRef.current);
           const terrainPassKey = terrainPassKeyOf({ viewKey, lightDirKey, terrain: terrainFieldRef.current, building: buildingFieldRef.current, urbanSerial: urbanSerialRef.current, demSerial: demSerialRef.current });
-          composerNow.setTerrainScale?.(1.0);
+          composerNow.setTerrainScale?.(Platform.OS !== 'web' && eyeMovingRef.current ? 0.65 : 1.0);
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
@@ -449,13 +450,22 @@ export function glStage3(k: GK3) {
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
           vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? (Platform.OS === 'web' ? 0 : 1)));
           vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
-          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 6); }
+          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isEyeMoving: eyeMovingRef.current, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 6); }
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
           const cachedVolTex = (longExpSkipVolRef.current || ((k.gst.precipitationField?.isActive() || k.gst.toyboxField?.isActive()) && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
-          volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
+          // 모바일 지상/비행 이동 중에는 볼륨 구름 레이마칭을 3프레임마다 1회만 수행하고 중간 2프레임은 직전 구름 텍스처를 재사용해 GPU 큐 밀림 방지
+          const reuseVolDuringMove =
+            Platform.OS !== 'web' &&
+            eyeMovingRef.current &&
+            !cachedVolTex &&
+            !!lastOutTex &&
+            !syncDecision.shouldCallSetDate &&
+            (++mobileEyeMoveVolSkip % 3 !== 0);
+          if (!eyeMovingRef.current) mobileEyeMoveVolSkip = 0;
+          volTex = cachedVolTex ?? (reuseVolDuringMove ? lastOutTex : vol.renderToTexture(dtSec));
           if (vol.cloudsWaiting?.() || vol.surfaceWaiting?.()) volSettleRef.current = Math.max(volSettleRef.current, 6);   // 표면 · 구름이 얹힌 뒤 정착 · 다듬기까지 이어지게
           if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;

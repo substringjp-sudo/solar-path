@@ -28,6 +28,8 @@ export function useSky3D1(c: C1) {
   const reaimPickedTarget = () => {
     const pk = pickedTargetRef.current;
     if (!pk) { pickedViewRef.current = null; return; }
+    // 이동 중에는 현재 카메라 시선 방향을 유지(억지로 선택 객체 쪽으로 회전시키지 않음)
+    if (eyeMovingRef.current) return;
     const pt = targetPointOf(pk);
     if (!pt) return;
     const f = groundFrame();
@@ -42,8 +44,11 @@ export function useSky3D1(c: C1) {
     pickedViewRef.current = { azDeg: tp.azDeg, elDeg: nextEl };
     cameraAzRef.current = tp.azDeg;
     cameraElevRef.current = nextEl;
-    setCameraAzimuth(tp.azDeg);
-    setCameraElevation(nextEl);
+    // 이동(glide/조이스틱) 중에는 매 프레임 React setState 리렌더를 막고, 정지 시에만 동기화
+    if (!eyeMovingRef.current) {
+      setCameraAzimuth(tp.azDeg);
+      setCameraElevation(nextEl);
+    }
   };
   /**
    * 지형 · 바다 · 건물의 `uDemObs`(와 받아 둔 패치의 `observerU/V`)를 눈의 현재 자리로 맞춥니다. 받아 둔 블록 안에서는 가벼운 일이라 프레임마다 불러도 됩니다.
@@ -69,6 +74,7 @@ export function useSky3D1(c: C1) {
     terrainFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     seaPlaneRef.current?.setObserver(e.latitude, e.longitude);
     seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
+    buildingFieldRef.current?.setMoving?.(eyeMovingRef.current);
     buildingFieldRef.current?.setObserver(e.latitude, e.longitude); buildingFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     const bc = bldCenterRef.current;
     const bOff = localOffsetM({ latitude: bc.lat, longitude: bc.lng }, e.latitude, e.longitude);
@@ -244,6 +250,8 @@ export function useSky3D1(c: C1) {
       eyeRef.current = null;
       eyeMovingRef.current = false;
       applyEye();
+      setCameraAzimuth(cameraAzRef.current);
+      setCameraElevation(cameraElevRef.current);
     },
     getEyeState: (): EyeState => {
       const pick = (u: Record<string, { value: unknown }> | undefined, k: string): [number, number] | null => {

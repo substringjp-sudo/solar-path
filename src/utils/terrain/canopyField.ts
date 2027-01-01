@@ -29,23 +29,48 @@ const hash = (x: number, y: number, k: number): number => {
 const isConiferTag = (t: number): boolean => (t * 7.31 + 0.13) % 1 > 0.64;
 
 let crown: Promise<Uint8Array> | null = null;
-/** RGBA: R 갓 높이(0..1) · G 나무마다 다른 값 · B 잎 뭉치 결 · A 255. 가장자리가 이어짐. */
+/** RGBA: R 갓 높이(0..1) · G 나무마다 다른 값 · B 잎 뭉치 결 · A 겨울 가지 골격 밀도(침엽 255, 활엽 줄기·주가지). 가장자리가 이어짐. */
 export function crownTile(): Promise<Uint8Array> {
   return (crown ??= bakeCrown());
 }
 async function bakeCrown(): Promise<Uint8Array> {
   const N = CROWN_TILE_SIZE, px = N / CROWN_TILE_M;
   const n = Math.round(CROWN_TILE_M / CROWN_SPACING_M);
-  const h = new Float32Array(N * N), id = new Uint8Array(N * N);
+  const h = new Float32Array(N * N), id = new Uint8Array(N * N), br = new Float32Array(N * N);
   // 둥근 갓 하나: 꼭대기 top, 반지름 r(칸). 옆면은 타원이라 가장자리에서 가파르게 떨어짐.
-  const dome = (cx: number, cy: number, r: number, top: number, drop: number, tag: number): void => {
+  const dome = (cx: number, cy: number, r: number, top: number, drop: number, tag: number, core = false): void => {
     for (let y = Math.ceil(cy - r); y <= cy + r; y++) {
       const row = (((y % N) + N) % N) * N;
       for (let x = Math.ceil(cx - r); x <= cx + r; x++) {
         const q = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (r * r);
         if (q >= 1) continue;
         const v = top - drop * (1 - Math.sqrt(1 - q)), o = row + (((x % N) + N) % N);
-        if (v > h[o]) { h[o] = v; id[o] = tag; }
+        if (v > h[o]) {
+          h[o] = v;
+          id[o] = tag;
+          // 활엽수 중심 줄기 기둥은 굵게, 외곽 잎 자리는 듬성한 잔가지 배경만 남김
+          br[o] = core ? Math.max(0.14, 1.0 - Math.sqrt(q) * 2.1) : 0.16;
+        }
+      }
+    }
+  };
+  // 활엽수 주가지 선분: (x0,y0)→(x1,y1)을 따라 굵기가 가늘어지는 가지 골격을 A 채널에 기록
+  const limb = (x0: number, y0: number, x1: number, y1: number, w0: number, w1: number): void => {
+    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+    const steps = Math.max(2, Math.ceil(len * 1.4));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps, sx = x0 + dx * t, sy = y0 + dy * t;
+      const w = w0 + (w1 - w0) * t, str = 0.88 - 0.36 * t;
+      const r = Math.ceil(w + 0.5);
+      for (let oy = -r; oy <= r; oy++) {
+        const row = ((((Math.round(sy) + oy) % N) + N) % N) * N;
+        for (let ox = -r; ox <= r; ox++) {
+          const d = Math.hypot(ox, oy);
+          if (d > w + 0.5) continue;
+          const v = str * (1 - d / (w + 0.8));
+          const o = row + ((((Math.round(sx) + ox) % N) + N) % N);
+          if (v > br[o]) br[o] = v;
+        }
       }
     }
   };
@@ -56,7 +81,7 @@ async function bakeCrown(): Promise<Uint8Array> {
         const q = Math.hypot(x - cx, y - cy) / r;
         if (q >= 1) continue;
         const v = top - drop * Math.pow(q, 1.25), o = row + (((x % N) + N) % N);
-        if (v > h[o]) { h[o] = v; id[o] = tag; }
+        if (v > h[o]) { h[o] = v; id[o] = tag; br[o] = 1.0; }
       }
     }
   };
@@ -70,11 +95,13 @@ async function bakeCrown(): Promise<Uint8Array> {
       const top = layer ? 0.60 + 0.38 * size : 0.34 + 0.26 * size;
       const r = (layer ? 3.2 + 3.0 * size : 2.4 + 1.4 * size) * px;
       if (isConiferTag(tag / 255)) { cone(cx, cy, r * 0.8, Math.min(1, top + 0.05), top * 0.75, tag); continue; }
-      dome(cx, cy, r * 0.86, top, top * 0.62, tag);
-      // 큰 가지 뭉치로 갓을 울퉁불퉁하게
+      dome(cx, cy, r * 0.86, top, top * 0.62, tag, true);
+      // 큰 가지 뭉치로 갓을 울퉁불퉁하게 + 같은 방향으로 겨울 주가지 골격 기록
       for (let k = 0; k < 7; k++) {
         const a = (k + hash(i, j, s + 10 + k)) * 0.8976, q = r * (0.45 + 0.35 * hash(i, j, s + 20 + k));
-        dome(cx + Math.cos(a) * q, cy + Math.sin(a) * q, r * (0.30 + 0.18 * hash(i, j, s + 30 + k)), top - 0.03 - 0.22 * hash(i, j, s + 40 + k), 0.24, tag);
+        const bx = cx + Math.cos(a) * q, by = cy + Math.sin(a) * q;
+        dome(bx, by, r * (0.30 + 0.18 * hash(i, j, s + 30 + k)), top - 0.03 - 0.22 * hash(i, j, s + 40 + k), 0.24, tag, false);
+        limb(cx, cy, cx + Math.cos(a) * (q * 1.15), cy + Math.sin(a) * (q * 1.15), Math.max(1.0, r * 0.14), 0.55);
       }
     } });
   }
@@ -90,7 +117,7 @@ async function bakeCrown(): Promise<Uint8Array> {
     out[o * 4] = Math.max(0, Math.min(255, Math.round((h[o] + (h[o] > 0.1 ? (l - 0.5) * 0.13 : 0)) * 255)));
     out[o * 4 + 1] = id[o];
     out[o * 4 + 2] = Math.round(l * 255);
-    out[o * 4 + 3] = 255;
+    out[o * 4 + 3] = Math.max(0, Math.min(255, Math.round(br[o] * 255)));
   } });
   return out;
 }

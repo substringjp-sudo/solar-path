@@ -65,7 +65,6 @@ uniform vec4  uBiomeParams;
 varying vec2 vGround;
 varying vec3 vP;
 varying vec2 vShell;   // x 들어 올린 높이 · y 그 자리 나무 키
-varying vec4 vAhead;   // 시선 쪽으로 20 · 50 · 110 · 240 m 앞의 땅 높이 − 여기 땅 높이
 varying vec3 vSlopeElev;   // xy 땅 기울기(동 · 남) · z 고도
 
 float cs_fineWeight(vec2 g) {
@@ -91,13 +90,12 @@ void main() {
   float cover = cs_cover(g);
   cover = max(cover, max(max(cs_cover(g + vec2(reach, 0.0)), cs_cover(g - vec2(reach, 0.0))), max(cs_cover(g + vec2(0.0, reach)), cs_cover(g - vec2(0.0, reach)))));
   if (cover < 0.12 || d > ${f(CANOPY_FAR_M)}) {   // 숲이 아니면 땅 높이만(껍질이 땅에 붙어 화소에서 버려짐)
-    vShell = vec2(0.0); vAhead = vec4(0.0); vGround = g; vSlopeElev = vec3(0.0);
+    vShell = vec2(0.0); vGround = g; vSlopeElev = vec3(0.0);
   }
   float h = cs_elev(g);
   float e = max(10.0, d * 0.02);
   vec2 dir = g / d, side = vec2(-dir.y, dir.x);
-  vec4 ahead = vec4(cs_elev(g + dir * 20.0), cs_elev(g + dir * 50.0), cs_elev(g + dir * 110.0), cs_elev(g + dir * 240.0)) - h;
-  float sR = (h + ahead.x - cs_elev(g - dir * 20.0)) / 40.0, sS = (cs_elev(g + side * e) - cs_elev(g - side * e)) / (2.0 * e);
+  float sR = (cs_elev(g + dir * 20.0) - cs_elev(g - dir * 20.0)) / 40.0, sS = (cs_elev(g + side * e) - cs_elev(g - side * e)) / (2.0 * e);
   vec2 grad = dir * sR + side * sS;
 
   // 나무 키: 온대 숲 16 m, 기후 · 수목한계선에 따라. 바위 절벽과 물가 모래에는 없음.
@@ -114,7 +112,6 @@ void main() {
 
   vGround = g;
   vShell = vec2(lift, tall);
-  vAhead = ahead;
   vSlopeElev = vec3(grad, h);
   vP = gp_project(g, h + lift, eyeElevM, position.y);
   gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(vP, 1.0));
@@ -137,6 +134,8 @@ ${AMB_TILE_GLSL}
 ${TERRAIN_SKY_DIR_GLSL}
 #endif
 ${TERRAIN_NOISE_GLSL}
+${demGlsl('dem', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
+${demGlsl('demFar', { sea: false, bicubic: false, despike: false, shore: false, extended: false })}
 ${COVER_GLSL}
 ${FOREST_PALETTE_GLSL}
 uniform sampler2D uCrownTex;
@@ -144,10 +143,8 @@ uniform mat4  projectionMatrix;
 uniform float uCanopyPixRad;
 uniform vec2  uNoiseEyeOffset;
 uniform float uDepthOnly;
-uniform float uDemValid;
-uniform vec2  uDemObs;
-uniform float uDemSpanM;
-uniform float uDemBlock;
+uniform float uObsElevM;
+uniform float uBlendInner;
 uniform vec3  uSurfaceIrr;
 uniform vec3  uSunRadiance;
 uniform float uSunAzRad;
@@ -177,26 +174,74 @@ uniform float uSurfaceWeatherValid;
 varying vec2 vGround;
 varying vec3 vP;
 varying vec2 vShell;
-varying vec4 vAhead;
 varying vec3 vSlopeElev;
 
 float gLod, gLeaf;   // gLeaf = 가까운 나무에만 잎 뭉치 결(0..1)
 float gRay;
-/** 시선이 u 만큼 더 갔을 때 땅 위 높이(m) */
-float cs_over(float u) {
-  float t = u < 20.0 ? vAhead.x * (u / 20.0) : u < 50.0 ? mix(vAhead.x, vAhead.y, (u - 20.0) / 30.0)
-          : u < 110.0 ? mix(vAhead.y, vAhead.z, (u - 50.0) / 60.0) : mix(vAhead.z, vAhead.w, (u - 110.0) / 130.0);
-  return vShell.x + gRay * u - t;
+float gRayY0;
+vec2  gDirE;
+float gH0, gH20, gH50, gH110, gH240;
+bool  gHas20, gHas50, gHas110, gHas240;   // 필요한 거리 구간만 지연 조회(대부분 화소는 20 m 안에서 끝남)
+
+float cs_fineWeightF(vec2 g) {
+  float valid = (uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5) ? 1.0 : 0.0;
+  float rp = dem_probeRadiusM();
+  return valid * (1.0 - smoothstep(rp * uBlendInner, rp * 0.98, length(g)));
 }
-/** x = 나무갓 높이(m, 숲이 아니면 0), y = 나무마다 다른 값 */
-vec2 cs_crown(vec2 g) {
+float cs_elevF(vec2 g) {
+  bool hasFine = uDemValid > 0.5 && dem_inside(vec2(0.0)) > 0.5;
+  bool hasFar = uDemFarValid > 0.5 && demFar_inside(vec2(0.0)) > 0.5;
+  if (!hasFine && !hasFar) return uObsElevM;
+  float w = hasFine ? (hasFar ? cs_fineWeightF(g) : 1.0) : 0.0;
+  float a = 0.0, b = 0.0;
+  if (w > 0.001) a = dem_elevation(dem_uv(dem_inside(g) > 0.5 ? g : dem_clampGround(g)));
+  if (w < 0.999) b = demFar_elevation(demFar_uv(demFar_inside(g) > 0.5 ? g : demFar_clampGround(g)));
+  return mix(b, a, w);
+}
+/** 시선이 u 만큼 더 갔을 때 실제 DEM 기준 땅 위 높이(m) — 능선 삼각형 보간 오차 제거 */
+float cs_over(float u) {
+  float h;
+  if (u <= 0.001) {
+    h = gH0;
+  } else if (u < 20.0) {
+    if (!gHas20) { gH20 = cs_elevF(vGround + gDirE * 20.0); gHas20 = true; }
+    h = mix(gH0, gH20, u / 20.0);
+  } else if (u < 50.0) {
+    if (!gHas20) { gH20 = cs_elevF(vGround + gDirE * 20.0); gHas20 = true; }
+    if (!gHas50) { gH50 = cs_elevF(vGround + gDirE * 50.0); gHas50 = true; }
+    h = mix(gH20, gH50, (u - 20.0) / 30.0);
+  } else if (u < 110.0) {
+    if (!gHas50) { gH50 = cs_elevF(vGround + gDirE * 50.0); gHas50 = true; }
+    if (!gHas110) { gH110 = cs_elevF(vGround + gDirE * 110.0); gHas110 = true; }
+    h = mix(gH50, gH110, (u - 50.0) / 60.0);
+  } else {
+    if (!gHas110) { gH110 = cs_elevF(vGround + gDirE * 110.0); gHas110 = true; }
+    if (!gHas240) { gH240 = cs_elevF(vGround + gDirE * 240.0); gHas240 = true; }
+    h = mix(gH110, gH240, min((u - 110.0) / 130.0, 1.5));
+  }
+  return gRayY0 + gRay * u - h;
+}
+/** x = 나무갓 높이(m, 숲이 아니면 0), y = 나무마다 다른 값, z = 겨울 가지 골격 밀도 */
+vec3 cs_crown(vec2 g) {
   vec2 w = g + uNoiseEyeOffset;
   vec4 t = textureLod(uCrownTex, w / ${f(CROWN_TILE_M)}, gLod);
   // 숲 가장자리는 나무 한 그루씩 통째로 빠짐
   float on = smoothstep(-0.05, 0.05, cs_cover(g) - 0.20 - 0.28 * t.g);
   float h = t.r * vShell.y;
   if (gLeaf > 0.01) h += (textureLod(uCrownTex, (TN_ROT * w) / 74.0, max(0.0, gLod + 1.8)).b - 0.5) * 2.2 * gLeaf * smoothstep(0.15, 0.4, t.r);
-  return vec2(h * on, t.g);
+  return vec3(h * on, t.g, t.a);
+}
+/** 겨울 낙엽수 가지 통과 판정: 가지 골격(c.z) + 3D 잔가지 결에 걸릴 때만 hit */
+bool cs_twigHit(vec2 g, float y, vec3 c, float bare, float bareFade) {
+  float bf = bare * bareFade;
+  if (bf < 0.05) return true;
+  float hEff = c.x * mix(1.0, 0.88, bare);
+  if (y > hEff) return false;
+  vec2 w = g + uNoiseEyeOffset;
+  float rel = clamp(y / max(hEff, 0.5), 0.0, 1.0);
+  float tw = textureLod(uCrownTex, vec2(w.x + y * 0.65, w.y - y * 0.55) / 28.0, max(0.0, gLod + 1.2)).b;
+  float density = c.z * (0.68 + 0.58 * tw) + 0.22 * tw - 0.26 * rel;
+  return density >= mix(0.0, 0.60, bf);
 }
 
 void main() {
@@ -206,29 +251,48 @@ void main() {
   vec3  dir = normalize(vP);
   float flat_ = max(length(dir.xz), 1e-4);
   vec2  e = dir.xz / flat_;
+  gDirE = e;
   gRay = dir.y / flat_ + d / ${EARTH_RADIUS_EFFECTIVE_M_GLSL};
+  gRayY0 = vSlopeElev.z + vShell.x;
+  gH0 = cs_elevF(vGround);
+  gHas20 = false; gHas50 = false; gHas110 = false; gHas240 = false;
   float pix = max(0.05, d * uCanopyPixRad / flat_);
   gLod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
 
   gLeaf = 1.0 - smoothstep(0.18, 0.55, pix);
+  // 먼 거리에서 화소보다 가는 잔가지가 반짝이지 않게 통과 강도를 부드럽게 감쇠
+  float bareFade = mix(1.0, 0.35, smoothstep(0.4, 1.6, pix));
 
   // 껍질 안으로 걷기: 갓 위로 뜬 높이만큼 크게, 닿을 듯하면 잘게
-  float u = 0.0, prev = 0.0, y = vShell.x;
-  float lip = 1.0 / (abs(gRay - vAhead.x / 20.0) + 1.1), minStep = max(0.45, pix * 0.7), maxStep = 6.0 + pix * 2.0;
+  float u = 0.0, prev = 0.0, y = gRayY0 - gH0;
+  float lip = 1.0 / (abs(gRay - dot(vSlopeElev.xy, e)) + 1.1), minStep = max(0.45, pix * 0.7), maxStep = 6.0 + pix * 2.0;
   bool hit = false;
-  vec2 c = vec2(0.0);
+  bool hitGround = false;
+  bool seenForest = cs_cover(vGround) >= 0.20;
+  vec3 c = vec3(0.0);
+  float lastBare = 0.0;
   for (int i = 0; i < CANOPY_STEPS; i++) {
     float was = y;
     y = cs_over(u);
-    if (y <= 0.05) { hit = true; break; }
-    if (y > tall && y > was) discard;   // 갓 위로 빠져나감
-    c = cs_crown(vGround + e * u);
-    if (y <= c.x) { hit = true; break; }
+    if (y <= 0.05) { hit = true; hitGround = true; break; }
+    // 숲 바깥 경계 삼각형에서 안쪽 숲까지 닿기 전에 조기 버림되는 것을 방지
+    if (y > tall && y > was && (seenForest || u > 24.0)) discard;   // 갓 위로 빠져나감
+    vec2 pg = vGround + e * u;
+    c = cs_crown(pg);
+    if (c.x > 0.01) seenForest = true;
+    if (y <= c.x) {
+      float bare = forestBareFactor(pg + uNoiseEyeOffset, vSlopeElev.z, c.y, uSeasonPhase, uTemperateFactor, uBiomeParams);
+      lastBare = bare;
+      if (cs_twigHit(pg, y, c, bare, bareFade)) { hit = true; break; }
+      prev = u;
+      u += max(minStep * 1.35, 1.0);
+      continue;
+    }
     prev = u;
     u += clamp((y - c.x) * lip, minStep * (1.0 + 0.16 * float(i)), maxStep * (1.0 + 0.10 * float(i)));
   }
   if (!hit && y > tall * 0.72) discard;   // 갓 끝을 스치기만 함. 그보다 낮으면 숲 속이라 그 자리를 칠함
-  if (hit && u > prev) {
+  if (hit && !hitGround && u > prev && lastBare * bareFade < 0.05) {
     float a = prev, b = u;
     for (int i = 0; i < 4; i++) {
       float m = 0.5 * (a + b);
@@ -241,6 +305,9 @@ void main() {
   y = cs_over(u);
   c = cs_crown(g);
   if (y <= 0.3 && cs_cover(g) < 0.20) discard;   // 숲 밖 맨땅에 닿음 — 아래 지형이 그림
+  float hitBare = forestBareFactor(g + uNoiseEyeOffset, vSlopeElev.z, c.y, uSeasonPhase, uTemperateFactor, uBiomeParams);
+  // 겨울 낙엽수 가지 틈을 뚫고 산바닥까지 내려온 화소는 아래 지형(낙엽 · 적설)을 그대로 노출
+  if (hitGround && hitBare * bareFade > 0.32) discard;
 
   float dHit = d + u;
   float rHit = ${f(RADIUS_NEAR)} + ${f(RADIUS_FAR - RADIUS_NEAR)} * clamp(log(max(dHit, ${f(RADIUS_REF_NEAR_M)}) / ${f(RADIUS_REF_NEAR_M)}) / ${f(Math.log(RADIUS_REF_FAR_M / RADIUS_REF_NEAR_M), 6)}, 0.0, 1.0);
@@ -253,18 +320,19 @@ void main() {
 #ifndef TERRAIN_LIT_OUT
   if (uDepthOnly > 0.5) { gl_FragColor = vec4(0.0); return; }
 #endif
-  // 갓 면의 방향
+  // 갓 면의 방향 (겨울 낙엽수는 둥근 돔 음영을 낮춰 앙상한 가지 결로 전환)
   float q = max(mix(0.6, 0.3, gLeaf), pix);
   float hE = cs_crown(g + vec2(q, 0.0)).x - cs_crown(g - vec2(q, 0.0)).x;
   float hS = cs_crown(g + vec2(0.0, q)).x - cs_crown(g - vec2(0.0, q)).x;
-  vec2 crownG = clamp(vec2(hE, hS) / (2.0 * q), -2.4, 2.4);
+  vec2 crownG = clamp(vec2(hE, hS) / (2.0 * q), -2.4, 2.4) * mix(1.0, 0.25, hitBare);
   vec3 n = normalize(vec3(-vSlopeElev.x - crownG.x, 1.0, -vSlopeElev.y - crownG.y));
   float rel = clamp(max(y, 0.0) / max(tall, 0.5), 0.0, 1.0);
   float open = mix(0.30, 1.0, smoothstep(0.12, 0.82, rel));   // 갓 사이 깊은 틈은 하늘이 덜 보임
+  open = mix(open, mix(0.58, 1.0, rel), hitBare * 0.80);
 
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad), sin(uMoonAltRad), -cos(uMoonAltRad) * cos(uMoonAzRad));
-  // 이웃 나무의 그림자: 해 쪽으로 네 걸음
+  // 이웃 나무의 그림자: 해 쪽으로 네 걸음 (겨울 낙엽수는 가지 사이로 빛이 통과)
   float self = 1.0;
   {
     vec3 L = uSunAltRad > -0.01 ? sun : moon;
@@ -276,6 +344,7 @@ void main() {
       s *= 1.9;
     }
   }
+  self = mix(self, 0.55 + 0.45 * self, hitBare * 0.65);
 
   vec2 dUv = (uDemObs + g / max(uDemSpanM, 1.0)) / max(uDemBlock, 1.0);
   bool inDem = uDemValid > 0.5 && dUv.x > 0.01 && dUv.x < 0.99 && dUv.y > 0.01 && dUv.y < 0.99;
@@ -296,11 +365,16 @@ void main() {
     float lf = textureLod(uCrownTex, vec2(wGround.x + y * 0.8, wGround.y - y * 0.6) / 41.0, max(0.0, gLod + 2.6)).b;
     alb *= mix(1.0, mix(0.62, 1.42, smoothstep(0.25, 0.75, lf)), gLeaf);
   }
+  if (hitBare > 0.05) {
+    // 굵은 줄기·주가지(어두운 수피) vs 가는 잔가지 끝(밝은 회갈색) 대비
+    float bark = mix(1.16, 0.72, smoothstep(0.25, 0.85, c.z));
+    alb *= mix(1.0, bark, hitBare * 0.75);
+  }
   alb *= mix(0.55, 1.12, smoothstep(0.1, 0.95, rel));
-  alb = mix(alb, vec3(0.44, 0.48, 0.55), clamp(snow * smoothstep(0.25, 0.85, n.y) * smoothstep(0.35, 0.8, rel), 0.0, 0.88));
+  alb = mix(alb, vec3(0.44, 0.48, 0.55), clamp(snow * smoothstep(0.25, 0.85, n.y) * smoothstep(0.35, 0.8, rel) * mix(1.0, 0.55, hitBare), 0.0, 0.88));
 
   vec3 toEye = -dir;
-  float phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(toEye, sun)));
+  float phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(toEye, sun))) + pow(max(0.0, dot(dir, sun)), 3.0) * 0.24 * hitBare;
   float ndlSun = max(0.0, dot(n, sun)), ndlMoon = max(0.0, dot(n, moon));
   vec3 lumW = vec3(0.2126, 0.7152, 0.0722);
   float moonLum = dot(uMoonRadiance, lumW);

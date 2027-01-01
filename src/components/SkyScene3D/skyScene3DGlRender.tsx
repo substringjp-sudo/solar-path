@@ -12,11 +12,13 @@ import { markCameraEvent } from '../../utils/perf/cameraPerfTrace';
 import { setMoonCloudAlpha } from '../../engine';
 import { type SceneComposerHandle } from '../../engine';
 import { P_FOV_END } from '../../utils/navigation/zoomContinuum';
+import { localOffsetM } from '../../utils/terrain/geoMove';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, cameraElevRef, cameraRollRef, viewCenterOffsetYFracRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, previewTargetRef, pickedViewRef, eyeGroundElevRef, setPickedOutlineCam, prevLabelsRef, setCelestialLabels, observerWeather, groundYRef, lastCityLightValRef, gst } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, cameraElevRef, cameraRollRef, viewCenterOffsetYFracRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, previewTargetRef, pickedViewRef, eyeGroundElevRef, setPickedOutlineCam, prevLabelsRef, setCelestialLabels, observerWeather, groundYRef, lastCityLightValRef, eyeMovingRef, eyeCoords, locationRef, gst } = k;
+  let lastOutlineSyncMs = 0;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
@@ -179,41 +181,54 @@ export function glStage4(k: GK4) {
       });
       const activeOutlineTarget = pickedTargetRef.current ?? previewTargetRef.current;
       if (activeOutlineTarget && zoomProgressRef.current <= P_FOV_END + 0.05 && remoteViewRef.current === null) {
-        const tu = terrainFieldRef.current?.material?.uniforms;
-        const liveAltM = Math.max(0.5, camera.position.y - groundYRef.current);
-        const gElev =
-          Number(tu?.uEyeGroundValid?.value ?? 0) > 0.5 && Number.isFinite(Number(tu?.uEyeGroundElevM?.value))
-            ? Number(tu!.uEyeGroundElevM.value)
-            : (eyeGroundElevRef.current != null && Number.isFinite(eyeGroundElevRef.current)
-                ? eyeGroundElevRef.current
-                : (simRef.current?.terrain?.observerElevation ?? (activeOutlineTarget.eyeElevM - liveAltM)));
-        const nextCam = {
-          az: cameraAzRef.current,
-          el: cameraElevRef.current,
-          fov: camera.fov,
-          eyeElevM: gElev + liveAltM,
-          offsetYFrac: viewCenterOffsetYFracRef.current,
-          rollDeg: cameraRollRef.current,
-          w: curVw,
-          h: curVh,
-        };
-        setPickedOutlineCam((prev) => {
-          if (
-            prev &&
-            Math.abs(prev.az - nextCam.az) < 0.02 &&
-            Math.abs(prev.el - nextCam.el) < 0.02 &&
-            Math.abs(prev.fov - nextCam.fov) < 0.02 &&
-            Math.abs((prev.eyeElevM ?? 0) - nextCam.eyeElevM) < 0.02 &&
-            Math.abs((prev.offsetYFrac ?? 0) - nextCam.offsetYFrac) < 0.0005 &&
-            Math.abs((prev.rollDeg ?? 0) - nextCam.rollDeg) < 0.02 &&
-            Math.abs(prev.w - nextCam.w) < 0.5 &&
-            Math.abs(prev.h - nextCam.h) < 0.5
-          ) {
-            return prev;
-          }
-          return nextCam;
-        });
+        const nowOutlineMs = performance.now();
+        // 눈 이동 중에는 react-native-svg 브리지 부하를 줄이기 위해 ~60ms 간격으로 스로틀
+        if (!eyeMovingRef.current || nowOutlineMs - lastOutlineSyncMs >= 60) {
+          lastOutlineSyncMs = nowOutlineMs;
+          const tu = terrainFieldRef.current?.material?.uniforms;
+          const liveAltM = Math.max(0.5, camera.position.y - groundYRef.current);
+          const gElev =
+            Number(tu?.uEyeGroundValid?.value ?? 0) > 0.5 && Number.isFinite(Number(tu?.uEyeGroundElevM?.value))
+              ? Number(tu!.uEyeGroundElevM.value)
+              : (eyeGroundElevRef.current != null && Number.isFinite(eyeGroundElevRef.current)
+                  ? eyeGroundElevRef.current
+                  : (simRef.current?.terrain?.observerElevation ?? (activeOutlineTarget.eyeElevM - liveAltM)));
+          const baseLoc = locationRef.current?.coords;
+          const curEyeLoc = eyeCoords();
+          const eyeOff = baseLoc && curEyeLoc ? localOffsetM(baseLoc, curEyeLoc.latitude, curEyeLoc.longitude) : { eastM: 0, northM: 0 };
+          const nextCam = {
+            az: cameraAzRef.current,
+            el: cameraElevRef.current,
+            fov: camera.fov,
+            eyeElevM: gElev + liveAltM,
+            offsetYFrac: viewCenterOffsetYFracRef.current,
+            rollDeg: cameraRollRef.current,
+            eyeShiftE: eyeOff.eastM,
+            eyeShiftS: -eyeOff.northM,
+            w: curVw,
+            h: curVh,
+          };
+          setPickedOutlineCam((prev) => {
+            if (
+              prev &&
+              Math.abs(prev.az - nextCam.az) < 0.02 &&
+              Math.abs(prev.el - nextCam.el) < 0.02 &&
+              Math.abs(prev.fov - nextCam.fov) < 0.02 &&
+              Math.abs((prev.eyeElevM ?? 0) - nextCam.eyeElevM) < 0.02 &&
+              Math.abs((prev.offsetYFrac ?? 0) - nextCam.offsetYFrac) < 0.0005 &&
+              Math.abs((prev.rollDeg ?? 0) - nextCam.rollDeg) < 0.02 &&
+              Math.abs((prev.eyeShiftE ?? 0) - nextCam.eyeShiftE) < 0.25 &&
+              Math.abs((prev.eyeShiftS ?? 0) - nextCam.eyeShiftS) < 0.25 &&
+              Math.abs(prev.w - nextCam.w) < 0.5 &&
+              Math.abs(prev.h - nextCam.h) < 0.5
+            ) {
+              return prev;
+            }
+            return nextCam;
+          });
+        }
       } else {
+        lastOutlineSyncMs = 0;
         setPickedOutlineCam((prev) => (prev === null ? prev : null));
       }
       if (isInteracting) {

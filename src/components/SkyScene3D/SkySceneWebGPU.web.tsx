@@ -756,17 +756,25 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (pt && prev && Math.abs(pt.x - prev.x) < 0.8 && Math.abs(pt.y - prev.y) < 0.8) return prev;
         return pt;
       });
+      const eyeCur = eyeCoordRef.current;
+      const eyeShift = eyeCur
+        ? localOffsetM({ latitude: L.latDeg, longitude: L.lonDeg }, eyeCur.lat, eyeCur.lon)
+        : { eastM: 0, northM: 0 };
+      const eyeShiftE = eyeShift.eastM;
+      const eyeShiftS = -eyeShift.northM;
       setPickedOutlineCam((prev) => {
         if (
           prev &&
           Math.abs(prev.az - cam.az) < 0.04 &&
           Math.abs(prev.el - cam.el) < 0.04 &&
           Math.abs(prev.fov - cam.fov) < 0.04 &&
-          Math.abs((prev.eyeElevM ?? 0) - liveEyeElevM) < 0.05
+          Math.abs((prev.eyeElevM ?? 0) - liveEyeElevM) < 0.05 &&
+          Math.abs((prev.eyeShiftE ?? 0) - eyeShiftE) < 0.25 &&
+          Math.abs((prev.eyeShiftS ?? 0) - eyeShiftS) < 0.25
         ) {
           return prev;
         }
-        return { az: cam.az, el: cam.el, fov: cam.fov, eyeElevM: liveEyeElevM };
+        return { az: cam.az, el: cam.el, fov: cam.fov, eyeElevM: liveEyeElevM, eyeShiftE, eyeShiftS };
       });
     } else {
       setPickedScreenPos((prev) => (prev === null ? prev : null));
@@ -1714,16 +1722,6 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           cam={pickedOutlineCam ?? { ...hudPose, eyeElevM: groundElevRef.current + Math.max(0.5, eyeHeightM) }}
           tone="preview"
         />
-      )}
-      {pickedScreenPos && spaceStage === 'ground' && (
-        <TouchableOpacity
-          activeOpacity={0.75}
-          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
-          onPress={() => onPickTarget?.(null)}
-          style={[styles.pickRing, { left: pickedScreenPos.x - 15, top: pickedScreenPos.y - 15 }]}
-        >
-          <View style={styles.pickDot} />
-        </TouchableOpacity>
       )}
 
       {/* 위성 · 우주(지구본): 별도 WebGL(expo-gl) 없이 기존 WebGPU 캔버스에 직접 렌더링 + 순수 제스처 오버레이 */}

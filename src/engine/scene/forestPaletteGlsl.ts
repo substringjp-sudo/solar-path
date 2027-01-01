@@ -22,6 +22,18 @@ vec3 forestCrownColor(vec2 w, float elevM, float tree, float phase, float temper
   c = mix(c, vec3(0.029, 0.026, 0.022), winter * isDecid * 0.85);
   return c * (0.88 + 0.24 * own) * mix(vec3(1.0), vec3(0.90, 0.96, 1.05), clamp(elevM / 650.0, 0.0, 1.0));
 }
+/** 겨울 낙엽수의 앙상한 정도(0..1). 침엽수 · 열대 · 여름은 0. */
+float forestBareFactor(vec2 w, float elevM, float tree, float phase, float temperate, vec4 biome) {
+  vec4 b = clamp(biome, 0.0, 1.0);
+  float t = clamp(temperate * (1.0 - b.x * 0.45), 0.0, 1.0);
+  float winter = fp_bell(phase, 0.02, 0.17) * t;
+  if (winter < 0.02) return 0.0;
+  float stand = 0.55 * tn_noise(w / 68.0 + vec2(19.3, 7.1)) + 0.45 * tn_noise(w / 16.0 + vec2(5.2, 13.8));
+  float decid = mix(0.32, 0.68, smoothstep(0.20, 0.80, stand)) * (1.0 - smoothstep(1100.0, 1700.0, elevM) * 0.65) * (1.0 - b.w * 0.72) * (1.0 - b.z * 0.85);
+  float kind = fract(tree * 7.31 + 0.13);
+  float isDecid = smoothstep(-0.10, 0.10, decid + 0.10 - kind);
+  return winter * isDecid;
+}
 `;
 
 /** 같은 식의 WGSL. `valueNoise2` 가 앞에 있어야 합니다. */
@@ -47,6 +59,18 @@ fn forestCrownColor(w: vec2<f32>, elevM: f32, tree: f32, phase: f32, temperate: 
   c = mix(c, gold, smoothstep(own * 0.75, own * 0.75 + 0.45, autumn) * isDecid * 0.80);
   c = mix(c, vec3<f32>(0.029, 0.026, 0.022), winter * isDecid * 0.85);
   return c * (0.88 + 0.24 * own) * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.96, 1.05), clamp(elevM / 650.0, 0.0, 1.0));
+}
+/** 겨울 낙엽수의 앙상한 정도(0..1). 침엽수 · 열대 · 여름은 0. */
+fn forestBareFactor(w: vec2<f32>, elevM: f32, tree: f32, phase: f32, temperate: f32, biome: vec4<f32>) -> f32 {
+  let b = clamp(biome, vec4<f32>(0.0), vec4<f32>(1.0));
+  let t = clamp(temperate * (1.0 - b.x * 0.45), 0.0, 1.0);
+  let winter = fp_bell(phase, 0.02, 0.17) * t;
+  if (winter < 0.02) { return 0.0; }
+  let stand = 0.55 * valueNoise2(w / 68.0 + vec2<f32>(19.3, 7.1)) + 0.45 * valueNoise2(w / 16.0 + vec2<f32>(5.2, 13.8));
+  let decid = mix(0.32, 0.68, smoothstep(0.20, 0.80, stand)) * (1.0 - smoothstep(1100.0, 1700.0, elevM) * 0.65) * (1.0 - b.w * 0.72) * (1.0 - b.z * 0.85);
+  let kind = fract(tree * 7.31 + 0.13);
+  let isDecid = smoothstep(-0.10, 0.10, decid + 0.10 - kind);
+  return winter * isDecid;
 }
 /** 나무가 화소보다 작은 먼 숲 · 땅 칠에 쓰는 평균 색 */
 fn forestStandColor(w: vec2<f32>, elevM: f32, phase: f32, temperate: f32, biome: vec4<f32>) -> vec3<f32> {

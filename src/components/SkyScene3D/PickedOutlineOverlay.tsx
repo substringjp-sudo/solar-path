@@ -5,8 +5,9 @@
  * - 산/지형: 선택한 지점 주변 능선 샘플(`ridgePts`)을 따라 파란 띠를 그리되 멀어질수록 투명하게 페이드아웃
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { Info, Navigation } from '../ui/icons';
 import { curvatureDropM } from '../../utils/earth';
 import type { PickedTarget } from '../../utils/terrain/demPick';
 
@@ -22,6 +23,18 @@ export interface PickedOutlineCam {
   offsetYFrac?: number;
   /** 카메라 롤 각도(°) */
   rollDeg?: number;
+  /** 선택 당시 위치 대비 현재 눈의 수평 이동 오프셋(동 +m, 남 +m) */
+  eyeShiftE?: number;
+  eyeShiftS?: number;
+}
+
+export interface PickedQuickActions {
+  onMove: () => void;
+  onDetail: () => void;
+  moveLabel: string;
+  detailLabel: string;
+  topInset?: number;
+  bottomInset?: number;
 }
 
 interface Props {
@@ -31,6 +44,8 @@ interface Props {
   cam: PickedOutlineCam;
   /** selected: 파란 선택 테두리, preview: 우클릭 초록 프리뷰(테두리 + 바닥 파동 + 수직 점선) */
   tone?: 'selected' | 'preview';
+  /** 선택 객체 근처에 띄울 빠른 액션 팝업(이동하기 / 상세보기) */
+  quickActions?: PickedQuickActions | null;
 }
 
 interface ScreenPt {
@@ -118,15 +133,15 @@ interface Seg2D {
   opacity: number;
 }
 
-function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
+function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis, shiftE = 0, shiftS = 0): Seg2D[] {
   const bld = picked.building;
   const ring = bld?.ringXZ;
   if (!bld || !ring || ring.length < 3) return [];
 
-  // 중복 끝점 제거
+  // 중복 끝점 제거 (+ 현재 눈 이동 오프셋 반영)
   const pts: Array<readonly [number, number]> = [];
   for (let i = 0; i < ring.length; i++) {
-    const p = ring[i];
+    const p: readonly [number, number] = [ring[i][0] - shiftE, ring[i][1] - shiftS];
     const prev = pts[pts.length - 1];
     if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.05) pts.push(p);
   }
@@ -190,12 +205,12 @@ function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: Ca
   return segs;
 }
 
-function buildTerrainSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
+function buildTerrainSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis, shiftE = 0, shiftS = 0): Seg2D[] {
   const ridge = picked.ridgePts;
   if (!ridge || ridge.length < 2) return [];
   const projected = ridge.map((p) => ({
     pt: p.eastM != null && p.southM != null && p.elevM != null
-      ? projectWorld(p.eastM, p.southM, p.elevM, eyeElevM, basis)
+      ? projectWorld(p.eastM - shiftE, p.southM - shiftS, p.elevM, eyeElevM, basis)
       : projectAzEl(p.azDeg, p.elDeg, basis),
     t: p.t,
   }));
@@ -244,9 +259,10 @@ function buildGroundRipplePaths(
   return rings;
 }
 
-export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam, tone = 'selected' }) => {
+export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam, tone = 'selected', quickActions = null }) => {
   const isPreview = tone === 'preview';
   const [ripplePhase, setRipplePhase] = useState(0);
+  const [dismissedTarget, setDismissedTarget] = useState<PickedTarget | null>(null);
 
   // 우클릭 프리뷰일 때만 바닥 파동 애니메이션 실행
   useEffect(() => {
@@ -268,30 +284,52 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
   );
 
   const liveEyeElevM = cam.eyeElevM ?? picked?.eyeElevM ?? 0;
+  const shiftE = cam.eyeShiftE ?? 0;
+  const shiftS = cam.eyeShiftS ?? 0;
 
   const segs = useMemo(() => {
     if (!picked || !basis) return [];
     return picked.kind === 'building'
-      ? buildBuildingSegments(picked, liveEyeElevM, basis)
-      : buildTerrainSegments(picked, liveEyeElevM, basis);
-  }, [picked, basis, liveEyeElevM]);
+      ? buildBuildingSegments(picked, liveEyeElevM, basis, shiftE, shiftS)
+      : buildTerrainSegments(picked, liveEyeElevM, basis, shiftE, shiftS);
+  }, [picked, basis, liveEyeElevM, shiftE, shiftS]);
 
-  const previewGround = useMemo(() => {
-    if (!isPreview || !picked || !basis) return null;
+  const verticalGuide = useMemo(() => {
+    if (!picked || !basis) return null;
     const bld = picked.kind === 'building' ? picked.building : undefined;
-    const gx = bld ? bld.hitPoint.eastM : picked.eastM;
-    const gz = bld ? bld.hitPoint.southM : picked.southM;
+    const gx = (bld ? bld.hitPoint.eastM : picked.eastM) - shiftE;
+    const gz = (bld ? bld.hitPoint.southM : picked.southM) - shiftS;
     const groundElevM = bld ? bld.baseElevM : picked.elevM;
-    const beamTopElevM = bld
+    const curDistM = Math.hypot(gx, gz);
+    const defaultTopElevM = bld
       ? bld.topElevM + Math.max(12, bld.heightM * 0.35)
-      : picked.elevM + Math.max(22, Math.min(350, picked.distM * 0.065));
+      : picked.elevM + Math.max(22, Math.min(350, curDistM * 0.065));
+    const aboveGroundM = liveEyeElevM - groundElevM;
+    const beamTopElevM = aboveGroundM > 0.5
+      ? Math.max(defaultTopElevM, liveEyeElevM + Math.max(15, aboveGroundM * 0.15))
+      : defaultTopElevM;
     const basePt = projectWorld(gx, gz, groundElevM, liveEyeElevM, basis);
     const topPt = projectWorld(gx, gz, beamTopElevM, liveEyeElevM, basis);
-    const rings = buildGroundRipplePaths(gx, gz, groundElevM, liveEyeElevM, picked.distM, ripplePhase, basis);
-    return { basePt, topPt, rings };
-  }, [isPreview, picked, basis, liveEyeElevM, ripplePhase]);
+    const eyeLevelPt = aboveGroundM > 0.5
+      ? projectWorld(gx, gz, liveEyeElevM, liveEyeElevM, basis)
+      : null;
+    return { gx, gz, groundElevM, basePt, topPt, eyeLevelPt };
+  }, [picked, basis, liveEyeElevM, shiftE, shiftS]);
 
-  if (segs.length === 0 && !previewGround) return null;
+  const previewRings = useMemo(() => {
+    if (!isPreview || !picked || !basis || !verticalGuide) return [];
+    return buildGroundRipplePaths(
+      verticalGuide.gx,
+      verticalGuide.gz,
+      verticalGuide.groundElevM,
+      liveEyeElevM,
+      picked.distM,
+      ripplePhase,
+      basis,
+    );
+  }, [isPreview, picked, basis, verticalGuide, liveEyeElevM, ripplePhase]);
+
+  if (segs.length === 0 && !verticalGuide) return null;
 
   const isTerrain = picked?.kind === 'terrain';
   const glowColor = isPreview ? '#10B981' : '#38BDF8';
@@ -299,49 +337,72 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
   const glowW = isTerrain ? 7.5 : 6;
   const coreW = isTerrain ? 2.4 : 2.1;
 
+  const quickPos = useMemo(() => {
+    if (!quickActions || dismissedTarget === picked || isPreview || !verticalGuide || width <= 0 || height <= 0) return null;
+    const anchor = verticalGuide.basePt ?? verticalGuide.topPt;
+    if (!anchor) return null;
+    const POP_W = 184;
+    const POP_H = 38;
+    const topMin = (quickActions.topInset ?? 0) + 12;
+    const bottomMax = Math.max(topMin + POP_H, height - (quickActions.bottomInset ?? 0) - POP_H - 12);
+    const rawX = anchor.x - POP_W * 0.5;
+    // 객체 바로 위에 배치하되, 상단 여백이 부족하면 객체 아래로 배치
+    const aboveY = anchor.y - POP_H - 18;
+    const belowY = anchor.y + 18;
+    const rawY = aboveY >= topMin ? aboveY : belowY;
+    return {
+      left: Math.max(12, Math.min(width - POP_W - 12, rawX)),
+      top: Math.max(topMin, Math.min(bottomMax, rawY)),
+      width: POP_W,
+    };
+  }, [quickActions, isPreview, verticalGuide, width, height]);
+
   return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-      <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
-        {/* 1) 우클릭 프리뷰: 바닥면 3D 파동 + 수직 상승 초록 점선 */}
-        {previewGround && (
+    <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
+      <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+        <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
+        {/* 1) 우클릭 프리뷰: 바닥면 3D 파동 */}
+        {previewRings.map((ring, idx) => (
+          <React.Fragment key={`rp${idx}`}>
+            <Path
+              d={ring.d}
+              fill="none"
+              stroke={glowColor}
+              strokeWidth={5}
+              strokeOpacity={0.32 * ring.opacity}
+            />
+            <Path
+              d={ring.d}
+              fill="none"
+              stroke={coreColor}
+              strokeWidth={1.8}
+              strokeOpacity={0.92 * ring.opacity}
+            />
+          </React.Fragment>
+        ))}
+
+        {/* 2) 선택/프리뷰 공통: 수직 상승 점선 + 바닥 점 + 내 고도 동일 높이 점 */}
+        {verticalGuide && (
           <>
-            {previewGround.rings.map((ring, idx) => (
-              <React.Fragment key={`rp${idx}`}>
-                <Path
-                  d={ring.d}
-                  fill="none"
-                  stroke="#10B981"
-                  strokeWidth={5}
-                  strokeOpacity={0.32 * ring.opacity}
-                />
-                <Path
-                  d={ring.d}
-                  fill="none"
-                  stroke="#6EE7B7"
-                  strokeWidth={1.8}
-                  strokeOpacity={0.92 * ring.opacity}
-                />
-              </React.Fragment>
-            ))}
-            {previewGround.basePt && previewGround.topPt && (
+            {verticalGuide.basePt && verticalGuide.topPt && (
               <>
                 <Line
-                  x1={previewGround.basePt.x}
-                  y1={previewGround.basePt.y}
-                  x2={previewGround.topPt.x}
-                  y2={previewGround.topPt.y}
-                  stroke="#10B981"
+                  x1={verticalGuide.basePt.x}
+                  y1={verticalGuide.basePt.y}
+                  x2={verticalGuide.topPt.x}
+                  y2={verticalGuide.topPt.y}
+                  stroke={glowColor}
                   strokeWidth={5}
                   strokeOpacity={0.28}
                   strokeDasharray="6 5"
                   strokeLinecap="round"
                 />
                 <Line
-                  x1={previewGround.basePt.x}
-                  y1={previewGround.basePt.y}
-                  x2={previewGround.topPt.x}
-                  y2={previewGround.topPt.y}
-                  stroke="#6EE7B7"
+                  x1={verticalGuide.basePt.x}
+                  y1={verticalGuide.basePt.y}
+                  x2={verticalGuide.topPt.x}
+                  y2={verticalGuide.topPt.y}
+                  stroke={coreColor}
                   strokeWidth={1.9}
                   strokeOpacity={0.95}
                   strokeDasharray="6 5"
@@ -349,16 +410,30 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
                 />
               </>
             )}
-            {previewGround.basePt && (
+            {verticalGuide.basePt && (
               <>
-                <Circle cx={previewGround.basePt.x} cy={previewGround.basePt.y} r={6.5} fill="#10B981" fillOpacity={0.3} />
-                <Circle cx={previewGround.basePt.x} cy={previewGround.basePt.y} r={3} fill="#6EE7B7" fillOpacity={0.98} />
+                <Circle cx={verticalGuide.basePt.x} cy={verticalGuide.basePt.y} r={6.5} fill={glowColor} fillOpacity={0.3} />
+                <Circle cx={verticalGuide.basePt.x} cy={verticalGuide.basePt.y} r={3} fill={coreColor} fillOpacity={0.98} />
+              </>
+            )}
+            {verticalGuide.eyeLevelPt && (
+              <>
+                <Circle cx={verticalGuide.eyeLevelPt.x} cy={verticalGuide.eyeLevelPt.y} r={8} fill={glowColor} fillOpacity={0.28} />
+                <Circle
+                  cx={verticalGuide.eyeLevelPt.x}
+                  cy={verticalGuide.eyeLevelPt.y}
+                  r={4.2}
+                  fill="#FFFFFF"
+                  fillOpacity={0.98}
+                  stroke={glowColor}
+                  strokeWidth={1.8}
+                />
               </>
             )}
           </>
         )}
 
-        {/* 2) 선택/프리뷰 객체 외곽 테두리 띠 */}
+        {/* 3) 선택/프리뷰 객체 외곽 테두리 띠 */}
         {segs.map((s, idx) => (
           <Line
             key={`g${idx}`}
@@ -385,8 +460,75 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
             strokeLinecap="round"
           />
         ))}
-      </Svg>
+        </Svg>
+      </View>
+
+      {/* 4) 선택 객체 근처 빠른 액션 팝업 (이동하기 / 상세보기) */}
+      {quickActions && quickPos && (
+        <View
+          style={[
+            popupStyles.wrap,
+            { left: quickPos.left, top: quickPos.top, width: quickPos.width },
+          ]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={popupStyles.btn}
+            onPress={() => { setDismissedTarget(picked); quickActions.onMove(); }}
+          >
+            <Navigation size={13} color="#7DD3FC" />
+            <Text style={popupStyles.btnText} numberOfLines={1}>{quickActions.moveLabel}</Text>
+          </TouchableOpacity>
+          <View style={popupStyles.divider} />
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={popupStyles.btn}
+            onPress={quickActions.onDetail}
+          >
+            <Info size={13} color="#E2E8F0" />
+            <Text style={popupStyles.btnText} numberOfLines={1}>{quickActions.detailLabel}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 });
 PickedOutlineOverlay.displayName = 'PickedOutlineOverlay';
+
+const popupStyles = StyleSheet.create({
+  wrap: {
+    position: 'absolute',
+    height: 38,
+    borderRadius: 19,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.45)',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+    overflow: 'hidden',
+  },
+  btn: {
+    flex: 1,
+    height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+  },
+  btnText: {
+    color: '#F1F5F9',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  divider: {
+    width: 1,
+    height: 18,
+    backgroundColor: 'rgba(148, 163, 184, 0.32)',
+  },
+});
