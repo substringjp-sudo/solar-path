@@ -699,11 +699,17 @@ async function nativeBuildNearBuildings(pack) {
     const b = await getBackendAsync();
     if (typeof b?.buildNearBuildings !== 'function')
         return null;
-    const res = await bytesFrom((v) => b.buildNearBuildings(v), pack());
-    if (!res || res.byteLength < 48)
+    try {
+        const res = await b.buildNearBuildings(pack());
+        if (Array.isArray(res) && b.takeHeld) {
+            const out = new Uint8Array(res[1]);
+            return b.takeHeld(res[0], out) ? out : null;
+        }
+        return res instanceof Uint8Array ? (res.byteOffset % 4 ? res.slice() : res) : null;
+    }
+    catch {
         return null;
-    const dv = new DataView(res.buffer, res.byteOffset, 32);
-    return { mesh: unpackBuildings(res.subarray(32)), decoded: dv.getUint32(0, true), roads: dv.getUint32(4, true), kept: dv.getUint32(8, true), detailEndM: dv.getFloat64(16, true) };
+    }
 }
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();

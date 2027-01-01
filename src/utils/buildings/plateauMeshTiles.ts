@@ -17,6 +17,7 @@
 import { gunzipSync } from 'fflate';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { fetchCustomBldg3dTile, hasCustomBldg3dAt } from '../geo/geoTileRouter';
+import { cellKeyOf } from '../terrain/viewCells';
 import { tileListForRadius } from './mvtTiles';
 import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
@@ -456,46 +457,26 @@ export function lod2Footprints(tiles: DecodedP3d1Tile[], centerLat: number, cent
   return acceptLod2(all, new Set()).map((c) => ({ cx: c.gx, cz: c.gz, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, ring: c.ring }));
 }
 
-/**
- * 관측자 위치 기준 0~200m(LOD3) + 200m~1km(LOD2) 구간의 PLATEAU 3D 타일을 병렬 조회해
- * 단일 `BuildingMeshData`와 OSM 억제용 발자국 목록을 반환합니다.
- * 해당 위치에 등록된 `bldg3d` 레이어가 없으면 즉시 `null`을 반환해 오버헤드가 0입니다.
- */
-export async function fetchPlateau3dOverlay(
-  centerLat: number,
-  centerLon: number,
-  maxRadiusM = PLATEAU_LOD2_RADIUS_M,
-  signal?: AbortSignal,
-): Promise<PlateauOverlayResult | null> {
-  const t0 = Date.now();
-  const avail = await hasCustomBldg3dAt(centerLat, centerLon);
-  if (!avail.lod2 && !avail.lod3) return null;
-  if (signal?.aborted) return null;
-  const tManifest = Date.now();
+/** 받은 정밀 건물 타일(풀지 않은 것)과 놓을 거리 */
+export interface FineTiles { lod3: Uint8Array[]; lod2: Uint8Array[]; lod3M: number; lod2M: number }
 
-  const lod3MaxR = Math.min(maxRadiusM, PLATEAU_LOD3_RADIUS_M);
-  const lod2MaxR = Math.min(maxRadiusM, PLATEAU_LOD2_RADIUS_M);
+/** 관측자 둘레 0~200 m(LOD3) · ~1.6 km(LOD2)의 정밀 건물 타일을 함께 받습니다. 층이 없는 곳이면 바로 `null`. */
+export async function fetchFineTiles(lat: number, lon: number, maxRadiusM = PLATEAU_LOD2_RADIUS_M, signal?: AbortSignal): Promise<FineTiles | null> {
+  const avail = await hasCustomBldg3dAt(lat, lon);
+  if (signal?.aborted || (!avail.lod2 && !avail.lod3)) return null;
+  const get = async (lod: 2 | 3, radiusM: number, zoom: number) => (await Promise.all(
+    tileListForRadius(lat, lon, radiusM, zoom).map((tc) => fetchCustomBldg3dTile(lod, tc.z, tc.x, tc.y, signal)),
+  )).filter((t): t is Uint8Array => !!t?.length);
+  const lod3M = Math.min(maxRadiusM, PLATEAU_LOD3_RADIUS_M), lod2M = Math.min(maxRadiusM, PLATEAU_LOD2_RADIUS_M);
+  const [lod3, lod2] = await Promise.all([avail.lod3 ? get(3, lod3M, PLATEAU_LOD3_ZOOM) : [], avail.lod2 ? get(2, lod2M, PLATEAU_LOD2_ZOOM) : []]);
+  return signal?.aborted || !(lod3.length + lod2.length) ? null : { lod3, lod2, lod3M, lod2M };
+}
 
-  const lod3Coords = avail.lod3 ? tileListForRadius(centerLat, centerLon, lod3MaxR, PLATEAU_LOD3_ZOOM) : [];
-  const lod2Coords = avail.lod2 ? tileListForRadius(centerLat, centerLon, lod2MaxR, PLATEAU_LOD2_ZOOM) : [];
-
-  const [lod3Raw, lod2Raw] = await Promise.all([
-    Promise.all(
-      lod3Coords.map(async (tc) => {
-        const bytes = await fetchCustomBldg3dTile(3, tc.z, tc.x, tc.y, signal);
-        return bytes ? decodeP3d1TileAsync(bytes) : null;
-      }),
-    ),
-    Promise.all(
-      lod2Coords.map(async (tc) => {
-        const bytes = await fetchCustomBldg3dTile(2, tc.z, tc.x, tc.y, signal);
-        return bytes ? decodeP3d1TileAsync(bytes) : null;
-      }),
-    ),
-  ]);
-
-  if (signal?.aborted) return null;
-  const tFetch = Date.now();
+/** 받은 타일로 정밀 건물 메시와 지도 건물을 가릴 발자국을 만듭니다(C++ 핵이 없을 때의 예비 경로 — 짝은 fine_buildings_bake.h, 규칙을 고치면 함께). */
+export async function buildPlateauOverlay(fine: FineTiles | null, centerLat: number, centerLon: number): Promise<PlateauOverlayResult | null> {
+  if (!fine) return null;
+  const lod3MaxR = fine.lod3M, lod2MaxR = fine.lod2M;
+  const [lod3Raw, lod2Raw] = await Promise.all([Promise.all(fine.lod3.map(decodeP3d1TileAsync)), Promise.all(fine.lod2.map(decodeP3d1TileAsync))]);
 
   const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
@@ -514,7 +495,6 @@ export async function fetchPlateau3dOverlay(
 
   let lod3Count = 0;
   let lod2Count = 0;
-  let lod2DedupCount = 0;
 
   const emitBuilding = (
     tile: DecodedP3d1Tile,
@@ -807,22 +787,14 @@ export async function fetchPlateau3dOverlay(
     }
   }
 
-  const accepted = acceptLod2(lod2Candidates, seenHashes);
-  lod2DedupCount = lod2Candidates.length - accepted.length;
+  // 높이 순으로 골랐으니, 그릴 때 덩어리로 이어지게 땅 칸 순으로 다시 놓음
+  const accepted = acceptLod2(lod2Candidates, seenHashes).sort((p, q) => cellKeyOf(p.gx, p.gz) - cellKeyOf(q.gx, q.gz));
   for (const c of accepted) {
     emitBuilding(c.tile, c.b, c.tileDx, c.tileDz, c.scaleE, c.scaleS, c.scaleH, c.gx, c.gz, c.minX, c.maxX, c.minZ, c.maxZ, c.ring, false);
   }
 
   const buildingCount = lod3Count + lod2Count;
   if (buildingCount === 0 || posOut.length === 0) return null;
-  if (typeof __DEV__ !== 'undefined' && __DEV__) {
-    const tEnd = Date.now();
-    console.log(
-      `[plateau] manifest=${tManifest - t0}ms fetch+decode=${tFetch - tManifest}ms build=${tEnd - tFetch}ms ` +
-      `tiles=(${lod3Coords.length}+${lod2Coords.length}) bld=(${lod3Count}+${lod2Count}) lod2Dedup=${lod2DedupCount} verts=${posOut.length / 3}`,
-    );
-  }
-
   return {
     mesh: {
       pick: pickBuilder.finish(),

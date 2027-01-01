@@ -30,15 +30,18 @@ import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeigh
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
+import { nearDetailOn } from '../../engine/scene/terrainLook';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
 import { prebuildDeckMesh } from './deckMeshNative';
 import {
-  fetchPlateau3dOverlay,
+  buildPlateauOverlay,
+  fetchFineTiles,
   mergePlateauIntoBuildingMesh,
   PLATEAU_LOD2_RADIUS_M,
   suppressOverlappingOsmElements,
+  type FineTiles,
   type PlateauFootprintXZ,
 } from './plateauMeshTiles';
 import { buildNearBuildingsNative, type NearTile } from './nearBuildingsNative';
@@ -1652,16 +1655,13 @@ async function fetchNearTiles(
   return { tiles, partial: tiles.length < plan.length };
 }
 
-interface NearBuilt { mesh: BuildingMeshData | null; els: number; roads: number; native: boolean }
+interface NearBuilt { mesh: BuildingMeshData | null; els: number; roads: number; /** 놓은 정밀 건물 수 */ fine: number; native: boolean }
 
-/** 받은 타일 → 메시. C++ 핵이 한 번에 하고, 없으면 JS 로 같은 일을 합니다. */
-export async function buildNearTiles(tiles: NearTile[], feet: PlateauFootprintXZ[], lat: number, lon: number, radiusM: number, signal: AbortSignal): Promise<NearBuilt> {
-  const nat = await buildNearBuildingsNative(tiles, feet, lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS);
-  if (nat) {
-    const mesh: BuildingMeshData | null = nat.mesh;
-    if (mesh) mesh.detailEndM = nat.detailEndM;
-    return { mesh, els: nat.decoded, roads: nat.roads, native: true };
-  }
+/** 받은 타일 → 메시(정밀 건물까지). C++ 핵이 정수 정점 · 벽 다듬기까지 한 번에 하고, 없으면 JS 로 메시만 만듭니다. */
+export async function buildNearTiles(tiles: NearTile[], fine: FineTiles | null, lat: number, lon: number, radiusM: number, signal: AbortSignal): Promise<NearBuilt> {
+  const nat = await buildNearBuildingsNative(tiles, fine, lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, nearDetailOn());
+  if (nat) return { mesh: nat.mesh, els: nat.decoded, roads: nat.roads, fine: nat.fine, native: true };
+  const overlay = await buildPlateauOverlay(fine, lat, lon);
   const elements: OsmBuildingElement[] = [], roads: MajorRoadSeg[] = [];
   const kz = 111320.0, kx = 111320.0 * Math.cos((lat * Math.PI) / 180);
   let stoppedAtDistM: number | undefined;
@@ -1680,7 +1680,8 @@ export async function buildNearTiles(tiles: NearTile[], feet: PlateauFootprintXZ
     for (const f of building?.features ?? []) pushMvtBuilding(tc, building.extent, f, elements);
   }
   applyLowRiseHeightInference(elements);
-  return { mesh: await buildNearElements(elements, roads, feet, lat, lon, radiusM, stoppedAtDistM), els: elements.length, roads: roads.length, native: false };
+  const map = await buildNearElements(elements, roads, overlay?.footprints ?? [], lat, lon, radiusM, stoppedAtDistM);
+  return { mesh: mergePlateauIntoBuildingMesh(map, overlay?.mesh ?? null), els: elements.length, roads: roads.length, fine: overlay?.footprints.length ?? 0, native: false };
 }
 
 /** 건물 목록(Overpass · JS 예비 경로) → 메시 */
@@ -2082,7 +2083,7 @@ async function fetchBuildingMesh(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const plateauPromise = fetchPlateau3dOverlay(
+    const finePromise = fetchFineTiles(
       lat,
       lon,
       Math.min(opts.fineM ?? radiusM, PLATEAU_LOD2_RADIUS_M),
@@ -2099,7 +2100,7 @@ async function fetchBuildingMesh(
     const onCenter = opts.onNearReady && radiusM > NEAR_FIRST_M
       ? async (center: NearTile[]) => {
           const p = perfBegin('건물:1차근거리빌드', { tiles: center.length });
-          const near = await buildNearTiles(center, [], lat, lon, 1600, ctl.signal).catch(() => null);
+          const near = await buildNearTiles(center, null, lat, lon, 1600, ctl.signal).catch(() => null);
           perfEnd(p, { native: near?.native ?? false, els: near?.els ?? 0, verts: near?.mesh?.vertexCount ?? 0 });
           if (near?.mesh && !ctl.signal.aborted && !fullFinished) opts.onNearReady?.(near.mesh);
         }
@@ -2117,33 +2118,30 @@ async function fetchBuildingMesh(
     if (ctl.signal.aborted) throw new Error('aborted');
 
     const pPlat = perfBegin('건물:PLATEAU대기');
-    const waitPlateau = async () => {
-      const overlay = await plateauPromise;
-      perfEnd(pPlat, { hasMesh: Boolean(overlay?.mesh), fp: overlay?.footprints.length ?? 0 });
-      return overlay;
+    const waitFine = async () => {
+      const fine = await finePromise, all = fine ? [...fine.lod3, ...fine.lod2] : [];
+      perfEnd(pPlat, { tiles: all.length, bytes: all.reduce((n, t) => n + t.byteLength, 0) });
+      return fine;
     };
-    let plateauOverlay: Awaited<typeof plateauPromise>;
-    let osmData: BuildingMeshData | null;
+    let data: BuildingMeshData | null, hasFine: boolean;
     if (tiles) {
-      plateauOverlay = await waitPlateau();
-      const pBuild = perfBegin('건물:풀기+메시', { tiles: tiles.length, fp: plateauOverlay?.footprints.length ?? 0 });
-      const built = await buildNearTiles(tiles, plateauOverlay?.footprints ?? [], lat, lon, radiusM, ctl.signal);
-      osmData = built.mesh;
-      perfEnd(pBuild, { native: built.native, els: built.els, roads: built.roads, blds: osmData?.buildingCount ?? 0, verts: osmData?.vertexCount ?? 0 });
+      const fine = await waitFine();
+      const pBuild = perfBegin('건물:풀기+메시', { tiles: tiles.length });
+      const built = await buildNearTiles(tiles, fine, lat, lon, radiusM, ctl.signal);
+      data = built.mesh; hasFine = built.fine > 0;
+      perfEnd(pBuild, { native: built.native, els: built.els, roads: built.roads, fine: built.fine, blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
     } else {
       perfMark('건물:Overpass폴백', { key });
       opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
       const pOvp = perfBegin('건물:Overpass수신', { key });
       const elements = await fetchBuildingsFromOverpass(lat, lon, Math.min(radiusM, 1000), ctl.signal);
       perfEnd(pOvp, { els: elements.length });
-      plateauOverlay = await waitPlateau();
-      osmData = await buildNearElements(elements, [], plateauOverlay?.footprints ?? [], lat, lon, radiusM);
+      const overlay = await buildPlateauOverlay(await waitFine(), lat, lon);
+      data = mergePlateauIntoBuildingMesh(await buildNearElements(elements, [], overlay?.footprints ?? [], lat, lon, radiusM), overlay?.mesh ?? null);
+      hasFine = !!overlay;
     }
     fullFinished = true;
-    const pMerge = perfBegin('건물:PLATEAU병합');
-    const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
-    perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
-    if (data && opts.fineM && plateauOverlay?.mesh) data.fineM = opts.fineM;
+    if (data && opts.fineM && hasFine) data.fineM = opts.fineM;
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0 && (!opts.fineM || data.fineM)) {   // 정밀 건물을 못 받은 것은 저장하지 않음

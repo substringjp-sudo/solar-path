@@ -3,13 +3,17 @@
 // 규칙은 buildingTiles.ts · buildingHeightInfer.ts · plateauMeshTiles.ts(JS 예비 경로)와 같습니다. 고치면 양쪽을 함께.
 // 입력 만들기 = nearBuildingsNative.ts
 #pragma once
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include "building_bake.h"
+#include "building_verts_bake.h"
+#include "fine_buildings_bake.h"
 #include "mvt_decode.h"
+#include "near_walls_bake.h"
 #include "road_mesh_bake.h"
 
 namespace bake {
@@ -19,7 +23,6 @@ constexpr double MAX_HEIGHT_M = 900.0, LANDMARK_M = 75.0, TAG_R = 650.0;
 
 struct LL { double lat, lon; };
 struct Seg { double ax, az, bx, bz; };
-struct Xz { double x, z; };
 
 /** 값 하나. kind: 0 없음 · 1 글자 · 2 수 · 3 참거짓 */
 struct Val { int kind = 0; std::string_view str{}; double num = 0; };
@@ -390,35 +393,6 @@ inline void inferHeights(std::vector<Elem>& els) {
   }
 }
 
-struct Foot { double cx, cz, x0, x1, z0, z1; const Xz* ring; size_t n; };
-
-inline bool inRing(double x, double z, const Xz* r, size_t n) {
-  bool in = false;
-  for (size_t i = 0, j = n - 1; i < n; j = i++)
-    if ((r[i].z > z) != (r[j].z > z) && x < ((r[j].x - r[i].x) * (z - r[i].z)) / (r[j].z - r[i].z) + r[i].x) in = !in;
-  return in;
-}
-
-inline bool anyPointIn(const Xz* a, size_t na, const Xz* b, size_t nb) {
-  for (size_t i = 0; i < na; i++) {
-    const Xz &p = a[i], &q = a[(i + 1) % na];
-    if (inRing(p.x, p.z, b, nb) || inRing((p.x + q.x) * 0.5, (p.z + q.z) * 0.5, b, nb)) return true;
-  }
-  return false;
-}
-
-inline bool ringsOverlap(const Xz* a, size_t na, double ax, double az, const Foot& f) {
-  const Xz* b = f.ring;
-  if (inRing(ax, az, b, f.n) || inRing(f.cx, f.cz, a, na) || anyPointIn(a, na, b, f.n) || anyPointIn(b, f.n, a, na)) return true;
-  auto side = [](const Xz& p, const Xz& q, const Xz& r) { return (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x); };
-  auto split = [](double u, double v) { return (u > 1e-4 && v < -1e-4) || (u < -1e-4 && v > 1e-4); };
-  for (size_t i = 0; i < na; i++) for (size_t j = 0; j < f.n; j++) {
-    const Xz &p = a[i], &q = a[(i + 1) % na], &r = b[j], &s = b[(j + 1) % f.n];
-    if (split(side(p, q, r), side(p, q, s)) && split(side(r, s, p), side(r, s, q))) return true;
-  }
-  return false;
-}
-
 /** PLATEAU 발자국과 겹치는 지도 건물을 뺍니다(plateauMeshTiles.ts suppressOverlappingOsmElements) */
 inline void dropOverlapping(std::vector<Elem>& els, const std::vector<Foot>& feet, double lat, double lon, double kx, double kz) {
   if (feet.empty() || els.empty()) return;
@@ -542,26 +516,63 @@ inline void tagWalls(uint8_t* mesh, size_t len, const std::vector<Elem>& els, co
   }, CancelToken::none());
 }
 
+/** 이어진 정점을 땅 칸마다 끊은 것(viewCells.ts buildingCells) */
+struct Cells { std::vector<uint32_t> start, count; std::vector<float> box; };
+inline Cells cellsOf(const float* P, const float* G, size_t nV, const float* cx, const float* cz, const float* rad, size_t nB) {
+  Cells c;
+  std::vector<double> box;
+  nV -= nV % 3;
+  int key = -1;
+  size_t p = 0;
+  for (size_t i = 0; i < nV;) {
+    const double gx = G[2 * i], gz = G[2 * i + 1];
+    size_t k = i + 3;
+    while (k < nV && G[2 * k] == gx && G[2 * k + 1] == gz) k += 3;
+    const int own = road::cellKey(gx, gz);
+    if (c.start.empty() || (own != key && i - c.start.back() >= 300)) { key = own; c.start.push_back((uint32_t)i); for (double v : { 1e300, 1e300, -1e300, -1e300 }) box.push_back(v); }
+    double x0 = gx, x1 = gx, z0 = gz, z1 = gz;
+    if (p < nB && cx[p] == gx && cz[p] == gz) {
+      double r = 0;
+      for (; p < nB && cx[p] == gx && cz[p] == gz; p++) r = std::max(r, (double)rad[p]);
+      x0 -= r; x1 += r; z0 -= r; z1 += r;
+    } else for (size_t v = i; v < k; v++) { x0 = std::min(x0, (double)P[3 * v]); x1 = std::max(x1, (double)P[3 * v]); z0 = std::min(z0, (double)P[3 * v + 2]); z1 = std::max(z1, (double)P[3 * v + 2]); }
+    double* o = &box[box.size() - 4];
+    o[0] = std::min(o[0], x0); o[1] = std::min(o[1], z0); o[2] = std::max(o[2], x1); o[3] = std::max(o[3], z1);
+    i = k;
+  }
+  for (size_t k = 0; k < c.start.size(); k++) c.count.push_back((uint32_t)((k + 1 < c.start.size() ? c.start[k + 1] : nV) - c.start[k]));
+  c.box.assign(box.begin(), box.end());
+  return c;
+}
+
 } // namespace near_bld
 
-// 입력(8바이트 정렬): u32 'NBB1', 타일 수, 발자국 수, 건물 상한(0 = 없음) · f64 lat, lon, 반경
-//   타일마다 i32 z, x, y, 큰길도(0/1) · f64 가장자리 거리 · u32 바이트 수, 0
-//   발자국마다 f64 cx, cz, minX, maxX, minZ, maxZ · u32 점 수, 0 · 그 뒤 모든 점 f64 x, z · 그 뒤 타일 바이트를 이어서
-// 출력: u32 푼 건물 수, 큰길 수, 남긴 건물 수, 0 · f64 detailEndM, 0 · 그 뒤 buildMergedBuildingsPacked 그대로. 잘못된 입력은 빈 결과
+enum { NEAR_VERTS = 1, NEAR_WALLS = 2, NEAR_DETAIL = 4 };
+
+// 입력(8바이트 정렬): u32 'NBB2', 타일 수, 정밀 타일 수, 그 가운데 LOD3 수, 건물 상한(0 = 없음), 할 일(NEAR_*) · f64 lat, lon, 반경, LOD3 거리, LOD2 거리, 벽을 다듬을 거리
+//   · f32 × 256 자리 표(building_verts_bake.h)
+//   타일마다 i32 z, x, y, 큰길도(0/1) · f64 가장자리 거리 · u32 바이트 수, 0  → 정밀 타일마다 u32 바이트 수 → (8바이트 맞춤) 모든 타일 바이트를 이어서. 타일은 gzip 그대로도 됨
+// 출력(4바이트 정렬): u32 × 12 = 푼 건물, 큰길, 남긴 건물, 정밀 건물(전체), 그 가운데 LOD3, 지도 건물 정점, 메시 바이트, 칸 수, 정수 정점 수(0 = 없음), 다듬은 구간 수, 다듬은 정점 수, 0
+//   · f64 detailEndM · 메시(buildMergedBuildingsPacked 모양, 정밀 건물까지) · 칸 u32 start, count, f32 × 4 범위 · 정수 정점 i16 × 10, i8 × 4
+//   · 다듬은 구간마다 u32 원래 start, count · 다듬은 뒤의 첫 정점 u32 · f32 정점 3, 3, 2, 4, 1. 잘못된 입력은 빈 결과
 inline std::vector<uint8_t> buildNearBuildings(const uint8_t* in, size_t len) {
   using namespace near_bld;
-  uint32_t head[4];
-  double at[3];
-  if (len < 40) return {};
-  std::memcpy(head, in, 16);
-  std::memcpy(at, in + 16, 24);
-  if (head[0] != 0x3142424eu) return {};
-  const size_t nT = head[1], nF = head[2], cap = head[3];
+  constexpr size_t HEAD = 24 + 48 + 1024;
+  uint32_t head[6];
+  double at[6];
+  if (len < HEAD) return {};
+  std::memcpy(head, in, 24);
+  std::memcpy(at, in + 24, 48);
+  if (head[0] != 0x3242424eu) return {};
+  const size_t nT = head[1], nP = head[2], n3 = head[3], cap = head[4];
+  const uint32_t todo = head[5];
+  std::vector<float> table(256);
+  std::memcpy(table.data(), in + 72, 1024);
   const double lat = at[0], lon = at[1], radius = at[2], kz = 111320.0, kx = 111320.0 * std::cos((lat * M_PI) / 180);
-  if (!nT || nT > 4096 || nF > 2000000 || len < 40 + nT * 32 + nF * 56) return {};
+  if (!nT || nT > 4096 || nP > 4096 || n3 > nP || len < HEAD + nT * 32 + nP * 4) return {};
   std::vector<TileIn> tiles(nT);
-  std::vector<Foot> feet(nF);
-  size_t at0 = 40, pts = 0, bytes = 0;
+  std::vector<std::pair<const uint8_t*, size_t>> fineIn(nP);
+  size_t at0 = HEAD, bytes = 0;
   for (auto& t : tiles) {
     int32_t a[4]; uint32_t n;
     std::memcpy(a, in + at0, 16); std::memcpy(&t.minDist, in + at0 + 16, 8); std::memcpy(&n, in + at0 + 24, 4);
@@ -569,22 +580,26 @@ inline std::vector<uint8_t> buildNearBuildings(const uint8_t* in, size_t len) {
     if (t.z < 0 || t.z > 22) return {};
     bytes += n; at0 += 32;
   }
-  for (auto& f : feet) {
-    double d[6]; uint32_t n;
-    std::memcpy(d, in + at0, 48); std::memcpy(&n, in + at0 + 48, 4);
-    f = { d[0], d[1], d[2], d[3], d[4], d[5], nullptr, n };
-    if (n < 3) return {};
-    pts += n; at0 += 56;
-  }
-  if (pts > len / 16 || len < at0 + pts * 16 + bytes) return {};
-  std::vector<Xz> foot(pts);
-  if (pts) std::memcpy(foot.data(), in + at0, pts * 16);
-  at0 += pts * 16;
-  { size_t o = 0; for (auto& f : feet) { f.ring = foot.data() + o; o += f.n; } }
+  for (auto& f : fineIn) { uint32_t n; std::memcpy(&n, in + at0, 4); f.second = n; bytes += n; at0 += 4; }
+  at0 = (at0 + 7) & ~(size_t)7;
+  if (len < at0 + bytes) return {};
   for (auto& t : tiles) { t.data = in + at0; at0 += t.len; }
+  for (auto& f : fineIn) { f.first = in + at0; at0 += f.second; }
 
+  Fine fine;
+  fine.tiles.resize(nP);
+  // 정밀 타일이 크므로 먼저, 지도 타일과 한 줄로 나눠 함
   std::vector<TileOut> got(nT);
-  parallelFor((int)nT, [&](int i) { decodeTile(tiles[i], lat, lon, kx, kz, got[i]); }, CancelToken::none());
+  parallelFor((int)(nP + nT), [&](int i) {
+    if (i < (int)nP) { if (!readFine(fineIn[i].first, fineIn[i].second, fine.tiles[i])) fine.tiles[i].nB = 0; return; }
+    TileIn& t = tiles[(size_t)i - nP];
+    std::vector<uint8_t> raw;
+    if (t.len > 2 && t.data[0] == 0x1f && t.data[1] == 0x8b) { raw = gunzipOrCopy(t.data, t.len); t.data = raw.data(); t.len = raw.size(); }
+    decodeTile(t, lat, lon, kx, kz, got[(size_t)i - nP]);
+  }, CancelToken::none());
+  pickFine(fine, n3, lat, lon, kx, kz, at[3], at[4]);
+  std::vector<Foot> feet;
+  for (const FinePick& p : fine.picks) feet.push_back(p.foot);
   std::vector<Elem> els;
   std::vector<Seg> roads;
   double stopped = -1;
@@ -635,14 +650,69 @@ inline std::vector<uint8_t> buildNearBuildings(const uint8_t* in, size_t len) {
     for (const LL& p : e.ring) { coords.push_back(p.lat); coords.push_back(p.lon); }
   }
   std::vector<uint8_t> mesh = buildMergedBuildingsPacked((int)els.size(), lat, lon, radius, meta.data(), coords.data(), coords.size());
-  if (mesh.size() < 16) return {};
-  tagWalls(mesh.data(), mesh.size(), els, roads, lat, lon, kx, kz);
-  std::vector<uint8_t> out(32 + mesh.size());
-  const uint32_t o[4] = { decoded, (uint32_t)roads.size(), (uint32_t)els.size(), 0 };
-  const double e[2] = { end, 0 };
-  std::memcpy(out.data(), o, 16);
-  std::memcpy(out.data() + 16, e, 16);
-  std::memcpy(out.data() + 32, mesh.data(), mesh.size());
+  if (mesh.size() >= 16) tagWalls(mesh.data(), mesh.size(), els, roads, lat, lon, kx, kz);
+  uint32_t h[4] = {};
+  if (mesh.size() >= 16) std::memcpy(h, mesh.data(), 16);
+  const uint32_t mapVerts = h[1];
+  if (!fine.picks.empty()) { mesh = appendFine(mesh, fine); if (mesh.size() < 16) return {}; std::memcpy(h, mesh.data(), 16); }
+  for (auto& t : fine.tiles) std::vector<uint8_t>().swap(t.raw);
+
+  const size_t nB = h[0], nV = h[1];
+  Cells cells;
+  std::vector<uint8_t> ints, walls;
+  std::vector<uint32_t> runs;
+  if (nV >= 3) {
+    const float *P = (const float*)(mesh.data() + 16), *N = P + nV * 3, *G = N + nV * 3, *W = G + nV * 2, *S = W + nV * 4, *cx = S + nV;
+    cells = cellsOf(P, G, nV, cx, cx + nB, cx + nB * 4, nB);
+    if (todo & NEAR_VERTS) {
+      ints.resize(nV * 24);
+      std::vector<size_t> cut{ 0 };
+      while (cut.back() < nV) { size_t e = std::min(nV, cut.back() + 32768); while (e < nV && G[2 * e] == G[2 * e - 2] && G[2 * e + 1] == G[2 * e - 1]) e++; cut.push_back(e); }
+      std::atomic<bool> ok{ true };
+      parallelFor((int)cut.size() - 1, [&](int i) {
+        const size_t a = cut[i], n = cut[i + 1] - a;
+        if (!packVerts(table.data(), n, P + a * 3, N + a * 3, G + a * 2, W + a * 4, S + a, (int16_t*)ints.data() + a * 10, (int8_t*)ints.data() + nV * 20 + a * 4)) ok = false;
+      }, CancelToken::none());
+      if (!ok) ints.clear();
+    }
+    if (todo & NEAR_WALLS) {   // 눈이 가운데(0, 0)일 때의 벽 다듬기 — buildingLayers.ts 와 같은 칸을 같은 순서로
+      size_t n = 0;
+      for (size_t c = 0; c < cells.start.size(); c++) {
+        const float* b = &cells.box[c * 4];
+        const double dx = std::max({ (double)b[0], 0.0, -(double)b[2] }), dz = std::max({ (double)b[1], 0.0, -(double)b[3] });
+        if (dx * dx + dz * dz < at[5] * at[5]) { runs.push_back(cells.start[c]); runs.push_back(cells.count[c]); n += cells.count[c]; }
+      }
+      if (n >= 3) {
+        const size_t m = runs.size() / 2;
+        std::vector<float> src(n * 13);
+        std::vector<uint32_t> marks(m), to(m, 0);
+        float *p = src.data(), *q = p + n * 3, *g = q + n * 3, *w = g + n * 2, *s = w + n * 4;
+        for (size_t k = 0, v = 0; k < m; k++) {
+          const size_t a = runs[2 * k], c = runs[2 * k + 1];
+          marks[k] = (uint32_t)v;
+          std::memcpy(p + v * 3, P + a * 3, c * 12); std::memcpy(q + v * 3, N + a * 3, c * 12); std::memcpy(g + v * 2, G + a * 2, c * 8);
+          std::memcpy(w + v * 4, W + a * 4, c * 16); std::memcpy(s + v, S + a, c * 4);
+          v += c;
+        }
+        nearwalls::Refiner r{ p, q, g, w, s, n, 0, 0, (todo & NEAR_DETAIL) != 0, {}, {}, {}, {}, {} };
+        r.run(marks, to);
+        walls.resize(m * 4 + r.sty.size() * 52);
+        uint8_t* o = walls.data();
+        const auto put = [&](const void* d, size_t b) { if (b) std::memcpy(o, d, b); o += b; };
+        put(to.data(), m * 4);
+        for (const auto* a : { &r.pos, &r.nor, &r.gnd, &r.wall, &r.sty }) put(a->data(), a->size() * 4);
+      } else runs.clear();
+    }
+  }
+  const size_t nC = cells.start.size(), nR = runs.size() / 2;
+  const uint32_t o[12] = { decoded, (uint32_t)roads.size(), (uint32_t)els.size(), (uint32_t)fine.picks.size(), (uint32_t)fine.lod3, mapVerts,
+    (uint32_t)mesh.size(), (uint32_t)nC, (uint32_t)(ints.size() / 24), (uint32_t)nR, (uint32_t)((walls.size() - nR * 4) / 52), 0 };
+  std::vector<uint8_t> out(56 + mesh.size() + nC * 24 + ints.size() + nR * 8 + walls.size());
+  uint8_t* to = out.data();
+  const auto put = [&](const void* d, size_t b) { if (b) std::memcpy(to, d, b); to += b; };
+  put(o, 48); put(&end, 8); put(mesh.data(), mesh.size());
+  put(cells.start.data(), nC * 4); put(cells.count.data(), nC * 4); put(cells.box.data(), nC * 16);
+  put(ints.data(), ints.size()); put(runs.data(), nR * 8); put(walls.data(), walls.size());
   return out;
 }
 

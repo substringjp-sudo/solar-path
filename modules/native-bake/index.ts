@@ -37,7 +37,9 @@ export interface NativeBakeNative {
   buildDeckMesh?(inputBytes: Uint8Array): Promise<unknown>;
   buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   buildRoads?(inputBytes: Uint8Array): Promise<unknown>;
+  /** Uint8Array, 또는 핵에 둔 결과의 [번호, 바이트 수] → takeHeld 로 한 번 꺼냄 */
   buildNearBuildings?(inputBytes: Uint8Array): Promise<unknown>;
+  takeHeld?(id: number, out: Uint8Array): boolean;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   buildingHeightTexAsync?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<unknown>;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
@@ -785,14 +787,24 @@ function unpackBuildings(bytes: Uint8Array | null): NativeBuildingMeshOut | null
   };
 }
 
-/** 지도 타일 바이트 → 가까운 건물 메시(near_buildings_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
-export async function nativeBuildNearBuildings(pack: () => Uint8Array): Promise<{ mesh: NativeBuildingMeshOut | null; decoded: number; roads: number; kept: number; detailEndM: number } | null> {
+/**
+ * 받은 타일 바이트 → 가까운 건물의 메시 · 정수 정점 · 다듬은 벽(near_buildings_bake.h 의 출력 그대로, 4바이트 정렬).
+ * 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 안드로이드는 결과가 커서(100 MB 안팎) 자바 메모리를 거치지 않고
+ * 핵에 둔 채 크기만 돌려받아, 여기서 잡은 버퍼에 바로 옮겨 적습니다. 미지원 · 실패 시 null
+ */
+export async function nativeBuildNearBuildings(pack: () => Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.buildNearBuildings !== 'function') return null;
-  const res = await bytesFrom((v) => b.buildNearBuildings!(v), pack());
-  if (!res || res.byteLength < 48) return null;
-  const dv = new DataView(res.buffer, res.byteOffset, 32);
-  return { mesh: unpackBuildings(res.subarray(32)), decoded: dv.getUint32(0, true), roads: dv.getUint32(4, true), kept: dv.getUint32(8, true), detailEndM: dv.getFloat64(16, true) };
+  try {
+    const res = await b.buildNearBuildings(pack());
+    if (Array.isArray(res) && b.takeHeld) {
+      const out = new Uint8Array(res[1]);
+      return b.takeHeld(res[0], out) ? out : null;
+    }
+    return res instanceof Uint8Array ? (res.byteOffset % 4 ? res.slice() : res) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */

@@ -38,21 +38,9 @@ static inline double groundQ(double g, double origin, double unit) {
 
 }  // namespace bldverts
 
-static inline std::vector<uint8_t> packBuildingVerts(const uint8_t* in, size_t len) {
+/** 조각 하나. ints = int16 × 10n, bytes = int8 × 4n. 맞는 자리가 없거나 범위를 넘으면 false */
+static inline bool packVerts(const float* table, size_t n, const float* pos, const float* nor, const float* gnd, const float* wal, const float* sty, int16_t* ints, int8_t* bytes) {
   using namespace bldverts;
-  constexpr size_t head = 16 + kSlots * 4 * sizeof(float);
-  if (!in || len < head || (reinterpret_cast<uintptr_t>(in) & 3)) return {};
-  uint32_t n;
-  std::memcpy(&n, in, 4);
-  if (n == 0 || (uint64_t)len < head + (uint64_t)n * 52) return {};
-  const float* table = reinterpret_cast<const float*>(in + 16);
-  const float* pos = reinterpret_cast<const float*>(in + head);
-  const float *nor = pos + (size_t)n * 3, *gnd = nor + (size_t)n * 3, *wal = gnd + (size_t)n * 2, *sty = wal + (size_t)n * 4;
-
-  std::vector<uint8_t> out((size_t)n * 24);
-  int16_t* ints = reinterpret_cast<int16_t*>(out.data());
-  int8_t* bytes = reinterpret_cast<int8_t*>(out.data() + (size_t)n * 20);
-
   bool ok = true;
   const auto i16 = [&](double v) -> int16_t {
     if (!(v >= -32768.0 && v <= 32767.0)) { ok = false; return 0; }
@@ -83,7 +71,7 @@ static inline std::vector<uint8_t> packBuildingVerts(const uint8_t* in, size_t l
       if (!(x0 - ox > -lim && x1 - ox < lim && z0 - oz > -lim && z1 - oz < lim)) continue;
       for (int k = 0; k < kSlots && slot < 0; k++) if (table[4 * k] == (float)ox && table[4 * k + 1] == (float)oz && table[4 * k + 2] == (float)s && table[4 * k + 3] == (float)s) slot = k;
     }
-    if (slot < 0) return {};
+    if (slot < 0) return false;
     const double unit = s / kXZ;
     const int16_t qx = i16(groundQ(gx, ox, unit)), qz = i16(groundQ(gz, oz, unit));
     for (size_t v = a; v < b; v++) {
@@ -102,9 +90,22 @@ static inline std::vector<uint8_t> packBuildingVerts(const uint8_t* in, size_t l
       for (int e = 0; e < 3; e++) q[e] = i8(rnd(nor[3 * v + e] * 127.0));
       q[3] = i8(rnd(sty[v] * kStyle));
     }
-    if (!ok) return {};
+    if (!ok) return false;
     a = b;
   }
+  return true;
+}
+
+static inline std::vector<uint8_t> packBuildingVerts(const uint8_t* in, size_t len) {
+  constexpr size_t head = 16 + bldverts::kSlots * 4 * sizeof(float);
+  if (!in || len < head || (reinterpret_cast<uintptr_t>(in) & 3)) return {};
+  uint32_t n;
+  std::memcpy(&n, in, 4);
+  if (n == 0 || (uint64_t)len < head + (uint64_t)n * 52) return {};
+  const float* pos = reinterpret_cast<const float*>(in + head);
+  const float *nor = pos + (size_t)n * 3, *gnd = nor + (size_t)n * 3, *wal = gnd + (size_t)n * 2, *sty = wal + (size_t)n * 4;
+  std::vector<uint8_t> out((size_t)n * 24);
+  if (!packVerts(reinterpret_cast<const float*>(in + 16), n, pos, nor, gnd, wal, sty, reinterpret_cast<int16_t*>(out.data()), reinterpret_cast<int8_t*>(out.data() + (size_t)n * 20))) return {};
   return out;
 }
 
