@@ -12,7 +12,7 @@ import {
 import { ROAD_VERT_HEAD, ROAD_VERT_PERSP, roadVertMain } from './roadSurfaceGlsl';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
-import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
+import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL, WATER_HI_CUT_GLSL } from './TerrainFieldFragCommon';
 import { FIELD_FRAG_1 } from './TerrainFieldFrag1';
 import { AMB_TILE_GLSL } from './terrainAmbient';
 import { FIELD_FRAG_2 } from './TerrainFieldFrag2';
@@ -317,7 +317,7 @@ uniform float uUrbanValid;
 uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
 uniform vec2  uUrbanEyeOffset;
-varying float vDistM;
+${WATER_HI_CUT_GLSL}varying float vDistM;
 varying float vElevM;
 varying vec2  vGround;
 varying float vSlantM;
@@ -331,8 +331,10 @@ void main() {
   float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
   vec4 uSample = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0));
-  if (inW > 0.5 && vSeaDeep < 0.5 && uSample.g >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
-  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && uSample.g < 0.25 && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
+  vec2 wHi = waterHiCut(vGround);
+  float mvtW = mix(uSample.g, wHi.x, wHi.y);
+  if (inW > 0.5 && vSeaDeep < 0.5 && mvtW >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
 }
@@ -433,7 +435,7 @@ uniform float uUrbanValid;
 uniform float uMvtWaterValid;
 uniform float uUrbanHalfM;
 uniform vec2  uUrbanEyeOffset;
-uniform float uSunAzRad;
+${WATER_HI_CUT_GLSL}uniform float uSunAzRad;
 uniform float uSunAltRad;
 uniform vec3  uAlbedo;
 uniform vec3  uSurfaceIrr;
@@ -455,8 +457,10 @@ void main() {
   float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
   vec4 uSample = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0));
-  if (inW > 0.5 && vSeaDeep < 0.5 && uSample.g >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
-  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && uSample.g < 0.25 && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
+  vec2 wHi = waterHiCut(vGround);
+  float mvtW = mix(uSample.g, wHi.x, wHi.y);
+  if (inW > 0.5 && vSeaDeep < 0.5 && mvtW >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);
