@@ -75,9 +75,10 @@ static DemFlattenStats composeTerrainHeightsRgba(
   // Pass 2a: 해안
   std::vector<uint8_t> ocean = buildOceanZone(heights, n, texelM), sea, raised, marine(N2, 255);
   std::vector<float> waterDist;
+  ShoreDry shore;
   if (!conformCoastPass(
       heights, n, tileSpanM, texelM, observerU, observerV, waterGrids,
-      scratchA, scratchB, scratchC, ocean, sea, waterDist, raised, stats, cancel)) return aborted();
+      scratchA, scratchB, scratchC, ocean, sea, waterDist, raised, shore, stats, cancel)) return aborted();
 
   // Pass 2b: 수계 레벨링 + 적응형 제방 경사
   if (!flattenHydrologyPass(
@@ -111,7 +112,7 @@ static DemFlattenStats composeTerrainHeightsRgba(
   if (wantSolid) { solid.cutM = roads[1]; solid.reachM = roads[2]; solid.walkM = roads[3]; }
   if (roads && roadFloats > 0) {
     if (!gradeRoadsPass(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D,
-                        roads, roadFloats, waterMask, bed, stats, cancel, wantSolid ? &solid : nullptr)) return aborted();
+                        roads, roadFloats, waterMask, shore, bed, stats, cancel, wantSolid ? &solid : nullptr)) return aborted();
   } else if (!flattenTransportPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
       paveSize, paveHalfM, paveData, waterMask,
@@ -120,12 +121,13 @@ static DemFlattenStats composeTerrainHeightsRgba(
   // Pass 4: 건물 발자국 바닥 평탄화 (수면 보호 + 마른 땅 고리 기준)
   if (!flattenBuildingFootprintsPass(
       heights, n, tileSpanM, texelM, observerU, observerV,
-      fpCount, fpLens, fpCoords, waterMask, bed, stats, cancel)) return aborted();
+      fpCount, fpLens, fpCoords, waterMask, shore, bed, stats, cancel)) return aborted();
 
   if (wantSolid) {
-    if (!cutUnderRoads(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D, solid, stats, cancel)) return aborted();
+    if (!cutUnderRoads(heights, n, texelM, observerU * DEM_TILE_SIZE_PX_D, observerV * DEM_TILE_SIZE_PX_D, solid, sea, shore, stats, cancel)) return aborted();
     solidOut->swap(solid.pts);
   }
+  seatShoreline(heights, sea, waterDist, marine, n, stats);
 
   // Terrarium RGBA 재인코딩
   if (cancel.isCancelled()) return aborted();

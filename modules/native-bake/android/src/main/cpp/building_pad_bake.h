@@ -151,6 +151,7 @@ static bool flattenBuildingFootprintsPass(
     const uint32_t* fpLens,
     const float* fpCoords,
     const std::vector<uint8_t>& waterMask,
+    const ShoreDry& shore,             // 물가 칸은 마른 땅 높이로 재어 바닥이 물 밑으로 꺼지지 않게
     const std::vector<uint8_t>& bed,   // 이미 다듬은 노면 — 고치지 않음(비어 있으면 없음)
     DemFlattenStats& stats,
     const CancelToken& cancel = CancelToken::none()) {
@@ -236,12 +237,12 @@ static bool flattenBuildingFootprintsPass(
         bool isW = !waterMask.empty() && waterMask[idx] != 0;
         int32_t o = own[idx];
         if (o == k + 1) {
-          if (heights[idx] > inMax) inMax = heights[idx];
+          inMax = std::max(inMax, shore.at(idx, heights[idx]));
         } else if (o == 0) {
           if (isW) {
             if (heights[idx] > adjWaterMax) adjWaterMax = heights[idx];
           } else {
-            ring.push_back(heights[idx]);
+            ring.push_back(shore.at(idx, heights[idx]));
           }
         }
       }

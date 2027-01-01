@@ -11,6 +11,13 @@
 
 namespace bake {
 
+// 바닷가 땅이 안벽 위에서 가지는 높이. 물가 고도 칸은 바다와 섞여 낮게 읽히므로, 그 칸을 재서 정하는 도로 · 건물 바닥은 이 높이로 받칩니다.
+struct ShoreDry {
+  std::vector<float> h, w;      // 둘레 마른 땅의 낮은 쪽 높이(m), 몫(바다 옆 1 → 60 m 밖 0). 바다가 없으면 비어 있음
+  float at(size_t k, float z) const { return w.empty() || !(w[k] > 0.0f) ? z : z + w[k] * std::max(0.0f, h[k] - z); }
+  bool near(size_t k) const { return !w.empty() && w[k] > 0.0f; }
+};
+
 static constexpr double DEM_TILE_SIZE_PX_D = 256.0;
 
 static inline float smoothstepF(float e0, float e1, float x) {
