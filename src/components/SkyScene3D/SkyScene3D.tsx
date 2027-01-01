@@ -177,6 +177,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
         return celestialLabels.map(lbl => {
           if (lbl.id === 'pick') {
+            if (!pickedTarget) return null;
             return (
               <TouchableOpacity
                 key="pick"
