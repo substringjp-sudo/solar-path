@@ -756,17 +756,25 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         if (pt && prev && Math.abs(pt.x - prev.x) < 0.8 && Math.abs(pt.y - prev.y) < 0.8) return prev;
         return pt;
       });
+      const eyeCur = eyeCoordRef.current;
+      const eyeShift = eyeCur
+        ? localOffsetM({ latitude: L.latDeg, longitude: L.lonDeg }, eyeCur.lat, eyeCur.lon)
+        : { eastM: 0, northM: 0 };
+      const eyeShiftE = eyeShift.eastM;
+      const eyeShiftS = -eyeShift.northM;
       setPickedOutlineCam((prev) => {
         if (
           prev &&
           Math.abs(prev.az - cam.az) < 0.04 &&
           Math.abs(prev.el - cam.el) < 0.04 &&
           Math.abs(prev.fov - cam.fov) < 0.04 &&
-          Math.abs((prev.eyeElevM ?? 0) - liveEyeElevM) < 0.05
+          Math.abs((prev.eyeElevM ?? 0) - liveEyeElevM) < 0.05 &&
+          Math.abs((prev.eyeShiftE ?? 0) - eyeShiftE) < 0.25 &&
+          Math.abs((prev.eyeShiftS ?? 0) - eyeShiftS) < 0.25
         ) {
           return prev;
         }
-        return { az: cam.az, el: cam.el, fov: cam.fov, eyeElevM: liveEyeElevM };
+        return { az: cam.az, el: cam.el, fov: cam.fov, eyeElevM: liveEyeElevM, eyeShiftE, eyeShiftS };
       });
     } else {
       setPickedScreenPos((prev) => (prev === null ? prev : null));

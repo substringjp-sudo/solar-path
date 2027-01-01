@@ -32,6 +32,7 @@ export function glStage3(k: GK3) {
   const volMotionState = createVolMotionState(), timewarpState = createTimewarpState();
   let lastVolScrubbing = false;
   let lastSlidingMissKey = '';
+  let mobileEyeMoveVolSkip = 0;
     const stepVolumetricScene = (
       now: number,
       composerNow: SceneComposerHandle,
@@ -455,7 +456,16 @@ export function glStage3(k: GK3) {
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
           const tVolTex0 = performance.now();
           const cachedVolTex = (longExpSkipVolRef.current || ((k.gst.precipitationField?.isActive() || k.gst.toyboxField?.isActive()) && framesToRenderRef.current === 0 && !isInteractingNow && !isSlidingNow && volSettleRef.current === 0 && volRefineRef.current === 0 && !volPendingRef.current && !syncDecision.shouldCallSetDate)) ? vol.getLastOutputTexture?.() ?? null : null;
-          volTex = cachedVolTex ?? vol.renderToTexture(dtSec);
+          // 모바일 지상/비행 이동 중에는 볼륨 구름 레이마칭을 3프레임마다 1회만 수행하고 중간 2프레임은 직전 구름 텍스처를 재사용해 GPU 큐 밀림 방지
+          const reuseVolDuringMove =
+            Platform.OS !== 'web' &&
+            eyeMovingRef.current &&
+            !cachedVolTex &&
+            !!lastOutTex &&
+            !syncDecision.shouldCallSetDate &&
+            (++mobileEyeMoveVolSkip % 3 !== 0);
+          if (!eyeMovingRef.current) mobileEyeMoveVolSkip = 0;
+          volTex = cachedVolTex ?? (reuseVolDuringMove ? lastOutTex : vol.renderToTexture(dtSec));
           if (vol.cloudsWaiting?.() || vol.surfaceWaiting?.()) volSettleRef.current = Math.max(volSettleRef.current, 6);   // 표면 · 구름이 얹힌 뒤 정착 · 다듬기까지 이어지게
           if (volTex && !cachedVolTex) recordTimewarpReference(timewarpState, camera, { nowMs: now, az: effectiveAz, el: effectiveElev, fov: camera.fov, altM: altitudeM, eyeKey, volKey: key });
           volRenderMs = performance.now() - tVolTex0;

@@ -273,6 +273,7 @@ export function glStage1(k: GK1) {
         const bc = bldCenterRef.current;
         const bldFresh = buildingLoadedKeyRef.current !== null || buildingFieldRef.current.hasGeometry();
         const bOff = curEye ? localOffsetM({ latitude: bc.lat, longitude: bc.lng }, curEye.latitude, curEye.longitude) : { eastM: 0, northM: 0 };
+        buildingFieldRef.current.setMoving?.(eyeMovingRef.current);
         buildingFieldRef.current.material.uniforms.uEyeHeightM.value = altitudeM;
         buildingFieldRef.current.setEyeOffset(bOff.eastM, -bOff.northM); buildingFieldRef.current.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
         const bldInRange = Math.hypot(bOff.eastM, bOff.northM) < 2500;

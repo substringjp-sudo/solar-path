@@ -22,6 +22,9 @@ export interface PickedOutlineCam {
   offsetYFrac?: number;
   /** 카메라 롤 각도(°) */
   rollDeg?: number;
+  /** 선택 당시 위치 대비 현재 눈의 수평 이동 오프셋(동 +m, 남 +m) */
+  eyeShiftE?: number;
+  eyeShiftS?: number;
 }
 
 interface Props {
@@ -118,15 +121,15 @@ interface Seg2D {
   opacity: number;
 }
 
-function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
+function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis, shiftE = 0, shiftS = 0): Seg2D[] {
   const bld = picked.building;
   const ring = bld?.ringXZ;
   if (!bld || !ring || ring.length < 3) return [];
 
-  // 중복 끝점 제거
+  // 중복 끝점 제거 (+ 현재 눈 이동 오프셋 반영)
   const pts: Array<readonly [number, number]> = [];
   for (let i = 0; i < ring.length; i++) {
-    const p = ring[i];
+    const p: readonly [number, number] = [ring[i][0] - shiftE, ring[i][1] - shiftS];
     const prev = pts[pts.length - 1];
     if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.05) pts.push(p);
   }
@@ -190,12 +193,12 @@ function buildBuildingSegments(picked: PickedTarget, eyeElevM: number, basis: Ca
   return segs;
 }
 
-function buildTerrainSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis): Seg2D[] {
+function buildTerrainSegments(picked: PickedTarget, eyeElevM: number, basis: CamBasis, shiftE = 0, shiftS = 0): Seg2D[] {
   const ridge = picked.ridgePts;
   if (!ridge || ridge.length < 2) return [];
   const projected = ridge.map((p) => ({
     pt: p.eastM != null && p.southM != null && p.elevM != null
-      ? projectWorld(p.eastM, p.southM, p.elevM, eyeElevM, basis)
+      ? projectWorld(p.eastM - shiftE, p.southM - shiftS, p.elevM, eyeElevM, basis)
       : projectAzEl(p.azDeg, p.elDeg, basis),
     t: p.t,
   }));
@@ -268,23 +271,26 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
   );
 
   const liveEyeElevM = cam.eyeElevM ?? picked?.eyeElevM ?? 0;
+  const shiftE = cam.eyeShiftE ?? 0;
+  const shiftS = cam.eyeShiftS ?? 0;
 
   const segs = useMemo(() => {
     if (!picked || !basis) return [];
     return picked.kind === 'building'
-      ? buildBuildingSegments(picked, liveEyeElevM, basis)
-      : buildTerrainSegments(picked, liveEyeElevM, basis);
-  }, [picked, basis, liveEyeElevM]);
+      ? buildBuildingSegments(picked, liveEyeElevM, basis, shiftE, shiftS)
+      : buildTerrainSegments(picked, liveEyeElevM, basis, shiftE, shiftS);
+  }, [picked, basis, liveEyeElevM, shiftE, shiftS]);
 
   const verticalGuide = useMemo(() => {
     if (!picked || !basis) return null;
     const bld = picked.kind === 'building' ? picked.building : undefined;
-    const gx = bld ? bld.hitPoint.eastM : picked.eastM;
-    const gz = bld ? bld.hitPoint.southM : picked.southM;
+    const gx = (bld ? bld.hitPoint.eastM : picked.eastM) - shiftE;
+    const gz = (bld ? bld.hitPoint.southM : picked.southM) - shiftS;
     const groundElevM = bld ? bld.baseElevM : picked.elevM;
+    const curDistM = Math.hypot(gx, gz);
     const defaultTopElevM = bld
       ? bld.topElevM + Math.max(12, bld.heightM * 0.35)
-      : picked.elevM + Math.max(22, Math.min(350, picked.distM * 0.065));
+      : picked.elevM + Math.max(22, Math.min(350, curDistM * 0.065));
     const aboveGroundM = liveEyeElevM - groundElevM;
     const beamTopElevM = aboveGroundM > 0.5
       ? Math.max(defaultTopElevM, liveEyeElevM + Math.max(15, aboveGroundM * 0.15))
@@ -295,7 +301,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
       ? projectWorld(gx, gz, liveEyeElevM, liveEyeElevM, basis)
       : null;
     return { gx, gz, groundElevM, basePt, topPt, eyeLevelPt };
-  }, [picked, basis, liveEyeElevM]);
+  }, [picked, basis, liveEyeElevM, shiftE, shiftS]);
 
   const previewRings = useMemo(() => {
     if (!isPreview || !picked || !basis || !verticalGuide) return [];

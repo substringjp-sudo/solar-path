@@ -51,7 +51,8 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
                 const pt = targetPointOf(target);
                 if (pt) {
                   pendingSceneTargetRef.current = null;
-                  setPicked(null);
+                  setPicked(target);
+                  setPickedDetailOpen(false);
                   glide.start({ latitude: pt.latitude, longitude: pt.longitude });
                 }
                 setWebContextMenu(null);
@@ -85,8 +86,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
                 onGo={() => {
                   const pt = targetPointOf(picked);
                   if (pt) {
-                    pendingSceneTargetRef.current = null;
-                    setPicked(null);
+                    setPickedDetailOpen(false);
                     glide.start({ latitude: pt.latitude, longitude: pt.longitude });
                   }
                 }}

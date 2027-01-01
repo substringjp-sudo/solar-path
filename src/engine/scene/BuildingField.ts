@@ -185,6 +185,8 @@ export interface BuildingFieldHandle {
   setObserver: (lat: number, lon: number) => void;
   setEyeOffset: (eastM: number, southM: number) => void;
   setUrbanEyeOffset: (eastM: number, southM: number) => void;
+  /** 눈 이동 중 여부 설정 — true 동안 25m 단위 가로등·신호등·근경벽 GPU 버퍼 재빌드를 유예하고 false 시 1회 반영 */
+  setMoving?: (moving: boolean) => void;
   setVisible: (v: boolean) => void;
   setWindowLighting: (rate: number, glow: number) => void;
   /** 지형과 공유하는 지표 기상 텍스처(적설·강우 젖음)를 연결합니다. */
@@ -203,6 +205,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
   let activeBldHeightPick: BuildingMeshData['pick'] | null = null;
   let activeDeckHeightTex: THREE.DataTexture | null = null;
   let activeBldHeightHalfM = BUILDING_HEIGHT_HALF_M;
+  let eyeIsMoving = false;
 
   const uniforms: Record<string, THREE.IUniform> = {
     ...makeTuningUniforms(),
@@ -913,11 +916,26 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       if (!dp) return;
       for (const k of ['dem', 'demEye', 'demFar']) setDemObserver(material.uniforms, k, dp[k], lat, lon);
     },
+    setMoving: (moving: boolean) => {
+      const next = !!moving;
+      if (eyeIsMoving === next) return;
+      eyeIsMoving = next;
+      if (!next) {
+        layers.moveEye();
+        refreshDeckLamps(false);
+        const u = uniforms.uUrbanEyeOffset.value as THREE.Vector2;
+        let needSync = false;
+        if (hasLamps) { rebuildNearLamps3D(u.x, u.y, false); needSync = true; }
+        if (rawSignalProps) { rebuildNearStreetProps(u.x, u.y, false); needSync = true; }
+        if (needSync) syncVisibility();
+      }
+    },
     setEyeOffset: (eastM, southM) => {
       const ex = Number.isFinite(eastM) ? eastM : 0;
       const sz = Number.isFinite(southM) ? southM : 0;
       const v = material.uniforms.uBldEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(ex, sz);
+      if (eyeIsMoving) return;
       layers.moveEye();
       refreshDeckLamps(false);
     },
@@ -926,6 +944,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       const sz = Number.isFinite(southM) ? southM : 0;
       const v = material.uniforms.uUrbanEyeOffset?.value as THREE.Vector2 | undefined;
       if (v) v.set(ex, sz);
+      if (eyeIsMoving) return;
       refreshDeckLamps(false);
       let needSync = false;
       if (hasLamps) { rebuildNearLamps3D(ex, sz, false); needSync = true; }

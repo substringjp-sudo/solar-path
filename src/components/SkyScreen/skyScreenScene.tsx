@@ -18,7 +18,7 @@ import { useSunCameraSensors } from '../../hooks/useSunCameraSensors';
 import type { C3 } from './skyScreenTime';
 
 export function useSkyScene(c: C3) {
-  const { latitude, longitude, sceneRef, moveMode, eyeH, userChangedEyeRef, setEyeH, setMoveMode, isCacheHydrated, picked, setPickedDetailOpen, ascended, teleX, currentTime, tz, language, homeCoords, expertMode, setTimeMachineEnabled } = c;
+  const { latitude, longitude, sceneRef, moveMode, eyeH, userChangedEyeRef, setEyeH, setMoveMode, isCacheHydrated, picked, setPicked, setPickedDetailOpen, ascended, teleX, currentTime, tz, language, homeCoords, expertMode, setTimeMachineEnabled } = c;
   const [isDevPanelOpen, setDevPanelOpen] = useState(false);
   const alignedViewRef = useRef(false);
   /** 해 · 달 걸기로 맞춰 둔 천체(장면 저장이 기억합니다). 고른 대상이 지워지면 함께 지웁니다. */
@@ -43,7 +43,10 @@ export function useSkyScene(c: C3) {
     },
     setEye: (p) => sceneRef.current?.setEyeLocation?.(p.latitude, p.longitude),
     clearEye: () => sceneRef.current?.clearEyeLocation?.(),
-    commit: setSpot,
+    commit: (p) => {
+      setPicked(null);
+      setSpot(p);
+    },
   });
   const flyStashRef = useRef<number | null>(null);
   const changeMoveMode = (m: MoveMode) => {

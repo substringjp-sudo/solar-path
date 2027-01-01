@@ -28,6 +28,8 @@ export function useSky3D1(c: C1) {
   const reaimPickedTarget = () => {
     const pk = pickedTargetRef.current;
     if (!pk) { pickedViewRef.current = null; return; }
+    // 이동 중에는 현재 카메라 시선 방향을 유지(억지로 선택 객체 쪽으로 회전시키지 않음)
+    if (eyeMovingRef.current) return;
     const pt = targetPointOf(pk);
     if (!pt) return;
     const f = groundFrame();
@@ -72,6 +74,7 @@ export function useSky3D1(c: C1) {
     terrainFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     seaPlaneRef.current?.setObserver(e.latitude, e.longitude);
     seaPlaneRef.current?.setWaterMaskEyeOffset?.(uOff.eastM, -uOff.northM);
+    buildingFieldRef.current?.setMoving?.(eyeMovingRef.current);
     buildingFieldRef.current?.setObserver(e.latitude, e.longitude); buildingFieldRef.current?.setUrbanEyeOffset?.(uOff.eastM, -uOff.northM);
     const bc = bldCenterRef.current;
     const bOff = localOffsetM({ latitude: bc.lat, longitude: bc.lng }, e.latitude, e.longitude);
