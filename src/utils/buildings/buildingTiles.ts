@@ -1529,7 +1529,7 @@ import { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData
 export { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v16_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v17_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1540,7 +1540,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = await packBuildingMeshDataAsync(data);
     const gz = (await nativeGzipAsync(raw, true)) ?? (raw.byteLength ? gzipSync(raw) : null);   // 비었으면 워커가 가져간 뒤 실패한 것
-    if (gz) writeAuxBinaryCache(`bldmesh_v16_${key}`, gz);
+    if (gz) writeAuxBinaryCache(`bldmesh_v17_${key}`, gz);
   } catch { /* ignore */ }
 }
 
