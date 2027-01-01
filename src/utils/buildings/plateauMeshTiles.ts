@@ -812,6 +812,23 @@ export async function buildPlateauOverlay(fine: FineTiles | null, centerLat: num
   };
 }
 
+/** 이 발자국들 가운데 하나라도 겹치는지 묻는 함수(64 m 격자로 좁힘) */
+export function footprintOverlapTester(footprints: PlateauFootprintXZ[]): (ring: { x: number; z: number }[], cx: number, cz: number) => boolean {
+  const grid = createFootprintGrid(1.5), seenStamp = new Uint32Array(footprints.length);
+  footprints.forEach((f, i) => insertFootprintGrid(grid, f, i));
+  let stamp = 0;
+  return (ring, cx, cz) => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const { x, z } of ring) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    return hasOverlappingFootprint(grid, footprints, seenStamp, ++stamp, ring, cx, cz, minX, maxX, minZ, maxZ);
+  };
+}
+
 /**
  * PLATEAU 3D 건물이 배치된 발자국과 겹치는 OSM/MVT 건물 요소를 제외합니다.
  * 내측 당김 휴리스틱 없이 무게중심·원본 꼭짓점·변 중점 포함 여부와 변 간 교차를 직접 검사해
@@ -827,14 +844,7 @@ export function suppressOverlappingOsmElements(
   const t0 = Date.now();
   const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
-  const pad = 1.5;
-
-  const grid = createFootprintGrid(pad);
-  for (let f = 0; f < footprints.length; f++) {
-    insertFootprintGrid(grid, footprints[f], f);
-  }
-  const seenStamp = new Uint32Array(footprints.length);
-  let stamp = 0;
+  const overlaps = footprintOverlapTester(footprints);
 
   const kept: OsmBuildingElement[] = [];
   for (let i = 0; i < elements.length; i++) {
@@ -843,25 +853,14 @@ export function suppressOverlappingOsmElements(
     if (!g || g.length < 3) continue;
 
     let sx = 0, sz = 0;
-    let oMinX = Infinity, oMaxX = -Infinity, oMinZ = Infinity, oMaxZ = -Infinity;
     const osmRing: { x: number; z: number }[] = [];
     for (let j = 0; j < g.length; j++) {
       const x = (g[j].lon - centerLon) * mPerDegLon;
       const z = -(g[j].lat - centerLat) * mPerDegLat;
       sx += x; sz += z;
-      if (x < oMinX) oMinX = x;
-      if (x > oMaxX) oMaxX = x;
-      if (z < oMinZ) oMinZ = z;
-      if (z > oMaxZ) oMaxZ = z;
       osmRing.push({ x, z });
     }
-    const ocx = sx / g.length;
-    const ocz = sz / g.length;
-
-    stamp++;
-    if (!hasOverlappingFootprint(grid, footprints, seenStamp, stamp, osmRing, ocx, ocz, oMinX, oMaxX, oMinZ, oMaxZ)) {
-      kept.push(el);
-    }
+    if (!overlaps(osmRing, sx / g.length, sz / g.length)) kept.push(el);
   }
   if (typeof __DEV__ !== 'undefined' && __DEV__) {
     console.log(

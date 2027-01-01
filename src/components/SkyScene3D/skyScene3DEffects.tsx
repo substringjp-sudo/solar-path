@@ -10,7 +10,7 @@ import { loadTextureAsync } from 'expo-three';
 import * as THREE from 'three';
 import { localOffsetM } from '../../utils/terrain/geoMove';
 import { blockCovers, denseRadiusM, moveObserver } from '../../utils/terrain/demGeometry';
-import { flattenDemForBuildingsAsync, mergeBuildings, mergeBuildingsAsync } from '../../engine';
+import { flattenDemForBuildingsAsync, mergeBuildingsAsync } from '../../engine';
 import { seaHorizonDipDeg, disposeTerrainRing, disposeCompassGroup } from '../../engine';
 import { perfStart, perfEnd, watchJsStall } from '../../utils/perf/perfTrace';
 import { perfBegin, perfEnd as appPerfEnd, perfMark } from '../../utils/perf/appPerf';
@@ -529,7 +529,7 @@ export function useSky3D4(c: C4) {
           }
         },
         onNearReady: skipNearPreview ? undefined : (nearMesh) => {
-          void readyBuildings(mergeBuildings(nearMesh, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted)).then((merged) => {
+          void mergeBuildingsAsync(nearMesh, farTilesRef.current, bldLat, bldLng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted).then(readyBuildings).then((merged) => {
             if (controller.signal.aborted || !buildingFieldRef.current || nearReady) return;
             const pNearApply = perfBegin('건물:1차GPU반영', { blds: nearMesh.buildingCount, verts: nearMesh.vertexCount });
             bldCenterRef.current = { lat: bldLat, lng: bldLng };

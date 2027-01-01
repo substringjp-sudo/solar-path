@@ -1981,9 +1981,6 @@ function rememberMesh(key: string, data: BuildingMeshData): void {
   while (buildingCache.size > CACHE_MAX) buildingCache.delete(buildingCache.keys().next().value!);
 }
 
-/** 정밀 건물과 그에 가려지는 건물은 중심이 조금 달라, 경계에서 둘 다 빠지지 않게 두는 겹침(m) */
-const FINE_SEAM_M = 15;
-
 /** 가까운 곳은 지금처럼 지도 타일에서, 그 밖은 미리 만든 타일에서. 굽지 않은 자리이거나 받지 못하면 `null`(부르는 쪽이 전부 지도 타일로 만듦). */
 async function fetchBakedMesh(
   lat: number, lon: number, radiusM: number,
@@ -2008,10 +2005,10 @@ async function fetchBakedMesh(
       radiusM: BAKED_FROM_M, fineM: layer.fine ? PLATEAU_LOD2_RADIUS_M : undefined, signal: ctl.signal, forceRefresh: opts.forceRefresh,
       onProgress: (n) => { p.near = n.done; p.nearTotal = n.total; report(); },
     }).then((m) => { if (m && !farDone && !ctl.signal.aborted) opts.onNearReady?.(m); return m; });
+    const fine = layer.fine ? nearJob.then((m) => (m?.fineM ? { reachM: m.fineM, pick: m.pick } : null)) : undefined;
+    fine?.catch(() => {});   // 먼 쪽이 먼저 실패하면 아무도 기다리지 않음
     const farJob = loadBakedBuildings(lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, layer.version, {
-      signal: ctl.signal, forceRefresh: Boolean(opts.forceRefresh), onTile: () => { p.far++; report(); },
-      fineM: layer.fine ? nearJob.then((m) => Math.max(0, (m?.fineM ?? 0) - FINE_SEAM_M)) : undefined,
-    })
+      signal: ctl.signal, forceRefresh: Boolean(opts.forceRefresh), onTile: () => { p.far++; report(); }, fine })
       .then((f) => { farDone = true; return f; });
     farJob.catch(() => ctl.abort());
     const [far, near] = await Promise.all([farJob, nearJob]);

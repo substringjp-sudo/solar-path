@@ -29,7 +29,7 @@ export * from './scene/CloudTopView';
 export { SKY_GAIN_REF_45, getTerrainAerialLut } from './atmosphere/terrainAerialLut';
 export { createPrecipitationField } from './scene/PrecipitationField';
 export type { PrecipitationFieldHandle } from './scene/PrecipitationField';
-export { PIXEL_ART_CHOICES, REMOTE_SETTLE_FRAMES, VOLUMETRIC_SKY_ENABLED, computeMoonGroundLighting, computeSeasonalSnowState, computeSkyAtmosphereMeans, computeSurfaceRainWetness, computeTrackingStep, dayOfYearOf, flattenDemForBuildingsAsync, mergeBuildings, mergeBuildingsAsync, promotedFarMesh, promotedFarMeshAsync, projectCelestialScreenLabels, resolveCelestialLabelY, sceneHeightSampler } from './scene/SkyScene3DHelpers';
+export { PIXEL_ART_CHOICES, REMOTE_SETTLE_FRAMES, VOLUMETRIC_SKY_ENABLED, computeMoonGroundLighting, computeSeasonalSnowState, computeSkyAtmosphereMeans, computeSurfaceRainWetness, computeTrackingStep, dayOfYearOf, flattenDemForBuildingsAsync, mergeBuildingsAsync, promotedFarMeshAsync, projectCelestialScreenLabels, resolveCelestialLabelY, sceneHeightSampler } from './scene/SkyScene3DHelpers';
 export type { EyeState, FarBuildingsResult, LongExposureSimMode, LongExposureSimOptions, LongExposureSimResult, SkyRenderState } from './scene/SkyScene3DHelpers';
 export { createToyboxField } from './scene/ToyboxField';
 export type { ToyboxFieldHandle } from './scene/ToyboxField';

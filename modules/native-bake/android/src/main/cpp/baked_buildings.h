@@ -3,7 +3,8 @@
  * baked_buildings.h — 미리 만든 건물 타일(`BLT1`)들을 그래픽카드가 바로 읽는 정점(24 B) 한 덩어리로 펼칩니다.
  * 타일 규격 · 정점 규격은 src/utils/buildings/bakedTileCodec.ts, 결과를 읽는 쪽은 bakedBuildings.ts — 고치면 함께 고칩니다.
  *
- * 입력: f64 × 7 [위도, 경도, 안쪽 반경, 바깥 반경, 최대 건물 수(0 = 제한 없음), 정밀 건물을 놓은 거리(0 = 없음), 타일 수] · 타일마다 f64 길이 · 타일 바이트(4 의 배수로 채움)
+ * 입력: f64 × 8 [위도, 경도, 안쪽 반경, 바깥 반경, 최대 건물 수(0 = 제한 없음), 정밀 건물을 놓은 거리(0 = 없음), 타일 수, 발자국 수] · 타일마다 f64 길이 · 타일 바이트(4 의 배수로 채움)
+ *   · 놓은 정밀 건물의 발자국마다 f32 × 3 [중심 x, z, 점 수] · f32 × 2 점 — 거리 경계(± FINE_BAND_M) 것만. 이 안의 가려짐 건물은 거리가 아니라 실제로 겹치는지로 뺌
  * 출력: u32 × 6 [표식, 건물 수, 정점 수, 고리 점 수, 칸 수, 0] · f32 끝 거리 · f32 타일 원점 64 × 3
  *   · 칸마다 u32 시작 · u32 정점 수 · f32 × 4 범위 · 건물마다 f32 중심 x · z · 지붕 · 밑 높이 · 반지름 · u32 고리 시작(+1) · f32 고리 · i16 ints · i8 bytes
  */
@@ -14,6 +15,7 @@
 #include <limits>
 #include <vector>
 
+#include "fine_buildings_bake.h"
 #include "parallel.h"
 
 namespace bake {
@@ -21,7 +23,7 @@ namespace baked_detail {
 
 constexpr uint32_t TILE_MAGIC = 0x31544c42;   // 'BLT1'
 constexpr uint32_t OUT_MAGIC = 0x31504c42;    // 'BLP1'
-constexpr double XZ = 25.0, Y = 32.0, U = 16.0, MIN_WALL_M = 0.2, CELL_M = 250.0;
+constexpr double XZ = 25.0, Y = 32.0, U = 16.0, MIN_WALL_M = 0.2, CELL_M = 250.0, FINE_BAND_M = 300.0;
 constexpr int SLOTS = 64, INTS = 10, BYTES = 4;
 enum Kind : uint8_t { RAW = 0, FLAT = 1, FLOATING = 2, KIND_MASK = 3, COVERED = 4 };
 
@@ -64,6 +66,43 @@ inline bool readTile(const uint8_t* p, size_t len, Tile& t) {
 
 struct Pick { uint32_t tile, i, ring, tri, raw, verts; double x, z, d2; int64_t cell; };
 
+/** 정밀 건물의 발자국들. 지도 건물과는 중심이 달라 거리로 자르면 경계에서 둘 다 놓이거나 둘 다 빠짐 */
+struct FineFeet {
+  std::vector<near_bld::Xz> pts;
+  std::vector<near_bld::Foot> feet;
+  near_bld::FootGrid grid;
+  bool read(const uint8_t* p, size_t len, size_t n) {
+    std::vector<float> v(len / 4);
+    if (!v.empty()) std::memcpy(v.data(), p, v.size() * 4);
+    if (n > v.size() / 3) return false;
+    pts.reserve(v.size() / 2);
+    for (size_t i = 0, at = 0; i < n; i++) {
+      if (at + 3 > v.size() || !(v[at + 2] >= 3) || v[at + 2] > (v.size() - at - 3) / 2) return false;
+      near_bld::Foot f{ v[at], v[at + 1], 1e300, -1e300, 1e300, -1e300, pts.data() + pts.size(), (size_t)v[at + 2] };
+      at += 3;
+      for (size_t k = 0; k < f.n; k++, at += 2) { pts.push_back({ v[at], v[at + 1] }); widen(f, v[at], v[at + 1]); }
+      feet.push_back(f);
+      grid.add(f, (int)i);
+    }
+    return true;
+  }
+  static void widen(near_bld::Foot& f, double x, double z) { f.x0 = std::min(f.x0, x); f.x1 = std::max(f.x1, x); f.z0 = std::min(f.z0, z); f.z1 = std::max(f.z1, z); }
+  bool hits(const Tile& t, uint32_t i, uint32_t ringAt, double x, double z) const {
+    std::vector<near_bld::Xz> r(t.ringLen[i]);
+    near_bld::Foot o{ x, z, 1e300, -1e300, 1e300, -1e300, r.data(), r.size() };
+    int px = t.cx[i], pz = t.cz[i];
+    for (size_t k = 0; k < r.size(); k++) {
+      px += t.rx[ringAt + k]; pz += t.rz[ringAt + k];
+      r[k] = { t.ox + px / XZ * t.sx, t.oz + pz / XZ };
+      widen(o, r[k].x, r[k].z);
+    }
+    return r.size() >= 3 && grid.any(o, [&](int id) {
+      const near_bld::Foot& f = feet[(size_t)id];
+      return !(o.x1 < f.x0 || o.x0 > f.x1 || o.z1 < f.z0 || o.z0 > f.z1) && near_bld::ringsOverlap(r.data(), r.size(), x, z, f);
+    });
+  }
+};
+
 struct Writer {
   int16_t* v; int8_t* b; int slot, gx, gz, cols, rows, style;
   static int16_t i16(double a) { return (int16_t)std::max(-32768.0, std::min(32767.0, std::floor(a + 0.5))); }
@@ -80,11 +119,11 @@ struct Writer {
 
 inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen) {
   using namespace baked_detail;
-  double h[7];
+  double h[8];
   if (inLen < sizeof h) return {};
   std::memcpy(h, in, sizeof h);
   const double lat = h[0], lon = h[1], from2 = h[2] * h[2], radius = h[3], kx = 111320.0 * std::cos(lat * M_PI / 180.0);
-  const double fine2 = h[5] * h[5];
+  const double fineIn = h[5] > 0 ? std::max(0.0, h[5] - FINE_BAND_M) : 0, fineOut = h[5] > 0 ? h[5] + FINE_BAND_M : 0;
   const size_t cap = h[4] > 0 ? (size_t)h[4] : 0, nT = (size_t)h[6];
   if (nT > 4096 || inLen < sizeof h + nT * 8) return {};
   std::vector<Tile> tiles(nT);
@@ -100,6 +139,8 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
     float* o = &org[(size_t)(t.slot - 1) * 3];
     o[0] = (float)t.ox; o[1] = (float)t.oz; o[2] = (float)t.sx;
   }
+  FineFeet fine;
+  if (!(h[7] >= 0) || h[7] > 1e7 || (h[7] > 0 && !fine.read(in + std::min(at, inLen), inLen - std::min(at, inLen), (size_t)h[7]))) return {};
 
   // 1) 거리로 고르기
   std::vector<Pick> picks;
@@ -108,7 +149,8 @@ inline std::vector<uint8_t> buildBakedBuildings(const uint8_t* in, size_t inLen)
     uint32_t ring = 0, tri = 0, raw = 0;
     for (uint32_t i = 0; i < t.n; i++) {
       const double bx = t.cx[i] / XZ, bz = t.cz[i] / XZ, x = t.ox + bx * t.sx, z = t.oz + bz, d2 = x * x + z * z;
-      if (d2 > from2 && d2 <= radius * radius && !((t.kind[i] & COVERED) && d2 < fine2))
+      const bool hidden = (t.kind[i] & COVERED) && d2 < fineOut * fineOut && (d2 < fineIn * fineIn || fine.hits(t, i, ring, x, z));
+      if (d2 > from2 && d2 <= radius * radius && !hidden)
         picks.push_back({ (uint32_t)k, i, ring, tri, raw, 0, x, z, d2, ((int64_t)k << 32) + (int64_t)std::floor(bz / CELL_M) * 64 + (int64_t)std::floor(bx / CELL_M) });
       ring += t.ringLen[i]; tri += 3u * t.triLen[i]; raw += 3u * t.rawLen[i];
     }

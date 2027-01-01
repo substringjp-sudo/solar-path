@@ -1086,8 +1086,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             }
           }
           if (hasPromotable) {
-            const nearExcl = nearBldMesh ? (nearBldMesh.detailEndM ?? BUILDING_RADIUS_M) : 0;
-            const nextPromoted = await promotedFarMeshAsync(emptyFarTiles, farLightTiles, latDeg, lonDeg, nearExcl);
+            const nextPromoted = await promotedFarMeshAsync(emptyFarTiles, farLightTiles, latDeg, lonDeg, nearBldMesh);
             if (active && engineRef.current && nextPromoted) {
               promotedFar = nextPromoted;
               await applyMergedBuildings();

@@ -613,9 +613,14 @@ export async function hasCustomBldMeshAt(lat: number, lon: number): Promise<{ ve
   return v && { ...v, fine: fine.lod2 || fine.lod3 };
 }
 
-/** 미리 만든 건물 기하(BLT1) 타일 바이트(gzip). 굽지 않은 자리이거나 실패하면 `null`(건물이 없는 자리도 빈 타일은 있음). */
-export async function fetchCustomBldMeshTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
-  return fetchFromArchive('bldmesh', z, x, y, signal);
+/** 미리 만든 건물 기하(BLT1) 타일 바이트(gzip). `'empty'` = 구운 범위 안인데 지도에도 타일이 없는 자리(바다), `null` = 굽지 않은 자리이거나 받지 못함. */
+export async function fetchCustomBldMeshTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | 'empty' | null> {
+  const miss = { failed: false }, got = await fetchFromArchive('bldmesh', z, x, y, signal, miss);
+  if (got || miss.failed || signal?.aborted) return got;
+  const layers = (await loadManifest())?.layers ?? [];
+  if (!layers.some((e) => e.kind === 'bldmesh' && z >= e.minZoom && z <= e.maxZoom && tileIntersectsBbox(z, x, y, e.bbox))) return null;
+  const map = await fetchFromArchive('mvt', z, x, y, signal, miss);
+  return map || miss.failed || signal?.aborted ? null : 'empty';
 }
 
 async function layerNear(kind: GeoTileKind, lat: number, lon: number): Promise<GeoTileLayerEntry | null> {

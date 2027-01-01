@@ -62,6 +62,7 @@ const STEPS = [
   { name: 'city-raster(C++↔JS)', ...node('tools/precompute/verify-city-raster.js') },
   { name: 'deck-mesh(C++↔JS)', ...node('tools/precompute/verify-deck-mesh.js') },
   { name: 'baked-buildings', ...node('tools/precompute/verify-baked-buildings.js') },
+  { name: 'far-overlap', ...node('tools/precompute/verify-far-overlap.js') },
   { name: 'near-buildings', ...node('tools/precompute/verify-near-buildings.js') },
   { name: 'road-mesh(C++↔JS)', ...node('tools/precompute/verify-road-mesh.js') },
   { name: 'building-height(C++↔JS)', ...node('tools/precompute/verify-building-height.js') },
