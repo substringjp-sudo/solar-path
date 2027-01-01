@@ -8,7 +8,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'farl-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs'), U = `${ROOT}/src/utils/buildings`;
-fs.writeFileSync(f('e.ts'), `export { nativeBuildFarLights } from '${ROOT}/modules/native-bake';\nexport { packFarLights, buildFarLightsAndLampsAsync } from '${U}/farLightsNative';\nexport { buildFarBuildingLights, buildFarRoadLamps, unpackFarLightBundle } from '${U}/farBuildingsLoad';\nexport { buildSyntheticFarCityBlocks, buildSyntheticFarCityBlocksAsync } from '${U}/farCitySynth';`);
+fs.writeFileSync(f('e.ts'), `export { nativeBuildFarLights } from '${ROOT}/modules/native-bake';\nexport { stageFarPicks } from '${U}/farStage';\nexport { packFarLights, buildFarLightsAndLampsAsync } from '${U}/farLightsNative';\nexport { buildFarBuildingLights, buildFarRoadLamps, unpackFarLightBundle } from '${U}/farBuildingsLoad';\nexport { buildSyntheticFarCityBlocks, buildSyntheticFarCityBlocksAsync } from '${U}/farCitySynth';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:@=${ROOT}/src`, ...['expo', 'react-native', 'expo-modules-core', 'expo-asset', 'expo-constants'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_PATH: path.join(ROOT, 'node_modules') } });
 const M = require(f('m.cjs'));
 
@@ -47,9 +47,9 @@ function diff(a, b) {
   return { n, max };
 }
 const KEYS = ['positions', 'seeds', 'silPositions', 'silSides', 'silIndices'];
-async function both(list, synth, name) {
-  const js = M.buildFarBuildingLights(list, lat0, lon0, { syntheticBlocks: synth }), jl = M.buildFarRoadLamps(list, lat0, lon0);
-  const t0 = performance.now(), input = M.packFarLights(list, lat0, lon0, synth), t1 = performance.now();
+async function both(list, synth, name, stage) {
+  const js = M.buildFarBuildingLights(list, lat0, lon0, { syntheticBlocks: synth, stage }), jl = M.buildFarRoadLamps(list, lat0, lon0);
+  const t0 = performance.now(), input = M.packFarLights(list, lat0, lon0, synth, stage), t1 = performance.now();
   const raw = await M.nativeBuildFarLights(() => input), t2 = performance.now(), c = raw && M.unpackFarLightBundle(raw);
   if (!c) return check(false, `${name}: C++ 결과 없음`);
   const all = [...KEYS.map((k) => diff(js?.[k], c.lights?.[k])), diff(jl, c.lamps)], n = all.reduce((s, d) => s + d.n, 0), max = Math.max(...all.map((d) => d.max)), total = (js?.count ?? 0) * 5 + (js?.silCount ?? 0) * 22;
@@ -62,6 +62,20 @@ async function both(list, synth, name) {
   await both(singles, [], '낱채만');
   await both(mixed, [], '낱채 + 뭉치(타일을 넘는 같은 칸)');
   await both(tiles(4, 9000, true), [], '뭉치가 링 한도를 넘음');
+  await both(mixed, [], '낱채 한도를 넘어 칸으로 묶임', { singles: 2000, cells: 900, tall: 300, near: 0, nearM: 0 });
+  await both(mixed, [], '가까운 입체 건물이 끝나는 곳부터 셈', { singles: 2000, cells: 900, tall: 300, near: 1500, nearM: 4000 });
+  {
+    // 건물 수가 늘어도 그리는 수는 한도 안이고, 바닥 면적 합은 그대로(빠뜨리거나 두 번 세지 않음)
+    const P = tiles(30, 4000, true).flatMap((t) => t.picks).filter((p) => p.distM < 14000), si = P.filter((p) => !p.item.isCluster), cl = P.filter((p) => p.item.isCluster);
+    const limit = { singles: 9000, cells: 7000, tall: 2000, near: 0, nearM: 0 }, r = M.stageFarPicks(si, cl, lat0, lon0, limit), sum = (l) => l.reduce((a, p) => a + Math.max(1, p.item.areaM2), 0);
+    const low = r.singles.filter((p) => !p.item.ring.length && p.item.heightM < 30).length;
+    check(r.merged.length > 1000 && r.merged.length <= limit.cells && r.singles.length <= limit.singles * 1.15 + limit.tall + si.filter((p) => p.item.ring.length).length, `단계 한도: 낱채 ${si.length} → ${r.singles.length}(낮은 것 ${low}), 묶음 ${r.merged.length}`);
+    check(Math.abs(sum([...r.singles, ...r.clusters, ...r.merged]) / sum(P) - 1) < 1e-9, '묶은 뒤에도 바닥 면적 합이 같음');
+    const from = (near, nearM) => Math.min(...M.stageFarPicks(si, cl, lat0, lon0, { ...limit, near, nearM }).merged.map((p) => p.distM));
+    check(from(0, 4000) > from(9000, 4000) && from(9000, 4000) > from(0, 0), `입체 건물이 멀리까지 놓일수록 묶음이 늦게 시작: ${[from(0, 0), from(9000, 4000), from(0, 4000)].map(Math.round).join(' < ')} m`);
+    const few = M.stageFarPicks(si.slice(0, 500), cl, lat0, lon0, limit);
+    check(few.merged.length === 0 && few.singles.length === 500 && few.clusters === cl, '건물이 적으면 받은 그대로');
+  }
   const many = { key: 'l', bytes: 0, picks: [], roadLamps: Float32Array.from({ length: 260000 }, (_, i) => (i % 2 ? lon0 + 0.05 : lat0 + 0.03)) };
   await both([many], [], '가로등이 한도를 넘고 건물이 없음');
 

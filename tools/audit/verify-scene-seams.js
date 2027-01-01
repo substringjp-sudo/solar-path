@@ -52,4 +52,9 @@ check('가까운 도로가 끝나기 전에 다시 받음(두 엔진)', () => {
   for (const f of ['skyScene3DEffects.tsx', 'SkySceneWebGPU.web.tsx']) assert(/< URBAN_RELOAD_M\)/.test(read(`src/components/SkyScene3D/${f}`)), f);
   return `${URBAN_RELOAD_M} m 마다, 눈 앞 ${ROAD_NEAR_M - URBAN_RELOAD_M} m 는 늘 정밀한 도로`;
 });
+check('상자 건물 사이 · 너머는 땅에 칠한 도시(두 엔진 같은 거리)', () => {
+  const gl = read('src/engine/scene/farCityGlsl.ts'), gpu = read('src/engine-webgpu/shaders/terrainSea.wgsl.ts');
+  for (const s of [gl, gpu]) for (const k of ['FAR_CITY_WALL_M[0]', 'FAR_CITY_WALL_M[1]', 'FAR_CITY_GROUND_M[0]', 'CITY_FRONTAL_LAMBDA']) assert(s.includes(k), k);
+  assert(/setCityPatch\(p\)/.test(read('src/components/SkyScene3D/SkySceneWebGPU.web.tsx')), 'WebGPU 에 불빛 지도를 안 넘김');
+});
 process.exit(bad ? 1 : 0);

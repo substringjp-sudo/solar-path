@@ -941,6 +941,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     engine.setRoads(null);
     engine.setUrbanMask(null);
     engine.setFarCity(null);
+    engine.setCityPatch(null);
     engine.setFarLamps(null);
     engine.setFarCityLightPoints(null);
     wakeFullRate(2500);
@@ -995,6 +996,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
         const lightMapPromise = loadNightLights().catch(() => null);
         const nightPatchPromise = ensureNightPatch(latDeg, lonDeg).catch(() => null);
+        void nightPatchPromise.then((p) => {
+          if (!p || !active || !engineRef.current) return;
+          engineRef.current.setCityPatch(p);
+          wakeFullRate(800);
+        });
         const nlLocPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
 
         // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드

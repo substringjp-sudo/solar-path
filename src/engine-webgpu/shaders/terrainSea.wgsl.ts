@@ -14,6 +14,7 @@ import { NATURE_LEVELS, NATURE_SIZE } from '../../utils/terrain/landcoverTiles';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { FOREST_PALETTE_WGSL } from '../../engine/scene/forestPaletteGlsl';
+import { CITY_FRONTAL_LAMBDA, FAR_CITY_GROUND_M, FAR_CITY_WALL_ALB, FAR_CITY_WALL_M } from '../../engine/scene/farCityGlsl';
 import { TERRAIN_SHADE_WARP_WGSL } from '../WebGpuTerrainShade.web';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
@@ -37,7 +38,7 @@ export const TERRAIN_EXTRA_WGSL = /* wgsl */ `struct TerrainExtraUniforms {
   climateSnow: vec4<f32>,
   // x: rainWetness, y: seasonPhase, z: temperateFactor, w: stylizedGround (0/1)
   climateSeason: vec4<f32>,
-  // 지하차도 구덩이(roadMask.ts PitList)
+  // x: 지하차도 구덩이가 닿는 거리(roadMask.ts PitList), y: 밤 불빛 지도 반폭(m, 0 = 없음)
   pitReach: vec4<f32>,
   pits: array<vec4<f32>, ${PIT_VEC4S}>,
 };
@@ -268,7 +269,11 @@ struct TerrainVsOut {
   @location(0) groundXZ: vec2<f32>,
   @location(1) worldPos: vec3<f32>,
   @location(2) elevM: f32,
+  @location(3) cityDens: f32,
 };
+
+// 밤 불빛 지도(R = 밝기 / 1.25, 한 칸 약 500 m). 픽셀 단계는 텍스처 자리(16)가 다 차서 정점에서 읽어 넘깁니다.
+@group(1) @binding(7) var cityPatchTex: texture_2d<f32>;
 
 @vertex
 fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
@@ -286,6 +291,11 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   out.groundXZ = g;
   out.worldPos = worldPos;
   out.elevM = elevM;
+  let cityHalfM = terrainExtra.pitReach.y;
+  let cityUv = vec2<f32>(g.x, -g.y) / max(1.0, 2.0 * cityHalfM) + 0.5;
+  let cityRim = max(abs(cityUv.x * 2.0 - 1.0), abs(cityUv.y * 2.0 - 1.0));
+  let cityLight = textureSampleLevel(cityPatchTex, linearSamp, clamp(cityUv, vec2<f32>(0.005), vec2<f32>(0.995)), 0.0).r * 1.25;
+  out.cityDens = select(0.0, smoothstep(0.04, 0.55, cityLight) * (1.0 - smoothstep(0.85, 0.99, cityRim)), cityHalfM > 1.0);
   return out;
 }
 
@@ -1110,6 +1120,9 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let lc = sampleSurfaceLandcover(in.groundXZ);
 
   let footM = max(length(dpdx(in.groundXZ)), length(dpdy(in.groundXZ)));
+  // 먼 도시 벽 조각의 결(아래 2-2)이 쓰는 시선 각과 그 화면 폭
+  let fcAng = vec2<f32>(atan2(rd.x, -rd.z) / 0.0025, rd.y / 0.0007);
+  let fcAw = fwidth(fcAng);
 
   // 지형 매크로 법선·경사(tanθ)를 먼저 계산해 수면이 언덕·산비탈 위로 기어오르는 것을 차단
   let nMacro = terrainNormalMacro(in.groundXZ, distM);
@@ -1339,6 +1352,30 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let skyVis = select(skyVisRaw, tfCelDither(skyVisRaw / 1.25, 5.0, styD1, 0.30) * 1.25, styOn > 0.5);
     let directSun = light.sunIrr * cloudShadow * litEff * sunUpGate;
     var landRad = albedo * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
+
+    // 2-2) 상자 건물 사이와 너머의 도시(낮): 비스듬히 보면 땅이 아니라 뒤 건물의 벽이 보임 — 앱 farCityGlsl.ts FAR_CITY_GROUND_GLSL 과 같은 식
+    let fcCity = clamp(in.cityDens * smoothstep(-0.105, 0.035, asin(clamp(sunDir.y, -1.0, 1.0)))
+      * (1.0 - smoothstep(0.10, 0.28, tanSlope)) * (1.0 - surf.snowW * 0.8), 0.0, 1.0);
+    if (fcCity > 0.003 && distM > ${FAR_CITY_WALL_M[0].toFixed(1)}) {
+      let fcGround = fcCity * smoothstep(${FAR_CITY_GROUND_M[0].toFixed(1)}, ${FAR_CITY_GROUND_M[1].toFixed(1)}, distM);
+      let fcDens = fcCity * (1.0 - surf.forestW);
+      let fcH = normalize(rd.xz + vec2<f32>(1e-5));
+      let fcTan = max(abs(rd.y) / max(length(rd.xz), 1e-3), 0.004);
+      let fcWall = (1.0 - exp(-${CITY_FRONTAL_LAMBDA.toFixed(3)} * fcDens / fcTan)) * 0.85
+        * smoothstep(${FAR_CITY_WALL_M[0].toFixed(1)}, ${FAR_CITY_WALL_M[1].toFixed(1)}, distM);
+      let fcCos = max(0.0, dot(vec3<f32>(-fcH.x, 0.0, -fcH.y), sunDir));
+      let fcTanS = max(tan(clamp(asin(clamp(sunDir.y, -1.0, 1.0)), 0.0, 1.45)), 0.01);
+      let fcLam = max(${CITY_FRONTAL_LAMBDA.toFixed(3)} * fcDens, 0.01);
+      let fcOpen = mix(min(1.0, (1.0 - exp(-fcLam / fcTanS)) * fcTanS / fcLam), 1.0, pow(fcCos, 6.0));
+      let fcRow = floor(fcAng.y);
+      let fcCell = vec2<f32>(floor(fcAng.x + hash21(vec2<f32>(fcRow, 3.7)) * 7.0), fcRow);
+      let fcMot = 1.0 + (hash21(fcCell) - 0.5) * 1.2 * (1.0 - smoothstep(0.6, 1.6, max(select(0.0, fcAw.x, fcAw.x < 3.0), fcAw.y)));
+      let fcWallAlb = vec3<f32>(${FAR_CITY_WALL_ALB.join(', ')}) * mix(1.0, fcMot, 0.5);
+      let fcWallSun = clamp(fcCos * terrainShadow * fcOpen * fcMot, 0.0, 1.0);
+      let fcGroundRad = mix(albedo, urbanZoneCol, fcGround) * (directSun + light.skyIrr * skyVis) * (1.0 / PI);
+      let fcWallRad = fcWallAlb * (light.sunIrr * cloudShadow * fcWallSun * sunUpGate + light.skyIrr * 0.50) * (1.0 / PI);
+      landRad = mix(fcGroundRad, fcWallRad, fcWall);
+    }
 
     if (wetShoreW > 0.01) {
       let cloudSunTrans = clamp(1.0 - light.air.x, ${MIN_CLOUD_T}, 1.0);

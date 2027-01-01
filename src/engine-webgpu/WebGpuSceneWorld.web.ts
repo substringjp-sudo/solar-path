@@ -7,6 +7,8 @@
  * - 근거리 3D 건물(`BuildingMeshData`) + 원거리 건물 실루엣(`FarBuildingLightData`) + 도로망 메시(`WebGpuRoads`)
  * - 명시적 공용 BindGroupLayout(binding 0..11) + Reverse-Z `depth32float` 깊이 테스트
  */
+import { packCityPatch } from '../utils/buildings/cityStructure';
+import type { NightPatch } from '../utils/buildings/nightRadiance';
 import { AIR_REGION_FLOATS, writeAirRegion } from './shaders/airRegion.wgsl';
 import type { BuildingMeshData } from '../utils/buildings/buildingTiles';
 import type { PackedBuildings } from '../utils/buildings/bakedBuildings';
@@ -296,6 +298,8 @@ export class WebGpuSceneWorld {
   private bldHeightView: unknown;
   private bldHeightValid = false;
   private deckHeightTex: MinimalGPUTexture;
+  /** 둘레 ±60 km 밤 불빛 지도 — 먼 땅의 도시 색 */
+  private cityPatchTex: MinimalGPUTexture;
   private deckHeightValid = false;
   private readonly cloudHalfPlaceholderTex: MinimalGPUTexture;
   private readonly cloudHalfPlaceholderView: unknown;
@@ -357,6 +361,7 @@ export class WebGpuSceneWorld {
     this.bldHeightTex = createBuildingHeightTexture(device);
     this.bldHeightView = this.bldHeightTex.createView();
     this.deckHeightTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.DeckHeightPlaceholder');
+    this.cityPatchTex = createPlaceholderTexture(device, 0, 0, 0, 0, 'ForeScape.CityPatchPlaceholder');
     this.cloudHalfPlaceholderTex = createPlaceholderRgba16FTexture(device, 'ForeScape.CloudHalfPlaceholder');
     this.cloudHalfPlaceholderView = this.cloudHalfPlaceholderTex.createView();
 
@@ -413,6 +418,7 @@ export class WebGpuSceneWorld {
         { binding: 4, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 5, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 6, visibility: GPU_SHADER_STAGE.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 7, visibility: GPU_SHADER_STAGE.VERTEX, texture: { sampleType: 'float', viewDimension: '2d' } },   // 픽셀 단계는 16장이 다 참
       ],
     });
     const terrainPipelineLayout = device.createPipelineLayout({
@@ -636,6 +642,7 @@ export class WebGpuSceneWorld {
         { binding: 4, resource: this.cloudHalfView ?? this.cloudHalfPlaceholderView },
         { binding: 5, resource: this.deckHeightTex.createView() },
         { binding: 6, resource: this.terrainShade.view },
+        { binding: 7, resource: this.cityPatchTex.createView() },
       ],
     });
   }
@@ -1006,6 +1013,22 @@ export class WebGpuSceneWorld {
     try { prevDeckHeight.destroy(); } catch { /* ignore */ }
   }
 
+  /** 밤 불빛 지도(nightRadiance.ts). 없으면 먼 땅은 맨땅 색 그대로 */
+  setCityPatch(patch: NightPatch | null): void {
+    if (this.disposed) return;
+    const prev = this.cityPatchTex;
+    if (patch && patch.n > 0 && patch.patch.length >= patch.n * patch.n) {
+      const t = packCityPatch(patch.patch, patch.n);
+      this.cityPatchTex = uploadRgba8Texture(this.device, t.rgba, t.n, t.n, 'ForeScape.CityPatchTex');
+      this.terrainExtraData[21] = patch.halfKm * 1000;
+    } else {
+      this.cityPatchTex = createPlaceholderTexture(this.device, 0, 0, 0, 0, 'ForeScape.CityPatchPlaceholder');
+      this.terrainExtraData[21] = 0;
+    }
+    this.rebuildTerrainBindGroup();
+    try { prev.destroy(); } catch { /* ignore */ }
+  }
+
   setFarCity(lights: FarBuildingLightData | null): void {
     if (this.disposed) return;
     this.destroyFarCityBuffers();
@@ -1317,6 +1340,7 @@ export class WebGpuSceneWorld {
     try { this.natureTex.destroy(); } catch { /* ignore */ }
     try { this.bldHeightTex.destroy(); } catch { /* ignore */ }
     try { this.deckHeightTex.destroy(); } catch { /* ignore */ }
+    try { this.cityPatchTex.destroy(); } catch { /* ignore */ }
     try { this.cloudHalfPlaceholderTex.destroy(); } catch { /* ignore */ }
     try { this.terrainExtraUniformBuffer.destroy(); } catch { /* ignore */ }
     try { this.buildingShadowUniformBuffer.destroy(); } catch { /* ignore */ }
