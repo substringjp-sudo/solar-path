@@ -860,6 +860,19 @@ fn sampleSeaMaskSmooth(groundXZ: vec2<f32>) -> f32 {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+/** 파도가 들어올 만큼 트인 물가인가 — WebGL seaSurfExposure 와 같은 식(둘레 200m 여덟 방향의 물 몫). */
+fn seaSurfExposure(groundXZ: vec2<f32>) -> f32 {
+  if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0) { return 1.0; }
+  var open = 0.0;
+  for (var i = 0; i < 8; i = i + 1) {
+    let a = 0.3927 + 0.7854 * f32(i);
+    let uv = (groundXZ + 200.0 * vec2<f32>(cos(a), sin(a)) + vec2<f32>(world.urbanMeta.z)) / (2.0 * world.urbanMeta.z);
+    let inside = uv.x > 0.004 && uv.x < 0.996 && uv.y > 0.004 && uv.y < 0.996;
+    open += select(1.0, smoothstep(0.35, 0.65, textureSampleLevel(paveTex, linearSamp, uv, 0.0).b), inside);
+  }
+  return smoothstep(0.25, 0.45, open / 8.0);
+}
+
 // 고해상도 물 마스크(pave.b) 다중 탭 스무딩 — 래스터 계단 현상 완화 및 연안 얕은 물/조간대 근접도 추출
 fn samplePaveWaterSmooth(groundXZ: vec2<f32>, centerB: f32) -> vec2<f32> {
   if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0) {
@@ -1157,7 +1170,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let shoreBand = smoothstep(0.30, 0.48, waterRawFlat) * (1.0 - smoothstep(0.56, 0.86, waterRawFlat));
     let shore = shoreBand * paveIn * smoothstep(-0.35, 0.10, elevPx) * (1.0 - smoothstep(1.2, 2.6, elevPx));
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
-    let foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
+    var foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
+    if (foamW > 0.004) { foamW *= seaSurfExposure(in.groundXZ); }
     let wRes = shadeWaterSurface(in.groundXZ, max(elevPx, 0.0), footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
     waterRad = wRes.rgb;
     waterSsrW = wRes.a;

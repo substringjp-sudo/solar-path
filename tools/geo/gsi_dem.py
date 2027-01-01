@@ -113,4 +113,5 @@ def apply(g, cache: Path, workers: int = 8) -> dict:
     d = (g.h - fine)[ok & land]
     stats = {"land_covered": float((ok & land).sum() / max(1, land.sum())), "bias_before": float(np.median(d)) if d.size else 0.0}
     g.h = merge(g.h, fine, g.px)
+    g.trust = ok      # 땅을 그대로 잰 칸: 도로 · 물길이 낮아진 만큼만 옆을 건드림(grade_roads · carve_rivers)
     return stats

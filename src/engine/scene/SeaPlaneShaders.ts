@@ -189,7 +189,7 @@ void main() {
  * |---|---|
  * | 얕은 물의 청록 | 흡수 `exp(−k·2d)` — 붉은빛이 먼저 먹힙니다 |
  * | 바닥이 비침 | 같은 투과율로 바닥 알베도가 올라옵니다 |
- * | 물가 포말 띠 | 수심 < `uFoamDepthM` — 거리가 아니라 수심으로 재므로 폭이 경사를 따릅니다 |
+ * | 물가 포말 띠 | 수심 < `uFoamDepthM` — 거리가 아니라 수심으로 재므로 폭이 경사를 따릅니다. 좁은 물길 · 내항은 끔(`seaSurfExposure`) |
  * | **노을 하늘이 비침 · 발밑은 짙은 청록** | `waterFresnel(cosV)` — 스치는 각(지평선 쪽)일수록 하늘이 이깁니다 |
  *
  * ## 시선 방향은 `vViewDir` 하나로 풉니다
@@ -335,6 +335,23 @@ float seaShoreMask(vec2 g) {
   if (wN >= 0.0) wMin = min(wMin, wN);
   return 1.0 - smoothstep(0.35, 0.95, wMin);
 }
+
+/**
+ * 파도가 들어올 만큼 트인 물가인가 (0=좁은 물길 · 내항, 1=열린 해변). 부서지는 파도는 트인 물을 달려와야 생기므로,
+ * 둘레 200m 여덟 방향 가운데 지도의 물인 몫으로 잽니다(곧은 해변이면 절반, 폭 20m 물길이면 많아야 둘). 지도에 물이 빠진 곳은 1.
+ */
+float seaSurfExposure(vec2 g) {
+  if (uWaterMaskValid < 0.5) return 1.0;
+  float wC = seaMvtWaterAt(g);
+  if (wC < 0.25) return 1.0;
+  float open = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = 0.3927 + 0.7854 * float(i);
+    float w = seaMvtWaterAt(g + 200.0 * vec2(cos(a), sin(a)));
+    open += w < 0.0 ? 1.0 : smoothstep(0.35, 0.65, w);
+  }
+  return smoothstep(0.25, 0.45, open / 8.0);
+}
 #endif
 
 void main() {
@@ -426,6 +443,7 @@ void main() {
     float fd = max(0.02, uFoamDepthM);
     float fg = clamp(40.0 / (fd / max(bedSlope, 1e-5)), 0.0, 1.0);
     float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend;
+    if (fm > 0.004) fm *= seaSurfExposure(vGround.xz);
     // §157 알베도는 sqrt 로 적습니다(지형과 같은 규약 — TerrainField 주석). 하늘빛 몫 1(열린 바다) · 젖음 0(바다는 자기 되비침이 있음).
     gl_FragColor = vec4(sqrt(clamp(mix(seaWaterAlb + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
     pc_fragColor1 = lit2Encode(1.0, 0.0, uLookFill);
@@ -541,6 +559,7 @@ void main() {
   float surfWidthM = foamDepth / max(bedSlope, 1e-5);
   float foamGain = clamp(40.0 / surfWidthM, 0.0, 1.0);
   float foam = (1.0 - smoothstep(0.0, foamDepth, depthM)) * foamGain;
+  if (foam > 0.004) foam *= seaSurfExposure(vGround.xz);
   col = mix(col, uSurfaceIrr * vec3(0.70, 0.71, 0.72), foam);
 
   if (uAerial > 0.5) {
