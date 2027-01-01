@@ -156,10 +156,11 @@ export interface SkyScene3DProps {
   pickedTarget?: PickedTarget | null;
   /** 웹 우클릭 컨텍스트 메뉴 프리뷰 대상 — 초록 바닥 파동 · 수직 점선 · 객체 테두리 표시. */
   previewTarget?: PickedTarget | null;
-  /** 모바일 선택 객체 근처 플로팅 액션 팝업(이동하기 / 상세보기) */
+  /** 모바일 선택 객체 근처 플로팅 액션 팝업(이동하기 / 상세보기 / 닫기) */
   pickQuickActions?: {
     onMove: () => void;
     onDetail: () => void;
+    onClear: () => void;
     moveLabel: string;
     detailLabel: string;
   } | null;

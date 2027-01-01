@@ -294,9 +294,9 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
           }
         } else {
           if (c.touchStartLocRef.current) {
-            const dx = touches[0].pageX - (c.lastTouchRef.current?.x ?? touches[0].pageX);
-            const dy = touches[0].pageY - (c.lastTouchRef.current?.y ?? touches[0].pageY);
-            if (Math.hypot(dx, dy) > 10) {
+            const dx = touches[0].pageX - c.touchStartLocRef.current.x;
+            const dy = touches[0].pageY - c.touchStartLocRef.current.y;
+            if (Math.hypot(dx, dy) > 4) {
               if (c.longPressTimerRef.current) {
                 clearTimeout(c.longPressTimerRef.current);
                 c.longPressTimerRef.current = null;
@@ -313,10 +313,19 @@ export function useSkyGestures(ctx: SkyGesturesContext) {
       },
       onPanResponderRelease: (evt) => {
         const c = ctxRef.current;
+        const startLoc = c.touchStartLocRef.current;
+        const endX = evt?.nativeEvent?.pageX;
+        const endY = evt?.nativeEvent?.pageY;
+        const movedFromStart =
+          startLoc !== null &&
+          typeof endX === 'number' &&
+          typeof endY === 'number' &&
+          Math.hypot(endX - startLoc.x, endY - startLoc.y) > 4;
         const wasTap =
           Platform.OS !== 'web' &&
           c.pickEnabledRef.current &&
-          c.touchStartLocRef.current !== null &&
+          startLoc !== null &&
+          !movedFromStart &&
           c.pinchDistRef.current === null &&
           c.pinchSamplesRef.current.length === 0 &&
           c.zoomProgressRef.current <= P_FOV_END &&

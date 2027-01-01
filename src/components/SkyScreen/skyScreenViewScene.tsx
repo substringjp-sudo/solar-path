@@ -7,6 +7,7 @@ import { perfAction } from '../../utils/perf/appPerf';
 import { Platform, StyleSheet, View, Text, Image, Dimensions } from 'react-native';
 import { Play, Square } from '../ui/icons';
 import { SkySceneHost } from '../SkyScene3D/SkySceneHost';
+import type { PickedTarget } from '../../utils/terrain/demPick';
 import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
@@ -22,6 +23,23 @@ import { hasViewfinderOpticsOverlay, ViewfinderOpticsOverlay, ZoneSystemBar } fr
 import { overlayStyles } from './SkyScreen.styles';
 import { useLayoutMode } from '../../hooks/useLayoutMode';
 import type { C9 } from './skyScreenSheet';
+
+function isSamePickedTarget(a: PickedTarget | null, b: PickedTarget | null): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'building' && b.kind === 'building') {
+    const ba = a.building;
+    const bb = b.building;
+    if (ba && bb) {
+      const sameHeight = Math.abs(ba.heightM - bb.heightM) < 0.25 && Math.abs(ba.baseElevM - bb.baseElevM) < 0.5;
+      const distTop = Math.hypot(ba.topPoint.eastM - bb.topPoint.eastM, ba.topPoint.southM - bb.topPoint.southM);
+      if (sameHeight && distTop < 3) return true;
+    }
+    return Math.hypot(a.eastM - b.eastM, a.southM - b.southM) < 4;
+  }
+  const dAz = Math.abs((((a.azDeg - b.azDeg) + 540) % 360) - 180);
+  const dEl = Math.abs(a.elDeg - b.elDeg);
+  return Math.hypot(dAz, dEl) < 1.8;
+}
 
 export function SkySceneLayer({ k }: { k: C9 }) {
   const { sceneRef, setAscended, spaceModeRef, setSpaceMode, simObj, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, layers, sceneSkySettings, expertMode, teleX, setTeleX, handlePinchZoomState, triggerMinZoomFlash, eyeH, ascended, sandboxShootMode, sandboxExposure, sandboxExpoAdvice, sandboxShutterS, toyboxMode, isCameraOverlayActive, pendingSceneTargetRef, setPicked, setWebContextMenu, picked, trackingTarget, setTrackingTarget, timeline, timelineValid, isActive, isSliding, dockInset, sandboxWb , sheetOpen, sandboxSheetOpen, graphicsQuality } = k;
@@ -65,7 +83,11 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           }
           toyboxMode={expertMode && !ascended && !isCameraOverlayActive ? toyboxMode : null}
           pickEnabled={expertMode && !isCameraOverlayActive}
-          onPickTarget={(t) => { pendingSceneTargetRef.current = null; k.setPickedDetailOpen(false); setPicked(t); }}
+          onPickTarget={(t) => {
+            pendingSceneTargetRef.current = null;
+            k.setPickedDetailOpen(false);
+            setPicked((prev) => (t && isSamePickedTarget(prev, t) ? null : t));
+          }}
           onContextMenuPick={Platform.OS === 'web' && !isCameraOverlayActive ? (info) => setWebContextMenu(info) : undefined}
           pickedTarget={picked}
           previewTarget={Platform.OS === 'web' && !isCameraOverlayActive && !ascended ? (k.webContextMenu?.target ?? null) : null}
@@ -74,14 +96,13 @@ export function SkySceneLayer({ k }: { k: C9 }) {
               ? {
                   moveLabel: L3(k.language, '이동하기', 'Move here', 'ここへ移動'),
                   detailLabel: L3(k.language, '상세보기', 'Details', '詳細'),
-                  onMove: () => {
-                    const pt = targetPointOf(picked);
-                    if (pt) {
-                      k.setPickedDetailOpen(false);
-                      k.glide.start({ latitude: pt.latitude, longitude: pt.longitude });
-                    }
-                  },
+                  onMove: () => k.goToTarget(picked),
                   onDetail: () => k.setPickedDetailOpen(true),
+                  onClear: () => {
+                    pendingSceneTargetRef.current = null;
+                    k.setPickedDetailOpen(false);
+                    setPicked(null);
+                  },
                 }
               : null
           }

@@ -48,13 +48,9 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
                 setWebContextMenu(null);
               }}
               onMoveToLocation={(target) => {
-                const pt = targetPointOf(target);
-                if (pt) {
-                  pendingSceneTargetRef.current = null;
-                  setPicked(target);
-                  setPickedDetailOpen(false);
-                  glide.start({ latitude: pt.latitude, longitude: pt.longitude });
-                }
+                pendingSceneTargetRef.current = null;
+                setPicked(target);
+                k.goToTarget(target);
                 setWebContextMenu(null);
               }}
               onClose={() => setWebContextMenu(null)}
@@ -83,13 +79,7 @@ export function SkyPickedAndHints({ k }: { k: C9 }) {
                   sceneRef.current?.setCameraView?.(picked.azDeg, picked.elDeg, 14, { centerOffsetYFrac: ALIGN_VIEW_OFFSET_Y });
                 }}
                 onSnap={(top) => setPicked(p => (p ? snapBuildingTarget(p, top) : p))}
-                onGo={() => {
-                  const pt = targetPointOf(picked);
-                  if (pt) {
-                    setPickedDetailOpen(false);
-                    glide.start({ latitude: pt.latitude, longitude: pt.longitude });
-                  }
-                }}
+                onGo={() => k.goToTarget(picked)}
                 onClear={() => { pendingSceneTargetRef.current = null; setPicked(null); }}
               />
             </View>

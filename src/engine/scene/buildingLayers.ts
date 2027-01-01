@@ -118,8 +118,8 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
         return;
       }
     }
-    // 새 자리의 건물이면 다듬기를 기다리지 않고 먼저 보임. 같은 자리면 다 될 때까지 지금 그림을 둠
-    if (shown !== d && !(Math.hypot(e - shownE, s - shownS) < REBUILD_MOVE_M)) show(d, Number.NaN, Number.NaN);
+    // 새 건물 데이터(위치 이동 후 재로딩 포함)면 다듬기를 기다리지 않고 즉시 표시해 내가 위치한 건물까지 누락 없이 보이게 함
+    if (shown !== d) show(d, Number.NaN, Number.NaN);
     if (running) return;
     const a = splitCells(cells, e, s, NEAR_REACH_M), b = d.packed ? splitCells(d.packed.cells, e, s, NEAR_REACH_M) : null;
     const runs: WallRun[] = a.near.map((c) => ({ from: d, start: cells!.start[c], count: cells!.count[c] }));
