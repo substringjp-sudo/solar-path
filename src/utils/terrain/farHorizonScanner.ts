@@ -24,6 +24,7 @@
 import { EARTH_RADIUS_M, EARTH_RADIUS_EFFECTIVE_M } from '../earth';
 import { lonLatToTileFloat } from './demGeometry';
 import type { TileDecoder } from './demCpu';
+import { nativeRaymarchFarHorizonRing } from '../../../modules/native-bake';
 
 export const FAR_HORIZON_AZ_BINS = 720; // 0.5° 방위 해상도
 export const FAR_HORIZON_BANDS = 3;
@@ -373,6 +374,102 @@ async function raymarchRing(params: {
     occluderAngleRad, bands, bandBestAngles, recordBands, signal,
   } = params;
   if (tiles.size === 0 || activeIndices.length === 0) return;
+
+  // C++/WASM 가속 경로 (far_horizon_bake.h): 메인 스레드/JS 루프 없이 멀티코어·WASM 워커에서 일괄 레이마칭
+  const azBins = occluderAngleRad.length;
+  const bandCount = bands.length;
+  const TILE_BYTES = TILE_PX * TILE_PX * 4;
+  const tileEntries: Array<{ tx: number; ty: number; data: Uint8Array }> = [];
+  for (const [key, data] of tiles) {
+    if (data.byteLength < TILE_BYTES) continue;
+    const parts = key.split('_');
+    if (parts.length !== 3) continue;
+    tileEntries.push({ tx: Number(parts[1]), ty: Number(parts[2]), data });
+  }
+  if (tileEntries.length > 0 && !signal?.aborted) {
+    const nativeOut = await nativeRaymarchFarHorizonRing(() => {
+      const headBytes = 24 + 64;
+      const activeBytes = activeIndices.length * 4;
+      const bandRangeBytes = bandCount * 8;
+      const occBytes = azBins * 4;
+      const bestBytes = bandCount * azBins * 4;
+      const totalBytes = headBytes + activeBytes + bandRangeBytes + occBytes + bestBytes + tileEntries.length * (8 + TILE_BYTES);
+      const buf = new ArrayBuffer(totalBytes);
+      const dv = new DataView(buf);
+      const u8 = new Uint8Array(buf);
+      dv.setInt32(0, z, true);
+      dv.setInt32(4, azBins, true);
+      dv.setInt32(8, activeIndices.length, true);
+      dv.setInt32(12, tileEntries.length, true);
+      dv.setInt32(16, bandCount, true);
+      dv.setInt32(20, recordBands ? 1 : 0, true);
+      dv.setFloat64(24, latDeg, true);
+      dv.setFloat64(32, lonDeg, true);
+      dv.setFloat64(40, minDistM, true);
+      dv.setFloat64(48, maxDistM, true);
+      dv.setFloat64(56, stepRatio, true);
+      dv.setFloat64(64, hCamMaxM, true);
+      dv.setFloat64(72, hCamRefM, true);
+      dv.setFloat64(80, EARTH_RADIUS_EFFECTIVE_M, true);
+      let off = headBytes;
+      const activeI32 = new Int32Array(buf, off, activeIndices.length);
+      for (let i = 0; i < activeIndices.length; i++) activeI32[i] = activeIndices[i];
+      off += activeBytes;
+      const bandRangeF32 = new Float32Array(buf, off, bandCount * 2);
+      for (let b = 0; b < bandCount; b++) {
+        bandRangeF32[b * 2] = bands[b].minDistKm;
+        bandRangeF32[b * 2 + 1] = bands[b].maxDistKm;
+      }
+      off += bandRangeBytes;
+      new Float32Array(buf, off, azBins).set(occluderAngleRad);
+      off += occBytes;
+      for (let b = 0; b < bandCount; b++) {
+        new Float32Array(buf, off, azBins).set(bandBestAngles[b]);
+        off += azBins * 4;
+      }
+      for (let t = 0; t < tileEntries.length; t++) {
+        const te = tileEntries[t];
+        dv.setInt32(off, te.tx, true);
+        dv.setInt32(off + 4, te.ty, true);
+        off += 8;
+        u8.set(te.data.subarray(0, TILE_BYTES), off);
+        off += TILE_BYTES;
+      }
+      return u8;
+    });
+    if (signal?.aborted) return;
+    const expectedBytes = (azBins + bandCount * azBins * 5) * 4;
+    if (nativeOut && nativeOut.byteLength === expectedBytes) {
+      const aligned = (nativeOut.byteOffset & 3) === 0 ? nativeOut : nativeOut.slice();
+      const f32 = new Float32Array(aligned.buffer, aligned.byteOffset, expectedBytes / 4);
+      let off = 0;
+      occluderAngleRad.set(f32.subarray(off, off + azBins));
+      off += azBins;
+      for (let b = 0; b < bandCount; b++) {
+        bandBestAngles[b].set(f32.subarray(off, off + azBins));
+        off += azBins;
+      }
+      if (recordBands) {
+        for (let b = 0; b < bandCount; b++) {
+          const band = bands[b];
+          const bElev = f32.subarray(off, off + azBins);
+          const bDist = f32.subarray(off + azBins, off + 2 * azBins);
+          const bGradE = f32.subarray(off + 2 * azBins, off + 3 * azBins);
+          const bGradS = f32.subarray(off + 3 * azBins, off + 4 * azBins);
+          for (let i = 0; i < azBins; i++) {
+            if (bElev[i] > -9990) {
+              band.elevM[i] = bElev[i];
+              band.distM[i] = bDist[i];
+              band.gradE[i] = bGradE[i];
+              band.gradS[i] = bGradS[i];
+            }
+          }
+          off += 4 * azBins;
+        }
+      }
+      return;
+    }
+  }
 
   const lat1Rad = latDeg * DEG2RAD;
   const lon1Rad = lonDeg * DEG2RAD;

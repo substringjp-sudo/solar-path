@@ -68,6 +68,7 @@ export interface NativeBakeNative {
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
   decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
   rasterNearGround?(inputBytes: Uint8Array): Promise<unknown>;
+  raymarchFarHorizonRing?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -745,6 +746,14 @@ export async function nativeRasterNearGround(pack: () => Uint8Array): Promise<Ui
   const b = await getBackendAsync();
   if (typeof b?.rasterNearGround !== 'function') return null;
   const res = await bytesFrom((v) => b.rasterNearGround!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 초원거리 지평선(15~150 km) DEM 레이마칭 C++/WASM 커널(far_horizon_bake.h). 미지원·실패 시 null */
+export async function nativeRaymarchFarHorizonRing(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.raymarchFarHorizonRing !== 'function') return null;
+  const res = await bytesFrom((v) => b.raymarchFarHorizonRing!(v), pack());
   return res?.byteLength ? res : null;
 }
 

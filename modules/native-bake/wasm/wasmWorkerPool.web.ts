@@ -48,7 +48,8 @@ export type WasmWorkerOp =
   | 'canvasPackOpticalMasks'
   | 'buildCityLightPoints'
   | 'cityRaster'
-  | 'rasterNearGround';
+  | 'rasterNearGround'
+  | 'raymarchFarHorizonRing';
 
 const WORKER_SCRIPT = /* js */ `
 'use strict';
@@ -349,6 +350,11 @@ function runOp(op, a) {
     case 'rasterNearGround': {
       const inPtr = allocU8(a[0]);
       try { return readOut(mod._wasm_raster_near_ground(inPtr, a[0] ? a[0].byteLength : 0)); }
+      finally { freeAll(inPtr); }
+    }
+    case 'raymarchFarHorizonRing': {
+      const inPtr = allocU8(a[0]);
+      try { return readOut(mod._wasm_raymarch_far_horizon_ring(inPtr, a[0] ? a[0].byteLength : 0)); }
       finally { freeAll(inPtr); }
     }
     default:
