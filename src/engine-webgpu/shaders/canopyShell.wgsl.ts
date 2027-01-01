@@ -96,7 +96,7 @@ fn csOver(ray: ptr<function, Ray>, u: f32) -> f32 {
   }
   return (*ray).rayY0 + (*ray).slope * u - h;
 }
-fn csCrown(ray: Ray, w: vec2<f32>) -> vec2<f32> {
+fn csCrown(ray: Ray, w: vec2<f32>) -> vec3<f32> {
   let t = textureSampleLevel(crownTex, crownSamp, w / ${f(CROWN_TILE_M)}, ray.lod);
   let on = smoothstep(-0.05, 0.05, csCover(w) - 0.20 - 0.28 * t.g);
   var h = t.r * ray.tall;
@@ -104,7 +104,17 @@ fn csCrown(ray: Ray, w: vec2<f32>) -> vec2<f32> {
     let q = vec2<f32>(0.8 * w.x - 0.6 * w.y, 0.6 * w.x + 0.8 * w.y) / 74.0;
     h += (textureSampleLevel(crownTex, crownSamp, q, max(0.0, ray.lod + 1.8)).b - 0.5) * 2.2 * ray.leaf * smoothstep(0.15, 0.4, t.r);
   }
-  return vec2<f32>(h * on, t.g);
+  return vec3<f32>(h * on, t.g, t.a);
+}
+fn csTwigHit(ray: Ray, w: vec2<f32>, y: f32, c: vec3<f32>, bare: f32, bareFade: f32) -> bool {
+  let bf = bare * bareFade;
+  if (bf < 0.05) { return true; }
+  let hEff = c.x * mix(1.0, 0.88, bare);
+  if (y > hEff) { return false; }
+  let rel = clamp(y / max(hEff, 0.5), 0.0, 1.0);
+  let tw = textureSampleLevel(crownTex, crownSamp, vec2<f32>(w.x + y * 0.65, w.y - y * 0.55) / 28.0, max(0.0, ray.lod + 1.2)).b;
+  let density = c.z * (0.68 + 0.58 * tw) + 0.22 * tw - 0.26 * rel;
+  return density >= mix(0.0, 0.60, bf);
 }
 
 struct CanopyFsOut { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
@@ -129,6 +139,7 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   ray.lod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
   ray.leaf = 1.0 - smoothstep(0.18, 0.55, pix);
 
+  let bareFade = mix(1.0, 0.35, smoothstep(0.4, 1.6, pix));
   var u = 0.0;
   var prev = 0.0;
   var y = ray.rayY0 - ray.h0;
@@ -136,20 +147,30 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   let minStep = max(0.45, pix * 0.7);
   let maxStep = 6.0 + pix * 2.0;
   var hit = false;
+  var hitGround = false;
   var seenForest = csCover(in.groundXZ) >= 0.20;
+  var lastBare = 0.0;
   for (var i = 0; i < 28; i++) {
     let was = y;
     y = csOver(&ray, u);
-    if (y <= 0.05) { hit = true; break; }
+    if (y <= 0.05) { hit = true; hitGround = true; break; }
     if (y > ray.tall && y > was && (seenForest || u > 24.0)) { discard; }
-    let c = csCrown(ray, in.groundXZ + e * u);
+    let pg = in.groundXZ + e * u;
+    let c = csCrown(ray, pg);
     if (c.x > 0.01) { seenForest = true; }
-    if (y <= c.x) { hit = true; break; }
+    if (y <= c.x) {
+      let bare = forestBareFactor(pg, in.slopeElev.z, c.y, terrainExtra.climateSeason.y, terrainExtra.climateSeason.z, terrainExtra.biomeMeta);
+      lastBare = bare;
+      if (csTwigHit(ray, pg, y, c, bare, bareFade)) { hit = true; break; }
+      prev = u;
+      u += max(minStep * 1.35, 1.0);
+      continue;
+    }
     prev = u;
     u += clamp((y - c.x) * lip, minStep * (1.0 + 0.16 * f32(i)), maxStep * (1.0 + 0.10 * f32(i)));
   }
   if (!hit && y > ray.tall * 0.72) { discard; }
-  if (hit && u > prev) {
+  if (hit && !hitGround && u > prev && lastBare * bareFade < 0.05) {
     var a = prev;
     for (var i = 0; i < 4; i++) {
       let m = 0.5 * (a + u);
@@ -160,6 +181,8 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   y = csOver(&ray, u);
   let c = csCrown(ray, g);
   if (y <= 0.3 && csCover(g) < 0.20) { discard; }
+  let hitBare = forestBareFactor(g, in.slopeElev.z, c.y, terrainExtra.climateSeason.y, terrainExtra.climateSeason.z, terrainExtra.biomeMeta);
+  if (hitGround && hitBare * bareFade > 0.32) { discard; }
 
   let hitPos = in.worldPos + rd * (u / flatLen);
   let clip = projectWorld(hitPos);
@@ -168,10 +191,11 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   let q = max(mix(0.6, 0.3, ray.leaf), pix);
   let hE = csCrown(ray, g + vec2<f32>(q, 0.0)).x - csCrown(ray, g - vec2<f32>(q, 0.0)).x;
   let hS = csCrown(ray, g + vec2<f32>(0.0, q)).x - csCrown(ray, g - vec2<f32>(0.0, q)).x;
-  let crownG = clamp(vec2<f32>(hE, hS) / (2.0 * q), vec2<f32>(-2.4), vec2<f32>(2.4));
+  let crownG = clamp(vec2<f32>(hE, hS) / (2.0 * q), vec2<f32>(-2.4), vec2<f32>(2.4)) * mix(1.0, 0.25, hitBare);
   let N = normalize(vec3<f32>(-in.slopeElev.x - crownG.x, 1.0, -in.slopeElev.y - crownG.y));
   let rel = clamp(max(y, 0.0) / max(ray.tall, 0.5), 0.0, 1.0);
-  let open = mix(0.30, 1.0, smoothstep(0.12, 0.82, rel));
+  var open = mix(0.30, 1.0, smoothstep(0.12, 0.82, rel));
+  open = mix(open, mix(0.58, 1.0, rel), hitBare * 0.80);
 
   let sunDir = normalize(world.sun.xyz);
   let lf = max(length(sunDir.xz), 1e-3);
@@ -183,6 +207,7 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
     selfT = min(selfT, 1.0 - smoothstep(0.0, 1.6, csCrown(ray, g + toSun * s).x - (y + up * s)));
     s *= 1.9;
   }
+  selfT = mix(selfT, 0.55 + 0.45 * selfT, hitBare * 0.65);
 
   let elevM = in.slopeElev.z;
   var albedo = forestCrownColor(g, elevM, c.y, terrainExtra.climateSeason.y, terrainExtra.climateSeason.z, terrainExtra.biomeMeta);
@@ -190,9 +215,13 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
     let tuft = textureSampleLevel(crownTex, crownSamp, vec2<f32>(g.x + y * 0.8, g.y - y * 0.6) / 41.0, max(0.0, ray.lod + 2.6)).b;
     albedo *= mix(1.0, mix(0.62, 1.42, smoothstep(0.25, 0.75, tuft)), ray.leaf);
   }
+  if (hitBare > 0.05) {
+    let bark = mix(1.16, 0.72, smoothstep(0.25, 0.85, c.z));
+    albedo *= mix(1.0, bark, hitBare * 0.75);
+  }
   albedo *= mix(0.55, 1.12, smoothstep(0.1, 0.95, rel));
   let cs = terrainExtra.climateSnow;
-  let snow = clamp(max(cs.x, smoothstep(cs.y - cs.z, cs.y + cs.z, elevM)), 0.0, 0.9) * smoothstep(0.25, 0.85, N.y) * smoothstep(0.35, 0.8, rel);
+  let snow = clamp(max(cs.x, smoothstep(cs.y - cs.z, cs.y + cs.z, elevM)), 0.0, 0.9) * smoothstep(0.25, 0.85, N.y) * smoothstep(0.35, 0.8, rel) * mix(1.0, 0.55, hitBare);
   albedo = mix(albedo, vec3<f32>(0.44, 0.48, 0.55), clamp(snow, 0.0, 0.88));
 
   let light = computeBrunetonLightingBase(hitPos, max(elevM, 0.0));
@@ -200,7 +229,7 @@ fn fsCanopy(in: CanopyVsOut) -> CanopyFsOut {
   let sunUpGate = smoothstep(${f(SUN_UP[0], 2)}, ${f(SUN_UP[1], 2)}, sunDir.y);
   var terrainShadow = 1.0;
   if (ndotl > 0.001 && sunUpGate > 0.001) { terrainShadow = sampleTerrainSunShadow(g, elevM + ray.tall * 0.5, sunDir, slantM); }
-  let phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(-rd, sunDir)));
+  let phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(-rd, sunDir))) + pow(max(0.0, dot(rd, sunDir)), 3.0) * 0.24 * hitBare;
   let direct = light.sunIrr * light.cloudT * terrainShadow * ndotl * sunUpGate * phase * selfT;
   let rad = albedo * (direct + light.skyIrr * (0.55 + 0.45 * N.y) * 0.86 * open) * (1.0 / PI);
 

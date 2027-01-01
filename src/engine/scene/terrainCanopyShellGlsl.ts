@@ -221,15 +221,27 @@ float cs_over(float u) {
   }
   return gRayY0 + gRay * u - h;
 }
-/** x = 나무갓 높이(m, 숲이 아니면 0), y = 나무마다 다른 값 */
-vec2 cs_crown(vec2 g) {
+/** x = 나무갓 높이(m, 숲이 아니면 0), y = 나무마다 다른 값, z = 겨울 가지 골격 밀도 */
+vec3 cs_crown(vec2 g) {
   vec2 w = g + uNoiseEyeOffset;
   vec4 t = textureLod(uCrownTex, w / ${f(CROWN_TILE_M)}, gLod);
   // 숲 가장자리는 나무 한 그루씩 통째로 빠짐
   float on = smoothstep(-0.05, 0.05, cs_cover(g) - 0.20 - 0.28 * t.g);
   float h = t.r * vShell.y;
   if (gLeaf > 0.01) h += (textureLod(uCrownTex, (TN_ROT * w) / 74.0, max(0.0, gLod + 1.8)).b - 0.5) * 2.2 * gLeaf * smoothstep(0.15, 0.4, t.r);
-  return vec2(h * on, t.g);
+  return vec3(h * on, t.g, t.a);
+}
+/** 겨울 낙엽수 가지 통과 판정: 가지 골격(c.z) + 3D 잔가지 결에 걸릴 때만 hit */
+bool cs_twigHit(vec2 g, float y, vec3 c, float bare, float bareFade) {
+  float bf = bare * bareFade;
+  if (bf < 0.05) return true;
+  float hEff = c.x * mix(1.0, 0.88, bare);
+  if (y > hEff) return false;
+  vec2 w = g + uNoiseEyeOffset;
+  float rel = clamp(y / max(hEff, 0.5), 0.0, 1.0);
+  float tw = textureLod(uCrownTex, vec2(w.x + y * 0.65, w.y - y * 0.55) / 28.0, max(0.0, gLod + 1.2)).b;
+  float density = c.z * (0.68 + 0.58 * tw) + 0.22 * tw - 0.26 * rel;
+  return density >= mix(0.0, 0.60, bf);
 }
 
 void main() {
@@ -248,27 +260,39 @@ void main() {
   gLod = max(0.0, log2(pix * ${f(CROWN_TILE_SIZE / CROWN_TILE_M)}));
 
   gLeaf = 1.0 - smoothstep(0.18, 0.55, pix);
+  // 먼 거리에서 화소보다 가는 잔가지가 반짝이지 않게 통과 강도를 부드럽게 감쇠
+  float bareFade = mix(1.0, 0.35, smoothstep(0.4, 1.6, pix));
 
   // 껍질 안으로 걷기: 갓 위로 뜬 높이만큼 크게, 닿을 듯하면 잘게
   float u = 0.0, prev = 0.0, y = gRayY0 - gH0;
   float lip = 1.0 / (abs(gRay - dot(vSlopeElev.xy, e)) + 1.1), minStep = max(0.45, pix * 0.7), maxStep = 6.0 + pix * 2.0;
   bool hit = false;
+  bool hitGround = false;
   bool seenForest = cs_cover(vGround) >= 0.20;
-  vec2 c = vec2(0.0);
+  vec3 c = vec3(0.0);
+  float lastBare = 0.0;
   for (int i = 0; i < CANOPY_STEPS; i++) {
     float was = y;
     y = cs_over(u);
-    if (y <= 0.05) { hit = true; break; }
+    if (y <= 0.05) { hit = true; hitGround = true; break; }
     // 숲 바깥 경계 삼각형에서 안쪽 숲까지 닿기 전에 조기 버림되는 것을 방지
     if (y > tall && y > was && (seenForest || u > 24.0)) discard;   // 갓 위로 빠져나감
-    c = cs_crown(vGround + e * u);
+    vec2 pg = vGround + e * u;
+    c = cs_crown(pg);
     if (c.x > 0.01) seenForest = true;
-    if (y <= c.x) { hit = true; break; }
+    if (y <= c.x) {
+      float bare = forestBareFactor(pg + uNoiseEyeOffset, vSlopeElev.z, c.y, uSeasonPhase, uTemperateFactor, uBiomeParams);
+      lastBare = bare;
+      if (cs_twigHit(pg, y, c, bare, bareFade)) { hit = true; break; }
+      prev = u;
+      u += max(minStep * 1.35, 1.0);
+      continue;
+    }
     prev = u;
     u += clamp((y - c.x) * lip, minStep * (1.0 + 0.16 * float(i)), maxStep * (1.0 + 0.10 * float(i)));
   }
   if (!hit && y > tall * 0.72) discard;   // 갓 끝을 스치기만 함. 그보다 낮으면 숲 속이라 그 자리를 칠함
-  if (hit && u > prev) {
+  if (hit && !hitGround && u > prev && lastBare * bareFade < 0.05) {
     float a = prev, b = u;
     for (int i = 0; i < 4; i++) {
       float m = 0.5 * (a + b);
@@ -281,6 +305,9 @@ void main() {
   y = cs_over(u);
   c = cs_crown(g);
   if (y <= 0.3 && cs_cover(g) < 0.20) discard;   // 숲 밖 맨땅에 닿음 — 아래 지형이 그림
+  float hitBare = forestBareFactor(g + uNoiseEyeOffset, vSlopeElev.z, c.y, uSeasonPhase, uTemperateFactor, uBiomeParams);
+  // 겨울 낙엽수 가지 틈을 뚫고 산바닥까지 내려온 화소는 아래 지형(낙엽 · 적설)을 그대로 노출
+  if (hitGround && hitBare * bareFade > 0.32) discard;
 
   float dHit = d + u;
   float rHit = ${f(RADIUS_NEAR)} + ${f(RADIUS_FAR - RADIUS_NEAR)} * clamp(log(max(dHit, ${f(RADIUS_REF_NEAR_M)}) / ${f(RADIUS_REF_NEAR_M)}) / ${f(Math.log(RADIUS_REF_FAR_M / RADIUS_REF_NEAR_M), 6)}, 0.0, 1.0);
@@ -293,18 +320,19 @@ void main() {
 #ifndef TERRAIN_LIT_OUT
   if (uDepthOnly > 0.5) { gl_FragColor = vec4(0.0); return; }
 #endif
-  // 갓 면의 방향
+  // 갓 면의 방향 (겨울 낙엽수는 둥근 돔 음영을 낮춰 앙상한 가지 결로 전환)
   float q = max(mix(0.6, 0.3, gLeaf), pix);
   float hE = cs_crown(g + vec2(q, 0.0)).x - cs_crown(g - vec2(q, 0.0)).x;
   float hS = cs_crown(g + vec2(0.0, q)).x - cs_crown(g - vec2(0.0, q)).x;
-  vec2 crownG = clamp(vec2(hE, hS) / (2.0 * q), -2.4, 2.4);
+  vec2 crownG = clamp(vec2(hE, hS) / (2.0 * q), -2.4, 2.4) * mix(1.0, 0.25, hitBare);
   vec3 n = normalize(vec3(-vSlopeElev.x - crownG.x, 1.0, -vSlopeElev.y - crownG.y));
   float rel = clamp(max(y, 0.0) / max(tall, 0.5), 0.0, 1.0);
   float open = mix(0.30, 1.0, smoothstep(0.12, 0.82, rel));   // 갓 사이 깊은 틈은 하늘이 덜 보임
+  open = mix(open, mix(0.58, 1.0, rel), hitBare * 0.80);
 
   vec3 sun = vec3(cos(uSunAltRad) * sin(uSunAzRad), sin(uSunAltRad), -cos(uSunAltRad) * cos(uSunAzRad));
   vec3 moon = vec3(cos(uMoonAltRad) * sin(uMoonAzRad), sin(uMoonAltRad), -cos(uMoonAltRad) * cos(uMoonAzRad));
-  // 이웃 나무의 그림자: 해 쪽으로 네 걸음
+  // 이웃 나무의 그림자: 해 쪽으로 네 걸음 (겨울 낙엽수는 가지 사이로 빛이 통과)
   float self = 1.0;
   {
     vec3 L = uSunAltRad > -0.01 ? sun : moon;
@@ -316,6 +344,7 @@ void main() {
       s *= 1.9;
     }
   }
+  self = mix(self, 0.55 + 0.45 * self, hitBare * 0.65);
 
   vec2 dUv = (uDemObs + g / max(uDemSpanM, 1.0)) / max(uDemBlock, 1.0);
   bool inDem = uDemValid > 0.5 && dUv.x > 0.01 && dUv.x < 0.99 && dUv.y > 0.01 && dUv.y < 0.99;
@@ -336,11 +365,16 @@ void main() {
     float lf = textureLod(uCrownTex, vec2(wGround.x + y * 0.8, wGround.y - y * 0.6) / 41.0, max(0.0, gLod + 2.6)).b;
     alb *= mix(1.0, mix(0.62, 1.42, smoothstep(0.25, 0.75, lf)), gLeaf);
   }
+  if (hitBare > 0.05) {
+    // 굵은 줄기·주가지(어두운 수피) vs 가는 잔가지 끝(밝은 회갈색) 대비
+    float bark = mix(1.16, 0.72, smoothstep(0.25, 0.85, c.z));
+    alb *= mix(1.0, bark, hitBare * 0.75);
+  }
   alb *= mix(0.55, 1.12, smoothstep(0.1, 0.95, rel));
-  alb = mix(alb, vec3(0.44, 0.48, 0.55), clamp(snow * smoothstep(0.25, 0.85, n.y) * smoothstep(0.35, 0.8, rel), 0.0, 0.88));
+  alb = mix(alb, vec3(0.44, 0.48, 0.55), clamp(snow * smoothstep(0.25, 0.85, n.y) * smoothstep(0.35, 0.8, rel) * mix(1.0, 0.55, hitBare), 0.0, 0.88));
 
   vec3 toEye = -dir;
-  float phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(toEye, sun)));
+  float phase = mix(0.62, 1.06, smoothstep(-0.85, 0.85, dot(toEye, sun))) + pow(max(0.0, dot(dir, sun)), 3.0) * 0.24 * hitBare;
   float ndlSun = max(0.0, dot(n, sun)), ndlMoon = max(0.0, dot(n, moon));
   vec3 lumW = vec3(0.2126, 0.7152, 0.0722);
   float moonLum = dot(uMoonRadiance, lumW);
