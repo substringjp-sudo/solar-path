@@ -4,6 +4,7 @@
  *   안벽(3 m)이 지도와 몇 m 어긋난 합성 항구에서
  *   1. 지도의 바다가 땅 위로 오르지 않고, 지도의 땅이 잠기지 않음(경계에서 3 m 넘는 자리)
  *   2. 경계에서 먼 땅 · 높은 강 · 해수면 아래 넓은 평지는 그대로
+ *   4. 물과 섞여 낮게 읽힌 물가 칸을 도로 · 건물 바닥이 따라 내려가 물에 잠기지 않음
  *   3. 바다로 이어지는 낮은 강(폭 120 m)에서 수면 높이와 물빛 표시(알파)가 계단 없이 이어짐
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
@@ -18,16 +19,17 @@ const river = (e, s) => 15 - Math.abs(e + 600);                       // 폭 30 
 const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수면 아래 평지(지도는 땅)
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coast-')), entry = path.join(dir, 'e.ts'), out = path.join(dir, 'm.cjs'), stub = path.join(__dirname, 'rn-stub.cjs');
-  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\n`);
+  fs.writeFileSync(entry, `export { nativeFlattenDemPatch } from '${ROOT}/modules/native-bake';\nexport { packRoads } from '${ROOT}/src/utils/terrain/roadGrade';\nexport { ROAD_SOLVE_HEADER } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';\n`);
   execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:expo=${stub}`, `--alias:react-native=${stub}`, `--alias:expo-modules-core=${stub}`, '--loader:.cjs=js', `--outfile=${out}`, '--log-level=error'], { cwd: process.env.PW_DIR || ROOT });
-  const { nativeFlattenDemPatch } = require(out);
+  const { nativeFlattenDemPatch, packRoads, ROAD_SOLVE_HEADER } = require(out);
   const at = (h, e, s) => { const x = e / T + C - 0.5, y = s / T + C - 0.5, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, g = (a, b) => h[b * N + a]; return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
   /** shiftM: 고도 자료의 안벽이 지도 경계에서 밀린 거리(+ 면 바다 쪽으로 땅이 튀어나옴). */
-  const run = async (shiftM, low = null) => {
+  const run = async (shiftM, low = null, built = null) => {
     const before = new Float32Array(N * N), rgba = new Uint8Array(N * N * 4), sdf = new Uint8Array(WN * WN);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const e = (i + 0.5 - C) * T, s = (j + 0.5 - C) * T, d = shore(e, s) - shiftM;
       let h = polder(e, s) ? -2 : d > 0 ? Math.max(-4, 3 - d / 5) : 3 + Math.min(17, -d * 0.02);
+      if (built) h = Math.max(0, Math.min(3, 1.5 - d * 0.1));   // 30 m 에 걸쳐 바다와 섞인 안벽
       if (low && low(e, s) > 0 && d <= 0) h = Math.min(h, Math.max(0, -d * 0.004));
       const q = Math.round((h + 32768) * 256), k = j * N + i;
       before[k] = q / 256 - 32768; rgba[4 * k] = q >> 16; rgba[4 * k + 1] = (q >> 8) & 255; rgba[4 * k + 2] = q & 255; rgba[4 * k + 3] = 255;
@@ -36,8 +38,8 @@ const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수
       const e = (i + 0.5) * CELL - HALF, s = (j + 0.5) * CELL - HALF, d = Math.max(shore(e, s), low ? low(e, s) : river(e, s)) / CELL;
       sdf[j * WN + i] = Math.max(0, Math.min(255, Math.round((0.5 + d / 5.5) * 255)));
     }
-    const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: HALF, coverData: new Uint8Array(64), water: [{ size: WN, halfM: HALF, data: sdf }], footprints: [], pave: null, roads: null });
-    return { before, alpha: Float32Array.from(before, (_, k) => r.rgba[4 * k + 3]), after: Float32Array.from(before, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768) };
+    const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: HALF, coverData: new Uint8Array(64), water: [{ size: WN, halfM: HALF, data: sdf }], footprints: [], pave: null, roads: null , ...built });
+    return { before, solid: r.solidRoads, alpha: Float32Array.from(before, (_, k) => r.rgba[4 * k + 3]), after: Float32Array.from(before, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768) };
   };
   const miss = (h) => {
     let hill = 0, flood = 0, n = 0;
@@ -72,5 +74,17 @@ const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수
     assert(first !== null && first < 0.05, `시작 ${first}`); assert(jump < 0.15, `한 칸에 ${jump.toFixed(2)}`); assert(prev > 0.95, `먼바다 ${prev}`);
     return `시작 ${first.toFixed(2)}, 한 칸 최대 ${jump.toFixed(2)}, 먼바다 ${prev.toFixed(2)}`;
   });
+  {
+    // 해안을 따라 땅 쪽으로 d m 들어간 줄의 점
+    const on = (e, d) => [e, 0.3 * e + 40 + d * L], rows = [-8, -24], box = (e, w) => Float32Array.from([...on(e, -4), ...on(e + w, -4), ...on(e + w, -18), ...on(e, -18)]);
+    const roads = packRoads(rows.map((d, i) => ({ pts: Float32Array.from([-400, -200, 0, 200].flatMap((e) => on(e, d))), z: new Float32Array(4).fill(i ? 0.5 : 0.3), widthM: 7, maxGrade: 0.1 })), ROAD_SOLVE_HEADER);
+    const footprints = [-380, -330, -280, 40, 90, 140].map((e) => box(e, 40));
+    for (const [name, built] of [['도로', { roads }], ['건물', { footprints }], ['도로 + 건물', { roads, footprints }]]) {
+      const r = await run(0, null, built), b = miss(r.after);
+      check(`섞인 안벽 칸 위의 ${name} — 물에 안 잠김`, () => { assert(b.hill < 0.01 && b.flood < 0.002, `언덕 ${pct(b.hill)} 침수 ${pct(b.flood)}`); return `언덕 ${pct(b.hill)}, 침수 ${pct(b.flood)}`; });
+      if (built.roads) check('  낮게 구워진 노면이 마른 땅 높이로', () => { let m = 9; for (let i = 0; i < r.solid.length; i += 4) if (Math.abs(r.solid[i]) < 380) m = Math.min(m, r.solid[i + 2]); assert(m > 1.8, `${m.toFixed(2)} m`); return `가장 낮은 곳 ${m.toFixed(2)} m`; });
+      if (built.footprints) check('  건물 터가 마른 땅 높이로', () => { let m = 9; for (const e of [-360, -310, 60, 110]) m = Math.min(m, at(r.after, ...on(e, -11))); assert(m > 1.5, `${m.toFixed(2)} m`); return `가장 낮은 곳 ${m.toFixed(2)} m`; });
+    }
+  }
   process.exit(bad ? 1 : 0);
 })();

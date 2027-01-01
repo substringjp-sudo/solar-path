@@ -23,6 +23,7 @@ import { cellKeyOf } from '../terrain/viewCells';
 import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
 import { loadBakedBuildings, type PackedBuildings } from './bakedBuildings';
 import { BAKED_FROM_M } from './bakedTileCodec';
+import { MOBILE_MAX_BUILDINGS } from './farStage';
 import { prepareFarVerts } from './farVerts';
 import { dropBuriedElements } from './buriedBuildings';
 import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
@@ -1951,7 +1952,6 @@ export async function fetchNearbyBuildings(
   return mesh ? { ...mesh, bridges: bridges.decks, tunnelPortals: bridges.portals } : null;
 }
 
-const MOBILE_MAX_BUILDINGS = 22_000;
 
 /** 모바일 OOM 방지: 관측자로부터 가까운 동심원 순으로 상한까지 채우고, 멈춘 반경(detailEndM)을 반환합니다. */
 function capMobileBuildingElements(

@@ -14,6 +14,7 @@
  * 높이 표본은 `HeightSampler`(동 x, 남 z, m → 해발 m)로 추상화해 앱(DEM 패치)과 시험(합성 산)이 같은 식을 씁니다.
  * 건물끼리의 가림(앞 건물이 뒤 건물을 가림)은 보지 않습니다 — 땅이 가리는 것만. 보수적이라 보이지 않는 건물이 섞일 수 있습니다.
  */
+import { EYE_MAX_ALT_M } from '../navigation/zoomContinuum';
 import { curvatureDropM } from '../earth';
 import type { HeightSampler } from '../terrain/demPick';
 import { normAz, occluderAngleDeg, type HorizonProfile } from '../terrain/horizon';
@@ -24,6 +25,15 @@ const drop = curvatureDropM;
 
 /** 이 안(눈 둘레)은 가까운 건물 읽기(`fetchNearbyBuildings`)가 맡습니다. PLATEAU_LOD2_RADIUS_M(1000m)과 겹치지 않게 맞춥니다. */
 export const FAR_INNER_M = 1000;
+/** 길 위의 눈으로 치는 가장 높은 눈높이(m). 넘으면 먼 건물을 높은 눈으로 다시 고릅니다. */
+export const FAR_STREET_EYE_M = 5;
+export const farEyeIsHigh = (eyeHeightM: number | undefined): boolean => (eyeHeightM ?? 1.6) > FAR_STREET_EYE_M;
+/**
+ * 먼 건물을 고를 때의 눈 해발(m). 땅에 가린 건물을 빼고 저장하므로 지금 눈높이로 고르면 눈을 올렸을 때 도시 한가운데가 비었습니다
+ * (2027-01-01 시부야). 두 단계로만 고름: 길 위(5 m, 시부야 윤곽 약 5만 채 이하) · 그보다 높으면 지상 모드에서 오를 수 있는 가장 높은 눈
+ * (약 17만 채, 어느 높이에서 보이는 것도 모두 포함). 내려와도 다시 고르지 않음 — 땅이 가려 줍니다.
+ */
+export const farPlanEyeM = (groundM: number, high: boolean): number => groundM + (high ? EYE_MAX_ALT_M : FAR_STREET_EYE_M);
 /** 먼 건물을 찾는 가장 먼 거리. 광역 DEM 패치(62 km) 및 투영 상한(30 km)의 반지름 안쪽. */
 export const FAR_OUTER_M = 30000;
 /** 보이는 각높이가 이보다 작은 건물은 화면에서 한 줄에 못 미쳐 생략(10 km 에서 약 21 m). */

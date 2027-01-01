@@ -1,4 +1,4 @@
-import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
+import { FAR_CITY_LOAD, farEyeIsHigh, farPlanEyeM } from '../../utils/buildings/farBuildings';
 import { ensureNightPatch, getNightPatch, patchScaleTo, type NightPatch } from '../../utils/buildings/nightRadiance';
 import type React from 'react';
 import { PixelRatio, Platform } from 'react-native';
@@ -94,6 +94,7 @@ export interface SkySurfaceUniformsContext {
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
   applyFarBuildingLights: (lat: number, lng: number, opts?: { skipSynthetic?: boolean }) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }>;
+  prefetchTallLandmarks: (lat: number, lng: number) => void;
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -354,6 +355,10 @@ export function syncDemAndSeaUniformsImpl(
   }
 }
 
+/** 지금 보이는(또는 받는 중인) 먼 도시를 높은 눈으로 골랐는가(`farPlanEyeM`) */
+let farLightHigh = false;
+export const farLightPlanIsHigh = (): boolean => farLightHigh;
+
 let farLightForceRefreshKey: string | null = null;
 
 export function markFarLightsForceRefresh(key = '*'): void {
@@ -396,6 +401,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     applyCityLights,
     fullLightMap,
     applyFarBuildingLights,
+    prefetchTallLandmarks,
     applyEye,
     requestRender,
   } = ctx;
@@ -407,7 +413,9 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const hasCenter = Number.isFinite(center.lat) && Number.isFinite(center.lng) && (center.lat !== 0 || center.lng !== 0);
   if (!hasCenter) return;
   const lightLocKey = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
-  if (farLightLocKeyRef.current === lightLocKey) return;
+  const wantHigh = farEyeIsHigh(eyeHeightRef.current);
+  const levelUp = wantHigh && !farLightHigh;
+  if (farLightLocKeyRef.current === lightLocKey && !levelUp) return;
   if (!blockCovers(demPatchRef.current, center.lat, center.lng, denseRadiusM(demPatchRef.current), 0)) return;
   if (!sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current)) return;
   const prevFarKey = farLightLocKeyRef.current;
@@ -417,11 +425,14 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const farJumpDistM = Number.isFinite(prevLat) && Number.isFinite(prevLng)
     ? Math.hypot((center.lat - prevLat) * 111320, (center.lng - prevLng) * 111320 * Math.cos((center.lat * Math.PI) / 180))
     : Infinity;
+  /** 거의 같은 자리에서 눈만 높아짐: 옛 도시를 보여 주는 동안 다시 고름 */
+  const raise = levelUp && farJumpDistM < 2500;
   const forceRefresh = farLightForceRefreshKey === '*' || farLightForceRefreshKey === lightLocKey;
   if (forceRefresh) farLightForceRefreshKey = null;
   // 원거리 야간 불빛·건물 실루엣은 반경 3~40km 범위이므로 2.5km 이내 근거리 이동에서는 기존 데이터를 재사용합니다.
   if (
     !forceRefresh &&
+    !raise &&
     farJumpDistM < 2500 &&
     (farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null)
   ) {
@@ -432,15 +443,24 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   farLightAbortRef.current = ctl;
   farLightLoadingRef.current = true;
   farLightLocKeyRef.current = lightLocKey;
+  farLightHigh = wantHigh;
   const cLat = center.lat;
   const cLng = center.lng;
-  if ((farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) && farJumpDistM >= 4000) {
+  if ((farLightTilesRef.current.size > 0 || farLightCachedDataRef.current !== null) && (farJumpDistM >= 4000 || (levelUp && !raise))) {
     farLightTilesRef.current = new Map();
     farLightCachedDataRef.current = null;
     void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true });
-  } else if (farLightCachedDataRef.current !== null) {
+  } else if (!raise && farLightCachedDataRef.current !== null) {
     farLightCachedDataRef.current = null;
   }
+  const freshTiles = raise ? new Map<string, FarTileData>() : farLightTilesRef.current;
+  /** 낮은 눈으로 고른 것을 치우고 새로 고른 것으로 바꿈 */
+  const swapRaised = () => {
+    if (!raise) return;
+    farLightTilesRef.current = freshTiles;
+    farLightCachedDataRef.current = null;
+    prefetchTallLandmarks(cLat, cLng);   // 초고층 타일도 높은 눈으로 다시
+  };
   /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 비동기로 반영합니다. */
   const applyPromoted = (promoted: FarPromoted) => {
     if (ctl.signal.aborted || !buildingFieldRef.current) return;
@@ -463,10 +483,11 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     try {
       if (!forceRefresh) {
         const pCacheRead = perfBegin('원거리불빛:캐시읽기');
-        const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng), readFarPromotedCache(cLat, cLng)]);
+        const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(cLat, cLng, wantHigh), readFarPromotedCache(cLat, cLng, wantHigh)]);
         perfEnd(pCacheRead);
         if (ctl.signal.aborted || !buildingFieldRef.current) return;
         if (cached && (cached.lights || cached.lamps)) {
+          swapRaised();
           perfSpan('원거리불빛:캐시반영', () => {
             farLightCachedDataRef.current = cached.lights; if (cached.lights) cached.lights.promoted = cachedPromoted; if (cachedPromoted) applyPromoted(cachedPromoted); // 2026-12-17 캐시 경로에도 승격 3D 건물
             farLightLocKeyRef.current = lightLocKey;
@@ -498,7 +519,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       const maskPatch = demMaskPatchRef.current;
       const sample = sceneHeightSampler(rendererRef.current, patch, maskPatch);
       if (!sample) return;
-      const eye = (sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 1.6);
+      const eye = farPlanEyeM(sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0, wantHigh);
       let waveShown = false;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
       const baseFarLoadOpts = {
@@ -506,7 +527,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         lon: cLng,
         eyeM: eye,
         sample,
-        existing: farLightTilesRef.current,
+        existing: freshTiles,
         ...FAR_CITY_LOAD,
         maxTiles: Platform.OS === 'web' ? 128 : 96,
         promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
@@ -527,7 +548,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           if (!buildingFieldRef.current) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
           // 가까운 타일부터 오므로 12타일이 오면 한 번만 먼저 보이고(1~3 km 공백 방지), 나머지는 다 온 뒤 한 번에 만듭니다.
-          if (!waveShown && p.tilesDone >= 12 && p.tilesDone < p.tilesTotal) {
+          if (!raise && !waveShown && p.tilesDone >= 12 && p.tilesDone < p.tilesTotal) {
             publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
             waveShown = true;
             const pWave = perfBegin(`원거리불빛:점진반영(${p.tilesDone}/${p.tilesTotal})`);
@@ -567,6 +588,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         waited += 100;
       }
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      swapRaised();
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
@@ -601,7 +623,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         void (async () => {
           const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
           try {
-            await Promise.all([writeFarLightDiskCache(cLat, cLng, built.lights, built.lamps, built.raw), writeFarPromotedCache(cLat, cLng, promoted)]);
+            await Promise.all([writeFarLightDiskCache(cLat, cLng, wantHigh, built.lights, built.lamps, built.raw), writeFarPromotedCache(cLat, cLng, wantHigh, promoted)]);
           } finally {
             perfEnd(pCacheWrite);
           }

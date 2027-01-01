@@ -18,6 +18,7 @@ import {
 } from '../terrain/rdn1TileCodec';
 import { decodeRoadTile } from '../terrain/roadTilePack';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
+import { seatPlatforms } from './platformSeat';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
 import { DECK_UNPACK_GLSL, packDeckVerts, type DeckVerts } from './meshVerts';
 import { buildRoadGraphDeckMesh } from './roadGraphMesh';
@@ -850,7 +851,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const grid = new CellGrid(), ground = new CellGrid();
   const graphEdges: UnifiedGraphEdge[] = [];
-  const propLines: RoadPropLine[] = [];
+  let propLines: RoadPropLine[] = [];
   const propPoints: RoadPropPoint[] = [];
   let failed = 0;
 
@@ -1021,6 +1022,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
       }
     }
   }));
+  propLines = seatPlatforms(propLines, graphEdges.flatMap((e) => (e.absElevM && !e.tunnel && isRailClass(e.cls) ? [{ pts: e.pts, absElevM: e.absElevM }] : [])));
   const cacheKey = `${lat},${lon},${includeWater ? 1 : 0}`;
   if (failed > 0) cache.delete(cacheKey);
   const yellow = isYellowCentre(lat, lon);

@@ -6,7 +6,7 @@
  * - Phase 3: 선형 HDR 버퍼 · 3층 볼류메트릭 구름 · 강수(비/눈) · 블룸/ACES 후처리 · GPU 장노출 누적
  * - Phase 4: ResizeObserver 무-리플로우 크기 추적 · 백그라운드 탭 절전 정지 · 롤링 FPS 진단 배지
  */
-import { FAR_CITY_LOAD } from '../../utils/buildings/farBuildings';
+import { FAR_CITY_LOAD, farPlanEyeM } from '../../utils/buildings/farBuildings';
 import { ensureNightPatch } from '../../utils/buildings/nightRadiance';
 import { loadGroundAlbedo } from '../../utils/terrain/groundAlbedoAsset';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -47,6 +47,7 @@ import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
 import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
+import { URBAN_RELOAD_M } from '../../utils/buildings/roadSurfaceMesh';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { shapeTerrainRgba } from '../../utils/terrain/demBuildingFlatten';
 import { localOffsetM } from '../../utils/terrain/geoMove';
@@ -905,11 +906,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const forceRefresh = cityReloadNonce !== lastReloadNonceRef.current;
     lastReloadNonceRef.current = cityReloadNonce;
 
-    // 850 m 이내 위치 이동(WASD/조이스틱 이동 커밋)은 이미 로드된 DEM·건물·도로를 유지하고 눈 위치만 갱신
+    // URBAN_RELOAD_M 이내 위치 이동(WASD/조이스틱 이동 커밋)은 이미 로드된 DEM·건물·도로를 유지하고 눈 위치만 갱신
     const prevOrig = loadedOriginRef.current;
     if (!forceRefresh && prevOrig) {
       const off = localOffsetM({ latitude: prevOrig.lat, longitude: prevOrig.lon }, latDeg, lonDeg);
-      if (Math.hypot(off.eastM, off.northM) < 850) {
+      if (Math.hypot(off.eastM, off.northM) < URBAN_RELOAD_M) {
         eyeCoordRef.current = null;
         eyeMovingRef.current = false;
         syncEyeOffset(latDeg, lonDeg);
@@ -940,6 +941,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     engine.setRoads(null);
     engine.setUrbanMask(null);
     engine.setFarCity(null);
+    engine.setCityPatch(null);
     engine.setFarLamps(null);
     engine.setFarCityLightPoints(null);
     wakeFullRate(2500);
@@ -994,6 +996,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
 
         const lightMapPromise = loadNightLights().catch(() => null);
         const nightPatchPromise = ensureNightPatch(latDeg, lonDeg).catch(() => null);
+        void nightPatchPromise.then((p) => {
+          if (!p || !active || !engineRef.current) return;
+          engineRef.current.setCityPatch(p);
+          wakeFullRate(800);
+        });
         const nlLocPromise = ensureNightLightsForLocation(latDeg, lonDeg).catch(() => null);
 
         // 30~330 km 원거리 도시 밤 불빛 점(NLB1) 비동기 로드
@@ -1009,7 +1016,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         // 원거리 건물 실루엣·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT/FAR1 타일 점진 로드
         if (!forceRefresh) {
           try {
-            const cached = await readFarLightDiskCache(latDeg, lonDeg);
+            const cached = await readFarLightDiskCache(latDeg, lonDeg, true);
             if (!active || !engineRef.current) return;
             if (cached && (cached.lights || cached.lamps)) {
               engineRef.current.setFarCity(cached.lights);
@@ -1024,13 +1031,12 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         const sample: HeightSampler = (eastM, southM) =>
           sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
         const ground0 = groundElevRef.current;
-        const eyeM = ground0 + Math.max(1.6, liveRef.current.eyeHeightM);
+        const eyeM = farPlanEyeM(ground0, true);   // PC 는 처음부터 높은 눈으로 고름(눈을 올려도 다시 안 고름)
         const [profile, lightMap] = await Promise.all([
           buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal, { near, far }),
           lightMapPromise,
         ]);
         if (!active || !engineRef.current || !profile) return;
-        horizonCacheRef.current = { key: `${latDeg.toFixed(4)}_${lonDeg.toFixed(4)}_${Math.round(eyeM)}`, prof: profile };
 
         let waveShown = false, finalStarted = false;
         const baseOpts = {
@@ -1110,7 +1116,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           setFarBldCount(lights?.silCount ?? 0);
           wakeFullRate(1500);
           if (res.failed === 0 && !res.truncated && nightPatch) {
-            void writeFarLightDiskCache(latDeg, lonDeg, lights, lamps, raw);
+            void writeFarLightDiskCache(latDeg, lonDeg, true, lights, lamps, raw);
           }
         } catch { /* ignore */ }
       })

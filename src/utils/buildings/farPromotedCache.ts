@@ -15,7 +15,7 @@ import { packBuildingMeshDataAsync, unpackBuildingMeshData, type BuildingMeshDat
 export interface FarPromoted { mesh: BuildingMeshData; keys: string[] }
 
 const MAGIC = 0x31504246; // 'FBP1'
-const cacheKey = (lat: number, lon: number) => `farpromoted_v5_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+const cacheKey = (lat: number, lon: number, high: boolean) => `farpromoted_v6_${lat.toFixed(3)}_${lon.toFixed(3)}${high ? '_h' : ''}`;
 
 /** 동(+x)·남(+z) 로컬 좌표를 (dx, dz) 만큼 옮긴 사본. */
 export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: number): BuildingMeshData {
@@ -29,7 +29,7 @@ export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: n
   return { ...d, positions: shift(d.positions, 3, 0, 2), groundPos: shift(d.groundPos, 2, 0, 1), pick };
 }
 
-export async function writeFarPromotedCache(lat: number, lon: number, fp: FarPromoted | null): Promise<void> {
+export async function writeFarPromotedCache(lat: number, lon: number, high: boolean, fp: FarPromoted | null): Promise<void> {
   if (!fp || fp.mesh.vertexCount === 0) return;
   try {
     const mesh = await packBuildingMeshDataAsync(fp.mesh);
@@ -43,12 +43,12 @@ export async function writeFarPromotedCache(lat: number, lon: number, fp: FarPro
     for (let i = 0; i < keyStr.length; i++) k16[i] = keyStr.charCodeAt(i);
     new Uint8Array(buf, 24 + keyWords * 4).set(mesh);
     const raw = new Uint8Array(buf);
-    writeAuxBinaryCache(cacheKey(lat, lon), (await nativeGzipAsync(raw)) ?? gzipSync(raw));
+    writeAuxBinaryCache(cacheKey(lat, lon, high), (await nativeGzipAsync(raw)) ?? gzipSync(raw));
   } catch { /* 캐시 쓰기 실패는 무시 */ }
 }
 
-export async function readFarPromotedCache(lat: number, lon: number): Promise<FarPromoted | null> {
-  const gz = await readAuxBinaryCache(cacheKey(lat, lon));
+export async function readFarPromotedCache(lat: number, lon: number, high: boolean): Promise<FarPromoted | null> {
+  const gz = await readAuxBinaryCache(cacheKey(lat, lon, high));
   if (!gz || gz.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);

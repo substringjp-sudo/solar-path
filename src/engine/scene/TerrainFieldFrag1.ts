@@ -8,7 +8,7 @@ import { TERRAIN_NOISE_GLSL } from './groundProjection';
 import { TERRAIN_CANOPY_GLSL } from './terrainCanopyGlsl';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
-import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL } from './TerrainFieldFragCommon';
+import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL, WATER_HI_CUT_GLSL } from './TerrainFieldFragCommon';
 import { AMB_TILE_GLSL } from './terrainAmbient';
 import { TERRAIN_SKY_DIR_GLSL } from './terrainSkyDir';
 import { ROAD_FRAG_GLSL } from './roadSurfaceGlsl';
@@ -121,10 +121,7 @@ uniform sampler2D uLandcoverTex;   // R: 숲, G: 초원/공원, B: 논밭, A: �
 uniform float uLandcoverValid;
 uniform vec2  uUrbanEyeOffset;
 uniform vec2  uNoiseEyeOffset;
-${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
-uniform sampler2D uPaveTex;
-uniform float uPaveValid;
-uniform float uPaveHalfM;
+${WATER_HI_CUT_GLSL}${NATURE_READ_GLSL}#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
 uniform vec4 uPits[${PIT_VEC4S}];
 uniform float uPitReach;
 ${PIT_GLSL}
@@ -167,9 +164,7 @@ vec2 waterHiSample(vec2 g) {
 uniform float uFarUrban;
 uniform float uCityTerrainGain;
 uniform vec2  uCityDirXZ;
-#if defined(TERRAIN_LAMP_OUT) || defined(TERRAIN_LIT_OUT)
-uniform sampler2D uCityPatchTex;
-#endif
+uniform sampler2D uCityPatchTex;   // 아래 tf_cityLight 가 읽으므로 모든 변형에 선언(안 쓰는 변형에서는 컴파일러가 버림)
 uniform float uCityPatchValid;
 uniform float uCityPatchHalfM;
 uniform float uCityPatchScale;   // 옛 지도(건물 벽 · 노출 · 하늘빛)와 눈금 맞춤
@@ -590,12 +585,10 @@ void main() {
       mvtWaterHere = uSample.g;
       mvtUrbanHere = uSample.r * wEdge;
     }
-#if !defined(TERRAIN_DIST_OUT) && !defined(TERRAIN_MAIN_LITE)
-    vec2 wHiCut = waterHiSample(vGround);
+    vec2 wHiCut = waterHiCut(vGround);
     if (wHiCut.y > 0.001) {
       mvtWaterHere = mvtWaterHere >= 0.0 ? mix(mvtWaterHere, wHiCut.x, wHiCut.y) : wHiCut.x;
     }
-#endif
   }
   // 광역 마스크가 못 푸는 좁은 내항: 지도의 물이고 땅 다듬기가 바다로 적은 칸이면 바다입니다(해수면 아래 평지의 수로는 빠짐).
   if (mvtWaterHere >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) isSeaZone = true;

@@ -45,22 +45,106 @@ static inline double flLightAt(const uint8_t* data, int w, int h, double lat, do
 }
 
 /**
+ * 먼 건물을 채운 수로 다음 단계에 넘깁니다 — JS 와 1:1: farStage.ts stageFarPicks(뜻 · 상수 설명은 그쪽).
+ * singles · clusters 에서 묶인 것을 빼고, 새 뭉치를 rec 끝에 붙여 그 번호를 돌려줍니다.
+ */
+static inline std::vector<uint32_t> stageFar(std::vector<double>& rec, std::vector<uint32_t>& singles, std::vector<uint32_t>& clusters,
+                                             double lat0, double lon0, double maxSingles, double maxCells, double maxTall, double near, double nearM) {
+  constexpr int REC = 14;
+  constexpr double BLEND = 0.15, CELL_RAD = 0.0114, CELL_MIN_M = 40, CELL_MAX_M = 320;
+  if (!(maxSingles >= 1) || !(maxCells >= 1) || !(maxTall >= 0) || (double)singles.size() <= maxSingles) return {};
+  const double mLat = 111320.0, mLon = 111320.0 * std::cos((lat0 * FL_PI) / 180);
+  const double stepLon0 = 111320.0 * std::max(0.05, std::cos(deck::roundJs(lat0) * (FL_PI / 180)));
+  double tallM = 30;
+  for (;; tallM *= 1.25) {
+    size_t n = 0;
+    for (uint32_t i : singles) if (rec[(size_t)i * REC + 2] >= tallM) n++;
+    if ((double)n <= maxTall || !std::isfinite(tallM)) break;
+  }
+  const auto stays = [&](const double* b) { return ((int)b[12] & 2) || b[2] >= tallM; };
+  const auto distOf = [&](const double* b, double& e, double& s) { e = (b[1] - lon0) * mLon; s = -(b[0] - lat0) * mLat; return std::sqrt(e * e + s * s); };
+  std::vector<double> dist;
+  double e, s;
+  for (uint32_t i : singles) {
+    const double* b = &rec[(size_t)i * REC];
+    if (stays(b)) continue;
+    const double d = distOf(b, e, s);
+    if (!(d < 1e6)) return {};   // 깨진 좌표
+    dist.push_back(d);
+  }
+  const auto within = [&](double m) { return (double)std::count_if(dist.begin(), dist.end(), [m](double d) { return d < m; }); };
+  const double full = within(nearM), skip = near > 0 ? std::max(0.0, std::min(full, near - std::floor(within(2000) / 3))) : full;
+  if (!(skip + maxSingles < (double)dist.size())) return {};
+  const size_t cut = (size_t)(skip + maxSingles);
+  std::nth_element(dist.begin(), dist.begin() + (ptrdiff_t)cut, dist.end());
+  const double edgeM = dist[cut], from = edgeM * (1 - BLEND), span = edgeM * 2 * BLEND;
+
+  struct Cell { double ce, cs, size, area = 0, h = 0, top = 0, minH = 0, e = 0, s = 0, ee = 0, ss = 0, es = 0; };
+  std::vector<uint32_t> keep, keepCells;
+  std::vector<Cell> cells;
+  std::unordered_map<double, size_t> at;
+  for (double rad = CELL_RAD;; rad *= 1.15) {
+    keep.clear(); keepCells.clear(); cells.clear(); at.clear();
+    for (int pass = 0; pass < 2; pass++) for (uint32_t i : pass ? clusters : singles) {
+      const double* b = &rec[(size_t)i * REC];
+      std::vector<uint32_t>& out = pass ? keepCells : keep;
+      const double d = distOf(b, e, s);
+      if (!(d >= from * 0.9 && d < 1e6) || (!pass && stays(b))) { out.push_back(i); continue; }
+      int level = 0;
+      double size = CELL_MIN_M;
+      while (size < rad * d && size < CELL_MAX_M) { size *= 1.4142135623730951; level++; }
+      const double stepLat = size / mLat, stepLon = size / stepLon0, iy = std::floor(b[0] / stepLat), ix = std::floor(b[1] / stepLon);
+      const double ce = ((ix + 0.5) * stepLon - lon0) * mLon, cs = -((iy + 0.5) * stepLat - lat0) * mLat;
+      const double share = (std::sqrt(ce * ce + cs * cs) - from) / span;
+      if (share < 1 && flHash01(std::fmod(std::fmod(ix, 4099) + 4099, 4099), std::fmod(std::fmod(iy, 4093) + 4093, 4093), 17.9 + level) >= share) { out.push_back(i); continue; }
+      const auto [it, fresh] = at.emplace((level * 4194304.0 + iy + 2097152) * 4194304 + ix + 2097152, cells.size());
+      if (fresh) { Cell c; c.ce = ce; c.cs = cs; c.size = size; cells.push_back(c); }
+      Cell& a = cells[it->second];
+      const double area = std::max(1.0, b[10]), de = e - a.ce, ds = s - a.cs, half = std::isnan(b[5]) ? 0 : b[5], major = std::isnan(b[6]) ? half : b[6];
+      const double ae = b[7], as = b[8], u = (major * major) / 3, v = (half * half) / 3;
+      a.area += area; a.h += b[2] * area; a.top = std::max(a.top, b[2]); a.minH += b[3] * area;
+      a.e += de * area; a.s += ds * area;
+      a.ee += (de * de + u * ae * ae + v * as * as) * area; a.ss += (ds * ds + u * as * as + v * ae * ae) * area; a.es += (de * ds + (u - v) * ae * as) * area;
+    }
+    if (!((double)cells.size() > maxCells && rad * edgeM < CELL_MAX_M)) break;
+  }
+
+  std::vector<uint32_t> merged;
+  for (const Cell& a : cells) {
+    const double de = a.e / a.area, ds = a.s / a.area, mh = a.h / a.area, half = std::min(a.size * 0.48, std::sqrt(a.area) * 0.56);
+    const double cxx = std::max(0.0, a.ee / a.area - de * de), cyy = std::max(0.0, a.ss / a.area - ds * ds), cxy = a.es / a.area - de * ds;
+    const double tr = cxx + cyy, diff = cxx - cyy, disc = std::sqrt(diff * diff + 4 * cxy * cxy), l1 = 0.5 * (tr + disc), l2 = std::max(0.0, 0.5 * (tr - disc));
+    double axisE = 1, axisS = 0, major = half;
+    if (l1 / std::max(l2, 1e-4) > 1.4) {
+      const double t = 0.5 * std::atan2(2 * cxy, diff);
+      axisE = std::cos(t); axisS = std::sin(t); major = std::max(half, std::min(a.size * 0.72, std::sqrt(l1) * 1.65));
+    }
+    merged.push_back((uint32_t)(rec.size() / REC));
+    rec.insert(rec.end(), { lat0 - (a.cs + ds) / mLat, lon0 + (a.ce + de) / mLon, std::min({ 0.85 * mh + 0.15 * a.top, mh * 1.45, a.top }), a.minH / a.area, 0.0,
+      half, major, axisE, axisS, std::max(0.12, std::min(1.0, a.area / (a.size * a.size))), a.area, std::nan(""), 1.0, 0.0 });
+  }
+  singles.swap(keep);
+  clusters.swap(keepCells);
+  return merged;
+}
+
+/**
  * 먼 건물 불빛 · 윤곽 · 도로 가로등 → FRL3(farBuildingsLoad.ts unpackFarLightBundle 이 읽음).
  * JS 와 1:1: farBuildingsLoad.ts buildFarBuildingLights · buildFarRoadLamps. 한쪽을 고치면 다른 쪽도 고치고 `far-lights` 비교(npm run verify)를 돌립니다.
  * 입력(farLightsNative.ts packFarLights, 전부 f64 · 가로등만 f32):
- *   머리 16칸 [판, lat0, lon0, 가로등 안 · 밖 거리, 가로등 한도, 건물 수, 가로등 실수 수, 뭉치 링 수, 링마다 한도…]
+ *   머리 18칸 [판, lat0, lon0, 가로등 안 · 밖 거리, 가로등 한도, 건물 수, 가로등 실수 수, 뭉치 링 수, 링마다 한도(최대 4)…, 13: 낱채 · 묶음 · 높은 건물 한도 · 가까운 입체 건물 수 · 그 가장 먼 거리]
  *   건물마다 14칸 [lat, lon, 높이, 바닥 높이, 보이는 각, 반폭, 장축 반경, 축 동, 축 남, 점유율, 면적, 지붕 높이, 표시, 뭉치 열쇠] — 없는 값은 NaN
  *   가로등 [lat, lon]…
  */
 static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len) {
-  constexpr int HEAD = 16, REC = 14;
+  constexpr int HEAD = 18, REC = 14;
   constexpr double FLOOR_M = 3.2, MAX_FLOORS = 28;
   enum { CLUSTER = 1, PROMOTED = 2, SYNTH = 4 };
   if (!in || len < HEAD * 8) return {};
   double h[HEAD];
   std::memcpy(h, in, sizeof h);
   const double nB = h[6], nL = h[7];
-  if (h[0] != 1 || !(nB >= 0 && nB <= 4e6) || !(nL >= 0 && nL <= 4e7) || !(h[8] >= 0 && h[8] <= 7)) return {};
+  if (h[0] != 3 || !(nB >= 0 && nB <= 4e6) || !(nL >= 0 && nL <= 4e7) || !(h[8] >= 0 && h[8] <= 4)) return {};
   const size_t n = (size_t)nB, lampFloatsIn = (size_t)nL, rings = (size_t)h[8];
   if (len != HEAD * 8 + n * REC * 8 + lampFloatsIn * 4) return {};
   std::vector<double> rec(n * REC);
@@ -85,6 +169,7 @@ static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len)
     } else order.push_back(i);
   }
   const auto byDesc = [&](int f) { return [&rec, f](uint32_t a, uint32_t b) { return rec[(size_t)a * REC + f] > rec[(size_t)b * REC + f]; }; };
+  const std::vector<uint32_t> merged = stageFar(rec, order, clusters, lat0, lon0, h[13], h[14], h[15], h[16], h[17]);
   std::stable_sort(order.begin(), order.end(), byDesc(4));
   for (size_t r = 0; r < rings; r++) {
     std::vector<uint32_t> list;
@@ -93,6 +178,7 @@ static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len)
     if ((double)list.size() > h[9 + r]) list.resize((size_t)std::max(0.0, h[9 + r]));
     order.insert(order.end(), list.begin(), list.end());
   }
+  order.insert(order.end(), merged.begin(), merged.end());
   order.insert(order.end(), synth.begin(), synth.end());
 
   std::vector<float> pos, seed, silPos, silSide;

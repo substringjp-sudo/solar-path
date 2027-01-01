@@ -79,12 +79,12 @@ static std::vector<uint8_t> buildOceanZone(const std::vector<float>& heights, in
 }
 
 // 바닷가 고도를 지도의 물 경계에 맞춥니다. ocean(buildOceanZone)은 지도로 이어진 바다까지 넓혀 돌려주고,
-// sea 에는 바다 칸(셰이더가 읽는 알파 표시), dist 에는 물 경계까지의 거리, raised 에는 잠긴 땅을 들어 올린 칸(뒤에서 해수면으로 되돌리지 않게)을 적습니다.
+// sea 에는 바다 칸(셰이더가 읽는 알파 표시), dist 에는 물 경계까지의 거리, raised 에는 잠긴 땅을 들어 올린 칸(뒤에서 해수면으로 되돌리지 않게), shore 에는 물가의 마른 땅 높이를 적습니다.
 static bool conformCoastPass(
     std::vector<float>& heights, int n, double tileSpanM, double texelM, double observerU, double observerV,
     const std::vector<WaterGridRef>& waterGrids,
     std::vector<float>& scratchA, std::vector<float>& scratchB, std::vector<float>& scratchC,
-    std::vector<uint8_t>& ocean, std::vector<uint8_t>& sea, std::vector<float>& dist, std::vector<uint8_t>& raised, DemFlattenStats& stats,
+    std::vector<uint8_t>& ocean, std::vector<uint8_t>& sea, std::vector<float>& dist, std::vector<uint8_t>& raised, ShoreDry& shore, DemFlattenStats& stats,
     const CancelToken& cancel = CancelToken::none()) {
   const size_t N2 = (size_t)n * n;
   raised.assign(N2, 0);
@@ -218,6 +218,33 @@ static bool conformCoastPass(
     }
   }
 
+  // 도로 · 건물이 쓸 물가의 마른 땅 높이. 칸마다 계단이 지지 않게 고르고, 바다에서 60 m 까지 옅어집니다.
+  {
+    constexpr float FULL_M = 25.0f, NONE_M = 60.0f;
+    std::vector<float> far(N2, BIG);
+    for (size_t k = 0; k < N2; k++) if (sea[k]) far[k] = 0.0f;
+    const float D = 1.41421356f * T;
+    for (int pass = 0; pass < 2; pass++) for (int q = 0; q < n * n; q++) {
+      const int c = pass ? n * n - 1 - q : q, i = c % n, j = c / n, e = pass ? 1 : -1;
+      const bool x = i + e >= 0 && i + e < n, xb = i - e >= 0 && i - e < n, y = j + e >= 0 && j + e < n;
+      if (x) far[c] = std::min(far[c], far[c + e] + T);
+      if (y) far[c] = std::min(far[c], far[c + e * n] + T);
+      if (x && y) far[c] = std::min(far[c], far[c + e * n + e] + D);
+      if (xb && y) far[c] = std::min(far[c], far[c + e * n - e] + D);
+    }
+    for (size_t k = 0; k < N2; k++) { landW[k] = base[k] < BIG ? 1.0f : 0.0f; landH[k] = base[k] < BIG ? std::min(base[k], QUAY_M) : 0.0f; }
+    const int r = std::max(1, (int)std::llround(30.0 / texelM));
+    if (!boxBlurParallel(landW.data(), scratchB.data(), scratchA.data(), n, r, cancel)) return false;
+    if (!boxBlurParallel(landH.data(), scratchC.data(), scratchA.data(), n, r, cancel)) return false;
+    shore.h.assign(N2, 0.0f);
+    shore.w.assign(N2, 0.0f);
+    for (size_t k = 0; k < N2; k++) {
+      if (scratchB[k] <= 1e-4f || far[k] >= NONE_M) continue;
+      shore.h[k] = scratchC[k] / scratchB[k];
+      shore.w[k] = std::min(1.0f, (NONE_M - far[k]) / (NONE_M - FULL_M));
+    }
+  }
+
   // 5) 경계 양쪽 칸을 h = −s·d 에 맞춥니다(s = Q / 0.35 칸 — 안벽은 가파르게, 낮은 모래밭은 완만하게).
   auto put = [&](size_t k, float v) {
     const float d = heights[k] - v;
@@ -257,9 +284,9 @@ static bool conformCoastPass(
       if (s < BIG) { away[k] = dist[k]; grade[k] = s; put(k, -std::min(MAX_DEPTH_M, std::max(0.05f, s * dist[k]))); }
     }
   }
-  const std::vector<float> shore(away);
+  const std::vector<float> edge(away);
   auto relax = [&](size_t k, size_t m, float step) {
-    if (shore[k] >= BIG && away[m] + step < away[k]) { away[k] = away[m] + step; grade[k] = grade[m]; }
+    if (edge[k] >= BIG && away[m] + step < away[k]) { away[k] = away[m] + step; grade[k] = grade[m]; }
   };
   const float D = 1.41421356f * T;
   for (int pass = 0; pass < 2; pass++) {
@@ -275,12 +302,33 @@ static bool conformCoastPass(
     }
   }
   for (size_t k = 0; k < N2; k++) {
-    if (!sea[k] || !std::isfinite(dist[k]) || shore[k] < BIG) continue;
+    if (!sea[k] || !std::isfinite(dist[k]) || edge[k] < BIG) continue;
     const float bed = away[k] < BIG ? -std::min(MAX_DEPTH_M, std::max(0.05f, grade[k] * away[k])) : -MAX_DEPTH_M;
     if (heights[k] > bed) put(k, bed);
   }
   for (size_t k = 0; k < N2; k++) if (sea[k]) ocean[k] = 1;
   return true;
+}
+
+// 도로 · 건물 바닥이 물가 땅을 올린 뒤, 맞닿은 바다 칸을 그만큼 깊게 해 0 m 자리를 지도의 경계선에 되돌립니다.
+// (그대로 두면 물가가 바다 쪽으로 10 m 안팎 밀리고, 지도로는 물인 그 평평한 땅이 물빛으로 칠해져 건물 · 도로 밑까지 물이 찬 듯 보임)
+static void seatShoreline(std::vector<float>& heights, const std::vector<uint8_t>& sea, const std::vector<float>& dist, const std::vector<uint8_t>& marine, int n, DemFlattenStats& stats) {
+  if (dist.empty()) return;
+  constexpr float MAX_DEPTH_M = 8.0f;
+  for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+    const size_t k = (size_t)j * n + i;
+    if (!sea[k] || !(dist[k] > 0.0f) || marine[k] < 255) continue;   // 강어귀의 얕은 바닥은 그대로
+    float up = 0.0f, in = 0.0f;                                      // 둘레 땅 칸의 높이 · 경계까지 거리의 합(비 = 비탈)
+    for (int b = std::max(0, j - 1); b <= std::min(n - 1, j + 1); b++) for (int a = std::max(0, i - 1); a <= std::min(n - 1, i + 1); a++) {
+      const size_t m = (size_t)b * n + a;
+      if (!sea[m] && dist[m] < 0.0f && heights[m] > 0.0f) { up += heights[m]; in -= dist[m]; }
+    }
+    const float bed = -std::min(MAX_DEPTH_M, up / std::max(0.5f, in) * dist[k]), d = heights[k] - bed;
+    if (!(d > 0.02f)) continue;
+    heights[k] = bed;
+    stats.touched++;
+    if (d > stats.maxDropM) stats.maxDropM = d;
+  }
 }
 
 // 바다 칸의 맑기(0 = 강물, 255 = 바닷물). 강 · 개천이 바다 칸과 맞닿는 자리에서 0 으로 시작해 바다로 나갈수록 맑아집니다.

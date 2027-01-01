@@ -8,10 +8,11 @@ import {
   buildFarBuildingLights, buildFarRoadLamps, FAR_LAMPS_MAX, farRoofKind, unpackFarLightBundle,
   type FarBuildingCandidate, type FarBuildingLightData, type FarTileData,
 } from './farBuildingsLoad';
+import { FAR_STAGE, type FarStageLimit } from './farStage';
 import { buildSyntheticFarCityBlocksAsync, type SyntheticFarCityOpts } from './farCitySynth';
 
 type Pick = FarPick<FarBuildingCandidate>;
-const HEAD = 16, REC = 14;
+const HEAD = 18, REC = 14;
 
 /** 글자 열쇠 → 53비트 수. 같은 칸의 뭉치를 찾는 데만 씀 */
 function keyNumber(s: string): number {
@@ -43,12 +44,13 @@ function packTile(t: FarTileData): Float64Array {
   return r;
 }
 
-export function packFarLights(tiles: readonly FarTileData[], lat0: number, lon0: number, synth: readonly Pick[] = []): Uint8Array {
+export function packFarLights(tiles: readonly FarTileData[], lat0: number, lon0: number, synth: readonly Pick[] = [], stage: FarStageLimit = FAR_STAGE): Uint8Array {
   const recs = tiles.map(packTile);
   if (synth.length) recs.push(packPicks(synth, true));
   const nRec = recs.reduce((n, r) => n + r.length, 0), nLamp = tiles.reduce((n, t) => n + ((t.roadLamps?.length ?? 0) & ~1), 0);
   const buf = new ArrayBuffer((HEAD + nRec) * 8 + nLamp * 4), f = new Float64Array(buf, 0, HEAD + nRec), lamps = new Float32Array(buf, (HEAD + nRec) * 8, nLamp);
-  f.set([1, lat0, lon0, FAR_INNER_M, FAR_OUTER_M, FAR_LAMPS_MAX, nRec / REC, nLamp, FAR_CLUSTER_RINGS.length, ...FAR_CLUSTER_RINGS.map((r) => r.cap)]);
+  f.set([3, lat0, lon0, FAR_INNER_M, FAR_OUTER_M, FAR_LAMPS_MAX, nRec / REC, nLamp, FAR_CLUSTER_RINGS.length, ...FAR_CLUSTER_RINGS.map((r) => r.cap)]);
+  f.set([stage.singles, stage.cells, stage.tall, stage.near, stage.nearM], 13);
   let o = HEAD, l = 0;
   for (const r of recs) { f.set(r, o); o += r.length; }
   for (const t of tiles) if (t.roadLamps) { const v = t.roadLamps.subarray(0, t.roadLamps.length & ~1); lamps.set(v, l); l += v.length; }

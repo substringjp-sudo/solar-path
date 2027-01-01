@@ -14,7 +14,7 @@
 // 노면보다 낮춥니다(cutUnderRoads) — 고도 칸을 나눠 쓰는 도로도 저마다 제 높이로 서게. 이 기록을 모르는 옛 코드는 점이 0개인 도로로 보고 건너뜁니다.
 //
 // roads(float32) = 도로마다 [점 수, 폭(m), 기울기 한계, 플래그] 뒤에 (동, 남) m 쌍.
-// 플래그 4 = 점이 (동, 남, 높이): 굽기가 정한 노면 높이라 다시 풀지 않습니다. 8 = 땅만 맞추고 노면 줄은 돌려주지 않음, 16 = 노면보다 높은 땅만 깎음. 시험: tools/audit/verify-road-grade.js
+// 플래그 4 = 점이 (동, 남, 높이): 굽기가 정한 노면 높이라 다시 풀지 않습니다. 8 = 땅만 맞추고 노면 줄은 돌려주지 않음, 16 = 노면보다 높은 땅만 깎음, 32 · 64 = 첫 · 끝 점이 제 높이 상판과 만남. 시험: tools/audit/verify-road-grade.js
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +39,7 @@ constexpr double REACH_M = 60.0;       // 비탈이 닿는 가장 먼 거리
 constexpr double CUT_SLOPE = 1.0;
 constexpr double FILL_SLOPE = 1.0 / 1.5;
 constexpr double SHORE_M = 45.0;       // 물 위 구간이 뭍에서 이보다 멀어지면 강을 건너는 다리
+constexpr double PIN_GRADE = 0.05;      // 상판과 만나는 끝에서 물가 도로를 올려 가는 기울기
 constexpr int SMOOTH_PASSES = 24;      // 꺾임 풀기
 constexpr int RELAX_PASSES = 400;
 constexpr float RELAX_EPS_M = 0.05f;
@@ -100,6 +101,15 @@ static bool relax(const Net& net, std::vector<float>& z, const CancelToken& canc
   return true;
 }
 
+// 노면이 마른 땅 높이까지 올라갈 몫(쌍선형이라 칸 경계에서 계단이 지지 않음).
+static float shoreLift(const ShoreDry& s, int n, double x, double y, float z) {
+  const int i = std::min(n - 2, std::max(0, (int)std::floor(x - 0.5))), j = std::min(n - 2, std::max(0, (int)std::floor(y - 0.5)));
+  const float u = (float)(x - 0.5 - i), v = (float)(y - 0.5 - j);
+  const size_t k = (size_t)j * n + i;
+  const float a = s.at(k, z), b = s.at(k + 1, z), c = s.at(k + n, z), d = s.at(k + n + 1, z);
+  return std::max(0.0f, (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v - z);
+}
+
 } // namespace road_detail
 
 // 노면 줄: 점마다 [동, 남, 높이, 반폭(인도까지)] m. 반폭이 음수면 다음 점과 이어지지 않는 끝점.
@@ -112,7 +122,7 @@ struct RoadSolid {
 // 노면 밑의 땅을 노면보다 cutM 낮게. 건물 바닥 맞추기 뒤에 부릅니다.
 // 노면 위 표본점마다 "그 자리의 땅(쌍선형) <= 노면 - cutM" 을 두고, 어기는 만큼을 섞이는 네 칸에 섞이는 비율대로 나눠 내립니다(어기는 점이 없어질 때까지).
 // 칸마다 통째로 내리면 아랫길 때문에 윗길 옆이 꺼지므로 꼭 필요한 만큼만. 이미 낮은 땅은 그대로라 거기서는 도로 옆벽이 옹벽처럼 드러납니다.
-static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, double obsCol, double obsRow, const RoadSolid& solid, DemFlattenStats& stats, const CancelToken& cancel) {
+static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, double obsCol, double obsRow, const RoadSolid& solid, const std::vector<uint8_t>& sea, const ShoreDry& shore, DemFlattenStats& stats, const CancelToken& cancel) {
   constexpr double SAMPLE_M = 5.0;
   constexpr int PASSES = 40;
   constexpr float EPS_M = 0.02f;
@@ -142,6 +152,11 @@ static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, dou
     }
   }
   std::vector<float> before = heights;
+  // 물가 땅은 해수면 밑으로 깎지 않습니다(바다 면이 그 자리를 덮음). 노면 자체가 더 낮은 지하차도는 그 높이까지.
+  constexpr float DRY_M = 0.05f;
+  std::vector<float> least(heights.size(), -std::numeric_limits<float>::infinity());
+  for (size_t k = 0; k < least.size(); k++) if (shore.near(k) && !sea[k] && heights[k] > DRY_M) least[k] = DRY_M;
+  for (const auto& q : ps) for (size_t k : { (size_t)q.k, (size_t)q.k + 1, (size_t)q.k + n, (size_t)q.k + n + 1 }) least[k] = std::min(least[k], q.z);
   for (int p = 0; p < PASSES; p++) {
     if (cancel.isCancelled()) return false;
     float worst = 0.0f;
@@ -150,9 +165,13 @@ static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, dou
       const float g[4] = { (1 - q.fx) * (1 - q.fy), q.fx * (1 - q.fy), (1 - q.fx) * q.fy, q.fx * q.fy };
       const float over = *h[0] * g[0] + *h[1] * g[1] + *h[2] * g[2] + *h[3] * g[3] - q.z;
       if (!(over > EPS_M)) continue;
+      const float* lo[4] = { &least[q.k], &least[q.k + 1], &least[q.k + n], &least[q.k + n + 1] };
+      float gg = 0.0f;
+      for (int c = 0; c < 4; c++) if (*h[c] > *lo[c]) gg += g[c] * g[c];
+      if (!(gg > 1e-6f)) continue;
       if (over > worst) worst = over;
-      const float m = over / (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] + g[3] * g[3]);
-      for (int c = 0; c < 4; c++) *h[c] -= m * g[c];
+      const float m = over / gg;
+      for (int c = 0; c < 4; c++) if (*h[c] > *lo[c]) *h[c] = std::max(*lo[c], *h[c] - m * g[c]);
     }
     if (worst <= EPS_M) break;
   }
@@ -169,7 +188,7 @@ static bool cutUnderRoads(std::vector<float>& heights, int n, double texelM, dou
 // heights 를 고치고, 노면으로 고른 칸을 bed 에 1 로 남깁니다(건물 바닥 맞추기가 다시 기울이지 않게).
 static bool gradeRoadsPass(
     std::vector<float>& heights, int n, double texelM, double obsCol, double obsRow,
-    const float* roads, size_t roadFloats, const std::vector<uint8_t>& waterMask,
+    const float* roads, size_t roadFloats, const std::vector<uint8_t>& waterMask, const ShoreDry& shore,
     std::vector<uint8_t>& bed, DemFlattenStats& stats, const CancelToken& cancel = CancelToken::none(), RoadSolid* solid = nullptr) {
   using namespace road_detail;
   const size_t N2 = (size_t)n * n;
@@ -187,6 +206,7 @@ static bool gradeRoadsPass(
   std::vector<uint8_t> bridge, noSidewalk, hidden;
   std::vector<float> givenZ;                     // 정해진 노면 높이(없으면 NaN)
   bool allGiven = true;
+  std::vector<double> pins;                      // 제 높이를 가진 상판과 만나는 끝(x, y 칸) — 그 높이를 지킴
   struct Bend { int after; double x, y, s; };   // 점 after 에서 s(m) 간 자리의 꺾임 — 노면 줄이 모퉁이를 가로지르지 않게
   std::vector<Bend> bends;
   std::vector<double> arc;                       // 다음 점까지의 길이
@@ -197,6 +217,7 @@ static bool gradeRoadsPass(
     const int rFlags = (int)std::llround(roads[o + 3]);
     const uint8_t br = (rFlags & 1) != 0;
     const uint8_t noWalk = (rFlags & 2) != 0, hide = (rFlags & 8) != 0;
+    const bool pinA = (rFlags & 32) != 0, pinB = (rFlags & 64) != 0;
     const bool hasZ = (rFlags & 4) != 0;
     const int st = hasZ ? 3 : 2;
     const float* p = roads + o + 4;
@@ -208,6 +229,8 @@ static bool gradeRoadsPass(
       continue;
     }
     if (!hasZ) allGiven = false;
+    if (pinA) { pins.push_back(p[0] * px + obsCol); pins.push_back(p[1] * px + obsRow); }
+    if (pinB) { pins.push_back(p[(m - 1) * st] * px + obsCol); pins.push_back(p[(m - 1) * st + 1] * px + obsRow); }
     int prev = -1;
     double carry = 0.0;
     auto add = [&](double e, double s, double gz) {
@@ -276,12 +299,12 @@ static bool gradeRoadsPass(
     // 비탈에서 한쪽만 있는 칸이 값을 끌지 않게, 마주 보는 두 칸이 다 노면일 때만 함께 봅니다.
     float vals[256];
     int nv = 0;
-    vals[nv++] = heights[c];
+    vals[nv++] = shore.at(c, heights[c]);
     for (int y = 0; y <= rObs; y++) for (int x = (y == 0 ? 1 : -rObs); x <= rObs; x++) {
       const int x1 = cx + x, y1 = cy + y, x2 = cx - x, y2 = cy - y;
       if (x1 < 0 || x2 < 0 || x1 >= n || x2 >= n || y1 >= n || y2 < 0 || nv > 253) continue;
       const size_t a = (size_t)y1 * n + x1, b = (size_t)y2 * n + x2;
-      if (road[a] && road[b]) { vals[nv++] = heights[a]; vals[nv++] = heights[b]; }
+      if (road[a] && road[b]) { vals[nv++] = shore.at(a, heights[a]); vals[nv++] = shore.at(b, heights[b]); }
     }
     const int q = (int)((nv - 1) * OBS_Q);
     std::nth_element(vals, vals + q, vals + nv);
@@ -361,6 +384,15 @@ static bool gradeRoadsPass(
   for (int i = 0; i < N; i++) if (std::isfinite(givenZ[i])) { z[i] = givenZ[i]; wet[i] = 0; }
   }
   if (cancel.isCancelled()) return false;
+
+  // 물가에서 너무 낮게 정해진 노면(구운 높이도 물과 섞인 칸을 잰 것)을 마른 땅 높이로. 상판과 만나는 끝에서는 완만하게 0 으로.
+  for (int i = 0; i < N; i++) {
+    const size_t k = (size_t)(int)Y[i] * n + (int)X[i];
+    if (hidden[i] || bridge[i] || wet[i] || !std::isfinite(z[i]) || !shore.near(k)) continue;
+    float up = shoreLift(shore, n, X[i], Y[i], z[i]);
+    for (size_t q = 0; q < pins.size() && up > 0.0f; q += 2) up = std::min(up, (float)(std::hypot(X[i] - pins[q], Y[i] - pins[q + 1]) * texelM * PIN_GRADE));
+    z[i] += up;
+  }
 
   // 4) 새기기
   std::vector<float> sumW(N2, 0.0f), sumZ(N2, 0.0f);

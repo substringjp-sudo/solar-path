@@ -43,6 +43,8 @@ const STEPS = [
   { name: 'observed-weather', ...node('tools/audit/verify-observed-weather.js') },
   { name: 'road-grade', ...node('tools/audit/verify-road-grade.js') },
   { name: 'coast', ...node('tools/audit/verify-coast.js') },
+  { name: 'scene-seams', ...node('tools/audit/verify-scene-seams.js') },
+  { name: 'shader-decl', ...node('tools/audit/verify-shader-decl.js') },
   { name: 'dem-ring', ...node('tools/audit/verify-dem-ring.js') },
   { name: 'bare-terrain', ...node('tools/audit/verify-bare-terrain.js') },
   { name: 'pontoon', ...node('tools/audit/verify-pontoon.js') },

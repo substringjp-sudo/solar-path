@@ -379,6 +379,7 @@ export function createTerrainField(opts: {
       uPaveTex: { value: emptyUrbanTex },
       uPaveValid: { value: 0 },
       uPaveHalfM: { value: 1600 },
+      uPaveVScale: { value: 1 },
       uPits: { value: new Float32Array(PIT_VEC4S * 4) },
       uPitReach: { value: 1e6 },
       uUrbanEyeOffset: { value: new THREE.Vector2(0, 0) },
@@ -749,6 +750,7 @@ export function createTerrainField(opts: {
         activePaveVScale = pn / rows;
         material.uniforms.uPaveTex.value = activePaveTex;
         material.uniforms.uPaveHalfM.value = mask.pave.halfM;
+        material.uniforms.uPaveVScale.value = activePaveVScale;
         material.uniforms.uPits.value = mask.pave.pits?.vec4s ?? new Float32Array(PIT_VEC4S * 4);
         material.uniforms.uPitReach.value = mask.pave.pits?.reachM ?? 1e6;
         material.uniforms.uPaveValid.value = 1;

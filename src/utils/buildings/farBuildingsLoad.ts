@@ -9,6 +9,7 @@
  * 타일은 받자마자 디코드해 후보만 남기고 바이트는 버립니다(공용 타일 캐시에도 넣지 않습니다). 한 번 읽은 타일은 호출 사이에
  * `existing` 맵으로 이어 받아 다시 받지 않습니다. 네트워크는 `loadTile` 로 바꿔 끼울 수 있어 시험이 가짜 타일로 돕니다.
  */
+import { stageFarPicks, type FarStageLimit } from './farStage';
 import {
   decodeMvtTile,
   extractOuterRings,
@@ -736,6 +737,8 @@ export function buildFarBuildingLights(
     maxFloorsPerBldg?: number;
     maxPoints?: number;
     syntheticBlocks?: ReadonlyArray<FarPick<FarBuildingCandidate>>;
+    /** 단계별 한도(farStage.ts). 시험에서만 바꿈 */
+    stage?: FarStageLimit;
   } = {},
 ): FarBuildingLightData | null {
   const floorHeightM = opts.floorHeightM ?? 3.2;
@@ -758,11 +761,12 @@ export function buildFarBuildingLights(
   }
   const synth = opts.syntheticBlocks;
   if (singles.length === 0 && clusterDedup.size === 0 && (!synth || synth.length === 0)) return null;
-  singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
+  const staged = stageFarPicks(singles, Array.from(clusterDedup.values()), lat0, lon0, opts.stage);
+  staged.singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
 
   // 전역 클러스터 링별 상한(FAR_CLUSTER_RINGS.cap)을 면적 내림차순으로 강제합니다.
   const clusterByRing: Array<Array<FarPick<FarBuildingCandidate>>> = FAR_CLUSTER_RINGS.map(() => []);
-  for (const p of clusterDedup.values()) {
+  for (const p of staged.clusters) {
     const ri = p.item.clusterRing ?? 0;
     if (ri >= 0 && ri < clusterByRing.length) clusterByRing[ri].push(p);
   }
@@ -775,8 +779,7 @@ export function buildFarBuildingLights(
     const sliced = list.length > cap ? list.slice(0, cap) : list;
     for (const p of sliced) keptClusters.push(p);
   }
-  const baseAll = keptClusters.length > 0 ? [...singles, ...keptClusters] : singles;
-  const all = synth && synth.length > 0 ? [...baseAll, ...synth] : baseAll;
+  const all = [...staged.singles, ...keptClusters, ...staged.merged, ...(synth ?? [])];
 
   const posList: number[] = [];
   const seedList: number[] = [];
@@ -1082,15 +1085,16 @@ export function unpackFarLightBundle(
   }
 }
 
-export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v18_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+export function farLightDiskCacheKey(lat: number, lon: number, high: boolean): string {
+  return `farlights_v21_${lat.toFixed(3)}_${lon.toFixed(3)}${high ? '_h' : ''}`;
 }
 
 export async function readFarLightDiskCache(
   lat: number,
   lon: number,
+  high: boolean,
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
-  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon));
+  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon, high));
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1103,6 +1107,7 @@ export async function readFarLightDiskCache(
 export async function writeFarLightDiskCache(
   lat: number,
   lon: number,
+  high: boolean,
   lights: FarBuildingLightData | null,
   lamps: Float32Array | null,
   prepackedRaw?: Uint8Array,
@@ -1111,7 +1116,7 @@ export async function writeFarLightDiskCache(
   try {
     const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon), gz);
+    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon, high), gz);
   } catch {
     // ignore cache write errors
   }

@@ -24,6 +24,7 @@ import { type FarHorizonFieldHandle } from '../../engine';
 import { type BuildingFieldHandle } from '../../engine';
 import { readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
+import { farEyeIsHigh, farPlanEyeM } from '../../utils/buildings/farBuildings';
 import { loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { planTallLandmarkTiles } from '../../utils/buildings/tallLandmarkIndex';
@@ -44,6 +45,7 @@ import { type SkyTimeline } from '../../utils/weather/skyTimeline';
 import { type SceneComposerHandle } from '../../engine';
 import { type MapCanvasHandle } from '../IsolineMap/MapCanvas';
 import { type MapGlobeHandle } from '../IsolineMap/MapGlobe';
+import { farLightPlanIsHigh } from './skySurfaceUniforms';
 import { useSatelliteBridgeState } from './SatelliteBridge';
 import { globeRadiusForDelta, type MapMode } from '../../utils/terrain/mapProjection';
 import { P_FOV_END, P_FADE_START, P_HANDOFF, P_MAP_MOUNT, P_GLOBE_FADE_START, P_GLOBE_FADE_END, altitudeForProgress, lonDeltaForProgress, bridgeOpacityForProgress, globeOpacityForProgress, glVisibleForProgress, homeCenterStep, globeMorphForLonDelta, flingProgress, settleProgress, settleDurationMs, easeOutCubic, resolveObliqueSpaceCenter, type ObliqueSpaceAnchor } from '../../utils/navigation/zoomContinuum';
@@ -107,16 +109,18 @@ export function useSky3D0(c: C0) {
     const renderer = rendererRef.current, patch = demPatchRef.current, field = buildingFieldRef.current;
     if (!renderer || !patch || !field || !nearBuildingDataRef.current) return;
     const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
-    if (tallPrefetchKeyRef.current === key) return;
+    const high = farLightPlanIsHigh() || farEyeIsHigh(eyeHeightRef.current), planKey = high ? `${key}|h` : key;
+    if (tallPrefetchKeyRef.current === planKey) return;
     const sample = sceneHeightSampler(renderer, patch, demMaskPatchRef.current);
     if (!sample) return;
-    tallPrefetchKeyRef.current = key;
+    const replan = tallPrefetchKeyRef.current === key;   // 같은 자리에서 눈만 높아짐: 낮은 눈으로 고른 타일은 버림
+    tallPrefetchKeyRef.current = planKey;
     const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-    const eye = ground + (eyeHeightRef.current ?? 1.6);
+    const eye = farPlanEyeM(ground, high);
     const profile = perfSpan('랜드마크:지평선 프로필', () => buildHorizonProfile(sample, eye));
     const tiles = perfSpan('랜드마크:타일 계획', () => planTallLandmarkTiles(profile, sample, lat, lng));
     if (tiles.length === 0) return;
-    if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
+    if (replan || farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
     tallPrefetchAbortRef.current?.abort();
     const ctl = new AbortController();
     tallPrefetchAbortRef.current = ctl;
@@ -168,8 +172,8 @@ export function useSky3D0(c: C0) {
       const cityField = getNightPatch(lat, lng) ?? getCachedCityField(lat, lng)?.field ?? getPrehydratedCityLightField(lat, lng);
       if (sample && (nightLights || cityField)) {
         const ground0 = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-        const eyeM = ground0 + (eyeHeightRef.current ?? 1.6);
-        synthetic = { sample, eyeM, ground0, profile: horizonCache()?.prof ?? null, nightLights, cityField };
+        const eyeM = farPlanEyeM(ground0, farLightPlanIsHigh());
+        synthetic = { sample, eyeM, ground0, profile: null, nightLights, cityField };
       }
     }
     const p = perfBegin('원거리불빛:건물·가로등빌드');
