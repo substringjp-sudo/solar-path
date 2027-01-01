@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 #include "terrain_ops.h"
 
@@ -77,15 +78,17 @@ static std::vector<uint8_t> buildOceanZone(const std::vector<float>& heights, in
 }
 
 // 바닷가 고도를 지도의 물 경계에 맞춥니다. ocean(buildOceanZone)은 지도로 이어진 바다까지 넓혀 돌려주고,
-// raised 에는 잠긴 땅을 들어 올린 칸을 적습니다(뒤에서 해수면으로 되돌리지 않게).
+// sea 에는 바다 칸(셰이더가 읽는 알파 표시), raised 에는 잠긴 땅을 들어 올린 칸(뒤에서 해수면으로 되돌리지 않게)을 적습니다.
 static bool conformCoastPass(
     std::vector<float>& heights, int n, double tileSpanM, double texelM, double observerU, double observerV,
     const std::vector<WaterGridRef>& waterGrids,
     std::vector<float>& scratchA, std::vector<float>& scratchB, std::vector<float>& scratchC,
-    std::vector<uint8_t>& ocean, std::vector<uint8_t>& raised, DemFlattenStats& stats,
+    std::vector<uint8_t>& ocean, std::vector<uint8_t>& sea, std::vector<uint8_t>& raised, DemFlattenStats& stats,
     const CancelToken& cancel = CancelToken::none()) {
   const size_t N2 = (size_t)n * n;
   raised.assign(N2, 0);
+  sea.assign(N2, 0);
+  for (size_t k = 0; k < N2; k++) if (ocean[k] && heights[k] <= 0.25f) sea[k] = 1;   // 지도에 바다가 빠진 칸도 바다로
   if (waterGrids.empty() || waterGrids[0].size < 2) return true;
   if (std::find(ocean.begin(), ocean.end(), (uint8_t)1) == ocean.end()) return true;
 
@@ -119,9 +122,12 @@ static bool conformCoastPass(
   }, cancel)) return false;
 
   // 2) 바다 칸: 외해 띠 안의 지도 물 → 낮은 물을 따라 잇기 → 안벽 비탈이 섞인 칸 몇 개 더.
-  std::vector<uint8_t> sea(N2, 0);
   std::vector<int32_t> cur, next;
-  for (size_t k = 0; k < N2; k++) if (ocean[k] && dist[k] > 0.0f) { sea[k] = 1; cur.push_back((int32_t)k); }
+  for (size_t k = 0; k < N2; k++) {
+    if (!std::isfinite(dist[k])) continue;      // 물 덮개 밖은 위 표시 그대로
+    sea[k] = ocean[k] && dist[k] > 0.0f;
+    if (sea[k]) cur.push_back((int32_t)k);
+  }
   if (cur.empty()) return true;
   const int lowSteps = (int)std::ceil(REACH_M / texelM), wallSteps = std::max(1, (int)std::llround(45.0 / texelM));
   auto grow = [&](int steps, float maxH) {
@@ -138,10 +144,12 @@ static bool conformCoastPass(
       cur.swap(next);
     }
   };
-  grow(lowSteps, LOW_WATER_M);
-  cur.clear();
-  for (size_t k = 0; k < N2; k++) if (sea[k] && !ocean[k]) cur.push_back((int32_t)k);
-  grow(wallSteps, std::numeric_limits<float>::infinity());
+  // 좁은 항구 입구는 칸이 안벽과 섞여 높게 읽히므로, 몇 칸 건너 다시 낮은 물을 찾습니다.
+  for (const auto& [steps, maxH] : {std::pair<int, float>{lowSteps, LOW_WATER_M}, {wallSteps, 1e9f}, {lowSteps, LOW_WATER_M}, {wallSteps, 1e9f}}) {
+    cur.clear();
+    for (size_t k = 0; k < N2; k++) if (sea[k] && dist[k] > 0.0f) cur.push_back((int32_t)k);
+    grow(steps, maxH);
+  }
   if (cancel.isCancelled()) return false;
 
   // 3) 안벽 높이 Q = 경계에서 반 칸 넘게 들어간 마른 땅의 평균(가까운 창, 없으면 넓은 창).
@@ -230,12 +238,13 @@ static bool conformCoastPass(
       if (bySea && heights[k] > lip) put(k, lip);
     }
   }
-  // 바다 칸은 맞닿은 땅 칸과 높이 비가 거리 비와 같게 — 둘 사이 0 m 가 경계선에 놓입니다. 이미 깊으면 땅 쪽에 맞춰 얕게.
+  // 바다 칸: 물가의 비탈(s)을 바다 쪽으로 이어 내립니다. 맞닿은 땅 칸과는 높이 비 = 거리 비라 그 사이 0 m 가 경계선에 놓이고,
+  // 수심 자료가 없어 0 m 로 평평한 바다도 같은 비탈로 깊어집니다(0 m 로 두면 물가마다 얕은 모래톱 · 포말이 생김).
+  std::vector<float> away(N2, BIG), grade(N2, 0.0f);
   for (int j = 0; j < n; j++) {
     for (int i = 0; i < n; i++) {
       const size_t k = (size_t)j * n + i;
-      if (!sea[k]) continue;
-      const float d = dist[k];
+      if (!sea[k] || !std::isfinite(dist[k])) continue;
       float s = BIG;
       for (int b = std::max(0, j - 1); b <= std::min(n - 1, j + 1); b++) {
         for (int a = std::max(0, i - 1); a <= std::min(n - 1, i + 1); a++) {
@@ -243,9 +252,30 @@ static bool conformCoastPass(
           if (!sea[m] && dist[m] < 0.0f && heights[m] > 0.0f) s = std::min(s, heights[m] / std::max(0.5f, -dist[m]));
         }
       }
-      if (s < BIG) put(k, -std::min(MAX_DEPTH_M, std::max(0.05f, s * d)));
-      else if (heights[k] > -0.05f) put(k, -(d < T ? std::min(MAX_DEPTH_M, std::max(0.05f, slope(k) * d)) : 0.05f));
+      if (s < BIG) { away[k] = dist[k]; grade[k] = s; put(k, -std::min(MAX_DEPTH_M, std::max(0.05f, s * dist[k]))); }
     }
+  }
+  const std::vector<float> shore(away);
+  auto relax = [&](size_t k, size_t m, float step) {
+    if (shore[k] >= BIG && away[m] + step < away[k]) { away[k] = away[m] + step; grade[k] = grade[m]; }
+  };
+  const float D = 1.41421356f * T;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int q = 0; q < n * n; q++) {
+      const int c = pass ? n * n - 1 - q : q, i = c % n, j = c / n, e = pass ? 1 : -1;
+      const size_t k = (size_t)c;
+      if (!sea[k] || !std::isfinite(dist[k])) continue;
+      const bool x = i + e >= 0 && i + e < n, xb = i - e >= 0 && i - e < n, y = j + e >= 0 && j + e < n;
+      if (x) relax(k, k + e, T);
+      if (y) relax(k, k + e * n, T);
+      if (x && y) relax(k, k + e * n + e, D);
+      if (xb && y) relax(k, k + e * n - e, D);
+    }
+  }
+  for (size_t k = 0; k < N2; k++) {
+    if (!sea[k] || !std::isfinite(dist[k]) || shore[k] < BIG) continue;
+    const float bed = away[k] < BIG ? -std::min(MAX_DEPTH_M, std::max(0.05f, grade[k] * away[k])) : -MAX_DEPTH_M;
+    if (heights[k] > bed) put(k, bed);
   }
   for (size_t k = 0; k < N2; k++) if (sea[k]) ocean[k] = 1;
   return true;

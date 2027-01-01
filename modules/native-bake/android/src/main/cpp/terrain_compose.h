@@ -73,10 +73,10 @@ static DemFlattenStats composeTerrainHeightsRgba(
       scratchA, scratchB, scratchC, stats, cancel)) return aborted();
 
   // Pass 2a: 해안
-  std::vector<uint8_t> ocean = buildOceanZone(heights, n, texelM), raised;
+  std::vector<uint8_t> ocean = buildOceanZone(heights, n, texelM), sea, raised;
   if (!conformCoastPass(
       heights, n, tileSpanM, texelM, observerU, observerV, waterGrids,
-      scratchA, scratchB, scratchC, ocean, raised, stats, cancel)) return aborted();
+      scratchA, scratchB, scratchC, ocean, sea, raised, stats, cancel)) return aborted();
 
   // Pass 2b: 수계 레벨링 + 적응형 제방 경사
   if (!flattenHydrologyPass(
@@ -140,7 +140,7 @@ static DemFlattenStats composeTerrainHeightsRgba(
         rgbaOut[o] = (uint8_t)((v >> 16) & 255);
         rgbaOut[o + 1] = (uint8_t)((v >> 8) & 255);
         rgbaOut[o + 2] = (uint8_t)(v & 255);
-        rgbaOut[o + 3] = 255;
+        rgbaOut[o + 3] = waterGrids.empty() || sea[row + i] ? 255 : 160;   // 바다 칸 표시(demTiles.ts 의 외해 마스크와 같은 약속)
       }
     }, cancel)) return aborted();
   } else {

@@ -597,8 +597,8 @@ void main() {
     }
 #endif
   }
-  // 광역 마스크가 못 푸는 좁은 내항: 지도의 물이고 고도가 해수면 아래면 바다입니다(땅 다듬기가 경계 안쪽을 0 m 밑으로 맞춤).
-  if (mvtWaterHere >= 0.5 && vElevM <= 0.0) isSeaZone = true;
+  // 광역 마스크가 못 푸는 좁은 내항: 지도의 물이고 땅 다듬기가 바다로 적은 칸이면 바다입니다(해수면 아래 평지의 수로는 빠짐).
+  if (mvtWaterHere >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) isSeaZone = true;
   // 바다 폴리곤이 빠진 MVT 타일이 만/연안 0m 해역을 가짜 육지로 뒤덮지 않도록, 실제 도시·건물·공항 육지 근거(mvtUrbanHere)와 고도 하한을 함께 확인합니다.
   // waterHi 는 0.5 가 정확한 벡터 해안선(±2.75 px SDF)이므로 0.50 에서 육지 경계를 자릅니다.
   bool mvtDryLand = mvtWaterHere >= 0.0 && mvtWaterHere < 0.50 && mvtUrbanHere >= 0.45 && vElevM >= -0.5;

@@ -198,9 +198,8 @@ float ${p}_seaTexel(vec2 t) {
   vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
   return step(0.8, texture2D(u${U}Tex, (tc + 0.5) / n).a);
 }
-/** 외해와 연결된 해역 가중치 (0..1 연속, 4화소 쌍선형 보간). 마스크 없으면 1. */
-float ${p}_seaSoft(vec2 groundM) {
-  if (u${U}SeaValid < 0.5) return 1.0;
+/** 알파에 적힌 바다 표시 (0..1 연속, 4화소 쌍선형 보간). 땅 다듬기가 지도의 물로 적고, 그 전에는 전부 1. */
+float ${p}_seaFlag(vec2 groundM) {
   vec2 t = clamp(${p}_uv(groundM), 0.0, 1.0) * (u${U}Block * 256.0) - 0.5;
   vec2 i = floor(t);
   vec2 f = t - i;
@@ -209,6 +208,10 @@ float ${p}_seaSoft(vec2 groundM) {
   float s01 = ${p}_seaTexel(i + vec2(0.0, 1.0));
   float s11 = ${p}_seaTexel(i + vec2(1.0, 1.0));
   return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+/** 외해와 연결된 해역 가중치 (0..1 연속). 마스크 없으면 1. */
+float ${p}_seaSoft(vec2 groundM) {
+  return u${U}SeaValid < 0.5 ? 1.0 : ${p}_seaFlag(groundM);
 }
 /** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
 float ${p}_seaAt(vec2 groundM) {

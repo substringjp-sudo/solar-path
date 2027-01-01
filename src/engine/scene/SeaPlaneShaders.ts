@@ -346,7 +346,7 @@ void main() {
   float seaFarSoft = seaMask_seaSoft(vGround.xz);
   float seaNearSoft = dem_seaSoft(vGround.xz);
   float seaSoft = uSeaMaskSeaValid > 0.5 ? seaFarSoft : (uDemSeaValid > 0.5 ? seaNearSoft : 1.0);
-  if (vWater < 0.5) discard;
+  bool water = vWater >= 0.5;
   if (uWaterMaskValid > 0.5 && vSeaDeep < 0.5 && (vElevM >= -0.35 || seaSoft < 0.45)) {
     vec2 wUv = (vGround.xz + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
@@ -362,12 +362,12 @@ void main() {
           mvtWater = mix(mvtWater, texture2D(uWaterMaskHiTex, pUv).b, hiEdge);
         }
       }
-      // 광역 마스크가 못 푸는 좁은 내항: 지도의 물이고 해수면 아래면 바다(TerrainField 와 같은 규칙).
-      if (mvtWater >= 0.46 && vElevM <= 0.05) seaSoft = 1.0;
+      // 지도의 물이고 땅 다듬기가 바다로 적은 칸은 성긴 정점 · 광역 마스크와 상관없이 바다(TerrainField 와 같은 규칙 — 땅이 더 높으면 땅이 가림).
+      if (mvtWater >= 0.46 && dem_seaFlag(vGround.xz) > 0.45) { water = true; seaSoft = 1.0; }
       if (mvtWater < 0.46 && mvtUrban >= 0.45 && vElevM >= -0.35) discard;
     }
   }
-  if (seaSoft < 0.45) discard;
+  if (!water || seaSoft < 0.45) discard;
 #ifdef SEA_DIST_OUT
   // §129 지형 거리 판에 바다도 적습니다 — B = 1 이 "바다" 표시(볼륨 하늘이 이 화소에 하늘 되비침을 칠함).
   vec4 seaDist = terrainDistEncode(vSlantM / 1000.0);
