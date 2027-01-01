@@ -206,6 +206,8 @@ export interface GeoTileLayerEntry {
   bare?: boolean;
   /** `bare` 층에서 맨땅 자료로 덮이지 않은 줌 13 타일 [x, y] */
   notBare?: Array<[number, number]>;
+  /** `dem` 층만: 실제로 구운 칸(줌 z 의 x, y 부터 가로 w 칸, 행 우선, 글자 하나에 네 칸). 권역의 네모 범위는 이웃 권역과 겹치므로, 이 안에 없는 타일은 이 층의 것이 아님 */
+  cells?: { z: number; x: number; y: number; w: number; bits: string };
 }
 
 export interface GeoTileManifest {
@@ -518,10 +520,16 @@ export async function fetchCustomDemTile(
   return { bytes, sure: false };
 }
 
+function hasCell(c: GeoTileLayerEntry['cells'], z: number, x: number, y: number): boolean {
+  if (!c || z < c.z) return true;
+  const d = 2 ** (z - c.z), i = Math.floor(x / d) - c.x, k = (Math.floor(y / d) - c.y) * c.w + i;
+  return i >= 0 && i < c.w && k >= 0 && ((parseInt(c.bits[k >> 2] ?? '0', 16) >> (3 - (k & 3))) & 1) === 1;
+}
+
 /** 이 타일의 땅이 맨땅 자료인가(그 자리에서 가장 앞선 `dem` 층의 표시). 층 범위의 경계에 닿기만 한 이웃 타일이 걸리지 않게 타일 가운데로 봅니다. */
 export async function isBareDemTile(z: number, x: number, y: number): Promise<boolean> {
   const [w, s, e, n] = tileBoundsWgs84(z, x, y), lon = (w + e) / 2, lat = (s + n) / 2;
-  const at = (l: GeoTileLayerEntry) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3];
+  const at = (l: GeoTileLayerEntry) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3] && hasCell(l.cells, z, x, y);
   const layers = (await loadManifest())?.layers ?? [];
   if (riversOn() && layers.some((l) => l.kind === 'dem-rivers' && at(l))) return false;
   const top = layers.find((l) => l.kind === 'dem' && at(l));

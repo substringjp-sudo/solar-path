@@ -10,7 +10,9 @@ build-tiered-dem.py — 거리별로 자세함을 나눈 지형(일본, 맨땅 �
 줄이기는 칸 평균이 아니라 `fit`: 앱처럼 펼쳤을 때(쌍선형) 원래 땅과 가장 가까워지는 값.
 평균은 능선을 깎아 해가 산에 걸리는 시각이 어긋남. 용량은 같음.
 
-사용: python3 tools/geo/build-tiered-dem.py --bbox W,S,E,N --pbf X.osm.pbf --cache DIR --out DIR --name numazu --rev 1
+사용(도시 하나): python3 tools/geo/build-tiered-dem.py --bbox W,S,E,N --pbf X.osm.pbf --cache DIR --out DIR --name numazu --rev 1
+권역 통째: 위에 --poly 권역.poly --workers 2 를 더함(보통은 update-all.py 가 부름). 줌 9 타일(약 63 km)씩 나눠 구워 메모리가 권역 크기와 무관하고,
+  끝난 덩이는 --parts 폴더에 남아 끊겨도 이어서 합니다. 권역 선에 닿는 줌 11 칸만 구우며, 그 칸들을 목록의 `cells` 에 적습니다.
 """
 from __future__ import annotations
 
@@ -19,10 +21,14 @@ import gzip
 import importlib.util
 import json
 import math
+import multiprocessing
+import pickle
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +40,7 @@ sys.path.insert(0, str(HERE))
 import carve_rivers  # noqa: E402
 import fine_dem  # noqa: E402
 import grade_roads  # noqa: E402
+import region_cells  # noqa: E402
 
 
 def load(name: str, file: str):
@@ -122,9 +129,14 @@ def sea_cells(g: Ground, pbf: Path) -> np.ndarray:
         q = q[(q >= 0).all(1) & (q[:, 0] < W * SEA_SUB) & (q[:, 1] < H * SEA_SUB)]
         return np.bincount(lab[q[:, 1], q[:, 0]], minlength=n + 1)
 
-    sea = votes(right) > votes(left)
+    # 진짜 바다는 거의 모든 해안선의 오른쪽. OSM 원본이 권역 끝에서 잘려 해안선에 틈이 나면 바다와 뭍이 한 구역이 되고 양쪽 표가 비슷해짐 → 손대지 않음
+    sea = votes(right) > 3 * votes(left)
     sea[0] = False
     return block_mean(sea[lab].astype(np.float32), SEA_SUB) > 0.5
+
+
+# 물길 · 도로 · 해안선 단계가 읽는 것 모두(carve_rivers · grade_roads · sea_cells 의 거르기 조건을 더한 것)
+OSM_NEEDS = ["w/highway", "w/bridge", "w/waterway", "nw/waterway", "w/natural=coastline", "a/natural=water", "a/waterway", "a/place=island,islet"]
 
 
 def write(path: Path, tiles: dict, bbox, z0: int, z1: int, meta: dict, entry: dict) -> None:
@@ -134,15 +146,15 @@ def write(path: Path, tiles: dict, bbox, z0: int, z1: int, meta: dict, entry: di
     print(f"[tiered] {path.name}: {len(tiles)}장 {path.stat().st_size / 1e6:.2f} MB", flush=True)
 
 
-def far_tiles(src: fine_dem.Source, lon: float, lat: float) -> dict:
-    """가운데 자리를 둘러싼 줌 9 타일 3×3(앱이 먼 땅으로 쓰는 묶음)."""
-    cx, cy = demb.lonlat_to_tile_xy(lon, lat, 9)
+def far_tiles(src: fine_dem.Source, cx: int, cy: int, n: int, pad: int = 0) -> dict:
+    """줌 9 타일 (cx, cy) 부터 n×n 장. pad = 둘레로 더 읽는 줌 13 타일(이웃 칸까지 보고 줄이게)."""
     f, arc, out = 1 << (Z - 9), far.Archive(FAR_LAYER), {}
-    h = fit(read(src, (cx - 1) * f, (cy - 1) * f, 3 * f, 3 * f), f)
-    for j in range(3):
-        for i in range(3):
-            x, y = cx - 1 + i, cy - 1 + j
-            new = h[j * TS:(j + 1) * TS, i * TS:(i + 1) * TS]
+    h = fit(read(src, cx * f - pad, cy * f - pad, n * f + 2 * pad, n * f + 2 * pad), f)
+    o = pad * TS // f
+    for j in range(n):
+        for i in range(n):
+            x, y = cx + i, cy + j
+            new = h[o + j * TS:o + (j + 1) * TS, o + i * TS:o + (i + 1) * TS]
             old = far.elevation(arc.tile(9, x, y) or far.get(far.AWS.format(9, x, y)))
             # 바다는 깊이가 든 지금 값 그대로(물빛 · 바다 판정이 안 바뀌게)
             v = np.where((new <= fine_dem.SEA_M) & (old <= far.SEA_MAX), old, np.maximum(new, LAND_MIN))
@@ -150,42 +162,30 @@ def far_tiles(src: fine_dem.Source, lon: float, lat: float) -> dict:
     return out
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--bbox", required=True)
-    ap.add_argument("--pbf", required=True, type=Path)
-    ap.add_argument("--cache", required=True, type=Path, help="받은 Mapterhorn 타일")
-    ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--name", required=True)
-    ap.add_argument("--rev", type=int, default=1)
-    ap.add_argument("--priority", type=int, default=500)
-    ap.add_argument("--pad", type=int, default=2, help="둘레로 더 읽는 줌 13 타일(짝수)")
-    a = ap.parse_args()
-    w, s, e, n = map(float, a.bbox.split(","))
-    a.out.mkdir(parents=True, exist_ok=True)
-    src, t0, took = fine_dem.Source(a.cache), time.time(), {}
+def near_tiles(src: fine_dem.Source, pbf: Path, x0: int, y0: int, nx: int, ny: int, p: int) -> dict:
+    """줌 13 타일 범위(줌 11 경계에 맞춘 값)의 줌 13 · 12 · 11. bare = 땅의 90 % 이상이 잰 값인 줌 13 타일."""
+    t0, took = time.time(), {}
 
     def lap(k: str) -> None:
         nonlocal t0
         took[k] = round(time.time() - t0, 1)
         t0 = time.time()
 
-    # 줌 11 타일 경계에 맞춰야 줌 11 까지 빈 자리 없이 만들어짐
-    x0, y0 = demb.lonlat_to_tile_xy(w, n, 11)
-    x1, y1 = demb.lonlat_to_tile_xy(e, s, 11)
-    x0, y0, nx, ny = x0 * 4, y0 * 4, (x1 - x0 + 1) * 4, (y1 - y0 + 1) * 4
-    p = a.pad
-    g = Ground(read(src, x0 - p, y0 - p, nx + 2 * p, ny + 2 * p, holes=True), x0 - p, y0 - p)
+    h = read(src, x0 - p, y0 - p, nx + 2 * p, ny + 2 * p, holes=True)
     lap("받기")
-    sea = sea_cells(g, a.pbf) & (g.h < SEA_LID_M)
+    if not np.nanmax(h, initial=-1) > 0:        # 땅이 없는 먼바다
+        flat = {z: unified.encode_tile_png(np.zeros((TS, TS), np.float32), quantize_step=4 if z > 11 else 2) for z in (13, 12, 11)}
+        tiles = {(z, x, y): flat[z] for z in (13, 12, 11) for x in range(x0 >> (Z - z), (x0 + nx) >> (Z - z)) for y in range(y0 >> (Z - z), (y0 + ny) >> (Z - z))}
+        return {"tiles": tiles, "bare": [[x0 + i, y0 + j] for j in range(ny) for i in range(nx)], "carved": 0, "same": nx * ny, "took": took, "land": False}
+    g = Ground(h, x0 - p, y0 - p)
+    sea = sea_cells(g, pbf) & (g.h < SEA_LID_M)
     filled = sea & (g.h > 0)
     g.h[filled] = 0.0
     g.trust &= ~sea
-    print(f"[tiered] 땅으로 메워져 있던 바다 칸 {int(filled.sum())}", flush=True)
     lap("해안선")
-    shaped, roads, _ = grade_roads.grade(g, g.bbox, a.pbf, carve_rivers.osm)
+    shaped, roads, _ = grade_roads.grade(g, g.bbox, pbf, carve_rivers.osm)
     lap("도로")
-    shaped, _ = carve_rivers.carve(g, g.bbox, a.pbf, graded=shaped, keep=roads)
+    shaped, _ = carve_rivers.carve(g, g.bbox, pbf, graded=shaped, keep=roads)
     lap("물길")
 
     tiles, bare, same = {}, [], 0
@@ -207,25 +207,119 @@ def main() -> int:
                         bare.append([x0 + i, y0 + j])
     lap("줄이기 · 저장")
     d = np.abs(shaped - g.h)[p * TS:-p * TS, p * TS:-p * TS]
-    print(f"[tiered] 깎은 칸 {(d >= 0.13).mean() * 100:.1f} % · 손대지 않은 줌 13 타일 {same}/{nx * ny}", flush=True)
-    bbox = unified.tile_range_bbox(Z, x0, y0, x0 + nx - 1, y0 + ny - 1)
-    write(a.out / f"{a.name}_dem_v{a.rev}.pmtiles", tiles, bbox, 11, 13,
-          {"name": f"{a.name}-dem", "format": "png", "encoding": "terrarium", "attribution": fine_dem.CREDIT, "bareZoom": Z, "bareTiles": bare},
-          {"id": f"{a.name}-dem", "kind": "dem", "version": f"v{a.rev}", "priority": a.priority,
-           # 앱의 땅 다듬기가 맨땅에서 "건물 높이 지우기"를 건너뛰게(geoTileRouter.ts isBareDemTile)
-           "bare": bool(bare), "notBare": [[x0 + i, y0 + j] for j in range(ny) for i in range(nx) if [x0 + i, y0 + j] not in bare]})
+    return {"tiles": tiles, "bare": bare, "carved": int((d >= 0.13).sum()), "same": same, "filled": int(filled.sum()), "took": took, "land": True}
 
-    ft = far_tiles(src, (w + e) / 2, (s + n) / 2)
-    xs, ys = [k[1] for k in ft], [k[2] for k in ft]
+
+def near_entry(a, out: dict, bbox, cells: dict | None) -> None:
+    near13, bare = [(x, y) for z, x, y in out["tiles"] if z == Z], {tuple(v) for v in out["bare"]}
+    write(a.out / f"{a.name}_dem_v{a.rev}.pmtiles", out["tiles"], bbox, 11, 13,
+          {"name": f"{a.name}-dem", "format": "png", "encoding": "terrarium", "attribution": fine_dem.CREDIT, "bareZoom": Z, "bareTiles": out["bare"]},
+          {"id": a.layer_id or f"{a.name}-dem", "kind": "dem", "version": f"v{a.rev}", "priority": a.priority,
+           # 앱의 땅 다듬기가 맨땅에서 "건물 높이 지우기"를 건너뛰게(geoTileRouter.ts isBareDemTile)
+           "bare": bool(bare), "notBare": [[x, y] for x, y in sorted(near13, key=lambda k: (k[1], k[0])) if (x, y) not in bare],
+           **({"cells": cells} if cells else {})})
+
+
+def far_entry(a, tiles: dict) -> None:
+    xs, ys = [k[1] for k in tiles], [k[2] for k in tiles]
     fp = a.out / f"{a.name}_far_dem_v{a.rev}.pmtiles"
-    write(fp, ft, unified.tile_range_bbox(9, min(xs), min(ys), max(xs), max(ys)), 9, 9,
+    write(fp, tiles, unified.tile_range_bbox(9, min(xs), min(ys), max(xs), max(ys)), 9, 9,
           {"name": f"{a.name}-far-dem", "format": "fdm1", "type": "overlay", "attribution": fine_dem.CREDIT},
-          {"id": f"{a.name}-far-dem", "kind": "dem-far", "source": FAR_LAYER.split("/")[-1], "version": f"v{a.rev}", "priority": a.priority})
+          {"id": a.far_layer_id or f"{a.name}-far-dem", "kind": "dem-far", "source": FAR_LAYER.split("/")[-1], "version": f"v{a.rev}", "priority": a.far_priority or a.priority})
     with open(fp, "r+b") as fh:      # tileCompression = gzip, tileType = 모름
         fh.seek(98)
         fh.write(bytes([2, 0]))
-    lap("먼 땅")
-    print("[tiered] 걸린 시간(초) " + json.dumps(took, ensure_ascii=False), flush=True)
+
+
+def bake_part(cache: str, pbf: str, part: str, want: list, p: int) -> str:
+    """줌 9 타일 하나. want = 그 안에서 구울 줌 11 칸."""
+    out = Path(part)
+    src = fine_dem.Source(Path(cache))
+    x0, y0 = min(x for x, _ in want), min(y for _, y in want)
+    nx, ny = max(x for x, _ in want) - x0 + 1, max(y for _, y in want) - y0 + 1
+    r = near_tiles(src, Path(pbf), x0 * 4, y0 * 4, nx * 4, ny * 4, p)
+    keep = set(want)
+    inside = lambda z, x, y: (x >> (z - 11), y >> (z - 11)) in keep  # noqa: E731
+    r["tiles"] = {k: v for k, v in r["tiles"].items() if inside(*k)}
+    r["bare"] = [b for b in r["bare"] if inside(Z, *b)]
+    r["far"] = far_tiles(src, want[0][0] >> 2, want[0][1] >> 2, 1, pad=2) if r["land"] else {}
+    tmp = out.with_suffix(".tmp")
+    tmp.write_bytes(pickle.dumps(r))
+    tmp.replace(out)
+    return f"{out.stem} {'땅' if r['land'] else '바다'} 줌13 {nx * ny * 16}장 {json.dumps(r['took'], ensure_ascii=False)}"
+
+
+def bake_region(a, bbox) -> None:
+    rings = region_cells.read_poly(a.poly)
+    cells = region_cells.cells(rings, bbox, 11)
+    if not cells:
+        raise SystemExit("권역 선이 --bbox 안에 없음")
+    a.parts.mkdir(parents=True, exist_ok=True)
+    pbf = a.parts / "needs.osm.pbf"             # 덩이마다 큰 원본을 처음부터 훑지 않게 쓸 것만 먼저 모음
+    if not pbf.exists():
+        tmp = a.parts / "needs.tmp.osm.pbf"
+        subprocess.run(["osmium", "tags-filter", str(a.pbf), *OSM_NEEDS, "-o", str(tmp), "--overwrite"], check=True)
+        tmp.replace(pbf)
+    jobs: dict = {}
+    for c in sorted(cells):
+        jobs.setdefault((c[0] >> 2, c[1] >> 2), []).append(c)
+    todo = [(k, w) for k, w in jobs.items() if not (a.parts / f"{k[0]}_{k[1]}.part").exists()]
+    print(f"[tiered] 덩이 {len(jobs)}개 가운데 {len(todo)}개 구움, 줌 11 칸 {len(cells)}", flush=True)
+    # 덩이 하나가 2~3 GB 까지 쓰므로 매번 새 프로세스
+    with ProcessPoolExecutor(a.workers, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
+        runs = [pool.submit(bake_part, str(a.cache), str(pbf), str(a.parts / f"{k[0]}_{k[1]}.part"), w, a.pad) for k, w in todo]
+        try:
+            for i, r in enumerate(as_completed(runs), 1):
+                print(f"[tiered] {i}/{len(todo)} {r.result()}", flush=True)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    out, far_out = {"tiles": {}, "bare": []}, {}
+    for k in jobs:
+        r = pickle.loads((a.parts / f"{k[0]}_{k[1]}.part").read_bytes())
+        out["tiles"].update(r["tiles"])
+        out["bare"] += r["bare"]
+        far_out.update(r["far"])
+    xs, ys = [x for x, _ in cells], [y for _, y in cells]
+    near_entry(a, out, unified.tile_range_bbox(11, min(xs), min(ys), max(xs), max(ys)), region_cells.pack_cells(cells, 11))
+    far_entry(a, far_out)
+    shutil.rmtree(a.parts)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--bbox", required=True)
+    ap.add_argument("--pbf", required=True, type=Path)
+    ap.add_argument("--cache", required=True, type=Path, help="받은 Mapterhorn 타일")
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--rev", type=int, default=1)
+    ap.add_argument("--priority", type=int, default=500)
+    ap.add_argument("--pad", type=int, default=2, help="둘레로 더 읽는 줌 13 타일(짝수)")
+    ap.add_argument("--poly", type=Path, help="권역 선(.poly). 주면 덩이로 나눠 권역 통째를 구움")
+    ap.add_argument("--parts", type=Path, help="--poly: 끝난 덩이를 둘 폴더(이어하기)")
+    ap.add_argument("--workers", type=int, default=2, help="--poly: 함께 굽는 덩이 수(하나에 2~3 GB)")
+    ap.add_argument("--layer-id")
+    ap.add_argument("--far-layer-id")
+    ap.add_argument("--far-priority", type=int)
+    a = ap.parse_args()
+    w, s, e, n = map(float, a.bbox.split(","))
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.poly:
+        a.parts = a.parts or a.out / f"{a.name}.parts"
+        bake_region(a, (w, s, e, n))
+        return 0
+    src = fine_dem.Source(a.cache)
+    # 줌 11 타일 경계에 맞춰야 줌 11 까지 빈 자리 없이 만들어짐
+    x0, y0 = demb.lonlat_to_tile_xy(w, n, 11)
+    x1, y1 = demb.lonlat_to_tile_xy(e, s, 11)
+    x0, y0, nx, ny = x0 * 4, y0 * 4, (x1 - x0 + 1) * 4, (y1 - y0 + 1) * 4
+    r = near_tiles(src, a.pbf, x0, y0, nx, ny, a.pad)
+    print(f"[tiered] 깎은 칸 {r['carved'] / (nx * ny * TS * TS) * 100:.1f} % · 손대지 않은 줌 13 타일 {r['same']}/{nx * ny} · 땅으로 메워져 있던 바다 칸 {r.get('filled', 0)}", flush=True)
+    near_entry(a, r, unified.tile_range_bbox(Z, x0, y0, x0 + nx - 1, y0 + ny - 1), None)
+    cx, cy = demb.lonlat_to_tile_xy((w + e) / 2, (s + n) / 2, 9)     # 앱이 먼 땅으로 쓰는 3×3 장
+    far_entry(a, far_tiles(src, cx - 1, cy - 1, 3))
+    print("[tiered] 걸린 시간(초) " + json.dumps(r["took"], ensure_ascii=False), flush=True)
     return 0
 
 

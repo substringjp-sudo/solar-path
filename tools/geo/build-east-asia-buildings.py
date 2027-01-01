@@ -43,6 +43,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 GEO_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(GEO_DIR))
+import region_cells  # noqa: E402
 REPO_ROOT = GEO_DIR.parent.parent
 REGISTRY_PATH = GEO_DIR / "regions.json"
 CACHE_ROOT = REPO_ROOT / ".cache" / "overture"
@@ -136,7 +138,9 @@ def download_overture_region(
     chunk_deg: float,
     include_parts: bool,
     dry_run: bool,
+    keep: Optional[set] = None,
 ) -> Path:
+    """keep = 줌 12 칸 집합. 주면 첫 점이 그 안인 건물만 남기고, 한 칸도 안 닿는 조각은 받지 않음(region_cells.py)"""
     dest_dir = CACHE_ROOT / region
     if not dry_run:
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -151,9 +155,13 @@ def download_overture_region(
             step += 1
             out_file = dest_dir / f"overture_{ftype}_{idx:02d}.geojsonl"
             ok_marker = dest_dir / f"overture_{ftype}_{idx:02d}.ok"
-            if not dry_run and ok_marker.exists() and out_file.exists():
+            if not dry_run and ok_marker.exists():
                 print(f"[overture] ({step}/{total_steps}) 캐시 재사용: {out_file.name}")
                 continue
+            if keep is not None:
+                (x0, y0), (x1, y1) = region_cells.to_tile(cb[0], cb[3], 12), region_cells.to_tile(cb[2], cb[1], 12)
+                if not any(x0 - 1 < x < x1 and y0 - 1 < y < y1 for x, y in keep):
+                    continue
             bbox_str = f"{cb[0]},{cb[1]},{cb[2]},{cb[3]}"
             print(f"[overture] ({step}/{total_steps}) {region} {ftype} 다운로드 중 (bbox={bbox_str})...")
             cmd = [
@@ -167,6 +175,9 @@ def download_overture_region(
             run_cmd(cmd, dry_run=dry_run)
             if not dry_run:
                 # 빈 파일(해당 청크에 building_part가 없는 경우 등)도 정상 처리
+                if keep is not None and out_file.exists():
+                    left, got = region_cells.keep_lines(out_file, keep, 12)
+                    print(f"[overture] 권역 안 {left:,} / {got:,}")
                 if out_file.exists() and out_file.stat().st_size == 0:
                     out_file.unlink()
                 ok_marker.write_text("ok\n", encoding="utf-8")

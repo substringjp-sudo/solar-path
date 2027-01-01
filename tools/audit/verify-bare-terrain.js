@@ -29,6 +29,12 @@ const use = async (layers, z, x, y) => { globalThis.fetch = async () => ({ ok: t
   say(!(await use([...L, dem('top', 900, B)], 13, 7275, 3225)), '더 앞선 층에 표시가 없으면 뺌');
   say((await use(L, 14, 7275 * 2, 3225 * 2)) === false, '층의 줌 밖');
 
+  // 권역 둘의 네모가 겹치는 곳(간토 상자에 든 시즈오카): 앞 층이 굽지 않은 칸은 뒤 층의 표시를 봄. 줌 11 칸 1817~1820 × 805~807, 1819 열만 비움
+  const near = dem('near', 500, B, { bare: true, cells: { z: 11, x: 1817, y: 805, w: 4, bits: 'ddd' } }), far = (more) => dem('far', 500, B, more);
+  say(await use([near, far()], 13, 1818 * 4, 806 * 4 + 1), '구운 칸이면 앞 층의 표시');
+  say(!(await use([near, far()], 13, 1819 * 4 + 3, 806 * 4)) && (await use([near, far({ bare: true })], 13, 1819 * 4, 806 * 4 + 3)), '굽지 않은 칸이면 다음 층의 표시');
+  say((await use([near], 11, 1820, 807)) && !(await use([near], 12, 1819 * 2, 807 * 2)), '줌 11 · 12 도 같은 칸');
+
   const size = 90, span = 3900, cover = { size, halfM: span * 1.5, data: new Uint8Array(size * size).fill(255) }, grid = { blockTiles: 3, tileSpanM: span, observerU: 1.5, observerV: 1.5 };
   say(coverOutsideBareTiles(grid, cover, Array(9).fill(false)) === cover.data && coverOutsideBareTiles(grid, cover, []) === cover.data, '맨땅 타일이 없으면 원본 그대로');
   say(coverOutsideBareTiles(grid, cover, Array(9).fill(true)).every((v) => v === 0) && cover.data[0] === 255, '모두 맨땅이면 빈 덮개(원본은 안 바뀜)');
