@@ -63,6 +63,17 @@ export interface WasmBakeNativeLike {
   rasterizeUrbanMaskFromPbf(ints: number[], scalars: number[], tileMeta: number[], tileBytes: Uint8Array): Promise<Uint8Array | null>;
   assimilateMacroRing(ints: number[], scalars: number[], stations: number[], ring: number[]): Uint8Array | null;
   assimilateMacroRingAsync(ints: number[], scalars: number[], stations: number[], ring: number[]): Promise<Uint8Array | null>;
+  canvasCompositeFrame(ints: number[], accumBytes: Uint8Array, srcRgbaBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  canvasResolveAccum(ints: number[], scalars: number[], accumBytes: Uint8Array, baseBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  canvasSkyPost(ints: number[], scalars: number[], sceneBytes: Uint8Array, rayBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  canvasDownsample2x2(size: number, rawRgbaBytes: Uint8Array): Uint8Array | null;
+  canvasDownsample2x2Async(size: number, rawRgbaBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  canvasCloudShadow(ints: number[], scalars: number[], elevs: number[], covers: number[]): Uint8Array | null;
+  canvasCloudShadowAsync(ints: number[], scalars: number[], elevs: number[], covers: number[], gen?: number): Promise<Uint8Array | null>;
+  canvasRgbaToLuma(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  canvasPackOpticalMasks(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  buildCityLightPoints(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<Uint8Array | null>;
+  cityRasterAsync(ints: number[], polyBytes: Uint8Array, roadBytes: Uint8Array): Promise<Uint8Array | null>;
 }
 
 interface EmscriptenBakeModule {
@@ -110,6 +121,15 @@ interface EmscriptenBakeModule {
   _wasm_ar_horizon_profile(ivPtr: number, scPtr: number, finePtr: number, coarsePtr: number): number;
   _wasm_rasterize_urban_mask_from_pbf(ivPtr: number, scPtr: number, metaPtr: number, tilePtr: number, totalLen: number): number;
   _wasm_assimilate_macro_ring(ivPtr: number, scPtr: number, stPtr: number, rgPtr: number): number;
+  _wasm_canvas_composite_frame(ivPtr: number, acPtr: number, acLen: number, srPtr: number, srLen: number): number;
+  _wasm_canvas_resolve_accum(ivPtr: number, scPtr: number, acPtr: number, acLen: number, bsPtr: number, bsLen: number): number;
+  _wasm_canvas_sky_post(ivPtr: number, scPtr: number, snPtr: number, snLen: number, ryPtr: number, ryLen: number): number;
+  _wasm_canvas_downsample_2x2(size: number, rwPtr: number, rwLen: number): number;
+  _wasm_canvas_cloud_shadow(ivPtr: number, scPtr: number, elPtr: number, cvPtr: number): number;
+  _wasm_canvas_rgba_to_luma(pixelCount: number, rgPtr: number, rgLen: number): number;
+  _wasm_canvas_pack_optical_masks(ivPtr: number, hzPtr: number, hzLen: number, grPtr: number, grLen: number): number;
+  _wasm_build_city_light_points(ivPtr: number, scPtr: number, mpPtr: number, mpLen: number, ocPtr: number, ocLen: number): number;
+  _wasm_city_raster(px: number, pPtr: number, pLen: number, rPtr: number, rLen: number): number;
 }
 
 let cachedAdapter: WasmBakeNativeLike | null = null;
@@ -368,6 +388,70 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     },
     assimilateMacroRingAsync: async (ints, scalars, stations, ring) =>
       adapter.assimilateMacroRing(ints, scalars, stations, ring),
+    canvasCompositeFrame: async (ints, accumBytes, srcRgbaBytes) => {
+      const ivPtr = allocI32(ints);
+      const acPtr = allocU8(accumBytes);
+      const srPtr = allocU8(srcRgbaBytes);
+      try { return readOut(mod._wasm_canvas_composite_frame(ivPtr, acPtr, accumBytes.byteLength, srPtr, srcRgbaBytes.byteLength)); }
+      finally { freeAll(ivPtr, acPtr, srPtr); }
+    },
+    canvasResolveAccum: async (ints, scalars, accumBytes, baseBytes) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const acPtr = allocU8(accumBytes);
+      const bsPtr = allocU8(baseBytes);
+      try { return readOut(mod._wasm_canvas_resolve_accum(ivPtr, scPtr, acPtr, accumBytes.byteLength, bsPtr, baseBytes.byteLength)); }
+      finally { freeAll(ivPtr, scPtr, acPtr, bsPtr); }
+    },
+    canvasSkyPost: async (ints, scalars, sceneBytes, rayBytes) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const snPtr = allocU8(sceneBytes);
+      const ryPtr = allocU8(rayBytes);
+      try { return readOut(mod._wasm_canvas_sky_post(ivPtr, scPtr, snPtr, sceneBytes.byteLength, ryPtr, rayBytes.byteLength)); }
+      finally { freeAll(ivPtr, scPtr, snPtr, ryPtr); }
+    },
+    canvasDownsample2x2: (size, rawRgbaBytes) => {
+      const rwPtr = allocU8(rawRgbaBytes);
+      try { return readOut(mod._wasm_canvas_downsample_2x2(size, rwPtr, rawRgbaBytes.byteLength)); }
+      finally { freeAll(rwPtr); }
+    },
+    canvasDownsample2x2Async: async (size, rawRgbaBytes) => adapter.canvasDownsample2x2(size, rawRgbaBytes),
+    canvasCloudShadow: (ints, scalars, elevs, covers) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const elPtr = allocF64(elevs);
+      const cvPtr = allocF64(covers);
+      try { return readOut(mod._wasm_canvas_cloud_shadow(ivPtr, scPtr, elPtr, cvPtr)); }
+      finally { freeAll(ivPtr, scPtr, elPtr, cvPtr); }
+    },
+    canvasCloudShadowAsync: async (ints, scalars, elevs, covers) => adapter.canvasCloudShadow(ints, scalars, elevs, covers),
+    canvasRgbaToLuma: async (ints, rgbaBytes) => {
+      const rgPtr = allocU8(rgbaBytes);
+      try { return readOut(mod._wasm_canvas_rgba_to_luma(ints[0] ?? 0, rgPtr, rgbaBytes.byteLength)); }
+      finally { freeAll(rgPtr); }
+    },
+    canvasPackOpticalMasks: async (ints, horizonBytes, gridsBytes) => {
+      const ivPtr = allocI32(ints);
+      const hzPtr = allocU8(horizonBytes);
+      const grPtr = allocU8(gridsBytes);
+      try { return readOut(mod._wasm_canvas_pack_optical_masks(ivPtr, hzPtr, horizonBytes.byteLength, grPtr, gridsBytes.byteLength)); }
+      finally { freeAll(ivPtr, hzPtr, grPtr); }
+    },
+    buildCityLightPoints: async (ints, scalars, mapBytes, occBytes) => {
+      const ivPtr = allocI32(ints);
+      const scPtr = allocF64(scalars);
+      const mpPtr = allocU8(mapBytes);
+      const ocPtr = allocU8(occBytes);
+      try { return readOut(mod._wasm_build_city_light_points(ivPtr, scPtr, mpPtr, mapBytes.byteLength, ocPtr, occBytes.byteLength)); }
+      finally { freeAll(ivPtr, scPtr, mpPtr, ocPtr); }
+    },
+    cityRasterAsync: async (ints, polyBytes, roadBytes) => {
+      const pPtr = allocU8(polyBytes);
+      const rPtr = allocU8(roadBytes);
+      try { return readOut(mod._wasm_city_raster(ints[0] ?? 0, pPtr, polyBytes.byteLength, rPtr, roadBytes.byteLength)); }
+      finally { freeAll(pPtr, rPtr); }
+    },
   };
   return adapter;
 }
@@ -437,6 +521,28 @@ function createPoolBackedAdapter(
       getSync()?.assimilateMacroRing(ints, scalars, stations, ring) ?? null,
     assimilateMacroRingAsync: (ints, scalars, stations, ring) =>
       pool.call('assimilateMacroRing', [ints, scalars, stations, ring]),
+    canvasCompositeFrame: (ints, accumBytes, srcRgbaBytes) =>
+      pool.call('canvasCompositeFrame', [ints, accumBytes, srcRgbaBytes]),
+    canvasResolveAccum: (ints, scalars, accumBytes, baseBytes) =>
+      pool.call('canvasResolveAccum', [ints, scalars, accumBytes, baseBytes]),
+    canvasSkyPost: (ints, scalars, sceneBytes, rayBytes) =>
+      pool.call('canvasSkyPost', [ints, scalars, sceneBytes, rayBytes]),
+    canvasDownsample2x2: (size, rawRgbaBytes) =>
+      getSync()?.canvasDownsample2x2(size, rawRgbaBytes) ?? null,
+    canvasDownsample2x2Async: (size, rawRgbaBytes) =>
+      pool.call('canvasDownsample2x2', [size, rawRgbaBytes]),
+    canvasCloudShadow: (ints, scalars, elevs, covers) =>
+      getSync()?.canvasCloudShadow(ints, scalars, elevs, covers) ?? null,
+    canvasCloudShadowAsync: (ints, scalars, elevs, covers) =>
+      pool.call('canvasCloudShadow', [ints, scalars, elevs, covers]),
+    canvasRgbaToLuma: (ints, rgbaBytes) =>
+      pool.call('canvasRgbaToLuma', [ints, rgbaBytes]),
+    canvasPackOpticalMasks: (ints, horizonBytes, gridsBytes) =>
+      pool.call('canvasPackOpticalMasks', [ints, horizonBytes, gridsBytes]),
+    buildCityLightPoints: (ints, scalars, mapBytes, occBytes) =>
+      pool.call('buildCityLightPoints', [ints, scalars, mapBytes, occBytes]),
+    cityRasterAsync: (ints, polyBytes, roadBytes) =>
+      pool.call('cityRaster', [ints, polyBytes, roadBytes]),
   };
 }
 

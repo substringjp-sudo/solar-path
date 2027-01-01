@@ -38,7 +38,16 @@ export type WasmWorkerOp =
   | 'buildGlobalWindAtlas'
   | 'connectedSeaMask'
   | 'arHorizonProfile'
-  | 'assimilateMacroRing';
+  | 'assimilateMacroRing'
+  | 'canvasCompositeFrame'
+  | 'canvasResolveAccum'
+  | 'canvasSkyPost'
+  | 'canvasDownsample2x2'
+  | 'canvasCloudShadow'
+  | 'canvasRgbaToLuma'
+  | 'canvasPackOpticalMasks'
+  | 'buildCityLightPoints'
+  | 'cityRaster';
 
 const WORKER_SCRIPT = /* js */ `
 'use strict';
@@ -273,6 +282,68 @@ function runOp(op, a) {
       const rgPtr = allocF64(a[3]);
       try { return readOut(mod._wasm_assimilate_macro_ring(ivPtr, scPtr, stPtr, rgPtr)); }
       finally { freeAll(ivPtr, scPtr, stPtr, rgPtr); }
+    }
+    case 'canvasCompositeFrame': {
+      const ivPtr = allocI32(a[0]);
+      const acPtr = allocU8(a[1]);
+      const srPtr = allocU8(a[2]);
+      try { return readOut(mod._wasm_canvas_composite_frame(ivPtr, acPtr, a[1] ? a[1].byteLength : 0, srPtr, a[2] ? a[2].byteLength : 0)); }
+      finally { freeAll(ivPtr, acPtr, srPtr); }
+    }
+    case 'canvasResolveAccum': {
+      const ivPtr = allocI32(a[0]);
+      const scPtr = allocF64(a[1]);
+      const acPtr = allocU8(a[2]);
+      const bsPtr = allocU8(a[3]);
+      try { return readOut(mod._wasm_canvas_resolve_accum(ivPtr, scPtr, acPtr, a[2] ? a[2].byteLength : 0, bsPtr, a[3] ? a[3].byteLength : 0)); }
+      finally { freeAll(ivPtr, scPtr, acPtr, bsPtr); }
+    }
+    case 'canvasSkyPost': {
+      const ivPtr = allocI32(a[0]);
+      const scPtr = allocF64(a[1]);
+      const snPtr = allocU8(a[2]);
+      const ryPtr = allocU8(a[3]);
+      try { return readOut(mod._wasm_canvas_sky_post(ivPtr, scPtr, snPtr, a[2] ? a[2].byteLength : 0, ryPtr, a[3] ? a[3].byteLength : 0)); }
+      finally { freeAll(ivPtr, scPtr, snPtr, ryPtr); }
+    }
+    case 'canvasDownsample2x2': {
+      const rwPtr = allocU8(a[1]);
+      try { return readOut(mod._wasm_canvas_downsample_2x2(a[0], rwPtr, a[1] ? a[1].byteLength : 0)); }
+      finally { freeAll(rwPtr); }
+    }
+    case 'canvasCloudShadow': {
+      const ivPtr = allocI32(a[0]);
+      const scPtr = allocF64(a[1]);
+      const elPtr = allocF64(a[2]);
+      const cvPtr = allocF64(a[3]);
+      try { return readOut(mod._wasm_canvas_cloud_shadow(ivPtr, scPtr, elPtr, cvPtr)); }
+      finally { freeAll(ivPtr, scPtr, elPtr, cvPtr); }
+    }
+    case 'canvasRgbaToLuma': {
+      const rgPtr = allocU8(a[1]);
+      try { return readOut(mod._wasm_canvas_rgba_to_luma(a[0][0], rgPtr, a[1] ? a[1].byteLength : 0)); }
+      finally { freeAll(rgPtr); }
+    }
+    case 'canvasPackOpticalMasks': {
+      const ivPtr = allocI32(a[0]);
+      const hzPtr = allocU8(a[1]);
+      const grPtr = allocU8(a[2]);
+      try { return readOut(mod._wasm_canvas_pack_optical_masks(ivPtr, hzPtr, a[1] ? a[1].byteLength : 0, grPtr, a[2] ? a[2].byteLength : 0)); }
+      finally { freeAll(ivPtr, hzPtr, grPtr); }
+    }
+    case 'buildCityLightPoints': {
+      const ivPtr = allocI32(a[0]);
+      const scPtr = allocF64(a[1]);
+      const mpPtr = allocU8(a[2]);
+      const ocPtr = allocU8(a[3]);
+      try { return readOut(mod._wasm_build_city_light_points(ivPtr, scPtr, mpPtr, a[2] ? a[2].byteLength : 0, ocPtr, a[3] ? a[3].byteLength : 0)); }
+      finally { freeAll(ivPtr, scPtr, mpPtr, ocPtr); }
+    }
+    case 'cityRaster': {
+      const pPtr = allocU8(a[1]);
+      const rPtr = allocU8(a[2]);
+      try { return readOut(mod._wasm_city_raster(a[0][0], pPtr, a[1] ? a[1].byteLength : 0, rPtr, a[2] ? a[2].byteLength : 0)); }
+      finally { freeAll(pPtr, rPtr); }
     }
     default:
       return null;

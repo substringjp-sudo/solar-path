@@ -33,7 +33,10 @@ emcc "$DIR/bake_wasm.cpp" \
     "_wasm_build_earth_terrain_mesh","_wasm_bake_global_cloud_grid",
     "_wasm_build_regional_terrain_mesh","_wasm_build_global_wind_atlas",
     "_wasm_connected_sea_mask","_wasm_ar_horizon_profile",
-    "_wasm_rasterize_urban_mask_from_pbf","_wasm_assimilate_macro_ring"
+    "_wasm_rasterize_urban_mask_from_pbf","_wasm_assimilate_macro_ring",
+    "_wasm_canvas_composite_frame","_wasm_canvas_resolve_accum","_wasm_canvas_sky_post",
+    "_wasm_canvas_downsample_2x2","_wasm_canvas_cloud_shadow","_wasm_canvas_rgba_to_luma",
+    "_wasm_canvas_pack_optical_masks","_wasm_build_city_light_points","_wasm_city_raster"
   ]' \
   -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","HEAPU8","HEAP32","HEAPF64"]' \
   -o "$OUT"

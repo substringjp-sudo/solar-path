@@ -36,6 +36,8 @@
 #include "../android/src/main/cpp/global_cloud_bake.h"
 #include "../android/src/main/cpp/regional_terrain_bake.h"
 #include "../android/src/main/cpp/assimilation_bake.h"
+#include "../android/src/main/cpp/canvas_bake.h"
+#include "../android/src/main/cpp/city_raster_bake.h"
 
 namespace {
 std::vector<uint8_t> g_out;
@@ -423,5 +425,144 @@ WASM_EXPORT uint32_t wasm_assimilate_macro_ring(
   double* outD = reinterpret_cast<double*>(g_out.data());
   int used = bake::assimilateMacroRingCpp(nLow, nMid, nStations, sc, nStations > 0 ? st : nullptr, rg, outD);
   outD[(size_t)totalPts] = (double)used;
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_composite_frame(
+    const int32_t* iv, const uint8_t* accumBytes, uint32_t accumLen, const uint8_t* srcRgba, uint32_t srcLen) {
+  if (!iv || !srcRgba) { g_out.clear(); return 0; }
+  int pixelCount = iv[0], mode = iv[1], count = iv[2];
+  if (pixelCount <= 0 || srcLen < (uint32_t)((size_t)pixelCount * 4)) { g_out.clear(); return 0; }
+  const float* accumPtr = nullptr;
+  if (count > 0) {
+    if (!accumBytes || accumLen < (uint32_t)((size_t)pixelCount * 4 * sizeof(float))) { g_out.clear(); return 0; }
+    accumPtr = reinterpret_cast<const float*>(accumBytes);
+  }
+  g_out.resize((size_t)pixelCount * 4 * sizeof(float));
+  bake::CancelToken none;
+  if (!bake::canvasCompositeFrameStep(pixelCount, mode, count, accumPtr, srcRgba, reinterpret_cast<float*>(g_out.data()), none)) {
+    g_out.clear(); return 0;
+  }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_resolve_accum(
+    const int32_t* iv, const double* sc, const uint8_t* accumBytes, uint32_t accumLen, const uint8_t* baseBytes, uint32_t baseLen) {
+  if (!iv || !accumBytes) { g_out.clear(); return 0; }
+  int w = iv[0], h = iv[1], mode = iv[2], encodeAccum = iv[3], useFixedGround = iv[4];
+  if (w <= 0 || h <= 0) { g_out.clear(); return 0; }
+  const size_t nFloats = (size_t)w * (size_t)h * 4;
+  if (accumLen < (uint32_t)(nFloats * sizeof(float))) { g_out.clear(); return 0; }
+  const float* accumPtr = reinterpret_cast<const float*>(accumBytes);
+  bake::CancelToken none;
+  if (mode == 0) {
+    g_out.resize((size_t)w * (size_t)h * 4);
+    if (!bake::canvasFloatToRgba8(w, h, accumPtr, g_out.data(), none)) { g_out.clear(); return 0; }
+    return (uint32_t)g_out.size();
+  }
+  if (!sc) { g_out.clear(); return 0; }
+  const float* basePtr = (useFixedGround != 0 && baseBytes && baseLen >= (uint32_t)(nFloats * sizeof(float)))
+      ? reinterpret_cast<const float*>(baseBytes) : nullptr;
+  g_out.resize(nFloats * sizeof(float));
+  if (!bake::canvasResolveAccumF32(w, h, encodeAccum, useFixedGround, sc[0], sc[1], sc[2], sc[3],
+                                   accumPtr, basePtr, reinterpret_cast<float*>(g_out.data()), none)) {
+    g_out.clear(); return 0;
+  }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_sky_post(
+    const int32_t* iv, const double* sc, const uint8_t* sceneBytes, uint32_t sceneLen, const uint8_t* rayBytes, uint32_t rayLen) {
+  if (!iv || !sc || !sceneBytes) { g_out.clear(); return 0; }
+  int w = iv[0], h = iv[1], bloomW = iv[2], bloomH = iv[3], encodeSrgb = iv[4], hasRay = iv[5];
+  if (w <= 0 || h <= 0) { g_out.clear(); return 0; }
+  const size_t nFloats = (size_t)w * (size_t)h * 4;
+  if (sceneLen < (uint32_t)(nFloats * sizeof(float))) { g_out.clear(); return 0; }
+  const float* rayPtr = (hasRay != 0 && rayBytes && rayLen >= (uint32_t)((size_t)w * (size_t)h * sizeof(float)))
+      ? reinterpret_cast<const float*>(rayBytes) : nullptr;
+  g_out.resize(nFloats * sizeof(float));
+  bake::CancelToken none;
+  if (!bake::canvasSkyPostProcess(w, h, bloomW, bloomH, encodeSrgb, hasRay, sc[0], sc[1], sc[2], sc[3], sc[4],
+                                  reinterpret_cast<const float*>(sceneBytes), rayPtr, reinterpret_cast<float*>(g_out.data()), none)) {
+    g_out.clear(); return 0;
+  }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_downsample_2x2(int size, const uint8_t* rawRgba, uint32_t rawLen) {
+  if (size <= 0 || !rawRgba) { g_out.clear(); return 0; }
+  const size_t inBytes = (size_t)(size * 2) * (size_t)(size * 2) * 4;
+  if (rawLen < (uint32_t)inBytes) { g_out.clear(); return 0; }
+  g_out.resize((size_t)size * (size_t)size * 4);
+  bake::CancelToken none;
+  if (!bake::canvasDownsamplePremul2x2(size, rawRgba, g_out.data(), none)) { g_out.clear(); return 0; }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_cloud_shadow(
+    const int32_t* iv, const double* sc, const double* elevs, const double* covers) {
+  if (!iv || !sc || !elevs || !covers) { g_out.clear(); return 0; }
+  int px = iv[0], azSteps = iv[1], elevCount = iv[2];
+  int hasLayer[3] = { iv[3], iv[4], iv[5] };
+  if (px <= 0 || azSteps <= 0 || elevCount <= 0) { g_out.clear(); return 0; }
+  double tau[3] = { sc[3], sc[4], sc[5] };
+  const size_t rgbaLen = (size_t)px * (size_t)px * 4;
+  const size_t floatLen = (size_t)px * (size_t)px * sizeof(float);
+  g_out.resize(rgbaLen + floatLen);
+  std::vector<float> relF32((size_t)px * (size_t)px);
+  bake::CancelToken none;
+  if (!bake::canvasCloudShadowMap(px, azSteps, elevCount, hasLayer, sc[0], sc[1], sc[2], tau, elevs, covers,
+                                  g_out.data(), relF32.data(), none)) {
+    g_out.clear(); return 0;
+  }
+  std::memcpy(g_out.data() + rgbaLen, relF32.data(), floatLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_rgba_to_luma(int pixelCount, const uint8_t* rgba, uint32_t rgbaLen) {
+  if (pixelCount <= 0 || !rgba || rgbaLen < (uint32_t)((size_t)pixelCount * 4)) { g_out.clear(); return 0; }
+  g_out.resize((size_t)pixelCount * sizeof(float));
+  bake::CancelToken none;
+  if (!bake::canvasRgbaToLumaF32(pixelCount, rgba, reinterpret_cast<float*>(g_out.data()), none)) { g_out.clear(); return 0; }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_canvas_pack_optical_masks(
+    const int32_t* iv, const uint8_t* horizonBytes, uint32_t horizonLen, const uint8_t* gridsBytes, uint32_t gridsLen) {
+  if (!iv || !horizonBytes || !gridsBytes) { g_out.clear(); return 0; }
+  int gridW = iv[0], gridH = iv[1], horizonCols = iv[2], flagsMask = iv[3];
+  if (gridW <= 0 || gridH <= 0 || horizonCols <= 0) { g_out.clear(); return 0; }
+  const size_t nCells = (size_t)gridW * (size_t)gridH;
+  if (horizonLen < (uint32_t)((size_t)horizonCols * sizeof(float)) ||
+      gridsLen < (uint32_t)(nCells * 10 * sizeof(float))) { g_out.clear(); return 0; }
+  g_out.resize(nCells * 12);
+  bake::CancelToken none;
+  if (!bake::canvasPackOpticalMasks(gridW, gridH, horizonCols, flagsMask,
+                                    reinterpret_cast<const float*>(horizonBytes),
+                                    reinterpret_cast<const float*>(gridsBytes), g_out.data(), none)) {
+    g_out.clear(); return 0;
+  }
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_city_light_points(
+    const int32_t* iv, const double* sc, const uint8_t* mapBytes, uint32_t mapLen, const uint8_t* occBytes, uint32_t occLen) {
+  if (!iv || !sc || !mapBytes) { g_out.clear(); return 0; }
+  int mapW = iv[0], mapH = iv[1], maxPoints = iv[2], occPtCount = iv[3];
+  if (mapW <= 0 || mapH <= 0 || maxPoints <= 0 || occPtCount < 0) { g_out.clear(); return 0; }
+  if (mapLen < (uint32_t)((size_t)mapW * (size_t)mapH)) { g_out.clear(); return 0; }
+  const float* occPtr = (occPtCount > 0 && occBytes && occLen >= (uint32_t)((size_t)occPtCount * 2 * sizeof(float)))
+      ? reinterpret_cast<const float*>(occBytes) : nullptr;
+  bake::CancelToken none;
+  g_out = bake::buildCityLightPointsPacked(mapW, mapH, maxPoints, occPtr ? occPtCount : 0, sc, mapBytes, occPtr, none);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_city_raster(int px, const uint8_t* polyBytes, uint32_t polyLen, const uint8_t* roadBytes, uint32_t roadLen) {
+  if (px <= 0 || px > 4096) { g_out.clear(); return 0; }
+  g_out.assign((size_t)px * (size_t)px * 4, 0);
+  const float* polys = (polyBytes && polyLen >= sizeof(float)) ? reinterpret_cast<const float*>(polyBytes) : nullptr;
+  const float* roads = (roadBytes && roadLen >= sizeof(float)) ? reinterpret_cast<const float*>(roadBytes) : nullptr;
+  bake::fillCityShapesCpp(px, polys, polyLen / sizeof(float), roads, roadLen / sizeof(float), g_out.data());
   return (uint32_t)g_out.size();
 }
