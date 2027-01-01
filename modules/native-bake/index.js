@@ -25,6 +25,14 @@ exports.nativeFarSunMapAsync = nativeFarSunMapAsync;
 exports.nativeGzipAsync = nativeGzipAsync;
 exports.nativeGunzipAsync = nativeGunzipAsync;
 exports.nativeBuildBuildings = nativeBuildBuildings;
+exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
+exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
+exports.nativeBuildRoads = nativeBuildRoads;
+exports.nativePackBuildingMesh = nativePackBuildingMesh;
+exports.nativePackBuildingVerts = nativePackBuildingVerts;
+exports.nativeCanRefineNearWalls = nativeCanRefineNearWalls;
+exports.nativeRefineNearWalls = nativeRefineNearWalls;
+exports.nativeDecodeFarDem = nativeDecodeFarDem;
 exports.nativeBuildingHeightTexSync = nativeBuildingHeightTexSync;
 exports.nativeFlattenDemPatch = nativeFlattenDemPatch;
 exports.nativeHorizonProfileSync = nativeHorizonProfileSync;
@@ -47,7 +55,8 @@ exports.nativeCanvasCloudShadowSync = nativeCanvasCloudShadowSync;
 exports.nativeCanvasCloudShadowAsync = nativeCanvasCloudShadowAsync;
 exports.nativeCanvasRgbaToLuma = nativeCanvasRgbaToLuma;
 exports.nativeCanvasPackOpticalMasks = nativeCanvasPackOpticalMasks;
-exports.nativeBuildFarLightsRaw = nativeBuildFarLightsRaw;
+exports.nativeBuildFarLights = nativeBuildFarLights;
+exports.nativeBuildingHeightTexAsync = nativeBuildingHeightTexAsync;
 exports.nativeBuildCityLightPointsAsync = nativeBuildCityLightPointsAsync;
 exports.nativeBakeGlobalCloudGridSync = nativeBakeGlobalCloudGridSync;
 exports.nativeBakeGlobalCloudGridAsync = nativeBakeGlobalCloudGridAsync;
@@ -541,11 +550,24 @@ async function nativeFarSunMapAsync(n, gn, extentKm, nearKm, maxKm, stepKm, sunA
         return null;
     }
 }
-/** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 웹 압축 · 풀기 — 설명은 index.ts. 이 사본은 Node 도구용이라 워커(zipWorker.ts) 없이 바로 합니다. */
+async function pipeThroughStream(kind, bytes) {
+    const Ctor = kind === 'gzip' ? globalThis.CompressionStream : globalThis.DecompressionStream;
+    if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined')
+        return null;
+    try {
+        const out = new Blob([bytes]).stream().pipeThrough(new Ctor('gzip'));
+        return new Uint8Array(await new Response(out).arrayBuffer());
+    }
+    catch {
+        return null;
+    }
+}
+/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 CompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 async function nativeGzipAsync(srcBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gzipAsync !== 'function')
-        return null;
+        return pipeThroughStream('gzip', srcBytes);
     try {
         const raw = toRawBytes(await b.gzipAsync(srcBytes));
         if (!raw)
@@ -558,11 +580,11 @@ async function nativeGzipAsync(srcBytes) {
         return null;
     }
 }
-/** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 DecompressionStream). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 async function nativeGunzipAsync(gzBytes) {
     const b = await getBackendAsync();
     if (typeof b?.gunzipAsync !== 'function')
-        return null;
+        return pipeThroughStream('gunzip', gzBytes);
     try {
         const raw = toRawBytes(await b.gunzipAsync(gzBytes));
         if (!raw)
@@ -575,7 +597,62 @@ async function nativeGunzipAsync(gzBytes) {
         return null;
     }
 }
+function nativeCanRefineNearWalls() {
+    return typeof getBackend()?.refineNearWalls === 'function';
+}
+/** 가까운 벽 다듬기(near_walls_bake.h). 핵이 준비되지 않았으면 곧바로 null(부른 쪽이 그 자리에서 JS 로). 입력 버퍼는 넘겨 버림. 실패하면 null 로 풀림 */
+function nativeRefineNearWalls(pack) {
+    const b = nativeCanRefineNearWalls() ? getBackend() : null;
+    return b ? bytesFrom((v) => b.refineNearWalls(v), pack()) : null;
+}
+/** 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기(far_dem_bake.h). 입력 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+async function nativeDecodeFarDem(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.decodeFarDem !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.decodeFarDem(v), pack());
+    return res?.byteLength ? res : null;
+}
+/** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+async function nativePackBuildingMesh(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.packBuildingMesh !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.packBuildingMesh(v), pack());
+    return res?.byteLength ? res : null;
+}
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
+async function bytesFrom(call, input) {
+    try {
+        const res = await call(input);
+        if (res instanceof Uint8Array)
+            return res;
+        if (res instanceof ArrayBuffer)
+            return new Uint8Array(res);
+        return ArrayBuffer.isView(res) ? new Uint8Array(res.buffer, res.byteOffset, res.byteLength) : null;
+    }
+    catch {
+        return null;
+    }
+}
+async function nativeBuildDeckMesh(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildDeckMesh !== 'function')
+        return null;
+    const input = pack();
+    return bytesFrom((v) => b.buildDeckMesh(v), new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+}
+async function nativeBuildBakedBuildings(input) {
+    const b = await getBackendAsync();
+    return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings(v), input) : null;
+}
+async function nativeBuildRoads(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildRoads !== 'function')
+        return null;
+    const res = await bytesFrom((v) => b.buildRoads(v), pack());
+    return res?.byteLength ? res : null;
+}
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();
     if (typeof b?.buildBuildings !== 'function' || elemCount <= 0)
@@ -655,6 +732,19 @@ function nativeBuildingHeightTexSync(count, size, halfM, topH, ringStart, ring) 
         const rgba = new Uint8Array(raw.length);
         rgba.set(raw);
         return rgba;
+    }
+    catch {
+        return null;
+    }
+}
+/** nativeBuildingHeightTexSync 와 같은 결과를 별도 스레드에서. 미지원/실패 시 null. */
+async function nativeBuildingHeightTexAsync(count, size, halfM, topH, ringStart, ring) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildingHeightTexAsync !== 'function' || count <= 0)
+        return null;
+    const u8 = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    try {
+        return toBytes(await b.buildingHeightTexAsync(count, size, halfM, u8(topH), u8(ringStart), u8(ring)), size * size * 4);
     }
     catch {
         return null;
@@ -1183,45 +1273,13 @@ async function nativeCanvasPackOpticalMasks(args) {
         return null;
     }
 }
-/** 원거리 건물 야간 불빛·실루엣·가로등 FRL1 바이너리 번들(비동기 C++ 워커). 미지원/취소/실패 시 null. */
-async function nativeBuildFarLightsRaw(args) {
+/** 먼 건물 불빛 · 윤곽 · 가로등(far_lights_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+async function nativeBuildFarLights(pack) {
     const b = await getBackendAsync();
     if (typeof b?.buildFarLights !== 'function')
         return null;
-    const activeGen = resolveActiveGen('buildings', args.gen ?? -1);
-    if (activeGen === null)
-        return null;
-    try {
-        const bldgBytes = args.bldgCount > 0
-            ? new Uint8Array(args.bldgData.buffer, args.bldgData.byteOffset, args.bldgCount * 5 * 4)
-            : EMPTY_U8;
-        const lampBytes = args.lampPairCount > 0
-            ? new Uint8Array(args.lampData.buffer, args.lampData.byteOffset, args.lampPairCount * 2 * 4)
-            : EMPTY_U8;
-        const maxPts = args.maxPoints !== undefined && Number.isFinite(args.maxPoints) ? args.maxPoints : 0;
-        const scalars = [
-            args.lat0,
-            args.lon0,
-            args.floorHeightM ?? 3.2,
-            args.maxFloorsPerBldg ?? 24,
-            maxPts,
-            args.innerM,
-            args.outerM,
-            args.maxLamps ?? 120000,
-        ];
-        const res = await b.buildFarLights([args.bldgCount, args.lampPairCount], scalars, bldgBytes, lampBytes, activeGen);
-        if (activeGen > 0 && jsChannelGen.buildings !== activeGen)
-            return null;
-        const raw = toRawBytes(res);
-        if (!raw || raw.byteLength < 16)
-            return null;
-        const out = new Uint8Array(raw.byteLength);
-        out.set(raw);
-        return out;
-    }
-    catch {
-        return null;
-    }
+    const res = await bytesFrom((v) => b.buildFarLights(v), pack());
+    return res?.byteLength ? res : null;
 }
 /** 원거리 + 틈메우기 도시 불빛 점(비동기 C++ 워커). 미지원/취소/실패 시 null. */
 async function nativeBuildCityLightPointsAsync(args) {
@@ -1542,4 +1600,9 @@ async function nativeAssimilateMacroRingAsync(args) {
     catch {
         return null;
     }
+}
+/** 건물 메시 → 그래픽카드용 정수 정점(building_verts_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+async function nativePackBuildingVerts(pack) {
+    const b = await getBackendAsync();
+    return typeof b?.packBuildingVerts === 'function' ? bytesFrom((v) => b.packBuildingVerts(v), pack()) : null;
 }

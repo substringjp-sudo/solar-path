@@ -4,18 +4,17 @@
  * 도로는 땅 격자 뒤에 붙은 정점이라 땅 셰이더가 그대로 칠합니다(빛 · 안개 · 그림자가 땅과 같음).
  * 차선 · 정지선 · 횡단보도는 정점에 실린 자료에서 화소마다 계산합니다. WGSL 쪽 같은 규칙은 `roads.wgsl.ts`.
  *
- * aRoad = (높이, 조각 크기 + 층 × ROAD_LAYER) · 조각 크기 0 = 땅 격자. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
+ * rdRoad = (높이, 조각 크기 + 층 × ROAD_LAYER) · 조각 크기 0 = 땅 격자. 자리는 도시 지도 기준이라 눈 쪽으로 옮깁니다.
  * vIsRoad = 이 화소에서 도로가 차지하는 몫(0 = 땅, 1 = 가까운 도로, 사이 = 화소보다 가는 먼 도로).
  */
 import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
+import { ROAD_UNPACK_GLSL } from '../../utils/buildings/meshVerts';
 import { RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 
 const f = (v: number) => v.toFixed(1);
 
-export const ROAD_VERT_HEAD = /* glsl */ `attribute vec2 aRoad;
-attribute vec4 aRoadAttr;
-uniform vec2 uUrbanEyeOffset;
+export const ROAD_VERT_HEAD = /* glsl */ `${ROAD_UNPACK_GLSL}uniform vec2 uUrbanEyeOffset;
 varying float vIsRoad;
 varying vec4 vRoadAttr;
 invariant gl_Position;
@@ -25,38 +24,38 @@ invariant gl_Position;
 export const roadVertMain = (eyeM: string): string => /* glsl */ `
   vIsRoad = 0.0;
   vRoadAttr = vec4(0.0);
-  if (aRoad.y > 0.0) {
-    vRoadAttr = aRoadAttr;
+  if (rdRoad.y > 0.0) {
+    vRoadAttr = rdAttr;
     vIsRoad = 1.0;
     g -= uUrbanEyeOffset;
-    float rRailBit = aRoadAttr.w >= ${f(ROAD_CODE.RAIL)} ? ${f(ROAD_CODE.RAIL)} : 0.0;
-    float rBaseCode = aRoadAttr.w - rRailBit;
+    float rRailBit = rdAttr.w >= ${f(ROAD_CODE.RAIL)} ? ${f(ROAD_CODE.RAIL)} : 0.0;
+    float rBaseCode = rdAttr.w - rRailBit;
     if (rBaseCode >= ${f(ROAD_CODE.FAR)}) {
       // 먼 리본: 정점이 가운데 줄에 겹쳐 있어 옆으로 벌립니다. 화소보다 가늘면 화소만큼 넓히고 그 몫만큼 옅게.
       float fade = floor(rBaseCode / 64.0) - ${f(ROAD_CODE.FAR / 64)};
-      vec2 side = vec2(cos(aRoadAttr.y), sin(aRoadAttr.y));
+      vec2 side = vec2(cos(rdAttr.y), sin(rdAttr.y));
       float dc = max(length(g), 1.0), rad = dot(side, g / dc), up = clamp(${eyeM} / dc, 0.004, 1.0);
       float seen = sqrt(max(0.0, 1.0 - rad * rad) + rad * rad * up * up);
-      float widen = clamp(0.0014 * dc / (projectionMatrix[1][1] * max(1.0, abs(aRoadAttr.x)) * seen), 1.0, 16.0);
-      g += side * aRoadAttr.x * widen;
+      float widen = clamp(0.0014 * dc / (projectionMatrix[1][1] * max(1.0, abs(rdAttr.x)) * seen), 1.0, 16.0);
+      g += side * rdAttr.x * widen;
       vIsRoad = clamp(fade / 63.0, 0.0, 1.0) / widen;
       vRoadAttr.w = rBaseCode - 64.0 * fade + rRailBit;
     }
   }
   float d = max(length(g), 0.001);
-  if (aRoad.y > 0.0) {
+  if (rdRoad.y > 0.0) {
     // 깊이는 거리의 로그라, 큰 삼각형 가운데는 실제보다 멀게 잡힙니다. 그 오차 상한(반경 폭/8 · (크기/거리)²)만큼 앞으로 당깁니다.
     float rk = ${((RADIUS_FAR - RADIUS_NEAR) / Math.log(RADIUS_REF_FAR_M / RADIUS_REF_NEAR_M)).toFixed(3)};
     r = clamp(${f(RADIUS_NEAR)} + rk * log(max(d, ${RADIUS_REF_NEAR_M.toFixed(2)}) / ${RADIUS_REF_NEAR_M.toFixed(2)}), ${f(RADIUS_NEAR)}, ${f(RADIUS_FAR)});
-    float rl = floor(aRoad.y / ${f(ROAD_LAYER)});   // 겹치는 도로끼리의 층
-    float rs = (aRoad.y - rl * ${f(ROAD_LAYER)}) / d;
+    float rl = floor(rdRoad.y / ${f(ROAD_LAYER)});   // 겹치는 도로끼리의 층
+    float rs = (rdRoad.y - rl * ${f(ROAD_LAYER)}) / d;
     r -= min(0.25 * r, 0.045 + 0.025 * rl + rk * 0.04 * rs * rs * (1.0 + 0.25 * rl));
   }
-  float h = aRoad.y > 0.0 ? (aRoad.x < ${f(ROAD_DRAPE_T)} ? fieldElev(g) + aRoad.x - (${f(ROAD_DRAPE_BASE)}) : aRoad.x) : fieldElev(g);
+  float h = rdRoad.y > 0.0 ? (rdRoad.x < ${f(ROAD_DRAPE_T)} ? fieldElev(g) + rdRoad.x - (${f(ROAD_DRAPE_BASE)}) : rdRoad.x) : fieldElev(g);
 `;
 
 /** 큰 삼각형에서도 자리(vGround)가 원근대로 이어지게 w 를 실제 거리로 — 화면 자리와 깊이는 그대로입니다. */
-export const ROAD_VERT_PERSP = '  if (aRoad.y > 0.0) gl_Position *= vSlantM / r;\n';
+export const ROAD_VERT_PERSP = '  if (rdRoad.y > 0.0) gl_Position *= vSlantM / r;\n';
 
 const bit = (n: number) => `(mod(floor(c / ${f(n)}), 2.0) > 0.5)`;
 

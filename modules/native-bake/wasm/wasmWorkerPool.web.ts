@@ -17,6 +17,15 @@ export type WasmWorkerOp =
   | 'barnesMacro'
   | 'farSunMap'
   | 'buildBuildings'
+  | 'buildDeckMesh'
+  | 'buildBakedBuildings'
+  | 'buildRoads'
+  | 'buildFarLights'
+  | 'packBuildingMesh'
+  | 'packBuildingVerts'
+  | 'refineNearWalls'
+  | 'decodeFarDem'
+  | 'buildingHeightTex'
   | 'flattenDemPatch'
   | 'horizonProfile'
   | 'rasterizeUrbanMask'
@@ -112,6 +121,53 @@ function runOp(op, a) {
       const rpPtr = allocF64(a[2]);
       try { return readOut(mod._wasm_far_sun_map(ivPtr, scPtr, rpPtr)); }
       finally { freeAll(ivPtr, scPtr, rpPtr); }
+    }
+    case 'buildDeckMesh': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_deck_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildBakedBuildings': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_baked_buildings(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildRoads': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_roads(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildingHeightTex': {
+      const tPtr = allocU8(a[3]);
+      const rsPtr = allocU8(a[4]);
+      const rPtr = allocU8(a[5]);
+      try { return readOut(mod._wasm_building_height_tex(a[0], a[1], a[2], tPtr, rsPtr, rPtr, a[5].byteLength)); }
+      finally { freeAll(tPtr, rsPtr, rPtr); }
+    }
+    case 'buildFarLights': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_far_lights(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'packBuildingMesh': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_pack_building_mesh(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'packBuildingVerts': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_pack_building_verts(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'refineNearWalls': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_refine_near_walls(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'decodeFarDem': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_decode_far_dem(p, a[0].byteLength)); }
+      finally { freeAll(p); }
     }
     case 'buildBuildings': {
       const scPtr = allocF64(a[1]);
@@ -253,6 +309,8 @@ interface PendingJob {
   id: number;
   op: WasmWorkerOp;
   args: unknown[];
+  /** 복사 없이 넘길 버퍼(부른 쪽이 다시 안 쓰는 것만) */
+  give?: ArrayBuffer[];
   resolve: (value: Uint8Array | null) => void;
 }
 
@@ -387,10 +445,10 @@ export class WasmWorkerPool {
     return `wasm-worker-pool(${this.slots.length}/${this.maxWorkers}) ${this.baseInfo}`;
   }
 
-  call(op: WasmWorkerOp, args: unknown[]): Promise<Uint8Array | null> {
+  call(op: WasmWorkerOp, args: unknown[], give?: ArrayBuffer[]): Promise<Uint8Array | null> {
     if (this.disposed) return Promise.resolve(null);
     return new Promise((resolve) => {
-      this.queue.push({ id: this.nextId++, op, args, resolve });
+      this.queue.push({ id: this.nextId++, op, args, give, resolve });
       this.pump();
     });
   }
@@ -404,7 +462,7 @@ export class WasmWorkerPool {
         const job = this.queue.shift()!;
         slot.busy = true;
         slot.current = job;
-        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args });
+        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args }, job.give ?? []);
       }
     }
 

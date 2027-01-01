@@ -17,11 +17,11 @@
  *    - 열린 바다/완전 가림 버킷은 즉시 스킵 마킹해 반복 체크 비용을 O(1)로 유지합니다.
  */
 import { localOffsetM } from '../../utils/terrain/geoMove';
-import type { TileDecoder } from '../../utils/terrain/demCpu';
 import {
   scanFarHorizon,
   scanFarHorizonSector,
   type FarHorizonProfile,
+  type FarTileSource,
 } from '../../utils/terrain/farHorizonScanner';
 
 export interface ClipmapRingSpec {
@@ -84,9 +84,7 @@ const TELEPHOTO_CHECK_INTERVAL_MS = 250;
 const MAX_SECTOR_SPAN_DEG = 48;
 const SECTOR_MARGIN_DEG = 3;
 
-export interface TerrainClipmapDeps {
-  resolveTileUri: (z: number, x: number, y: number) => Promise<string>;
-  decodeTile: TileDecoder;
+export interface TerrainClipmapDeps extends FarTileSource {
   concurrency?: number;
 }
 
@@ -241,9 +239,7 @@ export function createTerrainClipmapManager(deps: TerrainClipmapDeps): TerrainCl
             ? observerGroundElevM
             : undefined,
         startDistKm: isLowSpecMode ? 3 : 52,
-        resolveTileUri: deps.resolveTileUri,
-        decodeTile: deps.decodeTile,
-        concurrency: deps.concurrency,
+        ...deps,
         signal: ctl.signal,
       })
         .then((profile) => {
@@ -363,9 +359,7 @@ export function createTerrainClipmapManager(deps: TerrainClipmapDeps): TerrainCl
       minDistKm,
       maxDistKm,
       targetZoom,
-      resolveTileUri: deps.resolveTileUri,
-      decodeTile: deps.decodeTile,
-      concurrency: deps.concurrency,
+      ...deps,
       signal: ctl.signal,
     })
       .then((ok) => {

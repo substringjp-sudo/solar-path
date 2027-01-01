@@ -10,12 +10,12 @@ import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { localOffsetM } from '../terrain/geoMove';
-import { packBuildingMeshData, unpackBuildingMeshData, type BuildingMeshData } from './buildingTiles';
+import { packBuildingMeshDataAsync, unpackBuildingMeshData, type BuildingMeshData } from './buildingTiles';
 
 export interface FarPromoted { mesh: BuildingMeshData; keys: string[] }
 
 const MAGIC = 0x31504246; // 'FBP1'
-const cacheKey = (lat: number, lon: number) => `farpromoted_v4_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+const cacheKey = (lat: number, lon: number) => `farpromoted_v5_${lat.toFixed(3)}_${lon.toFixed(3)}`;
 
 /** 동(+x)·남(+z) 로컬 좌표를 (dx, dz) 만큼 옮긴 사본. */
 export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: number): BuildingMeshData {
@@ -32,7 +32,7 @@ export function translateBuildingMeshData(d: BuildingMeshData, dx: number, dz: n
 export async function writeFarPromotedCache(lat: number, lon: number, fp: FarPromoted | null): Promise<void> {
   if (!fp || fp.mesh.vertexCount === 0) return;
   try {
-    const mesh = packBuildingMeshData(fp.mesh);
+    const mesh = await packBuildingMeshDataAsync(fp.mesh);
     const keyStr = fp.keys.join('\n');
     const keyWords = Math.ceil(keyStr.length / 2);
     const buf = new ArrayBuffer(8 + 16 + keyWords * 4 + mesh.byteLength);

@@ -21,8 +21,17 @@ export interface WasmBakeNativeLike {
   barnesMacroAsync(ints: number[], scalars: number[], samples: number[]): Promise<Uint8Array | null>;
   farSunMap(ints: number[], scalars: number[], ringPts: number[]): Uint8Array | null;
   farSunMapAsync(ints: number[], scalars: number[], ringPts: number[]): Promise<Uint8Array | null>;
+  buildDeckMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildBakedBuildings(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildRoads(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildFarLights(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  packBuildingMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  packBuildingVerts(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  refineNearWalls(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  decodeFarDem(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildBuildings(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array): Promise<Uint8Array | null>;
   buildingHeightTex(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Uint8Array | null;
+  buildingHeightTexAsync(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<Uint8Array | null>;
   flattenDemPatch(
     ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array,
     waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array,
@@ -72,6 +81,14 @@ interface EmscriptenBakeModule {
   _wasm_wave_bake_profile(ivPtr: number, scPtr: number, mdPtr: number, prPtr: number): number;
   _wasm_barnes_macro(ivPtr: number, scPtr: number, smPtr: number): number;
   _wasm_far_sun_map(ivPtr: number, scPtr: number, rpPtr: number): number;
+  _wasm_build_deck_mesh(inPtr: number, inLen: number): number;
+  _wasm_build_baked_buildings(inPtr: number, inLen: number): number;
+  _wasm_build_roads(inPtr: number, inLen: number): number;
+  _wasm_build_far_lights(inPtr: number, inLen: number): number;
+  _wasm_pack_building_mesh(inPtr: number, inLen: number): number;
+  _wasm_pack_building_verts(inPtr: number, inLen: number): number;
+  _wasm_refine_near_walls(inPtr: number, inLen: number): number;
+  _wasm_decode_far_dem(inPtr: number, inLen: number): number;
   _wasm_build_buildings(elemCount: number, scPtr: number, metaPtr: number, metaLen: number, coordPtr: number, coordLen: number): number;
   _wasm_building_height_tex(count: number, size: number, halfM: number, topHPtr: number, rsPtr: number, ringPtr: number, ringLen: number): number;
   _wasm_flatten_dem_patch(
@@ -176,6 +193,46 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       finally { freeAll(ivPtr, scPtr, rpPtr); }
     },
     farSunMapAsync: async (ints, scalars, ringPts) => adapter.farSunMap(ints, scalars, ringPts),
+    buildDeckMesh: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_deck_mesh(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildBakedBuildings: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_baked_buildings(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildRoads: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_roads(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    packBuildingMesh: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_pack_building_mesh(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    packBuildingVerts: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_pack_building_verts(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    refineNearWalls: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_refine_near_walls(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    decodeFarDem: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_decode_far_dem(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildFarLights: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_far_lights(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
     buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
       const scPtr = allocF64(scalars);
       const mPtr = allocU8(metaBytes);
@@ -184,6 +241,13 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       finally { freeAll(scPtr, mPtr, cPtr); }
     },
     buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
+      const tPtr = allocU8(topHBytes);
+      const rsPtr = allocU8(ringStartBytes);
+      const rPtr = allocU8(ringBytes);
+      try { return readOut(mod._wasm_building_height_tex(count, size, halfM, tPtr, rsPtr, rPtr, ringBytes.byteLength)); }
+      finally { freeAll(tPtr, rsPtr, rPtr); }
+    },
+    buildingHeightTexAsync: async (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
       const tPtr = allocU8(topHBytes);
       const rsPtr = allocU8(ringStartBytes);
       const rPtr = allocU8(ringBytes);
@@ -317,10 +381,20 @@ function createPoolBackedAdapter(
     barnesMacroAsync: (ints, scalars, samples) => pool.call('barnesMacro', [ints, scalars, samples]),
     farSunMap: (ints, scalars, ringPts) => getSync()?.farSunMap(ints, scalars, ringPts) ?? null,
     farSunMapAsync: (ints, scalars, ringPts) => pool.call('farSunMap', [ints, scalars, ringPts]),
+    buildDeckMesh: (inputBytes) => pool.call('buildDeckMesh', [inputBytes]),
+    buildBakedBuildings: (inputBytes) => pool.call('buildBakedBuildings', [inputBytes]),
+    buildRoads: (inputBytes) => pool.call('buildRoads', [inputBytes]),
+    buildFarLights: (inputBytes) => pool.call('buildFarLights', [inputBytes]),
+    packBuildingMesh: (inputBytes) => pool.call('packBuildingMesh', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    packBuildingVerts: (inputBytes) => pool.call('packBuildingVerts', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    refineNearWalls: (inputBytes) => pool.call('refineNearWalls', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    decodeFarDem: (inputBytes) => pool.call('decodeFarDem', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     buildBuildings: (elemCount, scalars, metaBytes, coordBytes) =>
       pool.call('buildBuildings', [elemCount, scalars, metaBytes, coordBytes]),
     buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>
       getSync()?.buildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes) ?? null,
+    buildingHeightTexAsync: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) =>
+      pool.call('buildingHeightTex', [count, size, halfM, topHBytes, ringStartBytes, ringBytes]),
     flattenDemPatch: (ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes) =>
       pool.call('flattenDemPatch', [ints, scalars, rgbaBytes, coverBytes, waterBytes, fpLensBytes, fpCoordsBytes, paveBytes]),
     horizonProfile: (ints, scalars, fineRgba, farRgba) =>

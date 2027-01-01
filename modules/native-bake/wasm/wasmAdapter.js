@@ -123,6 +123,78 @@ function createAdapter(mod) {
                 freeAll(ivPtr, scPtr, rpPtr);
             }
         },
+        buildDeckMesh: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_deck_mesh(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        buildBakedBuildings: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_baked_buildings(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        buildRoads: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_roads(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        packBuildingMesh: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_pack_building_mesh(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        packBuildingVerts: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_pack_building_verts(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        refineNearWalls: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_refine_near_walls(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        decodeFarDem: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_decode_far_dem(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
+        buildFarLights: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_far_lights(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
             const scPtr = allocF64(scalars);
             const mPtr = allocU8(metaBytes);
@@ -135,6 +207,17 @@ function createAdapter(mod) {
             }
         },
         buildingHeightTex: (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
+            const tPtr = allocU8(topHBytes);
+            const rsPtr = allocU8(ringStartBytes);
+            const rPtr = allocU8(ringBytes);
+            try {
+                return readOut(mod._wasm_building_height_tex(count, size, halfM, tPtr, rsPtr, rPtr, ringBytes.byteLength));
+            }
+            finally {
+                freeAll(tPtr, rsPtr, rPtr);
+            }
+        },
+        buildingHeightTexAsync: async (count, size, halfM, topHBytes, ringStartBytes, ringBytes) => {
             const tPtr = allocU8(topHBytes);
             const rsPtr = allocU8(ringStartBytes);
             const rPtr = allocU8(ringBytes);

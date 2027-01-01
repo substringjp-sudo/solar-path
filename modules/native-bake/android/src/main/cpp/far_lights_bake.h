@@ -1,21 +1,21 @@
 #pragma once
 /**
- * far_lights_bake.h — 원거리 건물 야간 불빛·실루엣·가로등(FRL1) 및 원거리/틈메우기 도시 불빛 점(CLP1)
+ * far_lights_bake.h — 원거리 건물 야간 불빛·실루엣·가로등(FRL3) 및 원거리/틈메우기 도시 불빛 점(CLP1)
  * 백그라운드 C++ 빌더. JS 메인 스레드 정지를 없애기 위해 정렬·좌표 변환·해시·패킹을 통째로 워커에서 수행합니다.
  */
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <numeric>
 #include <unordered_map>
 #include <vector>
+#include "deck_ribbon_bake.h"
 #include "parallel.h"
 
 namespace bake {
 
 static constexpr double FL_PI = 3.14159265358979323846;
-static constexpr uint32_t FAR_LIGHT_MAGIC = 0x314c5246U; // 'FRL1'
+static constexpr uint32_t FAR_LIGHT_MAGIC = 0x334c5246U; // 'FRL3'
 static constexpr uint32_t CITY_LIGHT_MAGIC = 0x31504c43U; // 'CLP1'
 
 static inline double flHash01(double a, double b, double c) {
@@ -45,148 +45,168 @@ static inline double flLightAt(const uint8_t* data, int w, int h, double lat, do
 }
 
 /**
- * 원거리 건물 불빛 + 실루엣 + 원거리 도로 가로등을 FRL1 바이너리 번들로 직렬화합니다.
- * bldgData: float32[bldgCount * 5] = [lat, lon, heightM, minHeightM, visibleDeg]
- * lampData: float32[lampPairCount * 2] = [lat, lon]
- * scalars: [lat0, lon0, floorHeightM, maxFloorsPerBldg, maxPoints(<=0이면 무제한), innerM, outerM, maxLamps]
+ * 먼 건물 불빛 · 윤곽 · 도로 가로등 → FRL3(farBuildingsLoad.ts unpackFarLightBundle 이 읽음).
+ * JS 와 1:1: farBuildingsLoad.ts buildFarBuildingLights · buildFarRoadLamps. 한쪽을 고치면 다른 쪽도 고치고 `far-lights` 비교(npm run verify)를 돌립니다.
+ * 입력(farLightsNative.ts packFarLights, 전부 f64 · 가로등만 f32):
+ *   머리 16칸 [판, lat0, lon0, 가로등 안 · 밖 거리, 가로등 한도, 건물 수, 가로등 실수 수, 뭉치 링 수, 링마다 한도…]
+ *   건물마다 14칸 [lat, lon, 높이, 바닥 높이, 보이는 각, 반폭, 장축 반경, 축 동, 축 남, 점유율, 면적, 지붕 높이, 표시, 뭉치 열쇠] — 없는 값은 NaN
+ *   가로등 [lat, lon]…
  */
-static inline std::vector<uint8_t> buildFarLightsAndLampsPacked(
-    int bldgCount,
-    int lampPairCount,
-    const double* scalars,
-    const float* bldgData,
-    const float* lampData,
-    const CancelToken& cancel) {
-  const double lat0 = scalars[0];
-  const double lon0 = scalars[1];
-  const double floorHeightM = scalars[2] > 0.1 ? scalars[2] : 3.2;
-  const int maxFloorsPerBldg = scalars[3] >= 1.0 ? (int)scalars[3] : 24;
-  const bool hasMaxPoints = scalars[4] > 0.0;
-  const uint32_t maxPoints = hasMaxPoints ? (uint32_t)scalars[4] : 0xFFFFFFFFU;
-  const double innerM = scalars[5];
-  const double outerM = scalars[6];
-  const uint32_t maxLamps = scalars[7] > 0.0 ? (uint32_t)scalars[7] : 120000U;
+static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len) {
+  constexpr int HEAD = 16, REC = 14;
+  constexpr double FLOOR_M = 3.2, MAX_FLOORS = 28;
+  enum { CLUSTER = 1, PROMOTED = 2, SYNTH = 4 };
+  if (!in || len < HEAD * 8) return {};
+  double h[HEAD];
+  std::memcpy(h, in, sizeof h);
+  const double nB = h[6], nL = h[7];
+  if (h[0] != 1 || !(nB >= 0 && nB <= 4e6) || !(nL >= 0 && nL <= 4e7) || !(h[8] >= 0 && h[8] <= 7)) return {};
+  const size_t n = (size_t)nB, lampFloatsIn = (size_t)nL, rings = (size_t)h[8];
+  if (len != HEAD * 8 + n * REC * 8 + lampFloatsIn * 4) return {};
+  std::vector<double> rec(n * REC);
+  if (n) std::memcpy(rec.data(), in + HEAD * 8, n * REC * 8);
+  const uint8_t* lampIn = in + HEAD * 8 + n * REC * 8;
+  const double lat0 = h[1], lon0 = h[2], mLat = 111320.0, mLon = 111320.0 * std::cos((lat0 * FL_PI) / 180);
+  const auto clampD = [](double v, double lo, double hi) { return std::max(lo, std::min(hi, v)); };
+  const auto orElse = [](double v, double d) { return std::isnan(v) ? d : v; };
 
-  const double mPerDegLat = 111320.0;
-  const double mPerDegLon = 111320.0 * std::cos(lat0 * FL_PI / 180.0);
+  // 차례: 낱채(보이는 각 큰 것부터) → 뭉치(링마다 넓은 것부터 한도까지, 같은 칸은 넓은 쪽 하나) → 지어낸 시가지
+  std::vector<uint32_t> order, synth, clusters;
+  std::unordered_map<double, size_t> at;
+  for (uint32_t i = 0; i < n; i++) {
+    const double* b = &rec[i * REC];
+    if (!(std::abs(b[12]) < 1e6)) return {};
+    const int flags = (int)b[12];
+    if (flags & SYNTH) synth.push_back(i);
+    else if (flags & CLUSTER) {
+      const auto [it, fresh] = at.emplace(b[13], clusters.size());
+      if (fresh) clusters.push_back(i);
+      else if (b[10] > rec[(size_t)clusters[it->second] * REC + 10]) clusters[it->second] = i;
+    } else order.push_back(i);
+  }
+  const auto byDesc = [&](int f) { return [&rec, f](uint32_t a, uint32_t b) { return rec[(size_t)a * REC + f] > rec[(size_t)b * REC + f]; }; };
+  std::stable_sort(order.begin(), order.end(), byDesc(4));
+  for (size_t r = 0; r < rings; r++) {
+    std::vector<uint32_t> list;
+    for (uint32_t i : clusters) if (((int)rec[(size_t)i * REC + 12] >> 5) == (int)r) list.push_back(i);
+    std::stable_sort(list.begin(), list.end(), byDesc(10));
+    if ((double)list.size() > h[9 + r]) list.resize((size_t)std::max(0.0, h[9 + r]));
+    order.insert(order.end(), list.begin(), list.end());
+  }
+  order.insert(order.end(), synth.begin(), synth.end());
 
-  std::vector<float> positions;
-  std::vector<float> seeds;
-  std::vector<float> silPositions;
-  std::vector<float> silSides;
-  std::vector<uint32_t> silIndices;
-  uint32_t count = 0;
-  uint32_t silCount = 0;
+  std::vector<float> pos, seed, silPos, silSide;
+  std::vector<uint32_t> silIdx;
+  uint32_t count = 0, silCount = 0;
+  for (uint32_t oi : order) {
+    const double* b = &rec[(size_t)oi * REC];
+    const int flags = (int)b[12], roof = (flags >> 3) & 3;   // 지붕 1 뾰족 · 2 둥근 · 3 비탈
+    const bool isCluster = flags & CLUSTER, promoted = flags & PROMOTED;
+    const double minH = b[3], cover = isCluster ? clampD(orElse(b[9], 0.5), 0.12, 1.0) : 1.0;
+    const double eastM = (b[1] - lon0) * mLon, southM = -(b[0] - lat0) * mLat;
+    const double usableH = std::max(FLOOR_M, b[2] - minH), dM = deck::hyp(eastM, southM);
+    if (promoted && dM < 30500) continue;
+    const double floors = std::max(1.0, std::min(isCluster ? 18.0 : MAX_FLOORS, deck::roundJs((usableH / FLOOR_M) * std::min(1.0, 4500 / std::max(dM, 1.0)))));
+    if (!std::isfinite(floors) || !std::isfinite(eastM) || !std::isfinite(southM)) continue;
+    const double stepY = usableH / floors;
+    const double baseHalfW = isCluster
+      ? clampD(orElse(b[5], clampD(8.0 + usableH * 0.16, 9.5, 34.0)), 5.0, 68.0)
+      : clampD(orElse(b[5], clampD(8.0 + usableH * 0.16, 9.5, 22.0)), 6.0, 46.0);
+    const double major = orElse(b[6], baseHalfW), axisE = b[7], axisS = b[8];
 
-  if (bldgCount > 0 && bldgData != nullptr) {
-    std::vector<int> order((size_t)bldgCount);
-    std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
-      return bldgData[(size_t)a * 5 + 4] > bldgData[(size_t)b * 5 + 4];
-    });
-    if (cancel.isCancelled()) return {};
+    double cols[4] = { 0, 0, 0, 0 };
+    int numCols = 1;
+    const auto two = [&](double k) { const double s = clampD(major * k, 7.5, 40.0); cols[0] = -s; cols[1] = s; numCols = 2; };
+    const auto three = [&](double s) { cols[0] = -s; cols[1] = 0; cols[2] = s; numCols = 3; };
+    if (isCluster) {
+      if (major >= 42) three(std::min(54.0, major * 0.58));
+      else if (major >= 22) two(0.54);
+    } else if (major >= 65) {
+      const double s = std::min(60.0, major * 0.64);
+      cols[0] = -s; cols[1] = -s * 0.34; cols[2] = s * 0.34; cols[3] = s; numCols = 4;
+    } else if (major >= 40 || (usableH >= 95 && major >= 24)) three(std::min(52.0, major * 0.62));
+    else if (usableH >= 48 || major >= 22) two(0.56);
+    const double ribHalfW = numCols == 1 ? baseHalfW : std::max(5.2, std::min(isCluster ? 28.0 : 18.0, (baseHalfW / numCols) * 1.18));
+    const double rawRoofH = b[11] > 0.5 ? b[11] : roof ? std::max(3.0, std::min(usableH * 0.28, baseHalfW * 0.65)) : 0;
+    const double roofH = std::min(usableH * 0.45, rawRoofH);
 
-    positions.reserve((size_t)bldgCount * 6);
-    seeds.reserve((size_t)bldgCount * 4);
-    silPositions.reserve((size_t)bldgCount * 12);
-    silSides.reserve((size_t)bldgCount * 4);
-    silIndices.reserve((size_t)bldgCount * 6);
+    const double q = FL_PI / 2, turn = std::fmod(std::fmod(std::atan2(axisS, axisE), q) + q, q) / q;
+    const auto side = [&](double sign, double w) { return (float)(sign * (std::max(1.0, deck::roundJs(w * 10)) + 0.98 * std::min(0.9999, turn))); };
+    const auto segment = [&](double cx, double cz, double y0, double y1, double w0, double w1) {
+      if (y1 - y0 < 0.5) return;
+      const uint32_t v = silCount++ * 4;
+      for (const double y : { y0, y0, y1, y1 }) { silPos.push_back((float)cx); silPos.push_back((float)y); silPos.push_back((float)cz); }
+      silSide.insert(silSide.end(), { side(-1, w0), side(1, w0), side(1, w1), side(-1, w1) });
+      silIdx.insert(silIdx.end(), { v, v + 1, v + 2, v, v + 2, v + 3 });
+    };
 
-    for (int oi = 0; oi < bldgCount; oi++) {
-      if ((oi & 4095) == 0 && cancel.isCancelled()) return {};
-      if (hasMaxPoints && count >= maxPoints) break;
-      const float* b = bldgData + (size_t)order[(size_t)oi] * 5;
-      const double bLat = (double)b[0];
-      const double bLon = (double)b[1];
-      const double heightM = (double)b[2];
-      const double minHeightM = (double)b[3];
+    for (int ci = 0; ci < numCols; ci++) {
+      const double colE = eastM + axisE * cols[ci], colS = southM + axisS * cols[ci];
+      const bool wing = numCols >= 3 && (ci == 0 || ci == numCols - 1);
+      const double scale = wing && usableH >= 75 ? 0.80 : 1.0, topY = minH + usableH * scale, colH = std::max(FLOOR_M, topY - minH);
+      const int colFloors = (int)(wing ? std::max(1.0, deck::roundJs(floors * scale)) : floors);
+      const double w = wing ? ribHalfW * 0.88 : ribHalfW;
+      int sub = 1;
+      if (isCluster) {
+        const double dw = w * std::sqrt(cover);
+        sub = dM < 4500 ? (dw >= 16 ? 4 : dw >= 9.5 ? 3 : dw >= 5.0 ? 2 : 1) : dM < 9000 ? (dw >= 14 ? 3 : dw >= 7.0 ? 2 : 1) : (dw >= 12 ? 2 : 1);
+      } else if (dM < 2800) sub = w >= 14 ? 4 : w >= 8.5 ? 3 : w >= 5.2 ? 2 : 1;
+      else if (dM < 5500) sub = w >= 12 ? 3 : w >= 6.5 ? 2 : 1;
+      const double jitter = isCluster ? std::min(12.0, w * 0.45) : 0.7;
+      const double sure0 = std::floor(flHash01(colE + 3.1, colS + 7.7, 99 + ci) * colFloors);
+      const double viewE = dM > 1 ? eastM / dM : 1, viewS = dM > 1 ? southM / dM : 0;
+      const bool across = std::abs(axisE * viewE + axisS * viewS) > 0.72;
+      const double spreadE = across ? -axisS : axisE, spreadS = across ? axisE : axisS;
 
-      const double eastM = (bLon - lon0) * mPerDegLon;
-      const double southM = -(bLat - lat0) * mPerDegLat;
-      const double usableH = std::max(floorHeightM, heightM - minHeightM);
-      const double dM = std::hypot(eastM, southM);
-      const double scaledFloors = (usableH / floorHeightM) * std::min(1.0, 3500.0 / std::max(dM, 1.0));
-      int floors = (int)std::llround(scaledFloors);
-      if (floors < 1) floors = 1;
-      if (floors > maxFloorsPerBldg) floors = maxFloorsPerBldg;
-      const double stepY = usableH / (double)floors;
-      const uint32_t countBefore = count;
-
-      for (int f = 0; f < floors && (!hasMaxPoints || count < maxPoints); f++) {
-        const double h1 = flHash01(eastM, southM, (double)(f + 1));
-        const double h2 = flHash01(eastM + 17.3, southM - 11.7, (double)(f + 5));
-        const double h3 = flHash01(eastM - 9.1, southM + 23.4, (double)(f + 13));
-        const double jx = (h1 - 0.5) * 0.8;
-        const double jz = (h2 - 0.5) * 0.8;
-        const double localY = minHeightM + ((double)f + 0.5) * stepY;
-        positions.push_back((float)(eastM + jx));
-        positions.push_back((float)localY);
-        positions.push_back((float)(southM + jz));
-        seeds.push_back((float)h3);
-        seeds.push_back((float)h2);
-        count++;
+      const uint32_t before = count;
+      for (int si = 0; si < sub; si++) {
+        const double off = (sub == 1 ? 0 : (-0.66 + (1.32 * si) / (sub - 1))) * w;
+        const double e = colE + spreadE * off, s = colS + spreadS * off;
+        const double sure = si == 0 ? sure0 : std::floor(flHash01(e + 5.3, s - 4.1, 71 + si) * colFloors);
+        for (int f = 0; f < colFloors; f++) {
+          const double h1 = flHash01(e, s, f + 1 + si * 37), h2 = flHash01(e + 17.3, s - 11.7, f + 5 + si * 53), h3 = flHash01(e - 9.1, s + 23.4, f + 13 + si * 79);
+          const double jy = (flHash01(e + 31.7, s + 19.3, f + 29 + si * 61) - 0.5) * stepY * 0.7;
+          const double y = std::max(minH + 0.5, std::min(topY, minH + (f + 0.5) * stepY + jy));
+          if (y > topY) break;
+          const double off01 = isCluster ? std::min(1.0, h3 * (0.45 + 0.55 / std::sqrt(cover)) + (1 - cover) * 0.30) : (f == sure && si < 2 ? h3 * 0.14 : h3);
+          pos.push_back((float)(e + (h1 - 0.5) * jitter)); pos.push_back((float)y); pos.push_back((float)(s + (h2 - 0.5) * jitter));
+          seed.push_back((float)off01); seed.push_back((float)h2);
+          count++;
+        }
       }
-
-      if (count > countBefore) {
-        const uint32_t base = silCount * 4;
-        double hw = 8.0 + usableH * 0.16;
-        if (hw < 9.5) hw = 9.5;
-        if (hw > 22.0) hw = 22.0;
-        const float ef = (float)eastM;
-        const float sf = (float)southM;
-        const float minHf = (float)minHeightM;
-        const float maxHf = (float)heightM;
-        const float hwf = (float)hw;
-        silPositions.push_back(ef); silPositions.push_back(minHf); silPositions.push_back(sf);
-        silPositions.push_back(ef); silPositions.push_back(minHf); silPositions.push_back(sf);
-        silPositions.push_back(ef); silPositions.push_back(maxHf); silPositions.push_back(sf);
-        silPositions.push_back(ef); silPositions.push_back(maxHf); silPositions.push_back(sf);
-        silSides.push_back(-hwf); silSides.push_back(hwf); silSides.push_back(hwf); silSides.push_back(-hwf);
-        silIndices.push_back(base); silIndices.push_back(base + 1); silIndices.push_back(base + 2);
-        silIndices.push_back(base); silIndices.push_back(base + 2); silIndices.push_back(base + 3);
-        silCount++;
-      }
+      if ((count == before && !isCluster) || promoted) continue;
+      const bool stepped = !wing && roofH >= 2.5 && colH > (roof == 3 ? 22 : 18);
+      const double eave = topY - roofH;
+      if (roof && stepped) {
+        const double ew = w * (roof == 1 ? 0.90 : roof == 2 ? 0.92 : 0.96);
+        segment(colE, colS, minH, eave, w, ew);
+        segment(colE, colS, eave, topY, ew, roof == 1 ? 0.12 : roof == 2 ? w * 0.28 : w * 0.48);
+      } else if (roof) segment(colE, colS, minH, topY, w, roof == 1 ? 0.12 : roof == 2 ? w * 0.34 : w * 0.55);
+      else if (colH >= 80 && !wing) {
+        const double mid = minH + colH * 0.68;
+        segment(colE, colS, minH, mid, w, w * 0.94);
+        segment(colE, colS, mid, topY, w * 0.78, w * 0.68);
+      } else segment(colE, colS, minH, topY, w, colH >= 40 ? w * 0.88 : w);
     }
   }
+  if (count == 0) { silCount = 0; silPos.clear(); silSide.clear(); silIdx.clear(); }
 
   std::vector<float> lamps;
-  if (lampPairCount > 0 && lampData != nullptr) {
-    lamps.reserve((size_t)std::min<uint32_t>((uint32_t)lampPairCount, maxLamps) * 2);
-    uint32_t lCount = 0;
-    for (int i = 0; i < lampPairCount; i++) {
-      if ((i & 8191) == 0 && cancel.isCancelled()) return {};
-      const double lLat = (double)lampData[(size_t)i * 2];
-      const double lLon = (double)lampData[(size_t)i * 2 + 1];
-      const double eastM = (lLon - lon0) * mPerDegLon;
-      const double southM = -(lLat - lat0) * mPerDegLat;
-      const double d = std::hypot(eastM, southM);
-      if (d < innerM || d > outerM) continue;
-      lamps.push_back((float)eastM);
-      lamps.push_back((float)southM);
-      lCount++;
-      if (lCount >= maxLamps) break;
-    }
+  for (size_t i = 0; i + 1 < lampFloatsIn && (double)lamps.size() < h[5] * 2; i += 2) {
+    float ll[2];
+    std::memcpy(ll, lampIn + i * 4, 8);
+    const double e = ((double)ll[1] - lon0) * mLon, s = -((double)ll[0] - lat0) * mLat, d = deck::hyp(e, s);
+    if (d < h[3] || d > h[4]) continue;
+    lamps.push_back((float)e); lamps.push_back((float)s);
   }
 
-  if (cancel.isCancelled()) return {};
-
-  const uint32_t lampFloats = (uint32_t)lamps.size();
-  const size_t totalBytes =
-      16 + ((size_t)count * 5 + (size_t)silCount * 22 + (size_t)lampFloats) * 4;
-  std::vector<uint8_t> out(totalBytes);
-  uint32_t hdr[4] = { FAR_LIGHT_MAGIC, count, silCount, lampFloats };
-  std::memcpy(out.data(), hdr, 16);
-  size_t off = 16;
-  auto putBytes = [&](const void* src, size_t nBytes) {
-    if (nBytes > 0 && src != nullptr) std::memcpy(out.data() + off, src, nBytes);
-    off += nBytes;
-  };
-  putBytes(positions.data(), (size_t)count * 3 * sizeof(float));
-  putBytes(seeds.data(), (size_t)count * 2 * sizeof(float));
-  putBytes(silPositions.data(), (size_t)silCount * 12 * sizeof(float));
-  putBytes(silSides.data(), (size_t)silCount * 4 * sizeof(float));
-  putBytes(silIndices.data(), (size_t)silCount * 6 * sizeof(uint32_t));
-  putBytes(lamps.data(), (size_t)lampFloats * sizeof(float));
+  const uint32_t head[4] = { FAR_LIGHT_MAGIC, count, silCount, (uint32_t)lamps.size() };
+  std::vector<uint8_t> out(16 + ((size_t)count * 5 + (size_t)silCount * 22 + lamps.size()) * 4);
+  size_t o = 0;
+  const auto put = [&](const void* src, size_t bytes) { if (bytes) std::memcpy(out.data() + o, src, bytes); o += bytes; };
+  put(head, 16);
+  put(pos.data(), pos.size() * 4); put(seed.data(), seed.size() * 4); put(silPos.data(), silPos.size() * 4);
+  put(silSide.data(), silSide.size() * 4); put(silIdx.data(), silIdx.size() * 4); put(lamps.data(), lamps.size() * 4);
   return out;
 }
 

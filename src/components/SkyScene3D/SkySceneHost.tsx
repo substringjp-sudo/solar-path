@@ -7,7 +7,7 @@
  *   자동으로 WebGL2로 폴백합니다.
  */
 import { forwardRef, useCallback, useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import {
   getCachedWebGpuCapability,
   probeWebGpuCapability,
@@ -15,6 +15,7 @@ import {
   resolveWebRenderBackend,
   type WebGpuCapability,
 } from '../../engine-webgpu';
+import { useAfterFirstPaint } from '../../hooks/useAfterFirstPaint';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { SkyScene3D } from './SkyScene3D';
 import { SkySceneWebGPU } from './SkySceneWebGPU';
@@ -24,6 +25,8 @@ export const SkySceneHost = forwardRef<SkyScene3DHandle, SkyScene3DProps>((props
   const webRenderBackend = useCelestialStore((s) => s.webRenderBackend);
   const [capability, setCapability] = useState<WebGpuCapability | null>(() => getCachedWebGpuCapability());
   const [runtimeFallback, setRuntimeFallback] = useState(false);
+
+  const mountScene = useAfterFirstPaint();   // 웹: 글자 · 단추를 먼저 그리고 3D 는 다음 차례에(시작 멈춤 나누기)
 
   const effectivePref = Platform.OS === 'web'
     ? (readUrlRendererOverride() ?? webRenderBackend)
@@ -53,6 +56,8 @@ export const SkySceneHost = forwardRef<SkyScene3DHandle, SkyScene3DProps>((props
   if (Platform.OS !== 'web') {
     return <SkyScene3D ref={ref} {...props} />;
   }
+
+  if (!mountScene) return <View style={props.fullScreen ? { flex: 1, width: '100%', height: '100%' } : null} />;
 
   const resolved = runtimeFallback
     ? 'webgl'

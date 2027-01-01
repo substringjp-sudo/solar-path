@@ -12,6 +12,7 @@
  *   lit2.g = 벽 높이 부호 ½배, 되비친 쪽이 하늘이면 +0.48.
  * 켜지 않으면 `NEAR_DETAIL` 정의가 없어 이 조각은 컴파일에서 빠지고, 합성 셰이더는 끼우지 않습니다(그림이 화소까지 같음).
  */
+import { BUILDING_SEED_GLSL } from './BuildingFieldShaders';
 import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import {
   NEAR_BLD_DIST_M,
@@ -37,7 +38,7 @@ float nd_box(float x, float lo, float hi, float w) {
   return clamp((min(x + 0.5 * w, hi) - max(x - 0.5 * w, lo)) / max(w, 1e-4), 0.0, 1.0);
 }
 float nd_bldHash(float salt) {
-  vec2 s = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 s = ${BUILDING_SEED_GLSL('vBuildPos')};
   return bf_hash13(vec3(s, salt));
 }
 // 창 자리(칸 안 비율: 왼·오른·아래·위). 건축 아키타입(0~7)에 맞춰 커튼월·띠창·펀치창·1층 상가 쇼윈도를 구분합니다.
@@ -84,7 +85,7 @@ vec4 nd_paneRect(float row, float arch) {
   return v < 0.5 ? vec4(0.18, 0.82, 0.58 + jy, 0.84) : vec4(0.10, 0.90, 0.64 + jy, 0.86);
 }
 float nd_seed() {
-  vec2 s = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 s = ${BUILDING_SEED_GLSL('vBuildPos')};
   return s.x * 1.31 + s.y * 2.17 + floor(vNormalW.x * 5.0 + vNormalW.z * 11.0 + 0.37);
 }
 // 벽 좌표계의 시선: x = 벽을 따라, y = 위, z = 벽 안쪽.
@@ -238,7 +239,7 @@ NdWin nd_window(vec2 p, vec2 fwM) {
   vec2 id = floor(cell), f = cell - id;
   w.id = id;
   vec2 fw = clamp(fwM / ${CELL}, vec2(1e-3), vec2(1.0));
-  vec2 ndBSeed = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 ndBSeed = ${BUILDING_SEED_GLSL('vBuildPos')};
   float arch = bf_archId(ndBSeed);
   if (abs(arch - 0.0) < 0.5 || abs(arch - 3.0) < 0.5 || abs(arch - 6.0) < 0.5) w.slab = nd_box(f.y, 0.0, 0.025, fw.y);
   if (id.x < 0.0 || id.x >= vWallCoord.z || id.y < 0.0 || id.y >= vWallCoord.w) return w;

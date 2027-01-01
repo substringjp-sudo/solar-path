@@ -8,6 +8,7 @@
  *   ② 큰 지붕 삼각형도 카메라 근처에서는 재귀 분할해 지붕 가운데가 안쪽으로 꺼지며 벽과 겹치는 현상을 막습니다.
  *   ③ 근경 정밀(`nearDetail: true`)일 때는 창 칸을 벽마다 가운데로 맞추고 벽 스커트를 땅속으로 더 내립니다.
  */
+import { nativeCanRefineNearWalls, nativeRefineNearWalls } from '../../../modules/native-bake';
 import { SKIRT_DEPTH_M, WINDOW_CELL_M as CELL_M, type BuildingMeshData } from './buildingTiles';
 
 const H_STEP_RATIO = 0.14;
@@ -33,7 +34,7 @@ export interface RefineNearWallsOpts {
   marksOut?: Uint32Array;
 }
 
-type WallSrc = Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>;
+export type WallSrc = Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>;
 
 /** i 에서 시작하는 벽 조각의 정점 수: 네모 벽이면 6, 아니면 3. */
 function wallRun(d: WallSrc, i: number): number {
@@ -53,9 +54,11 @@ function wallRun(d: WallSrc, i: number): number {
   return mask === 0xF ? 6 : 3;
 }
 
-const FAR_SKIP_R2 = 650 * 650;
+export const REFINE_RADIUS_M = 650;
+const FAR_SKIP_R2 = REFINE_RADIUS_M * REFINE_RADIUS_M;
 
-export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts = {}): BuildingMeshData {
+/** C++ 짝: near_walls_bake.h refineNearWalls — 바이트까지 같게 둘을 함께 고칩니다. 보통은 `refineWalls` 로 부릅니다. */
+export function refineNearWalls(src: WallSrc, opts: RefineNearWallsOpts = {}): WallSrc {
   const eyeE = Number.isFinite(opts.eyeEastM) ? opts.eyeEastM! : 0;
   const eyeS = Number.isFinite(opts.eyeSouthM) ? opts.eyeSouthM! : 0;
   const nearDetail = opts.nearDetail ?? true;
@@ -394,3 +397,61 @@ export function refineNearWalls(src: BuildingMeshData, opts: RefineNearWallsOpts
     vertexCount: vLen,
   };
 }
+
+/** 이어진 정점 구간 하나(칸 하나 = 건물 경계에서 끊김) */
+export interface WallRun { from: WallSrc; start: number; count: number }
+/** 여러 구간을 이어 C++ 입력 모양으로 놓은 것. `src` 의 배열은 모두 `input` 을 들여다봅니다. */
+export interface WallPart { input: Uint8Array; src: WallSrc; marks: Uint32Array }
+/** `start` = 구간마다 다듬은 뒤의 첫 정점 */
+export type RefinedWalls = WallSrc & { start: Uint32Array };
+
+const HEAD_BYTES = 32;
+
+export function joinWalls(runs: readonly WallRun[]): WallPart {
+  const n = runs.reduce((a, r) => a + r.count, 0), m = runs.length;
+  const buf = new ArrayBuffer(HEAD_BYTES + m * 4 + n * 13 * 4), marks = new Uint32Array(buf, HEAD_BYTES, m);
+  let o = HEAD_BYTES + m * 4;
+  const f32 = (k: number) => { const a = new Float32Array(buf, o, n * k); o += n * k * 4; return a; };
+  const src = { positions: f32(3), normals: f32(3), groundPos: f32(2), wallCoords: f32(4), styles: f32(1), vertexCount: n };
+  let v = 0;
+  runs.forEach(({ from, start, count }, i) => {
+    marks[i] = v;
+    for (const [to, a, k] of [[src.positions, from.positions, 3], [src.normals, from.normals, 3], [src.groundPos, from.groundPos, 2], [src.wallCoords, from.wallCoords, 4], [src.styles, from.styles, 1]] as const) {
+      if (a) to.set(a.subarray(start * k, (start + count) * k), v * k);
+    }
+    v += count;
+  });
+  return { input: new Uint8Array(buf), src, marks };
+}
+
+function refineJs({ src, marks }: WallPart, eyeEastM: number, eyeSouthM: number, nearDetail: boolean): RefinedWalls {
+  const start = new Uint32Array(marks.length);
+  return { ...refineNearWalls(src, { eyeEastM, eyeSouthM, nearDetail, marks, marksOut: start }), start };
+}
+
+/**
+ * 벽 다듬기 — C++ 핵이 준비돼 있으면 별도 스레드(Promise), 아니면 그 자리에서 JS. 실패하면 JS 로 다시 합니다.
+ * C++ 로 갈 때는 `part` 의 버퍼를 복사해 넘깁니다(실패하면 다시 써야 하므로).
+ */
+export function refineWalls(part: WallPart, eyeEastM: number, eyeSouthM: number, nearDetail: boolean): RefinedWalls | Promise<RefinedWalls> {
+  const n = part.src.vertexCount, m = part.marks.length;
+  if (n < 3) return { ...part.src, start: new Uint32Array(m) };
+  const job = nativeRefineNearWalls(() => {
+    const head = part.input.slice();
+    new Uint32Array(head.buffer, 0, 4).set([n, 1 | (nearDetail ? 2 : 0), m, 0]);
+    new Float64Array(head.buffer, 16, 2).set([eyeEastM, eyeSouthM]);
+    return head;
+  });
+  if (!job) return refineJs(part, eyeEastM, eyeSouthM, nearDetail);
+  return job.then((res) => {
+    const raw = res && res.byteOffset % 4 ? res.slice() : res;
+    const v = raw && raw.byteLength >= 8 ? new Uint32Array(raw.buffer, raw.byteOffset, 1)[0] : 0;
+    if (!raw || raw.byteLength !== 8 + m * 4 + v * 52 || v < 3) return refineJs(part, eyeEastM, eyeSouthM, nearDetail);
+    let o = raw.byteOffset + 8;
+    const start = new Uint32Array(raw.buffer, o, m); o += m * 4;
+    const f32 = (k: number) => { const a = new Float32Array(raw.buffer, o, v * k); o += v * k * 4; return a; };
+    return { positions: f32(3), normals: f32(3), groundPos: f32(2), wallCoords: f32(4), styles: f32(1), vertexCount: v, start };
+  });
+}
+/** 지금 부르면 별도 스레드로 가는지 */
+refineWalls.isAsync = (): boolean => nativeCanRefineNearWalls();

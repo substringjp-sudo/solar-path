@@ -1,5 +1,6 @@
 /** WebGpuRoads.web.ts — 도로망 메시(`utils/buildings/roadMesh.ts`)를 땅 위에 그림. 화소보다 가는 먼 도로는 덮는 몫만큼 땅과 섞습니다. */
-import { ROAD_FLOATS, type RoadMesh } from '../utils/buildings/roadSurfaceMesh';
+import type { RoadMesh } from '../utils/buildings/roadSurfaceMesh';
+import { ROAD_INTS } from '../utils/buildings/meshVerts';
 import { pushVisibleCells, type ViewCells, type ViewWedge } from '../utils/terrain/viewCells';
 import { ROADS_WGSL } from './shaders/roads.wgsl';
 import { createRenderPipelineAsyncSafe } from './webgpuPipelineAsync.web';
@@ -40,10 +41,10 @@ export class WebGpuRoads {
         module,
         entryPoint: 'vsRoad',
         buffers: [{
-          arrayStride: ROAD_FLOATS * 4,
+          arrayStride: ROAD_INTS * 2,
           attributes: [
-            { shaderLocation: 0, offset: 0, format: 'float32x4' },
-            { shaderLocation: 1, offset: 16, format: 'float32x4' },
+            { shaderLocation: 0, offset: 0, format: 'sint16x4' },
+            { shaderLocation: 1, offset: 8, format: 'sint16x4' },
           ],
         }],
       },

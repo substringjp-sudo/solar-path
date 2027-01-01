@@ -4,6 +4,7 @@
 import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
+import { ROAD_UNPACK_WGSL } from '../../utils/buildings/meshVerts';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
 import { TERRAIN_SHARED_WGSL } from './terrainSea.wgsl';
@@ -16,6 +17,7 @@ const bit = (n: number) => `((c & ${n}u) != 0u)`;
 
 export const ROADS_WGSL = /* wgsl */ `
 ${TERRAIN_SHARED_WGSL}
+${ROAD_UNPACK_WGSL}
 
 struct RoadVsOut {
   @builtin(position) pos: vec4<f32>,
@@ -29,7 +31,9 @@ struct RoadVsOut {
 
 // v = [동, 남, 높이, 조각 크기 + 층], a = [가로, 진행 방향 거리 또는 옆 방향 각, 차도 반폭, 코드]
 @vertex
-fn vsRoad(@location(0) v: vec4<f32>, @location(1) a: vec4<f32>) -> RoadVsOut {
+fn vsRoad(@location(0) q: vec4<i32>, @location(1) b: vec4<i32>) -> RoadVsOut {
+  let v = rdPlace(q, b);
+  let a = rdAttr(b);
   var g = v.xy;
   var cover = 1.0;
   var code = a.w;

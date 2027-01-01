@@ -95,7 +95,16 @@ export interface FarHorizonProfile {
   stats: FarHorizonScanStats;
 }
 
-export interface ScanFarHorizonOptions {
+export interface FarTileSource {
+  /** 풀어 둔 RGBA 를 바로 주는 길(앱에서는 loadFarDemTile). null 이면 아래 PNG 길로 */
+  loadTile?: (z: number, x: number, y: number, signal?: AbortSignal) => Promise<Uint8Array | null>;
+  /** 타일 URI 해결기 (앱에서는 getDemTileUri, 테스트에서는 원격/로컬 URL). */
+  resolveTileUri: (z: number, x: number, y: number) => Promise<string>;
+  /** PNG → 256×256 RGBA 디코더 (앱에서는 skiaTileDecoder). */
+  decodeTile: TileDecoder;
+}
+
+export interface ScanFarHorizonOptions extends FarTileSource {
   lat: number;
   lon: number;
   /** 관측자 발밑 지반 고도(m). 미지정 시 z=9 중앙 타일에서 자동 추정. */
@@ -108,10 +117,6 @@ export interface ScanFarHorizonOptions {
   maxDistCapKm?: number;
   /** 방위 빈 수(기본 720 = 0.5°). */
   azBins?: number;
-  /** 타일 URI 해결기 (앱에서는 getDemTileUri, 테스트에서는 원격/로컬 URL). */
-  resolveTileUri: (z: number, x: number, y: number) => Promise<string>;
-  /** PNG → 256×256 RGBA 디코더 (앱에서는 skiaTileDecoder). */
-  decodeTile: TileDecoder;
   /** 동시 타일 로드 수 (기본 6). */
   concurrency?: number;
   /** 취소 신호. */
@@ -237,8 +242,7 @@ function sampleDespikedElev(
 async function fetchTilesBatch(
   z: number,
   coords: Array<{ x: number; y: number }>,
-  resolveTileUri: (z: number, x: number, y: number) => Promise<string>,
-  decodeTile: TileDecoder,
+  { loadTile, resolveTileUri, decodeTile }: FarTileSource,
   concurrency: number,
   signal?: AbortSignal,
 ): Promise<Map<string, Uint8Array>> {
@@ -259,9 +263,9 @@ async function fetchTilesBatch(
       const idx = cursor++;
       const item = toFetch[idx];
       try {
-        const uri = await resolveTileUri(z, item.x, item.y);
+        let rgba = await loadTile?.(z, item.x, item.y, signal);
         if (signal?.aborted) return;
-        const rgba = await decodeTile(uri);
+        rgba ??= await decodeTile(await resolveTileUri(z, item.x, item.y));
         if (rgba && rgba.length >= TILE_PX * TILE_PX * 4) {
           cachePutTile(item.key, rgba);
           out.set(item.key, rgba);
@@ -460,8 +464,6 @@ export async function scanFarHorizon(opts: ScanFarHorizonOptions): Promise<FarHo
     startDistKm = 52,
     maxDistCapKm = MAX_FAR_HORIZON_KM,
     azBins = FAR_HORIZON_AZ_BINS,
-    resolveTileUri,
-    decodeTile,
     concurrency = 6,
     signal,
   } = opts;
@@ -480,7 +482,7 @@ export async function scanFarHorizon(opts: ScanFarHorizonOptions): Promise<FarHo
   // 일반 모드에서는 60 km DEM 로드로 이미 로컬 캐시에 들어 있는 타일이므로 매우 빠르게 끝납니다.
   const allIndices = Array.from({ length: azBins }, (_, i) => i);
   const ring0Coords = collectTilesAlongRays(lat, lon, 9, allIndices, azSin, azCos, 1000, 55_000);
-  const ring0Tiles = await fetchTilesBatch(9, ring0Coords, resolveTileUri, decodeTile, concurrency, signal);
+  const ring0Tiles = await fetchTilesBatch(9, ring0Coords, opts, concurrency, signal);
   if (signal?.aborted) return null;
 
   // 발밑 고도 확정
@@ -557,7 +559,7 @@ export async function scanFarHorizon(opts: ScanFarHorizonOptions): Promise<FarHo
   if (activeRing1.length > 0) {
     const ring1Coords = collectTilesAlongRays(lat, lon, 8, activeRing1, azSin, azCos, ring1StartM, ring1EndM);
     ring1TilesCount = ring1Coords.length;
-    const ring1Tiles = await fetchTilesBatch(8, ring1Coords, resolveTileUri, decodeTile, concurrency, signal);
+    const ring1Tiles = await fetchTilesBatch(8, ring1Coords, opts, concurrency, signal);
     if (signal?.aborted) return null;
 
     await raymarchRing({
@@ -598,7 +600,7 @@ export async function scanFarHorizon(opts: ScanFarHorizonOptions): Promise<FarHo
   if (activeRing2.length > 0) {
     const ring2Coords = collectTilesAlongRays(lat, lon, 7, activeRing2, azSin, azCos, ring2StartM, ring2EndM);
     ring2TilesCount = ring2Coords.length;
-    const ring2Tiles = await fetchTilesBatch(7, ring2Coords, resolveTileUri, decodeTile, concurrency, signal);
+    const ring2Tiles = await fetchTilesBatch(7, ring2Coords, opts, concurrency, signal);
     if (signal?.aborted) return null;
 
     await raymarchRing({
@@ -649,14 +651,12 @@ export async function scanFarHorizon(opts: ScanFarHorizonOptions): Promise<FarHo
  */
 export async function scanFarHorizonSector(
   profile: FarHorizonProfile,
-  sector: {
+  sector: FarTileSource & {
     azMinDeg: number;
     azMaxDeg: number;
     minDistKm: number;
     maxDistKm: number;
     targetZoom: number;
-    resolveTileUri: (z: number, x: number, y: number) => Promise<string>;
-    decodeTile: TileDecoder;
     concurrency?: number;
     signal?: AbortSignal;
   },
@@ -687,8 +687,7 @@ export async function scanFarHorizonSector(
   const tiles = await fetchTilesBatch(
     sector.targetZoom,
     coords,
-    sector.resolveTileUri,
-    sector.decodeTile,
+    sector,
     sector.concurrency ?? 6,
     sector.signal,
   );

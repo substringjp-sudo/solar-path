@@ -11,14 +11,15 @@ import * as THREE from 'three';
 import { ROAD_GLSL_COLOR } from '../../engine/scene/roadPalette';
 import { splitAtCrossings, type GroundRoadEdge } from './roadGraph';
 import {
-  decodeRdn1Tile,
   isRailClass,
   type Rdn1BridgeStruct,
   type Rdn1PropLineKind,
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
+import { decodeRoadTile } from '../terrain/roadTilePack';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
+import { DECK_UNPACK_GLSL, packDeckVerts, type DeckVerts } from './meshVerts';
 import { buildRoadGraphDeckMesh } from './roadGraphMesh';
 
 export interface BridgeMvtLoader {
@@ -240,13 +241,18 @@ class CellGrid {
     for (let k = 1; k < pts.length; k++) {
       const p = pts[k - 1], q = pts[k];
       if (Math.max(p.x, q.x) < -HALF_M || Math.min(p.x, q.x) > HALF_M || Math.max(p.z, q.z) < -HALF_M || Math.min(p.z, q.z) > HALF_M) continue;
-      const n = Math.max(1, Math.ceil(dist(p, q) / 2)), r = Math.ceil(halfM / GRID_M);
+      const n = Math.max(1, Math.ceil(dist(p, q) / 2)), r = Math.ceil(halfM / GRID_M), reach = Math.max(halfM, GRID_M * 0.75), r2 = reach * reach;
       for (let s = 0; s <= n; s++) {
         const x = p.x + ((q.x - p.x) * s) / n, z = p.z + ((q.z - p.z) * s) / n;
         const ci = Math.floor((x + HALF_M) / GRID_M), cj = Math.floor((z + HALF_M) / GRID_M);
-        for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
-          if (i < 0 || j < 0 || i >= N || j >= N) continue;
-          if (Math.hypot((i + 0.5) * GRID_M - HALF_M - x, (j + 0.5) * GRID_M - HALF_M - z) <= Math.max(halfM, GRID_M * 0.75)) this.d[j * N + i] = 1;
+        const i0 = Math.max(0, ci - r), i1 = Math.min(N - 1, ci + r);
+        for (let j = Math.max(0, cj - r), j1 = Math.min(N - 1, cj + r); j <= j1; j++) {
+          const dz = (j + 0.5) * GRID_M - HALF_M - z, left = r2 - dz * dz;
+          for (let i = i0, o = j * N + i0; i <= i1; i++, o++) {
+            if (this.d[o] > 0) continue;
+            const dx = (i + 0.5) * GRID_M - HALF_M - x;
+            if (dx * dx <= left) this.d[o] = 1;
+          }
         }
       }
     }
@@ -392,16 +398,6 @@ function deckAABB(d: BridgeDeck): DeckAABB {
     if (pt.z > maxZ) maxZ = pt.z;
   }
   return { minX, maxX, minZ, maxZ };
-}
-
-const deckAABBCache = new WeakMap<readonly BridgeDeck[], DeckAABB[]>();
-function getDeckAABBs(decks: readonly BridgeDeck[]): DeckAABB[] {
-  let arr = deckAABBCache.get(decks);
-  if (!arr || arr.length !== decks.length) {
-    arr = decks.map(deckAABB);
-    deckAABBCache.set(decks, arr);
-  }
-  return arr;
 }
 
 /** 점 q 가 다른 상판(self 제외)의 중심선과 가장 가까운 자리의 띄움 높이(없으면 null) — 방향 정합성으로 입체교차 오연결을 막고, 물 위 다리는 둑 끝단 거리에 맞춰 보간합니다. */
@@ -713,6 +709,8 @@ const cache = new Map<string, Promise<BridgeSet>>();
 /** 상판 메시가 함께 봐야 하는 것: 부속 구조물과, 높이를 아는 땅 도로(그 차도 위에는 난간 · 옆벽을 세우지 않음) */
 export interface DeckSurroundings { propLines: RoadPropLine[]; propPoints: RoadPropPoint[]; ground: readonly GroundRoadEdge[] }
 const deckPropsMap = new WeakMap<readonly BridgeDeck[], DeckSurroundings>();
+/** 상판 목록에 딸린 부속 구조물 · 땅 도로 — 사본이 아니라 원본 목록이어야 찾음 */
+export const deckSurroundings = (decks: readonly BridgeDeck[]) => deckPropsMap.get(decks);
 
 interface OpenEndpoint { pt: XZ; elevM?: number }
 
@@ -859,7 +857,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   // 1단계: 모든 z13 타일에서 RDN1 우선, 없으면 MVT로 폴백해 단일 UnifiedGraphEdge 리스트로 수집합니다.
   await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
     const rdnRaw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const rdn = rdnRaw ? decodeRdn1Tile(rdnRaw) : null;
+    const rdn = rdnRaw ? decodeRoadTile(rdnRaw) : null;
     if (rdn && rdn.globalBaked && rdn.hasZ) {
       for (const e of rdn.edges) {
         if (e.pts.length < 2) continue;
@@ -1277,30 +1275,50 @@ export function deckLampEncoding(hit: DeckHit, dx = 0, dz = 0): { ab: [number, n
   };
 }
 
-/** 이 자리가 상판 위인가 — 위면 높이를 정하는 둑 두 점과 비율(도심 고가도로는 중심선 자리와 띄움/절대 높이). */
-export function deckAt(decks: readonly BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
-  const aabbs = getDeckAABBs(decks);
-  for (let idx = 0; idx < decks.length; idx++) {
-    const deck = decks[idx];
-    const r = deck.widthM * 0.5 + padM;
-    const b = aabbs[idx];
-    if (x < b.minX - r || x > b.maxX + r || z < b.minZ - r || z > b.maxZ + r) continue;
-    for (let k = 1; k < deck.pts.length; k++) {
-      const p = deck.pts[k - 1], q = deck.pts[k], ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez;
-      if (l2 < 1e-6) continue;
-      const u = ((x - p.x) * ex + (z - p.z) * ez) / l2;
-      if (u < 0 || u > 1) continue;
-      if (Math.abs((x - p.x) * ez - (z - p.z) * ex) > r * Math.sqrt(l2)) continue;
-      const t = deck.t[k - 1] + (deck.t[k] - deck.t[k - 1]) * u;
-      if (deck.kind === 'viaduct' && deck.lifts) {
-        const liftM = deck.lifts[k - 1] + (deck.lifts[k] - deck.lifts[k - 1]) * u;
-        const absElevM = deck.absElevM
-          ? deck.absElevM[k - 1] + (deck.absElevM[k] - deck.absElevM[k - 1]) * u
-          : undefined;
-        return { deck, t, liftM, absElevM, center: { x: p.x + ex * u, z: p.z + ez * u } };
+/** 상판 마디를 칸으로 나눈 색인 [상판, 마디, …](목록 순서) — 가로등 하나마다 모든 상판을 훑지 않게 */
+const DECK_CELL_M = 32, DECK_CELL_PAD_M = 6;
+const deckCellKey = (x: number, z: number) => (Math.floor(x / DECK_CELL_M) + 4096) * 8192 + Math.floor(z / DECK_CELL_M) + 4096;
+const deckCellMap = new WeakMap<readonly BridgeDeck[], { n: number; cells: Map<number, number[]> }>();
+function deckCells(decks: readonly BridgeDeck[]): Map<number, number[]> {
+  const old = deckCellMap.get(decks);
+  if (old?.n === decks.length) return old.cells;
+  const cells = new Map<number, number[]>();
+  for (let di = 0; di < decks.length; di++) {
+    const { pts, widthM } = decks[di], r = widthM * 0.5 + DECK_CELL_PAD_M;
+    for (let k = 1; k < pts.length; k++) {
+      const p = pts[k - 1], q = pts[k], x1 = Math.max(p.x, q.x) + r, z1 = Math.max(p.z, q.z) + r;
+      for (let x = Math.floor((Math.min(p.x, q.x) - r) / DECK_CELL_M) * DECK_CELL_M; x <= x1; x += DECK_CELL_M) {
+        for (let z = Math.floor((Math.min(p.z, q.z) - r) / DECK_CELL_M) * DECK_CELL_M; z <= z1; z += DECK_CELL_M) {
+          const key = deckCellKey(x, z), at = cells.get(key);
+          if (at) at.push(di, k); else cells.set(key, [di, k]);
+        }
       }
-      return { deck, t };
     }
+  }
+  deckCellMap.set(decks, { n: decks.length, cells });
+  return cells;
+}
+
+/** 이 자리가 상판 위인가(padM 은 DECK_CELL_PAD_M 까지) — 위면 높이를 정하는 둑 두 점과 비율(도심 고가도로는 중심선 자리와 띄움/절대 높이). */
+export function deckAt(decks: readonly BridgeDeck[], x: number, z: number, padM = 0): DeckHit | null {
+  const pad = Math.min(padM, DECK_CELL_PAD_M), spots = deckCells(decks).get(deckCellKey(x, z));
+  if (!spots) return null;
+  for (let i = 0; i < spots.length; i += 2) {
+    const deck = decks[spots[i]], k = spots[i + 1], r = deck.widthM * 0.5 + pad;
+    const p = deck.pts[k - 1], q = deck.pts[k], ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez;
+    if (l2 < 1e-6) continue;
+    const u = ((x - p.x) * ex + (z - p.z) * ez) / l2;
+    if (u < 0 || u > 1) continue;
+    if (Math.abs((x - p.x) * ez - (z - p.z) * ex) > r * Math.sqrt(l2)) continue;
+    const t = deck.t[k - 1] + (deck.t[k] - deck.t[k - 1]) * u;
+    if (deck.kind === 'viaduct' && deck.lifts) {
+      const liftM = deck.lifts[k - 1] + (deck.lifts[k] - deck.lifts[k - 1]) * u;
+      const absElevM = deck.absElevM
+        ? deck.absElevM[k - 1] + (deck.absElevM[k] - deck.absElevM[k - 1]) * u
+        : undefined;
+      return { deck, t, liftM, absElevM, center: { x: p.x + ex * u, z: p.z + ez * u } };
+    }
+    return { deck, t };
   }
   return null;
 }
@@ -1319,63 +1337,53 @@ export type DeckMesh = {
 };
 
 /** 상판 및 터널 포탈 메시. 그래프 기반 통합 3D 도로 메시 빌더(`roadGraphMesh.ts`)에 위임합니다. */
-export function buildDeckMesh(decks: readonly BridgeDeck[], portals?: readonly TunnelPortal[]): DeckMesh | null {
-  return buildRoadGraphDeckMesh(decks, portals, deckPropsMap.get(decks));
+export function buildDeckMesh(decks: readonly BridgeDeck[], portals?: readonly TunnelPortal[]): DeckVerts | null {
+  if (lastDeckMesh?.decks !== decks || lastDeckMesh.portals !== portals) {
+    const m = buildRoadGraphDeckMesh(decks, portals, deckPropsMap.get(decks));
+    rememberDeckMesh(decks, portals, m && packDeckVerts(m));
+  }
+  return lastDeckMesh!.mesh;
 }
 
-/** 건물 기하 뒤에 상판을 붙입니다. 건물 정점의 비율은 0(= 상판 아님). */
-export function appendDeckMesh(geo: THREE.BufferGeometry, deck: DeckMesh | null): void {
-  const nB = geo.getAttribute('position')?.count ?? 0, nD = deck?.vertexCount ?? 0;
-  const join = (name: string, size: number, add: Float32Array | undefined) => {
-    const old = geo.getAttribute(name)?.array as Float32Array | undefined;
-    const out = new Float32Array((nB + nD) * size);
-    if (old) out.set(old, 0);
-    if (add) out.set(add, nB * size);
-    geo.setAttribute(name, new THREE.BufferAttribute(out, size));
-  };
-  if (deck) {
-    join('position', 3, deck.positions); join('normal', 3, deck.normals); join('aGroundPos', 2, deck.groundPos);
-    join('aWallCoord', 4, deck.wallCoords); join('aStyle', 1, deck.styles);
-  }
-  join('aDeckAB', 4, deck?.deckAB); join('aDeckT', 1, deck?.deckT); join('aDeckEnd', 3, deck?.deckEnd);
+/** 마지막으로 만든 메시 하나 — 도로를 받을 때 미리 만들어 두고(deckMeshNative.ts prebuildDeckMesh), 건물을 다시 합칠 때마다 새로 만들지 않게 */
+let lastDeckMesh: { decks: readonly BridgeDeck[]; portals?: readonly TunnelPortal[]; mesh: DeckVerts | null } | null = null;
+export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly TunnelPortal[] | undefined, mesh: DeckVerts | null): void {
+  lastDeckMesh = { decks, portals, mesh };
 }
 
 /** 정점 셰이더: 상판이면 두 둑의 땅 높이를 잇는 직선, 아니면 그 자리 땅. `bf_groundElev` 뒤에 끼웁니다. */
-export const DECK_ELEV_GLSL = /* glsl */ `
-attribute vec4 aDeckAB;
-attribute float aDeckT;
-attribute vec3 aDeckEnd;   // 끝점(동 · 남)과 그 땅 높이를 따르는 비중
-// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
+export const DECK_ELEV_GLSL = /* glsl */ `${DECK_UNPACK_GLSL}// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
 float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
-  if (aDeckT < 0.5) return bf_groundElev(g);
-  if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
-    float h = (aDeckT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
+  if (aDeckEnd.y < 0.5) { dkAB = aDeckAB; dkT = aDeckT; dkEnd = vec3(0.0); }   // 가로등: 실수 속성 그대로
+  if (dkT < 0.5) return bf_groundElev(g);
+  if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
+    float h = (dkT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
-    if (aDeckEnd.z < -0.5) return bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
-    if (aDeckEnd.z > 0.2 && aDeckEnd.z < 0.4) return h - aDeckEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, aDeckEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
-    if (aDeckEnd.z > 0.5) {
-      h = mix(bf_groundElev(aDeckAB.xy - eyeOffset) + aDeckEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, aDeckEnd.x));
+    if (dkEnd.z < -0.5) return bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
+    if (dkEnd.z > 0.2 && dkEnd.z < 0.4) return h - dkEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, dkEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
+    if (dkEnd.z > 0.5) {
+      h = mix(bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);
     }
     return h;
   }
-  if (aDeckT >= 2.5) {
+  if (dkT >= 2.5) {
     // 상판 가장자리(gOwn)의 노이즈 DEM 둔덕에 상판이 계단처럼 밀려 올라가지 않도록 중심선 고도 + 띄움을 그대로 씁니다.
-    float h = bf_groundElev(aDeckAB.xy - eyeOffset) + (aDeckT - 3.0);
+    float h = bf_groundElev(dkAB.xy - eyeOffset) + (dkT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  float h = mix(bf_groundElev(aDeckAB.xy - eyeOffset), bf_groundElev(aDeckAB.zw - eyeOffset), aDeckT - 1.0);
-  if (aDeckEnd.z > 0.0) h = mix(h, bf_groundElev(aDeckEnd.xy - eyeOffset), aDeckEnd.z);
+  float h = mix(bf_groundElev(dkAB.xy - eyeOffset), bf_groundElev(dkAB.zw - eyeOffset), dkT - 1.0);
+  if (dkEnd.z > 0.0) h = mix(h, bf_groundElev(dkEnd.xy - eyeOffset), dkEnd.z);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 // 그림자 지도(rasterizeDeck…)와 같은 기준의 띄움(m). 지금 땅과의 차이로 재면 구운 땅과 어긋난 만큼 상판이 제 그림자를 받습니다.
 float bf_deckLocalH(float h, float ground, float y) {
-  if (aDeckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) return aDeckEnd.x > 0.0 ? max(0.0, aDeckEnd.x + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
-  return aDeckT >= 2.5 ? max(0.0, aDeckT - 3.0 + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
+  if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) return dkEnd.x > 0.0 ? max(0.0, dkEnd.x + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
+  return dkT >= 2.5 ? max(0.0, dkT - 3.0 + ${DECK_LIFT_M.toFixed(2)} + y) : max(0.0, h - ground);
 }
 // 땅에 닿는 상판 끝·지하차도만 지형과 깜박이지 않게 아주 살짝 당깁니다(건물과 같은 반경 기준인 고가·승강장·옹벽·방음벽·전철주는 당기지 않음).
 float bf_deckPull(float d) {
-  if (aDeckT < 0.5 || abs(aDeckEnd.z) < 0.01) return 0.0;
+  if (aDeckEnd.y < 0.5 || dkT < 0.5 || abs(dkEnd.z) < 0.01) return 0.0;
   return mix(0.03, 0.015, smoothstep(400.0, 1800.0, d));
 }
 `;

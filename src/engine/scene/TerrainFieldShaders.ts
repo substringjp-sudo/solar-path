@@ -134,8 +134,9 @@ float fieldElevFast(vec2 g) {
 #endif
 
 ${ROAD_VERT_HEAD}void main() {
-  vec2  g = vec2(position.x, position.z);   // (동, 남) m
-  float r = position.y;                     // 깊이 순서용 반경
+  vec3 pos = rd_unpack();
+  vec2  g = pos.xz;   // (동, 남) m
+  float r = pos.y;    // 깊이 순서용 반경
 ${roadVertMain('uEyeHeightM')}  vElevM = h;
   vDistM = d;
   vGround = g;
@@ -151,7 +152,7 @@ ${roadVertMain('uEyeHeightM')}  vElevM = h;
   } else
 #endif
 #ifndef TERRAIN_LAMP_OUT
-  if (aRoad.y > 0.0 || uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
+  if (rdRoad.y > 0.0 || uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif
@@ -290,8 +291,9 @@ float fieldElev(vec2 g) {
 }
 
 ${ROAD_VERT_HEAD}void main() {
-  vec2  g = vec2(position.x, position.z);
-  float r = position.y;
+  vec3 pos = rd_unpack();
+  vec2  g = pos.xz;
+  float r = pos.y;
 ${roadVertMain('uEyeHeightM')}  vElevM = h;
   vDistM = d;
   vGround = g;
@@ -385,8 +387,9 @@ float fieldElev(vec2 g) {
 }
 
 ${ROAD_VERT_HEAD}void main() {
-  vec2  g = vec2(position.x, position.z);
-  float r = position.y;
+  vec3 pos = rd_unpack();
+  vec2  g = pos.xz;
+  float r = pos.y;
 ${roadVertMain('uEyeHeightM')}  vElevM = h;
   vDistM = d;
   vGround = g;
@@ -397,7 +400,7 @@ ${roadVertMain('uEyeHeightM')}  vElevM = h;
   } else
 #endif
 #ifndef TERRAIN_LAMP_OUT
-  if (aRoad.y > 0.0 || uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
+  if (rdRoad.y > 0.0 || uAmbValid > 0.5 && uBicubicNormal > 0.5 && uDemValid > 0.5 && uDemDespike < 0.5 && tf_fineWeight(g) > 0.65) {
     vNormal = vec3(0.0, 1.0, 0.0);
   } else
 #endif

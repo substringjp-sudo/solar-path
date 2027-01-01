@@ -12,7 +12,7 @@ import {
   type LayerState,
   type SkySettings,
 } from '../../engine';
-import { BUILDING_RADIUS_M, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
+import { BUILDING_RADIUS_M, readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
 import {
@@ -82,7 +82,6 @@ export interface SkySurfaceUniformsContext {
   farLightAbortRef: React.MutableRefObject<AbortController | null>;
   farLightTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
   farLightCachedDataRef: React.MutableRefObject<FarBuildingLightData | null>;
-  farLightApplyAtRef: React.MutableRefObject<number>;
   nearBuildingDataRef: React.MutableRefObject<BuildingMeshData | null>;
   farTilesRef: React.MutableRefObject<Map<string, FarTileData>>;
   mergedBuildingRef: React.MutableRefObject<BuildingMeshData | null>;
@@ -385,7 +384,6 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     farLightAbortRef,
     farLightTilesRef,
     farLightCachedDataRef,
-    farLightApplyAtRef,
     nearBuildingDataRef,
     farTilesRef,
     mergedBuildingRef,
@@ -447,7 +445,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
   const applyPromoted = (promoted: FarPromoted) => {
     if (ctl.signal.aborted || !buildingFieldRef.current) return;
     const nearSnap = nearBuildingDataRef.current;
-    void mergeBuildingsAsync(nearSnap, farTilesRef.current, cLat, cLng, undefined, promoted).then((merged) => {
+    void mergeBuildingsAsync(nearSnap, farTilesRef.current, cLat, cLng, undefined, promoted).then(readyBuildings).then((merged) => {
       if (ctl.signal.aborted || !buildingFieldRef.current || nearBuildingDataRef.current !== nearSnap) return;
       mergedBuildingRef.current = merged;
       buildingFieldRef.current.setBuildings(merged);
@@ -501,8 +499,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       const sample = sceneHeightSampler(rendererRef.current, patch, maskPatch);
       if (!sample) return;
       const eye = (sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0) + (eyeHeightRef.current ?? 1.6);
-      let appliedCount = 0, waveApplying = false;
-      farLightApplyAtRef.current = 0;
+      let waveShown = false;
       const pLoadTiles = perfBegin('원거리불빛:타일로딩');
       const baseFarLoadOpts = {
         lat: cLat,
@@ -527,31 +524,18 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           // 새로 받을 타일이 있을 때만 불립니다 — 전부 읽어 둔 것이면 '준비 중'을 띄우지 않습니다.
           showedStatus = true;
           setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
-          if (!buildingFieldRef.current || waveApplying) return;
+          if (!buildingFieldRef.current) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
-          const now = Date.now();
-          // planFarTiles 가 가까운 타일(1~3 km)부터 정렬해 받으므로,
-          // 초반 4타일·12타일이 끝나면 즉시 반영해 1~3 km 공백을 없애고 이후엔 주기적으로 점진 반영합니다.
-          const firstWave = appliedCount === 0 && p.tilesDone >= Math.min(4, p.tilesTotal);
-          const secondWave = appliedCount > 0 && appliedCount < 12 && p.tilesDone >= Math.min(12, p.tilesTotal);
-          const nextWave =
-            appliedCount >= 12 &&
-            p.tilesDone - appliedCount >= 10 &&
-            now - farLightApplyAtRef.current >= 1200;
-          if (firstWave || secondWave || nextWave) {
-            if (appliedCount === 0) {
-              publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-            }
-            appliedCount = p.tilesDone;
-            farLightApplyAtRef.current = now;
-            waveApplying = true;
+          // 가까운 타일부터 오므로 12타일이 오면 한 번만 먼저 보이고(1~3 km 공백 방지), 나머지는 다 온 뒤 한 번에 만듭니다.
+          if (!waveShown && p.tilesDone >= 12 && p.tilesDone < p.tilesTotal) {
+            publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
+            waveShown = true;
             const pWave = perfBegin(`원거리불빛:점진반영(${p.tilesDone}/${p.tilesTotal})`);
             void applyFarBuildingLights(cLat, cLng, { skipSynthetic: true }).then(() => {
               if (ctl.signal.aborted || !buildingFieldRef.current) return;
               applyEye();
               requestRender(3);
             }).finally(() => {
-              waveApplying = false;
               perfEnd(pWave);
             });
           }
@@ -603,7 +587,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         await ensureNightLightsForLocation(cLat, cLng).catch(() => null);
       }
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
-      const built = await applyFarBuildingLights(cLat, cLng);
+      const tallCount = farTilesRef.current.size;
+      let built = await applyFarBuildingLights(cLat, cLng);
+      // 만드는 동안 온 초고층 타일은 여기서 한 번 더 넣습니다(불러오는 중에는 skyScene3DState 가 따로 만들지 않음).
+      if (farTilesRef.current.size !== tallCount && !ctl.signal.aborted) built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (farLightAbortRef.current === ctl) farLightLoadingRef.current = false;
