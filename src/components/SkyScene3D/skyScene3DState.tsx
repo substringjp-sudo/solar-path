@@ -597,6 +597,11 @@ export function useSky3D0(c: C0) {
     }
   }, []);
 
+  // 선택 대상 변경/해제 시 정지 상태 GL 루프를 깨워 celestialLabels('pick')를 즉시 동기화
+  useEffect(() => {
+    requestRender(2);
+  }, [pickedTarget, requestRender]);
+
   /**
    * **줌 진행도를 바꾸는 유일한 길.** 손짓 이동·놓기·끊김·착륙 애니메이션·구 손짓이 모두
    * 여기로 옵니다(예전에는 네 군데에 식이 복사돼 서로 달랐습니다). 축척·고도는

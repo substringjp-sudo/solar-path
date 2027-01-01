@@ -368,10 +368,18 @@ struct ChunkBuffers {
     double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (len < 1e-6) return;
     nx /= len; ny /= len; nz /= len;
+    double yMin = std::min(ay, std::min(by, cyP));
+    double rise = std::max(ay, std::max(by, cyP)) - yMin;
+    bool isSloped = rise > 0.15;
+    double wcZ = isSloped ? -1.0 : 0.0;
+    double wcW = isSloped ? -std::max(1.0, std::round(rise * 10.0)) : 0.0;
+    double va = isSloped ? (ay - yMin) : -1.0;
+    double vb = isSloped ? (by - yMin) : -1.0;
+    double vc = isSloped ? (cyP - yMin) : -1.0;
     if (ny < 0.0) {
-      pushTri(ax, ay, az, cxP, cyP, czP, bx, by, bz, -nx, -ny, -nz, gx, gz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      pushTri(ax, ay, az, cxP, cyP, czP, bx, by, bz, -nx, -ny, -nz, gx, gz, 0.0, vc, 0.0, vb, 0.0, va, wcZ, wcW, styleId);
     } else {
-      pushTri(ax, ay, az, bx, by, bz, cxP, cyP, czP, nx, ny, nz, gx, gz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      pushTri(ax, ay, az, bx, by, bz, cxP, cyP, czP, nx, ny, nz, gx, gz, 0.0, va, 0.0, vb, 0.0, vc, wcZ, wcW, styleId);
     }
   }
 };
@@ -866,15 +874,21 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
             double eLen = std::hypot(ex, ez);
             if (eLen < 0.3) continue;
             double nx = ez / eLen, nz = -ex / eLen;
-            out.pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            out.pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            double pw = -std::max(1.0, std::round(eLen * 10.0));
+            double ph = -std::max(1.0, std::round(paraH * 10.0));
+            out.pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, 0, 0, 0, paraH, eLen, paraH, pw, ph, styleId);
+            out.pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, 0, 0, eLen, paraH, eLen, 0, pw, ph, styleId);
             if (nearRoof && flatStar) {
               const auto& ai = pIn[i];
               const auto& bi = pIn[j];
-              out.pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-              out.pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-              out.pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-              out.pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              double capThick = std::max(0.25, std::hypot(ai.x - a.x, ai.z - a.z));
+              double capD = -std::max(1.0, std::round(capThick * 10.0));
+              out.pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, 0, 0, eLen, capThick, eLen, 0, pw, capD, styleId);
+              out.pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, 0, 0, 0, capThick, eLen, capThick, pw, capD, styleId);
+              double inLen = std::max(0.3, std::hypot(bi.x - ai.x, bi.z - ai.z));
+              double inW = -std::max(1.0, std::round(inLen * 10.0));
+              out.pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, 0, 0, 0, paraH, inLen, paraH, inW, ph, styleId);
+              out.pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, 0, 0, inLen, paraH, inLen, 0, inW, ph, styleId);
             }
           }
           if (flatStar && areaM2 >= 110.0 && span >= 8.5) {
@@ -893,17 +907,23 @@ inline std::vector<uint8_t> buildMergedBuildingsPacked(
                 { bx + ax * hx + rx * hz, bz + az * hx + rz * hz },
                 { bx - ax * hx + rx * hz, bz - az * hx + rz * hz },
               };
+              double bh = std::max(0.2, y1 - y0);
+              double bhDm = -std::max(1.0, std::round(bh * 10.0));
               for (int k = 0; k < 4; k++) {
                 const auto& pa = pts[k];
                 const auto& pb = pts[(k + 1) % 4];
                 double l = std::hypot(pb.x - pa.x, pb.z - pa.z);
                 if (l < 0.1) continue;
                 double nx = (pb.z - pa.z) / l, nz = -(pb.x - pa.x) / l;
-                out.pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-                out.pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+                double bwDm = -std::max(1.0, std::round(l * 10.0));
+                out.pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, 0, 0, 0, bh, l, bh, bwDm, bhDm, styleId);
+                out.pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, 0, 0, l, bh, l, 0, bwDm, bhDm, styleId);
               }
-              out.pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-              out.pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              double topW = 2.0 * hx, topD = 2.0 * hz;
+              double topWDm = -std::max(1.0, std::round(topW * 10.0));
+              double topDDm = -std::max(1.0, std::round(topD * 10.0));
+              out.pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, 0, 0, topW, topD, topW, 0, topWDm, topDDm, styleId);
+              out.pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, 0, 0, 0, topD, topW, topD, topWDm, topDDm, styleId);
             };
             double rh = bld_detail::jsMod1Abs(std::sin(seedX * 0.419 + seedZ * 0.317) * 43758.5453);
             double hx = std::min(span * 0.20, 5.2);

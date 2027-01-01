@@ -783,10 +783,18 @@ export function buildMergedBuildingGeometry(
     const len = Math.hypot(nx, ny, nz);
     if (len < 1e-6) return;
     nx /= len; ny /= len; nz /= len;
+    const yMin = Math.min(ay, by, cyP);
+    const rise = Math.max(ay, by, cyP) - yMin;
+    const isSloped = rise > 0.15;
+    const wcZ = isSloped ? -1 : 0;
+    const wcW = isSloped ? -Math.max(1, Math.round(rise * 10)) : 0;
+    const va = isSloped ? ay - yMin : -1;
+    const vb = isSloped ? by - yMin : -1;
+    const vc = isSloped ? cyP - yMin : -1;
     if (ny < 0) {
-      pushTri(ax, ay, az, cxP, cyP, czP, bx, by, bz, -nx, -ny, -nz, gx, gz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      pushTri(ax, ay, az, cxP, cyP, czP, bx, by, bz, -nx, -ny, -nz, gx, gz, 0, vc, 0, vb, 0, va, wcZ, wcW, styleId);
     } else {
-      pushTri(ax, ay, az, bx, by, bz, cxP, cyP, czP, nx, ny, nz, gx, gz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+      pushTri(ax, ay, az, bx, by, bz, cxP, cyP, czP, nx, ny, nz, gx, gz, 0, va, 0, vb, 0, vc, wcZ, wcW, styleId);
     }
   };
 
@@ -1194,14 +1202,20 @@ export function buildMergedBuildingGeometry(
           const eLen = Math.hypot(ex, ez);
           if (eLen < 0.3) continue;
           const nx = ez / eLen, nz = -ex / eLen;
-          pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-          pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+          const pw = -Math.max(1, Math.round(eLen * 10));
+          const ph = -Math.max(1, Math.round(paraH * 10));
+          pushTri(a.x, eaveH, a.z, a.x, paraTop, a.z, b.x, paraTop, b.z, nx, 0, nz, cx, cz, 0, 0, 0, paraH, eLen, paraH, pw, ph, styleId);
+          pushTri(a.x, eaveH, a.z, b.x, paraTop, b.z, b.x, eaveH, b.z, nx, 0, nz, cx, cz, 0, 0, eLen, paraH, eLen, 0, pw, ph, styleId);
           if (pIn) {
             const ai = pIn[i], bi = pIn[j];
-            pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            const capThick = Math.max(0.25, Math.hypot(ai.x - a.x, ai.z - a.z));
+            const capD = -Math.max(1, Math.round(capThick * 10));
+            pushTri(a.x, paraTop, a.z, bi.x, paraTop, bi.z, b.x, paraTop, b.z, 0, 1, 0, cx, cz, 0, 0, eLen, capThick, eLen, 0, pw, capD, styleId);
+            pushTri(a.x, paraTop, a.z, ai.x, paraTop, ai.z, bi.x, paraTop, bi.z, 0, 1, 0, cx, cz, 0, 0, 0, capThick, eLen, capThick, pw, capD, styleId);
+            const inLen = Math.max(0.3, Math.hypot(bi.x - ai.x, bi.z - ai.z));
+            const inW = -Math.max(1, Math.round(inLen * 10));
+            pushTri(bi.x, eaveH, bi.z, bi.x, paraTop, bi.z, ai.x, paraTop, ai.z, -nx, 0, -nz, cx, cz, 0, 0, 0, paraH, inLen, paraH, inW, ph, styleId);
+            pushTri(bi.x, eaveH, bi.z, ai.x, paraTop, ai.z, ai.x, eaveH, ai.z, -nx, 0, -nz, cx, cz, 0, 0, inLen, paraH, inLen, 0, inW, ph, styleId);
           }
         }
         if (flatStar && areaM2 >= 110 && span >= 8.5) {
@@ -1219,16 +1233,22 @@ export function buildMergedBuildingGeometry(
               { x: bx + ax * hx + rx * hz, z: bz + az * hx + rz * hz },
               { x: bx - ax * hx + rx * hz, z: bz - az * hx + rz * hz },
             ];
+            const bh = Math.max(0.2, y1 - y0);
+            const bhDm = -Math.max(1, Math.round(bh * 10));
             for (let i = 0; i < 4; i++) {
               const pa = pts[i], pb = pts[(i + 1) % 4];
               const l = Math.hypot(pb.x - pa.x, pb.z - pa.z);
               if (l < 0.1) continue;
               const nx = (pb.z - pa.z) / l, nz = -(pb.x - pa.x) / l;
-              pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-              pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+              const bwDm = -Math.max(1, Math.round(l * 10));
+              pushTri(pa.x, y0, pa.z, pa.x, y1, pa.z, pb.x, y1, pb.z, nx, 0, nz, cx, cz, 0, 0, 0, bh, l, bh, bwDm, bhDm, styleId);
+              pushTri(pa.x, y0, pa.z, pb.x, y1, pb.z, pb.x, y0, pb.z, nx, 0, nz, cx, cz, 0, 0, l, bh, l, 0, bwDm, bhDm, styleId);
             }
-            pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
-            pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
+            const topW = 2 * hx, topD = 2 * hz;
+            const topWDm = -Math.max(1, Math.round(topW * 10));
+            const topDDm = -Math.max(1, Math.round(topD * 10));
+            pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, 0, 0, topW, topD, topW, 0, topWDm, topDDm, styleId);
+            pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, 0, 0, 0, topD, topW, topD, topWDm, topDDm, styleId);
           };
           const rh = Math.abs(Math.sin(seedX * 0.419 + seedZ * 0.317) * 43758.5453) % 1;
           const hx = Math.min(span * 0.20, 5.2);
