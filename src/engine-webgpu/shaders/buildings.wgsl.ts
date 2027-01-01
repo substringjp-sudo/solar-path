@@ -136,8 +136,63 @@ fn sampleBuildingSunShadow(
   return 1.0 - occ * distFade * sunHighFade;
 }
 
-fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, distM: f32, isRoof: bool, isPontoon: bool) -> vec3<f32> {
-  if (isRoof || isPontoon || distM > 2200.0 || wallCoord.z < 0.5 || wallCoord.w < 0.5) {
+fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, worldXZ: vec2<f32>, distM: f32, isRoof: bool, isPontoon: bool) -> vec3<f32> {
+  // WGSL uniform control flow 보장: 편미분은 분기 밖에서 미리 계산
+  let dp1 = dpdx(worldXZ);
+  let dp2 = dpdy(worldXZ);
+  let duv1 = dpdx(wallCoord.xy);
+  let duv2 = dpdy(wallCoord.xy);
+
+  if (isPontoon || distM > 1600.0) {
+    return N;
+  }
+  let bevelFade = 1.0 - smoothstep(950.0, 1600.0, distM);
+
+  // 1) 옥상·지붕 상판(파라펫 상판 · 옥탑/기계실 상판 · 경사지붕): 음수 wallCoord.zw 인코딩 사용
+  if (isRoof) {
+    if (wallCoord.z > -0.5 || wallCoord.w > -0.5) {
+      return N;
+    }
+    // 경사지붕(처마→용마루): wallCoord.z == -1, wallCoord.y = 처마 기준 높이(m), -wallCoord.w*0.1 = 경사 높이(m)
+    if (N.y < 0.98 && wallCoord.z > -1.5) {
+      let rise = max(0.3, -wallCoord.w * 0.1);
+      let h = clamp(wallCoord.y, 0.0, rise);
+      let bw = min(rise * 0.28, clamp(0.18 + distM * 0.00045, 0.18, 0.45));
+      let eaveB = 1.0 - smoothstep(0.0, bw, h);
+      let ridgeB = 1.0 - smoothstep(0.0, bw, max(0.0, rise - h));
+      let nXZLen = length(N.xz);
+      if (nXZLen < 1e-4) {
+        return N;
+      }
+      let nXZ = N.xz / nXZLen;
+      let tilt = vec3<f32>(nXZ.x * eaveB * 0.36, ridgeB * 0.42, nXZ.y * eaveB * 0.36) * bevelFade;
+      return normalize(N + tilt);
+    }
+    // 수평 옥탑·기계실 상판 및 파라펫 상판: 로컬 사각형(0..boxW, 0..boxD)의 4변 가장자리 라운딩
+    let boxW = max(0.25, -wallCoord.z * 0.1);
+    let boxD = max(0.25, -wallCoord.w * 0.1);
+    let xy = clamp(wallCoord.xy, vec2<f32>(0.0), vec2<f32>(boxW, boxD));
+    let bw = min(max(0.08, min(boxW, boxD) * 0.32), clamp(0.18 + distM * 0.00045, 0.18, 0.45));
+    let eX = (1.0 - smoothstep(0.0, bw, max(0.0, boxW - xy.x))) - (1.0 - smoothstep(0.0, bw, xy.x));
+    let eY = (1.0 - smoothstep(0.0, bw, max(0.0, boxD - xy.y))) - (1.0 - smoothstep(0.0, bw, xy.y));
+    let det = duv1.x * duv2.y - duv1.y * duv2.x;
+    if (abs(det) < 1e-6 || (abs(eX) < 1e-4 && abs(eY) < 1e-4)) {
+      return N;
+    }
+    let rawU = (dp1 * duv2.y - dp2 * duv1.y) / det;
+    let rawV = (dp2 * duv1.x - dp1 * duv2.x) / det;
+    let uLen = length(rawU);
+    let vLen = length(rawV);
+    if (uLen < 1e-5 || vLen < 1e-5) {
+      return N;
+    }
+    let outDir = (rawU / uLen) * eX + (rawV / vLen) * eY;
+    return normalize(N + vec3<f32>(outDir.x, 0.0, outDir.y) * 0.44 * bevelFade);
+  }
+
+  // 2) 일반 외벽(양수 wallCoord.zw) 및 옥상 난간·옥탑 벽면(음수 wallCoord.zw)
+  let isRooftopWall = (wallCoord.z <= -0.5 && wallCoord.w <= -0.5);
+  if (!isRooftopWall && (wallCoord.z < 0.5 || wallCoord.w < 0.5)) {
     return N;
   }
   let nLen = length(N.xz);
@@ -147,15 +202,14 @@ fn wgBevelNormal(N: vec3<f32>, wallCoord: vec4<f32>, distM: f32, isRoof: bool, i
   let nXZ = N.xz / nLen;
   let tXZ = vec2<f32>(-nXZ.y, nXZ.x);
   let xy = max(wallCoord.xy, vec2<f32>(0.0));
-  let wallW = max(3.2, wallCoord.z * 3.2);
-  let wallH = max(3.2, wallCoord.w * 3.2);
-  let bevelCap = max(0.28, min(wallW, wallH) * 0.28);
-  let bevelW = min(bevelCap, clamp(0.65 + distM * 0.0022, 0.65, 1.85));
-  let bevelFade = 1.0 - smoothstep(1200.0, 2200.0, distM);
+  let wallW = select(max(3.2, wallCoord.z * 3.2), max(0.3, -wallCoord.z * 0.1), isRooftopWall);
+  let wallH = select(max(3.2, wallCoord.w * 3.2), max(0.3, -wallCoord.w * 0.1), isRooftopWall);
+  let bevelCap = select(max(0.16, min(wallW, wallH) * 0.22), max(0.10, min(wallW, wallH) * 0.28), isRooftopWall);
+  let bevelW = min(bevelCap, select(clamp(0.22 + distM * 0.00055, 0.22, 0.62), clamp(0.18 + distM * 0.00045, 0.18, 0.48), isRooftopWall));
   let sideL = 1.0 - smoothstep(0.0, bevelW, xy.x);
   let sideR = 1.0 - smoothstep(0.0, bevelW, max(0.0, wallW - xy.x));
-  let topB  = 1.0 - smoothstep(0.0, bevelW * 1.30, max(0.0, wallH - xy.y));
-  return normalize(N + vec3<f32>(tXZ.x * (sideR - sideL) * 0.85, topB * 0.95, tXZ.y * (sideR - sideL) * 0.85) * bevelFade);
+  let topB  = 1.0 - smoothstep(0.0, bevelW * 1.25, max(0.0, wallH - xy.y));
+  return normalize(N + vec3<f32>(tXZ.x * (sideR - sideL) * 0.44, topB * 0.50, tXZ.y * (sideR - sideL) * 0.44) * bevelFade);
 }
 
 fn wgSampleBldH(p: vec2<f32>, bldMeta: vec4<f32>) -> f32 {
@@ -937,7 +991,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
 
   // Bruneton 직사 태양광 + 천공 반구 조도 + 지붕/외벽 AO 그라데이션 + 상부 한색/하부 난색 바운스 (WebGL 정합)
   let localH = max(in.worldPos.y - in.baseElevM + earthCurvatureDrop(in.worldPos.xz), 0.0);
-  let nLit = wgBevelNormal(N, in.wallCoord, distM, isRoof, isPontoon);
+  let nLit = wgBevelNormal(N, in.wallCoord, in.worldPos.xz, distM, isRoof, isPontoon);
   let sunUpGate = smoothstep(${SUN_UP[0].toFixed(2)}, ${SUN_UP[1].toFixed(2)}, sunDir.y);
   let ndotl = max(dot(nLit, sunDir), 0.0) * revealDarken;
   var terrainShadow: f32 = 1.0;
