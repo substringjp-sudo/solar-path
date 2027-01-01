@@ -554,6 +554,17 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     wseed = has & water
     surf = np.full((H, W), np.nan, np.float32)
     d_idx = ndimage.distance_transform_edt(~wseed, return_distances=False, return_indices=True)
+    for _ in range(3 if trust is not None else 0):
+        # 맡은 물 칸들이 잰 높이보다 1 m 넘게 높은 줄기는 이 물의 수위가 아님(강어귀 가장자리에서 끝나는 옆 개울이 어귀 전체로 번지던 것)
+        cell = np.flatnonzero(water & trust)
+        own = (d_idx[0] * W + d_idx[1]).ravel()[cell]
+        cnt = np.bincount(own, minlength=H * W)
+        mean = np.bincount(own, weights=g.h.ravel()[cell], minlength=H * W) / np.maximum(cnt, 1)
+        wrong = (wseed & (cnt.reshape(H, W) > 0)) & (seed > mean.reshape(H, W) + TRUST_MAX_RAISE)
+        if not wrong.any():
+            break
+        wseed &= ~wrong
+        d_idx = ndimage.distance_transform_edt(~wseed, return_distances=False, return_indices=True)
     fed = np.zeros(nc + 1, bool)
     fed[np.unique(comp[wseed])] = True
     m = water & fed[comp]
