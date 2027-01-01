@@ -1565,7 +1565,7 @@ def run_build(
                 "bbox": [round(v, 5) for v in bbox],
                 "minZoom": LOD2_ZOOM,
                 "maxZoom": LOD2_ZOOM,
-                "version": "v1",
+                "version": f"v{BAKE_VERSION}",
                 "priority": priority,
             },
         )
@@ -1586,7 +1586,7 @@ def run_build(
                 "bbox": [round(v, 5) for v in bbox],
                 "minZoom": LOD3_ZOOM,
                 "maxZoom": LOD3_ZOOM,
-                "version": "v1",
+                "version": f"v{BAKE_VERSION}",
                 "priority": priority,
             },
         )
