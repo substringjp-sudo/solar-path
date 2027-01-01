@@ -114,7 +114,8 @@ type DetentGate = null | 'ground300' | 'sat200';
 export interface AltitudeEdgeRailProps {
   language: Language;
   eyeH: number;
-  onChangeEyeH: (nextM: number) => void;
+  /** final=false 는 끄는 중(3D 만 바로 반영) */
+  onChangeEyeH: (nextM: number, final: boolean) => void;
   viewStage: ViewStage;
   satAltKm?: number;
   globeDistKm?: number;
@@ -130,7 +131,8 @@ interface RailCallbackState {
   viewStage: ViewStage;
   eyeH: number;
   stateT: number;
-  onChangeEyeH: (nextM: number) => void;
+  /** final=false 는 끄는 중(3D 만 바로 반영) */
+  onChangeEyeH: (nextM: number, final: boolean) => void;
   onEnterSpace?: () => void;
   onEnterSpaceFromSatellite?: () => void;
   onLandToGround?: () => void;
@@ -285,7 +287,7 @@ function applyAltitudeTarget(
       st.lastTransitionMs = now;
       cb.onLandToGround?.();
     }
-    cb.onChangeEyeH(tToGroundEye(t));
+    cb.onChangeEyeH(tToGroundEye(t), isFinal);
     return gated;
   }
 

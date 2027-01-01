@@ -18,8 +18,10 @@ import {
   buildRegionalBlockSpecAtZoom,
   latLonToBlockKm,
   loadRegionalTerrainMesh,
+  demoteQueuedDemTiles,
   prefetchAdjacentDemTiles,
   regionalExagForLonDelta,
+  tiltedLonDelta,
   type RegionalBlockSpec,
 } from '../../utils/terrain/regionalReliefMesh';
 import { prefetchZoomNeighborBlocks } from '../../utils/terrain/satTileCache';
@@ -70,6 +72,8 @@ export interface BridgeCameraState {
 const CAMERA_FOV_DEG = 46;
 const CAMERA_FOV_WIDE_DEG = 62; // 비행기 시점(기울기 ≥ ~70°)에서 세로 화각을 넓혀 하늘 · 지평선을 더 담는다
 const CROSSFADE_MS = 240;
+/** 블록이 올라온 뒤 이만큼 조용해야 앞뒤 확대 단계를 미리 받는다 */
+const ZOOM_PREFETCH_IDLE_MS = 600;
 const _northAxis = new THREE.Vector3(0, 0, -1);
 const _localUp = new THREE.Vector3();
 const _localEast = new THREE.Vector3();
@@ -126,7 +130,8 @@ export class SatelliteBridgeScene {
   private cloudMat: THREE.ShaderMaterial;
   private cloudMesh: THREE.Mesh;
 
-  private pendingBlockKey: string | null = null;
+  private pendingBlock: RegionalBlockSpec | null = null;
+  private zoomPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private loadSeq = 0;
   private lastPanDirX = 0;
   private lastPanDirY = 0;
@@ -369,18 +374,25 @@ export class SatelliteBridgeScene {
 
     const cur = this.activeBlock();
     if (cur && this.pan.prefetchDue(Date.now())) { const d = this.pan.dir(); this.stitcher.prefetchRing(cur, d.x, d.y); prefetchAdjacentDemTiles(cur); }
-    const zoomLonDelta = lonDelta * Math.sqrt(Math.max(0.3, Math.cos(this.camState.tiltDeg * D2R)));
+    const zoomLonDelta = tiltedLonDelta(lonDelta, this.camState.tiltDeg);
     const next = buildRegionalBlockSpec(targetLat, targetLon, zoomLonDelta, cur?.zoom);
     if (cur) {
       const pos = latLonToBlockKm(cur, targetLat, targetLon);
       if (cur.zoom === next.zoom && pos.u > 0.28 && pos.u < 0.72 && pos.v > 0.28 && pos.v < 0.72) { this.ensureBaseForView(); return; }
       if (cur.key === next.key) { this.ensureBaseForView(); return; }
     }
-    if (this.loading) return;
+    if (this.loading) {
+      // 받는 중인 블록이 아직 쓸모 있으면 기다리고, 시점이 그 밖으로 나갔으면 버리고 지금 볼 블록부터 받는다.
+      const p = this.pendingBlock;
+      const at = p ? latLonToBlockKm(p, targetLat, targetLon) : null;
+      if (!cur || !p || !at || (Math.abs(p.zoom - next.zoom) <= 1 && at.u > 0.15 && at.u < 0.85 && at.v > 0.15 && at.v < 0.85)) return;
+      this.loading = false; demoteQueuedDemTiles();
+    }
     if (this.fadeStartMs > 0) { this.scheduleRetry(); return; }
 
     const isFirstLoad = !cur;
-    this.loading = true; this.pendingBlockKey = next.key;
+    this.loading = true; this.pendingBlock = next;
+    const seq = ++this.loadSeq, wanted = () => !this.disposed && this.loadSeq === seq;
     const vertExag = 1.0;
     const targetIdx = isFirstLoad ? this.activeSlotIdx : 1 - this.activeSlotIdx;
     const targetSlot = this.slots[targetIdx];
@@ -395,25 +407,39 @@ export class SatelliteBridgeScene {
     }
 
     const prevCenter = cur ? { lat: cur.centerLat, lon: cur.centerLon } : null;
-    const meshPromise = isFirstLoad
-      ? loadMeshProgressive(next, vertExag, (m) => { if (!this.disposed && targetSlot.block?.key === next.key) { applyMeshToTerrainSlot(targetSlot, m); this.requestRender(); } })
-      : loadRegionalTerrainMesh(next, { vertExag });
+    const meshPromise = loadMeshProgressive(next, vertExag, (m) => {
+      if (!this.disposed && targetSlot.block?.key === next.key) { applyMeshToTerrainSlot(targetSlot, m); this.requestRender(); }
+    }, () => wanted() || (!this.disposed && targetSlot.block?.key === next.key));
     void Promise.all([
       meshPromise,
-      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot, { waitMs: isFirstLoad ? 1200 : 3200, onLateTile: () => this.requestRender() }),
+      this.stitcher.stitchToSlot(this.renderer, targetSlot, next, () => !this.disposed, this.baseSlot, { onLateTile: () => this.requestRender() }),
     ]).then(([demMesh]) => {
       fullDone = true;
-      if (this.disposed) return;
-      this.loading = false; this.pendingBlockKey = null;
+      if (!wanted()) return;
+      this.loading = false; this.pendingBlock = null;
       applyMeshToTerrainSlot(targetSlot, demMesh);
       this.promoteSlot(targetIdx, next, !isFirstLoad);
-      prefetchAdjacentDemTiles(next);
-      prefetchZoomNeighborBlocks(next, this.camState.lat, this.camState.lon);
       if (prevCenter) { this.lastPanDirX = (next.centerLon - prevCenter.lon) * Math.cos(next.centerLat * D2R); this.lastPanDirY = -(next.centerLat - prevCenter.lat); }
-      this.stitcher.prefetchRing(next, this.lastPanDirX, this.lastPanDirY);
-      this.stitcher.prefetchZoomNeighbors(this.camState.lat, this.camState.lon, next.zoom);
+      // 첫 블록(오르는 중)에는 옆 타일보다 도착해서 볼 확대 단계가 먼저 — 둘레는 멎은 뒤에 받는다.
+      if (!isFirstLoad) { prefetchAdjacentDemTiles(next); this.stitcher.prefetchRing(next, this.lastPanDirX, this.lastPanDirY); }
+      this.scheduleZoomPrefetch();
       this.ensureBlockForView(this.camState.lat, this.camState.lon, this.camState.lonDelta);
-    }).catch(() => { fullDone = true; this.loading = false; this.pendingBlockKey = null; });
+    }).catch(() => { fullDone = true; if (wanted()) { this.loading = false; this.pendingBlock = null; } });
+  }
+
+  /** 앞뒤 확대 단계 미리 받기는 움직임이 멎은 뒤에만 — 이동 중에는 다음 지역이 먼저다. */
+  private scheduleZoomPrefetch(): void {
+    if (this.zoomPrefetchTimer !== null) clearTimeout(this.zoomPrefetchTimer);
+    this.zoomPrefetchTimer = setTimeout(() => {
+      this.zoomPrefetchTimer = null;
+      const b = this.activeBlock();
+      if (this.disposed || !b) return;
+      if (this.loading || this.baseLoading) { this.scheduleZoomPrefetch(); return; }
+      prefetchZoomNeighborBlocks(b, this.camState.lat, this.camState.lon);
+      this.stitcher.prefetchZoomNeighbors(this.camState.lat, this.camState.lon, b.zoom);
+      prefetchAdjacentDemTiles(b);
+      this.stitcher.prefetchRing(b, this.lastPanDirX, this.lastPanDirY);
+    }, ZOOM_PREFETCH_IDLE_MS);
   }
 
   /** 기반 블록(미세보다 줌 −2)을 보장한다. 미세 블록이 있어야 위치를 맞출 수 있으므로 그 뒤에 시작. */
@@ -635,6 +661,7 @@ export class SatelliteBridgeScene {
     this.disposed = true; this.loadSeq++;
     if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
     if (this.retryTimer !== null) { clearTimeout(this.retryTimer); this.retryTimer = null; }
+    if (this.zoomPrefetchTimer !== null) { clearTimeout(this.zoomPrefetchTimer); this.zoomPrefetchTimer = null; }
     this.skyMesh.geometry.dispose(); this.skyMat.dispose();
     this.outerEarthMesh.geometry.dispose(); this.outerEarthMat.dispose(); this.globalMaskTex.dispose();
     for (const s of this.allSlots()) { s.geo.dispose(); s.mat.dispose(); s.satTarget.dispose(); s.lightTarget.dispose(); s.elevTex.dispose(); s.hiTex.dispose(); }
