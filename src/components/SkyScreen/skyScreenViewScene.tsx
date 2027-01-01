@@ -96,13 +96,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
               ? {
                   moveLabel: L3(k.language, '이동하기', 'Move here', 'ここへ移動'),
                   detailLabel: L3(k.language, '상세보기', 'Details', '詳細'),
-                  onMove: () => {
-                    const pt = targetPointOf(picked);
-                    if (pt) {
-                      k.setPickedDetailOpen(false);
-                      k.glide.start({ latitude: pt.latitude, longitude: pt.longitude });
-                    }
-                  },
+                  onMove: () => k.goToTarget(picked),
                   onDetail: () => k.setPickedDetailOpen(true),
                   onClear: () => {
                     pendingSceneTargetRef.current = null;

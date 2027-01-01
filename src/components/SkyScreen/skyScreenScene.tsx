@@ -9,6 +9,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { perfLog, watchJsStall } from '../../utils/perf/perfTrace';
 import { distanceM } from '../../utils/terrain/geoMove';
+import type { PickedTarget } from '../../utils/terrain/demPick';
+import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import type { MoveMode } from '../../utils/navigation/joystickMotion';
 import { type FarStatus } from './SandboxPanel';
 import { makeScene, nextSceneId, pendingTargetFromScene, targetFromPicked, type SavedScene } from '../../utils/scene/savedScenes';
@@ -48,6 +50,20 @@ export function useSkyScene(c: C3) {
       setSpot(p);
     },
   });
+  /** 선택한 지형·건물로 부드럽게 이동. 건물일 때 현재 눈 높이가 건물 높이보다 낮으면 옥상 +6m 위로 자동 상향 */
+  const goToTarget = (target: PickedTarget) => {
+    const pt = targetPointOf(target);
+    if (!pt) return;
+    if (target.kind === 'building' && target.building && Number.isFinite(target.building.heightM)) {
+      const minSafeEyeH = Math.ceil(Math.max(0, target.building.heightM) + 6);
+      if (!Number.isFinite(eyeH) || eyeH < minSafeEyeH) {
+        userChangedEyeRef.current = true;
+        setEyeH(minSafeEyeH);
+      }
+    }
+    setPickedDetailOpen(false);
+    glide.start({ latitude: pt.latitude, longitude: pt.longitude });
+  };
   const flyStashRef = useRef<number | null>(null);
   const changeMoveMode = (m: MoveMode) => {
     perfAction(`카메라:이동방식 ${moveMode}→${m}`);
@@ -120,6 +136,6 @@ export function useSkyScene(c: C3) {
   };
   // ── 샌드박스 촬영 미리보기 스튜디오 (사진 노출 · 천체 장노출 · 타임랩스 미리보기 → 카메라 전달) ──
 
-  return { isDevPanelOpen, setDevPanelOpen, alignedViewRef, alignedBodyRef, farStatus, setFarStatus, setSpot, glide, flyStashRef, changeMoveMode, savedScenes, sampleScenesSeeded, seenHints, markHintSeen, restoreSampleScenes, sceneSheetOpen, setSceneSheetOpen, pendingSceneTargetRef, scenePollRef, stopScenePoll, readScene, aimSensing, setAimSensing, aimSensors, aimTimerRef, aimHere };
+  return { isDevPanelOpen, setDevPanelOpen, alignedViewRef, alignedBodyRef, farStatus, setFarStatus, setSpot, glide, goToTarget, flyStashRef, changeMoveMode, savedScenes, sampleScenesSeeded, seenHints, markHintSeen, restoreSampleScenes, sceneSheetOpen, setSceneSheetOpen, pendingSceneTargetRef, scenePollRef, stopScenePoll, readScene, aimSensing, setAimSensing, aimSensors, aimTimerRef, aimHere };
 }
 export type C4 = C3 & ReturnType<typeof useSkyScene>;
