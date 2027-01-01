@@ -247,8 +247,8 @@ export function buildWaterPontoonMesh(
     if (Math.abs(area) < 4) continue;
     const baseCCW = subdivideFootprintXZ(area >= 0 ? cleaned : cleaned.reverse(), EDGE_SUBDIV_M);
 
-    // 건물 규모에 비례한 부유 콘크리트 판 여유폭 (3.0 ~ 5.0 m)
-    const marginM = Math.max(3.0, Math.min(5.0, 2.8 + rad * 0.06));
+    // 건물 규모에 비례한 부유 콘크리트 판 여유폭(~ 5.0 m). 몇 m 짜리 창고에 마당만 한 판이 붙지 않게 반지름의 0.6 배까지만
+    const marginM = Math.max(1.0, Math.min(5.0, 2.8 + rad * 0.06, rad * 0.6));
     let outerRing = offsetPolygonCCW(baseCCW, marginM);
     let innerRing = offsetPolygonCCW(baseCCW, Math.max(0.8, marginM - CURB_WIDTH_M));
     let hullRing = offsetPolygonCCW(baseCCW, Math.max(0.6, marginM - HULL_INSET_M));
