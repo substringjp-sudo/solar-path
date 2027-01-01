@@ -93,52 +93,62 @@ function sampleLocalRidge(
 
   const nearFlatGround = distM <= FAR_PICK_M && el0 < -0.15;
 
-  const traceSide = (dir: -1 | 1): PickedRidgePoint[] => {
-    const pts: PickedRidgePoint[] = [];
-    let prevEl = el0;
-    for (let k = 1; k <= halfSteps; k++) {
-      const t = k / halfSteps;
-      const az = ((az0 + dir * t * spanDeg) % 360 + 360) % 360;
-      let bestEl = -Infinity;
-      let bestE = 0;
-      let bestS = 0;
-      let bestH = 0;
-      if (nearFlatGround) {
-        const [e, s] = groundXZ(az, distM);
+  const sampleAtAz = (az: number, t: number): PickedRidgePoint | null => {
+    let bestEl = -Infinity;
+    let bestE = 0;
+    let bestS = 0;
+    let bestH = 0;
+    if (nearFlatGround) {
+      const [e, s] = groundXZ(az, distM);
+      const h = sample(e, s);
+      if (h != null) {
+        bestEl = (Math.atan2(h - eyeM - curvatureDropM(distM), distM) * 180) / Math.PI;
+        bestE = e;
+        bestS = s;
+        bestH = h;
+      }
+    } else {
+      for (let ri = 0; ri <= rSamples; ri++) {
+        const d = minR + ((maxR - minR) * ri) / rSamples;
+        const [e, s] = groundXZ(az, d);
         const h = sample(e, s);
-        if (h != null) {
-          bestEl = (Math.atan2(h - eyeM - curvatureDropM(distM), distM) * 180) / Math.PI;
+        if (h == null) continue;
+        const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
+        if (el > bestEl) {
+          bestEl = el;
           bestE = e;
           bestS = s;
           bestH = h;
         }
-      } else {
-        for (let ri = 0; ri <= rSamples; ri++) {
-          const d = minR + ((maxR - minR) * ri) / rSamples;
-          const [e, s] = groundXZ(az, d);
-          const h = sample(e, s);
-          if (h == null) continue;
-          const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
-          if (el > bestEl) {
-            bestEl = el;
-            bestE = e;
-            bestS = s;
-            bestH = h;
-          }
-        }
       }
-      if (!Number.isFinite(bestEl)) break;
+    }
+    if (!Number.isFinite(bestEl)) return null;
+    return { azDeg: az, elDeg: bestEl, t, eastM: bestE, southM: bestS, elevM: bestH };
+  };
+
+  // 산 능선 추적 모드에서는 가운데 점(t=0)도 좌우와 같은 국부 최고 앙각으로 맞춰 V자 함몰을 방지
+  const fallbackCenter: PickedRidgePoint = { azDeg: az0, elDeg: el0, t: 0, eastM: east0, southM: south0, elevM: elev0 };
+  const center = nearFlatGround ? fallbackCenter : (sampleAtAz(az0, 0) ?? fallbackCenter);
+
+  const traceSide = (dir: -1 | 1): PickedRidgePoint[] => {
+    const pts: PickedRidgePoint[] = [];
+    let prevEl = center.elDeg;
+    for (let k = 1; k <= halfSteps; k++) {
+      const t = k / halfSteps;
+      const az = ((az0 + dir * t * spanDeg) % 360 + 360) % 360;
+      const pt = sampleAtAz(az, t);
+      if (!pt) break;
       // 인접 방위에서 급격히 다른 산/계곡으로 튀면 추적을 멈춰 자연스럽게 페이드 종료
-      if (Math.abs(bestEl - prevEl) > 2.8) break;
-      prevEl = bestEl;
-      pts.push({ azDeg: az, elDeg: bestEl, t, eastM: bestE, southM: bestS, elevM: bestH });
+      if (Math.abs(pt.elDeg - prevEl) > 2.8) break;
+      prevEl = pt.elDeg;
+      pts.push(pt);
     }
     return pts;
   };
 
   const left = traceSide(-1).reverse();
   const right = traceSide(1);
-  return [...left, { azDeg: az0, elDeg: el0, t: 0, eastM: east0, southM: south0, elevM: elev0 }, ...right];
+  return [...left, center, ...right];
 }
 
 function buildingTarget(a: PickArgs, idx: BuildingPickIndex, hit: BuildingHit): PickedTarget {
