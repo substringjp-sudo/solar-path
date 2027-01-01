@@ -97,9 +97,17 @@ export class RoadMeshLoader {
   private heights: Float32Array | null = null;
   private aprons: BuildingApronInput | null = null;
   private load = 0;
+  private ahead: { key: string; job: Promise<RoadScene> } | null = null;
   private bake = 0;
 
   constructor(private readonly mvt: BridgeMvtLoader, private readonly emit: (mesh: RoadMesh | null) => void) {}
+
+  /** 옮겨 갈 자리의 도로를 미리 받습니다 — 자리를 바꾸는 순간 도로가 비는 시간을 줄임. 실패해도 update 가 다시 받습니다. */
+  async prepare(lat: number, lon: number): Promise<void> {
+    const job = loadRoadScene(lat, lon, this.mvt);
+    this.ahead = { key: `${lat},${lon}`, job };
+    await job.catch(() => undefined);
+  }
 
   /** @param heights 이 자리를 원점으로 푼 노면 줄(`BuildingCover.roads` 로 다듬은 결과). 없으면 땅에 붙여 놓습니다. */
   update(lat: number, lon: number, heights?: Float32Array | null, aprons?: BuildingApronInput | null): void {
@@ -112,7 +120,9 @@ export class RoadMeshLoader {
     if (!moved && !this.scene) return;   // 받는 중 — 끝나면 지금 높이·마당으로 만듦
     if (moved) { this.scene = null; this.bake++; this.emit(null); }   // 옛 자리 메시는 원점이 달라 어긋남
     const id = ++this.load, take = (s: RoadScene) => { if (id === this.load) { this.scene = s; void this.rebuild(); } };
-    void loadRoadScene(lat, lon, this.mvt, take).then((s) => { if (!this.scene?.far) take(s); }).catch(() => { if (id === this.load) this.key = ''; });
+    const ahead = this.ahead?.key === key ? this.ahead.job.catch(() => loadRoadScene(lat, lon, this.mvt, take)) : null;
+    this.ahead = null;
+    void (ahead ?? loadRoadScene(lat, lon, this.mvt, take)).then((s) => { if (!this.scene?.far) take(s); }).catch(() => { if (id === this.load) this.key = ''; });
   }
 
   private async rebuild(): Promise<void> {
@@ -127,6 +137,7 @@ export class RoadMeshLoader {
     this.load++; this.bake++;
     this.scene = null;
     this.aprons = null;
+    this.ahead = null;
     this.key = '';
   }
 }

@@ -486,7 +486,7 @@ function CardsRepro({ W }: { W: number }) {
 export default function App() {
   const W = Q.w ?? 400, H = Q.h ?? 300;
   // 시선·시각·해 위치를 페이지를 다시 열지 않고 바꿉니다 — 볼륨 대기 표(SwiftShader 60~70초)를 한 번만 만들려고.
-  //   window.__set({ view:{az,el,fov}, t:'ISO', sunAlt, sunAz, wx:[...], lat, lon, elevM })   (위치를 바꾸면 DEM 을 새로 받습니다)
+  //   window.__set({ view:{az,el,fov}, t:'ISO', sunAlt, sunAz, wx:[...], lat, lon, elevM, eyeH })   (위치를 바꾸면 DEM 을 새로 받습니다)
   const [dyn, setDyn] = React.useState<any>({});
   React.useEffect(() => { (globalThis as any).__set = (o: any) => setDyn((d: any) => ({ ...d, ...o })); }, []);
   const view = dyn.view ?? Q.view;
@@ -567,7 +567,7 @@ export default function App() {
         telephotoX={Q.tele ?? 1}
         exposureScale={Q.expScale ?? 1}
         showLensInfo={!!Q.lens}
-        eyeHeightM={Q.eyeH}
+        eyeHeightM={dyn.eyeH ?? Q.eyeH}
         pickEnabled={!!Q.pick}
         onPickTarget={(t: any) => { (globalThis as any).__picked = t; setPicked(t); }}
         pickedTarget={picked}
@@ -609,7 +609,7 @@ export default function App() {
       <View style={{ backgroundColor: '#3a4a6a', padding: 12 }}>
         <SandboxPanel
           language="ko"
-          eyeHeightM={Q.eyeH ?? 1.6}
+          eyeHeightM={dyn.eyeH ?? Q.eyeH ?? 1.6}
           onEyeHeight={() => {}}
           mode={driveMode}
           onMode={setDriveMode}

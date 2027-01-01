@@ -25,6 +25,7 @@ import { fetchNearbyBuildings, BUILDING_RADIUS_M, readyBuildings } from '../../u
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
 import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
 import { RoadMeshLoader } from '../../utils/buildings/roadMesh';
+import { URBAN_RELOAD_M } from '../../utils/buildings/roadSurfaceMesh';
 import { buildNearGround } from '../../utils/buildings/nearGround';
 import { nearDetailOn, natureOn } from '../../engine/scene/terrainLook';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
@@ -357,9 +358,12 @@ export function useSky3D4(c: C4) {
     const maskLng = Number(bldLng.toFixed(3));
     const key = `${bldLat.toFixed(3)},${bldLng.toFixed(3)}`;
     if (urbanLoadedKeyRef.current === key) return;
+    let nearbyMove = false;
     if (urbanCenterRef.current) {
       const uOff = localOffsetM({ latitude: urbanCenterRef.current.lat, longitude: urbanCenterRef.current.lng }, maskLat, maskLng);
-      if (Math.hypot(uOff.eastM, uOff.northM) < 1500) return;
+      const moved = Math.hypot(uOff.eastM, uOff.northM);
+      if (moved < URBAN_RELOAD_M) return;
+      nearbyMove = moved < 2500;
     }
 
     const scheduleUrbanRetry = () => {
@@ -401,6 +405,11 @@ export function useSky3D4(c: C4) {
           if (natureOn() && !mask.nature) {
             const mvtLc = mask.landcover ? { data: mask.landcover, size: mask.size, halfM: mask.halfM } : null;
             mask.nature = (await loadNatureAtlas(maskLat, maskLng, mvtLc, controller.signal)) ?? undefined;
+            if (controller.signal.aborted || !terrainFieldRef.current) return;
+          }
+          // 걸어서 옮긴 것이면 옛 도로를 보여 주는 동안 새 도로를 받아 둠
+          if (bldCoverRef.current && roadsRef.current && nearbyMove) {
+            await roadsRef.current.prepare(maskLat, maskLng);
             if (controller.signal.aborted || !terrainFieldRef.current) return;
           }
           urbanApronsRef.current = apronInputFromUrbanMask(mask);

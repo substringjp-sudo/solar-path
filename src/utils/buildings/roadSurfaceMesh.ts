@@ -30,6 +30,8 @@ const CUT_M = 0.2;
 const SOLVE_REACH_M = 1100;
 /** 가까운 고리의 바깥 끝 */
 export const ROAD_NEAR_M = 1060;
+/** 도시 지도 · 도로를 다시 받는 이동 거리(m, 두 엔진 공통). 눈 앞 360 m 는 늘 차선이 있는 가까운 도로가 되게 ROAD_NEAR_M 보다 짧아야 함 */
+export const URBAN_RELOAD_M = ROAD_NEAR_M - 360;
 /** 노면 줄 요청 기록(packRoads 앞에 붙임): [자리 채움, 깎는 깊이, 거리, 보도 폭] */
 export const ROAD_SOLVE_HEADER: readonly number[] = [0, CUT_M, SOLVE_REACH_M, 3.5];
 /** 보도 높이(m)와, 멀어지며 낮아지는 구간 */

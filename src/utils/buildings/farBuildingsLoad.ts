@@ -1082,15 +1082,16 @@ export function unpackFarLightBundle(
   }
 }
 
-export function farLightDiskCacheKey(lat: number, lon: number): string {
-  return `farlights_v18_${lat.toFixed(3)}_${lon.toFixed(3)}`;
+export function farLightDiskCacheKey(lat: number, lon: number, high: boolean): string {
+  return `farlights_v19_${lat.toFixed(3)}_${lon.toFixed(3)}${high ? '_h' : ''}`;
 }
 
 export async function readFarLightDiskCache(
   lat: number,
   lon: number,
+  high: boolean,
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
-  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon));
+  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon, high));
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1103,6 +1104,7 @@ export async function readFarLightDiskCache(
 export async function writeFarLightDiskCache(
   lat: number,
   lon: number,
+  high: boolean,
   lights: FarBuildingLightData | null,
   lamps: Float32Array | null,
   prepackedRaw?: Uint8Array,
@@ -1111,7 +1113,7 @@ export async function writeFarLightDiskCache(
   try {
     const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon), gz);
+    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon, high), gz);
   } catch {
     // ignore cache write errors
   }
