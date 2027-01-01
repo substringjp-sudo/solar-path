@@ -107,6 +107,16 @@ function decodeTerrariumAt(rgba: Uint8Array, size: number, tx: number, ty: numbe
   return rgba[idx] * 256 + rgba[idx + 1] + rgba[idx + 2] / 256 - 32768;
 }
 
+/** 관측자가 선 땅의 높이. 다듬은 땅(알파 160)이면 바다보다 낮아도 그대로, 바다이거나 아직 모르면 0 m 아래로 내려가지 않음(물속에 서지 않게). */
+export function observerGroundM(patch: WebGpuDemPatchData | null, eastM: number, southM: number): number | null {
+  const h = sampleWebGpuDemElevM(patch, eastM, southM);
+  if (!patch || h == null || !Number.isFinite(h)) return null;
+  if (h >= 0) return h;
+  const at = (obs: number, d: number) => Math.max(0, Math.min(patch.size - 1, Math.floor(((obs + d / patch.tileSpanM) / patch.blockTiles) * patch.size)));
+  const a = patch.rgba[(at(patch.observerV, southM) * patch.size + at(patch.observerU, eastM)) * 4 + 3];
+  return a > 128 && a < 200 ? h : 0;
+}
+
 /**
  * Terrarium RGBA8 버퍼에서 지상 좌표(eastM, southM)의 고도(m)를 수동 쌍선형 보간으로 읽습니다.
  */

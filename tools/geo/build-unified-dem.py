@@ -369,6 +369,8 @@ def main() -> int:
             "maxZoom": args.max_zoom,
             "version": version,
             "priority": args.priority,
+            # 앱의 땅 다듬기가 맨땅에서 "건물 높이 지우기"를 건너뛰게(geoTileRouter.ts isBareDemTile, 줌 13 타일 기준)
+            **({"bare": True, "notBare": sorted([x, y] for (tz, x, y) in all_tiles if tz == z and [x, y] not in bare)} if bare and z == 13 else {}),
         },
     )
 

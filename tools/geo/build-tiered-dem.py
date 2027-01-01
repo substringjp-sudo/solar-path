@@ -211,7 +211,9 @@ def main() -> int:
     bbox = unified.tile_range_bbox(Z, x0, y0, x0 + nx - 1, y0 + ny - 1)
     write(a.out / f"{a.name}_dem_v{a.rev}.pmtiles", tiles, bbox, 11, 13,
           {"name": f"{a.name}-dem", "format": "png", "encoding": "terrarium", "attribution": fine_dem.CREDIT, "bareZoom": Z, "bareTiles": bare},
-          {"id": f"{a.name}-dem", "kind": "dem", "version": f"v{a.rev}", "priority": a.priority})
+          {"id": f"{a.name}-dem", "kind": "dem", "version": f"v{a.rev}", "priority": a.priority,
+           # 앱의 땅 다듬기가 맨땅에서 "건물 높이 지우기"를 건너뛰게(geoTileRouter.ts isBareDemTile)
+           "bare": bool(bare), "notBare": [[x0 + i, y0 + j] for j in range(ny) for i in range(nx) if [x0 + i, y0 + j] not in bare]})
 
     ft = far_tiles(src, (w + e) / 2, (s + n) / 2)
     xs, ys = [k[1] for k in ft], [k[2] for k in ft]

@@ -136,6 +136,22 @@ fn sampleDemElevM(groundXZ: vec2<f32>) -> f32 {
   return mix(hNear, hFar, blend);
 }
 
+// 건물이 서는 높이. 땅 다듬기가 땅(알파 160)으로 표시한 칸은 잰 높이 그대로(도쿄 고토는 바다보다 2 m 낮음),
+// 바다 칸이거나 아직 모르는 칸은 부두 · 매립지가 물에 잠기지 않게 0.6 m 까지 올림.
+fn sampleBldBaseElevM(groundXZ: vec2<f32>) -> f32 {
+  let h = sampleDemElevM(groundXZ);
+  if (h >= 0.6 || world.nearDem.w < 0.5) {
+    return max(h, 0.6);
+  }
+  let dims = vec2<i32>(textureDimensions(nearDemTex, 0));
+  let uv = (world.nearDem.xy + groundXZ / max(world.nearDem.z, 1.0)) / world.nearDem.w;
+  if (any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+    return 0.6;
+  }
+  let a = textureLoad(nearDemTex, vec2<i32>(floor(uv * vec2<f32>(dims))), 0).a;
+  return select(0.6, h, a > 0.5 && a < 0.7);
+}
+
 fn sampleSeaMask(groundXZ: vec2<f32>) -> f32 {
   if (world.render.x < 0.5 || world.farDem.w < 0.5) {
     return 1.0;

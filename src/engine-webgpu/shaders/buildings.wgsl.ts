@@ -285,8 +285,7 @@ fn vsBaked(in: BakedVsIn) -> BuildingVsOut {
 fn vsMain(in: BuildingVsIn) -> BuildingVsOut { return buildingVertex(in); }
 
 fn buildingVertex(in: BuildingVsIn) -> BuildingVsOut {
-  // 해안·부두 매립지 DEM 오차로 해수면(0 m) 아래에 잠기지 않도록 최소 0.6 m 확보
-  let baseElevM = max(sampleDemElevM(in.groundPos), 0.6);
+  let baseElevM = sampleBldBaseElevM(in.groundPos);
   let worldXZ = vec2<f32>(in.position.x, in.position.z);
   let curv = earthCurvatureDrop(worldXZ);
   let worldPos = vec3<f32>(in.position.x, baseElevM + in.position.y - curv, in.position.z);

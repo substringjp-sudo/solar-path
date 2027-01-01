@@ -947,7 +947,7 @@ fn sampleWaterBuildingRefl(
     if (bldH <= 2.0) {
       continue;
     }
-    let bldBase = max(sampleDemElevM(p), 0.6);
+    let bldBase = sampleBldBaseElevM(p);
     let rayY = waterElevM + t * tanR;
     if (rayY >= bldBase - 1.5 && rayY <= bldBase + bldH) {
       let localH = clamp(rayY - bldBase, 0.0, bldH);

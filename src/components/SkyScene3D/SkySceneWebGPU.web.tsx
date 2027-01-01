@@ -21,7 +21,7 @@ import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
-import { loadWebGpuDemBundle, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
+import { loadWebGpuDemBundle, observerGroundM, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import { computeEarthCamera, pickEarthLatLon } from '../../engine-webgpu/WebGpuEarthViews.web';
@@ -275,10 +275,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const southM = -off.northM;
     eyeOffsetRef.current = { eastM, southM };
     const { near, far } = demBundleRef.current;
-    const sampled = sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
-    if (sampled != null && Number.isFinite(sampled)) {
-      groundElevRef.current = Math.max(0, sampled);
-    }
+    const ground = observerGroundM(near, eastM, southM) ?? observerGroundM(far, eastM, southM);
+    if (ground != null) groundElevRef.current = ground;
   }, []);
   const wx = extractWeatherSnapshot(interpolatedWeather, latDeg, groundElevRef.current, eyeHeightM);
   const climateCacheRef = useRef<{ key: string; value: SurfaceClimate } | null>(null);
@@ -989,10 +987,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
         const { eastM: ex, southM: ez } = eyeOffsetRef.current;
-        const sampled = sampleWebGpuDemElevM(near, ex, ez) ?? sampleWebGpuDemElevM(far, ex, ez);
-        if (sampled != null && Number.isFinite(sampled)) {
-          groundElevRef.current = Math.max(0, sampled);
-        }
+        const ground = observerGroundM(near, ex, ez) ?? observerGroundM(far, ex, ez);
+        if (ground != null) groundElevRef.current = ground;
         setDemReady(Boolean(near || far));
         wakeFullRate(1500);
 
@@ -1158,8 +1154,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         engineRef.current.setDemPatches(near, far);
         latestSolidRoads = shaped.solidRoads ?? null;
         roads.update(latDeg, lonDeg, latestSolidRoads, latestAprons);
-        const ground = sampleWebGpuDemElevM(near, eyeOffsetRef.current.eastM, eyeOffsetRef.current.southM);
-        if (ground != null && Number.isFinite(ground)) groundElevRef.current = Math.max(0, ground);
+        const ground = observerGroundM(near, eyeOffsetRef.current.eastM, eyeOffsetRef.current.southM);
+        if (ground != null) groundElevRef.current = ground;
       })
       .catch((err) => console.warn('[SkySceneWebGPU] 땅 다듬기 실패:', err));
 

@@ -24,6 +24,7 @@ import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch } from '../../../modules/native-bake';
+import { isBareDemTile } from '../geo/geoTileRouter';
 import { packRoads, type RoadLine } from './roadGrade';
 import { ROAD_SOLVE_HEADER } from '../buildings/roadSurfaceMesh';
 import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
@@ -64,7 +65,24 @@ export interface BuildingCover {
 }
 
 /** 격자가 놓인 자리 — DemPatch 와 WebGPU 의 고도 묶음이 함께 가진 값. */
-export interface DemGrid { blockTiles: number; tileSpanM: number; observerU: number; observerV: number }
+export interface DemGrid { blockTiles: number; tileSpanM: number; observerU: number; observerV: number; zoom?: number; originTileX?: number; originTileY?: number }
+
+/** "건물 높이 지우기"에 쓸 건물 덮개 — 맨땅 자료인 타일 자리는 비움(지울 건물 높이가 없어, 걸면 진짜 언덕과 골을 깎음). */
+export function coverOutsideBareTiles(grid: DemGrid, cover: BuildingCover, bare: readonly boolean[]): Uint8Array {
+  if (!bare.some(Boolean)) return cover.data;
+  if (bare.every(Boolean)) return new Uint8Array(cover.data.length);
+  const out = cover.data.slice(), s = cover.size, b = grid.blockTiles, m = (2 * cover.halfM) / s;
+  const tile = (k: number, obs: number) => Math.floor(((k + 0.5) * m - cover.halfM) / grid.tileSpanM + obs);
+  for (let j = 0; j < s; j++) {
+    const ty = tile(j, grid.observerV);
+    if (ty < 0 || ty >= b) continue;
+    for (let i = 0; i < s; i++) {
+      const tx = tile(i, grid.observerU);
+      if (tx >= 0 && tx < b && bare[ty * b + tx]) out[j * s + i] = 0;
+    }
+  }
+  return out;
+}
 
 /** 발자국 둘레에서 바닥 높이를 재는 고리 폭(m). */
 export const FOOTPRINT_RING_M = 10;
@@ -514,9 +532,12 @@ export async function shapeTerrainRgba(
 ): Promise<{ rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array } | null> {
   const n = DEM_TILE_SIZE_PX * grid.blockTiles;
   const roads = cover.roads?.length ? packRoads(cover.roads, ROAD_SOLVE_HEADER) : null;
+  const { zoom, originTileX: ox, originTileY: oy, blockTiles: b } = grid;
+  const bare = zoom === undefined || ox === undefined || oy === undefined ? []
+    : await Promise.all(Array.from({ length: b * b }, (_, i) => isBareDemTile(zoom, ox + (i % b), oy + Math.floor(i / b)).catch(() => false)));
   const res = await nativeFlattenDemPatch({
     rgba, n, tileSpanM: grid.tileSpanM, observerU: grid.observerU, observerV: grid.observerV,
-    coverSize: cover.size, coverHalfM: cover.halfM, coverData: cover.data,
+    coverSize: cover.size, coverHalfM: cover.halfM, coverData: coverOutsideBareTiles(grid, cover, bare),
     water: cover.water,
     footprints: cover.footprints,
     pave: cover.pave,
