@@ -65,7 +65,7 @@ export function SkySceneLayer({ k }: { k: C9 }) {
           }
           toyboxMode={expertMode && !ascended && !isCameraOverlayActive ? toyboxMode : null}
           pickEnabled={expertMode && !isCameraOverlayActive}
-          onPickTarget={(t) => { pendingSceneTargetRef.current = null; setPicked(t); }}
+          onPickTarget={(t) => { pendingSceneTargetRef.current = null; k.setPickedDetailOpen(false); setPicked(t); }}
           onContextMenuPick={Platform.OS === 'web' && !isCameraOverlayActive ? (info) => setWebContextMenu(info) : undefined}
           pickedTarget={picked}
           previewTarget={Platform.OS === 'web' && !isCameraOverlayActive && !ascended ? (k.webContextMenu?.target ?? null) : null}
