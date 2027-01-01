@@ -51,6 +51,7 @@ BANK_SLOPE = 0.5       # 물가 비탈(1:2)
 BANK_FREE_M = 0.4      # 물가 땅은 수면보다 이만큼 위에서 시작
 # 땅을 그대로 잰 칸(g.trust, 예: 5 m 표고)에서 쓰는 값. 나무 · 건물이 섞이지 않아 이웃 최솟값 · 긴 고르기 · 비탈 깎기가 필요 없습니다.
 TRUST_MAX_CUT = {"river": 4.0, "canal": 3.0, "stream": 3.0, "drain": 2.0, "ditch": 2.0}
+TRUST_MAX_RAISE = 1.0   # 땅을 그대로 잰 칸에서 수면이 잰 높이보다 높아질 수 있는 한계
 TRUST_SMOOTH_M = 60.0
 TRUST_BANK_SLOPE = 1.0 # 물길이 낮아진 만큼만, 물가에서 1:1 로 줄어들게
 KEEP_M = 0.5           # 화소 하나라도 이만큼 바뀐 타일만 담음
@@ -581,6 +582,8 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
         surf = np.where(np.isfinite(lv) & (lake > 0), lv, surf)
     line_cell = has & ~water
     surf[line_cell] = seed[line_cell]
+    if trust is not None:       # 잰 수면보다 높으면 물길 방향 · 이음이 틀린 것(방향이 거꾸로 그려진 운하가 상류 높이로 솟던 자리)
+        surf = np.where(trust & np.isfinite(surf), np.minimum(surf, g.h + TRUST_MAX_RAISE), surf).astype(np.float32)
     wet = np.isfinite(surf)
     if not wet.any():
         print("[river] 이 구역에 깎을 수계가 없어 건너뜁니다.", flush=True)
