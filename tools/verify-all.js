@@ -45,6 +45,7 @@ const STEPS = [
   { name: 'coast', ...node('tools/audit/verify-coast.js') },
   { name: 'dem-ring', ...node('tools/audit/verify-dem-ring.js') },
   { name: 'bare-terrain', ...node('tools/audit/verify-bare-terrain.js') },
+  { name: 'pontoon', ...node('tools/audit/verify-pontoon.js') },
   { name: 'view-cells', ...node('tools/audit/verify-view-cells.js') },
   { name: 'standard-lens', ...node('tools/audit/verify-standard-lens.js') },
   { name: 'altitude-stage', ...node('tools/audit/verify-altitude-stage.js') },

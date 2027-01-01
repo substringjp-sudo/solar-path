@@ -7,7 +7,7 @@
  *   `TERRAIN_LIT_OUT` 에서 `bldDist.b = 0.4`(비수면)로 기록되어 판 아래 물 반사를 깔끔하게 차단합니다.
  */
 import type { BuildingPickIndex } from './buildingPick';
-import { triangulatePolygonXZ } from './buildingTiles';
+import { subdivideFootprintXZ, triangulatePolygonXZ } from './buildingTiles';
 import { DECK_STYLE, type DeckMesh } from './bridgeDecks';
 import type { UrbanMaskResult } from './mvtTiles';
 
@@ -33,6 +33,11 @@ const DECK_BOT_Y = 0.24;
 const HULL_BOT_Y = -6.5;
 /** 상판 외곽 대비 하부 선체 안쪽 들여쓰기(m, 오버행 입체감). */
 const HULL_INSET_M = 0.28;
+/** 둘레를 물 지도와 견주는 간격(m) */
+const SHORE_STEP_M = 3;
+/** 면을 나누는 간격(m). 깊이를 거리의 로그로 눌러 꼭짓점에서만 재므로, 큰 삼각형은 가운데 깊이가 틀려 뒤의 건물을 가림(눈높이마다 다름) */
+const EDGE_SUBDIV_M = 18;
+const FACE_SUBDIV_M = 26;
 
 function signedAreaXZ(pts: readonly PtXZ[]): number {
   let a = 0;
@@ -151,8 +156,34 @@ function sampleWaterMask(mask: UrbanMaskResult, ux: number, uz: number): boolean
   return false;
 }
 
+/** 발자국 둘레가 통째로 물 위인가. 한쪽이라도 땅에 닿으면 안벽 · 호안에 선 건물이라 떠 있지 않음(여유 5 % 는 물 지도의 칸 어림). */
+export function footprintAfloat(ring: ArrayLike<number>, s0: number, s1: number, mask: UrbanMaskResult, offsetDx = 0, offsetDz = 0): boolean {
+  let wet = 0, total = 0;
+  for (let j = s0; j < s1; j++) {
+    const k = j + 1 < s1 ? j + 1 : s0;
+    const x0 = ring[2 * j], z0 = ring[2 * j + 1], ex = ring[2 * k] - x0, ez = ring[2 * k + 1] - z0;
+    const n = Math.max(1, Math.ceil(Math.hypot(ex, ez) / SHORE_STEP_M));
+    for (let i = 0; i < n; i++) if (sampleWaterMask(mask, x0 + (ex * i) / n - offsetDx, z0 + (ez * i) / n - offsetDz)) wet++;
+    total += n;
+    if (total - wet > 3 && total > 2 * wet) return false;   // 뭍의 건물은 일찍 끝냄
+  }
+  return total > 0 && wet >= 0.95 * total;
+}
+
+/** 변이 maxM 보다 길면 가운데에서 가름. 가름이 변 길이에만 달려 이웃 삼각형과 어긋나지 않음 */
+function splitTri(a: PtXZ, b: PtXZ, c: PtXZ, maxM: number, emit: (a: PtXZ, b: PtXZ, c: PtXZ) => void): void {
+  const ab = Math.hypot(a.x - b.x, a.z - b.z), bc = Math.hypot(b.x - c.x, b.z - c.z), ca = Math.hypot(c.x - a.x, c.z - a.z);
+  const m = Math.max(ab, bc, ca);
+  if (m <= maxM) { emit(a, b, c); return; }
+  if (ab < m && bc === m) { splitTri(b, c, a, maxM, emit); return; }
+  if (ab < m) { splitTri(c, a, b, maxM, emit); return; }
+  const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+  splitTri(a, mid, c, maxM, emit);
+  splitTri(mid, b, c, maxM, emit);
+}
+
 /**
- * 수면 위에 걸친 건물(`pick` + `mask.waterHi`/`mask.water`)마다 2단 부유 콘크리트 폰툰 메시를 생성합니다.
+ * 수면 위에 떠 있는 건물(`pick` + `mask.waterHi`/`mask.water`)마다 2단 부유 콘크리트 폰툰 메시를 생성합니다.
  * - `offsetDx = bldEyeX - urbanEyeX`, `offsetDz = bldEyeZ - urbanEyeZ` (건물 좌표 → 도시 마스크 좌표 변환용).
  */
 export function buildWaterPontoonMesh(
@@ -204,29 +235,7 @@ export function buildWaterPontoonMesh(
     const cx = pick.cx[i];
     const cz = pick.cz[i];
 
-    // 수면 겹침 판정: 중심점 또는 발자국 둘레(꼭짓점 + 변 중점) 중 28% 이상이 수면 위인 건물
-    const centerWet = sampleWaterMask(mask, cx - offsetDx, cz - offsetDz);
-    let isWaterBuilding = centerWet;
-    if (!isWaterBuilding) {
-      let wetHits = 0;
-      let totalSamples = 0;
-      const step = nRaw > 24 ? Math.ceil(nRaw / 24) : 1;
-      for (let j = s0; j < s1; j += step) {
-        const jn = j + 1 < s1 ? j + 1 : s0;
-        const x0 = pick.ring[2 * j];
-        const z0 = pick.ring[2 * j + 1];
-        const x1 = pick.ring[2 * jn];
-        const z1 = pick.ring[2 * jn + 1];
-        if (sampleWaterMask(mask, x0 - offsetDx, z0 - offsetDz)) wetHits++;
-        totalSamples++;
-        if (sampleWaterMask(mask, (x0 + x1) * 0.5 - offsetDx, (z0 + z1) * 0.5 - offsetDz)) wetHits++;
-        totalSamples++;
-      }
-      if (totalSamples > 0 && wetHits / totalSamples >= 0.28) {
-        isWaterBuilding = true;
-      }
-    }
-    if (!isWaterBuilding) continue;
+    if (!footprintAfloat(pick.ring, s0, s1, mask, offsetDx, offsetDz)) continue;
 
     const rawRing: PtXZ[] = new Array(nRaw);
     for (let j = 0; j < nRaw; j++) {
@@ -236,7 +245,7 @@ export function buildWaterPontoonMesh(
     if (cleaned.length < 3) continue;
     const area = signedAreaXZ(cleaned);
     if (Math.abs(area) < 4) continue;
-    const baseCCW = area >= 0 ? cleaned : cleaned.reverse();
+    const baseCCW = subdivideFootprintXZ(area >= 0 ? cleaned : cleaned.reverse(), EDGE_SUBDIV_M);
 
     // 건물 규모에 비례한 부유 콘크리트 판 여유폭 (3.0 ~ 5.0 m)
     const marginM = Math.max(3.0, Math.min(5.0, 2.8 + rad * 0.06));
@@ -262,15 +271,15 @@ export function buildWaterPontoonMesh(
       const b = innerRing[innerTris[t + 1]];
       const c = innerRing[innerTris[t + 2]];
       // CCW(+x, +z)에서 +Y 법선은 (a, c, b) 와인딩 (`buildingTiles.ts` 와 동일)
-      pushTri(
-        a.x, DECK_TOP_Y, a.z,
-        c.x, DECK_TOP_Y, c.z,
-        b.x, DECK_TOP_Y, b.z,
+      splitTri(a, c, b, FACE_SUBDIV_M, (p, q, r) => pushTri(
+        p.x, DECK_TOP_Y, p.z,
+        q.x, DECK_TOP_Y, q.z,
+        r.x, DECK_TOP_Y, r.z,
         0, 1, 0,
         cx, cz,
         0.0, DECK_TOP_Y, DECK_TOP_Y, DECK_TOP_Y,
         PONTOON_DECK_CODE,
-      );
+      ));
     }
 
     // 2) 외곽 테두리 연석(코핑 림: innerRing -> outerRing) + 상판 외측면 + 오버행 소피트 + 하부 폰툰 선체 스커트

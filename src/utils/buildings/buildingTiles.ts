@@ -273,7 +273,7 @@ export function triangulatePolygonXZ(pts: { x: number; z: number }[]): number[] 
 }
 
 /** 긴 외벽 변을 일정 간격으로 나눠 투영 반경(ringRadius) 곡률 왜곡을 줄입니다. */
-function subdivideFootprintXZ(pts: { x: number; z: number }[], maxSegM = WALL_SUBDIV_M): { x: number; z: number }[] {
+export function subdivideFootprintXZ(pts: { x: number; z: number }[], maxSegM = WALL_SUBDIV_M): { x: number; z: number }[] {
   const out: { x: number; z: number }[] = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];

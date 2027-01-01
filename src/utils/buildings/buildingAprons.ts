@@ -204,7 +204,7 @@ export function* buildBuildingApronMesh(input: BuildingApronInput, w: RoadMeshWr
     const dist = Math.hypot(cx, cz);
     if (dist > maxR) continue;
 
-    // 수면 위 건물은 3D 부유 폰툰(`waterPontoons.ts`)이 떠받치므로 지면 드레이프 마당을 건너뜁니다.
+    // 물에 걸친 건물에는 땅 마당을 깔지 않습니다(물 위로 판이 번짐). 통째로 물 위면 폰툰(`waterPontoons.ts`)이 받칩니다.
     if (hasWater) {
       if (isWaterAt(input, cx, cz)) continue;
       let wetHits = 0;
