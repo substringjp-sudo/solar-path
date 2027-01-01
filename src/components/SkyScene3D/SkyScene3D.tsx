@@ -79,6 +79,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
     onContextMenuPick,
     pickedTarget = null,
     previewTarget = null,
+    pickQuickActions = null,
   },
   ref
 ) => {
@@ -172,6 +173,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
           height={outlineH}
           cam={outlineCam}
           tone="selected"
+          quickActions={pickQuickActions && !c6.eyeMovingRef.current ? { ...pickQuickActions, topInset, bottomInset } : null}
         />
       )}
       {previewTarget && zoomProgressState <= P_FOV_END + 0.05 && (

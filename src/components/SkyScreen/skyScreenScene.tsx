@@ -71,9 +71,8 @@ export function useSkyScene(c: C3) {
   useEffect(() => {
     if (picked) {
       if (!seenHints?.sandboxPick) markHintSeen('sandboxPick');
-      if (!seenHints?.alignBody) setPickedDetailOpen(true);
     }
-  }, [picked, seenHints?.sandboxPick, seenHints?.alignBody, markHintSeen]);
+  }, [picked, seenHints?.sandboxPick, markHintSeen]);
   useEffect(() => {
     if (ascended && !seenHints?.spaceZoom) {
       markHintSeen('spaceZoom');

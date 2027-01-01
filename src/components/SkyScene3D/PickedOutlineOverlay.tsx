@@ -5,8 +5,9 @@
  * - 산/지형: 선택한 지점 주변 능선 샘플(`ridgePts`)을 따라 파란 띠를 그리되 멀어질수록 투명하게 페이드아웃
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { Info, Navigation } from '../ui/icons';
 import { curvatureDropM } from '../../utils/earth';
 import type { PickedTarget } from '../../utils/terrain/demPick';
 
@@ -27,6 +28,15 @@ export interface PickedOutlineCam {
   eyeShiftS?: number;
 }
 
+export interface PickedQuickActions {
+  onMove: () => void;
+  onDetail: () => void;
+  moveLabel: string;
+  detailLabel: string;
+  topInset?: number;
+  bottomInset?: number;
+}
+
 interface Props {
   picked: PickedTarget | null;
   width: number;
@@ -34,6 +44,8 @@ interface Props {
   cam: PickedOutlineCam;
   /** selected: 파란 선택 테두리, preview: 우클릭 초록 프리뷰(테두리 + 바닥 파동 + 수직 점선) */
   tone?: 'selected' | 'preview';
+  /** 선택 객체 근처에 띄울 빠른 액션 팝업(이동하기 / 상세보기) */
+  quickActions?: PickedQuickActions | null;
 }
 
 interface ScreenPt {
@@ -247,9 +259,10 @@ function buildGroundRipplePaths(
   return rings;
 }
 
-export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam, tone = 'selected' }) => {
+export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width, height, cam, tone = 'selected', quickActions = null }) => {
   const isPreview = tone === 'preview';
   const [ripplePhase, setRipplePhase] = useState(0);
+  const [dismissedTarget, setDismissedTarget] = useState<PickedTarget | null>(null);
 
   // 우클릭 프리뷰일 때만 바닥 파동 애니메이션 실행
   useEffect(() => {
@@ -324,9 +337,30 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
   const glowW = isTerrain ? 7.5 : 6;
   const coreW = isTerrain ? 2.4 : 2.1;
 
+  const quickPos = useMemo(() => {
+    if (!quickActions || dismissedTarget === picked || isPreview || !verticalGuide || width <= 0 || height <= 0) return null;
+    const anchor = verticalGuide.basePt ?? verticalGuide.topPt;
+    if (!anchor) return null;
+    const POP_W = 184;
+    const POP_H = 38;
+    const topMin = (quickActions.topInset ?? 0) + 12;
+    const bottomMax = Math.max(topMin + POP_H, height - (quickActions.bottomInset ?? 0) - POP_H - 12);
+    const rawX = anchor.x - POP_W * 0.5;
+    // 객체 바로 위에 배치하되, 상단 여백이 부족하면 객체 아래로 배치
+    const aboveY = anchor.y - POP_H - 18;
+    const belowY = anchor.y + 18;
+    const rawY = aboveY >= topMin ? aboveY : belowY;
+    return {
+      left: Math.max(12, Math.min(width - POP_W - 12, rawX)),
+      top: Math.max(topMin, Math.min(bottomMax, rawY)),
+      width: POP_W,
+    };
+  }, [quickActions, isPreview, verticalGuide, width, height]);
+
   return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-      <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
+    <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
+      <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+        <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
         {/* 1) 우클릭 프리뷰: 바닥면 3D 파동 */}
         {previewRings.map((ring, idx) => (
           <React.Fragment key={`rp${idx}`}>
@@ -426,8 +460,75 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
             strokeLinecap="round"
           />
         ))}
-      </Svg>
+        </Svg>
+      </View>
+
+      {/* 4) 선택 객체 근처 빠른 액션 팝업 (이동하기 / 상세보기) */}
+      {quickActions && quickPos && (
+        <View
+          style={[
+            popupStyles.wrap,
+            { left: quickPos.left, top: quickPos.top, width: quickPos.width },
+          ]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={popupStyles.btn}
+            onPress={() => { setDismissedTarget(picked); quickActions.onMove(); }}
+          >
+            <Navigation size={13} color="#7DD3FC" />
+            <Text style={popupStyles.btnText} numberOfLines={1}>{quickActions.moveLabel}</Text>
+          </TouchableOpacity>
+          <View style={popupStyles.divider} />
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={popupStyles.btn}
+            onPress={quickActions.onDetail}
+          >
+            <Info size={13} color="#E2E8F0" />
+            <Text style={popupStyles.btnText} numberOfLines={1}>{quickActions.detailLabel}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 });
 PickedOutlineOverlay.displayName = 'PickedOutlineOverlay';
+
+const popupStyles = StyleSheet.create({
+  wrap: {
+    position: 'absolute',
+    height: 38,
+    borderRadius: 19,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.45)',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+    overflow: 'hidden',
+  },
+  btn: {
+    flex: 1,
+    height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+  },
+  btnText: {
+    color: '#F1F5F9',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  divider: {
+    width: 1,
+    height: 18,
+    backgroundColor: 'rgba(148, 163, 184, 0.32)',
+  },
+});
