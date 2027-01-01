@@ -13,6 +13,7 @@ import type { BuildingPickIndex } from '@/utils/buildings/buildingPick';
 import { applyLowRiseHeightInference } from '@/utils/buildings/buildingHeightInfer';
 import { buildMergedBuildingGeometryNative, pushMvtBuilding, type OsmBuildingElement } from '@/utils/buildings/buildingTiles';
 import { BAKED_FROM_M, bakedTileCenter, encodeBakedTile } from '@/utils/buildings/bakedTileCodec';
+import { buriedMask } from '@/utils/buildings/buriedBuildings';
 import { decodeMvtTile } from '@/utils/buildings/mvtTiles';
 import { decodeP3d1Tile, lod2Footprints, suppressOverlappingOsmElements, type PlateauFootprintXZ } from '@/utils/buildings/plateauMeshTiles';
 
@@ -75,7 +76,7 @@ async function main() {
   const probe = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]].map(([a, b]) => ({ lat: 37 + a * 2e-4, lon: 127 + b * 2e-4 }));
   if (!(await buildMergedBuildingGeometryNative([{ type: 'way', id: 1, tags: { building: 'yes', height: '30' }, geometry: probe }], 37, 127, -BAKED_FROM_M))) throw new Error('C++ 빌더가 답하지 않음');
   const out = fs.openSync(outFile, 'w');
-  let covered = 0, clipped = 0, rawVerts = 0, buildings = 0, verts = 0;
+  let covered = 0, buried = 0, clipped = 0, rawVerts = 0, buildings = 0, verts = 0;
   for (const [x, y] of list) {
     const c = bakedTileCenter(Z, x, y), kx = 111320 * Math.cos((c.lat * Math.PI) / 180);
     const own = await read(x, y);
@@ -100,8 +101,14 @@ async function main() {
     });
     applyLowRiseHeightInference(work);
     // 음수 반경 = 모든 건물을 그 거리에서 본 모습으로. 앱이 그 안쪽을 직접 만들므로 이어지는 자리에서 모습이 같음
-    const mesh = mine ? await buildMergedBuildingGeometryNative(work.slice(0, mine), c.lat, c.lon, -BAKED_FROM_M) : null;
-    const hide = mesh ? coveredBy(await fineFootprints(fineFiles, x, y, c), mesh.pick, c, kx) : undefined;
+    const fps = mine ? await fineFootprints(fineFiles, x, y, c) : [];
+    // 다른 건물 속에 파묻힌 건물은 뺌. 바깥 건물만 정밀 건물에 가려 빠질 자리면 안쪽 건물을 남김
+    const shown = new Set(suppressOverlappingOsmElements(work, fps, c.lat, c.lon));
+    const gone = buriedMask(work, c.lat, c.lon, (inner, outer) => shown.has(work[outer]) || !shown.has(work[inner]));
+    const kept = work.slice(0, mine).filter((_, i) => !gone[i]);
+    buried += mine - kept.length;
+    const mesh = kept.length ? await buildMergedBuildingGeometryNative(kept, c.lat, c.lon, -BAKED_FROM_M) : null;
+    const hide = mesh ? coveredBy(fps, mesh.pick, c, kx) : undefined;
     covered += hide?.reduce((s, v) => s + v, 0) ?? 0;
     const r = encodeBakedTile(Z, x, y, mesh, hide), gz = gzipSync(r.raw, { level: 9 });
     clipped += r.clipped; rawVerts += r.rawVerts; buildings += mesh?.buildingCount ?? 0; verts += mesh?.vertexCount ?? 0;
@@ -109,6 +116,6 @@ async function main() {
     fs.writeSync(out, gz);
   }
   fs.closeSync(out);
-  console.log(JSON.stringify({ tiles: list.length, buildings, verts, rawVerts, clipped, covered }));
+  console.log(JSON.stringify({ tiles: list.length, buildings, verts, rawVerts, clipped, covered, buried }));
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

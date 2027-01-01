@@ -24,6 +24,7 @@ import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from 
 import { loadBakedBuildings, type PackedBuildings } from './bakedBuildings';
 import { BAKED_FROM_M } from './bakedTileCodec';
 import { prepareFarVerts } from './farVerts';
+import { dropBuriedElements } from './buriedBuildings';
 import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
 import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
@@ -66,6 +67,8 @@ export interface OsmBuildingElement {
   id?: number;
   tags?: Record<string, string | undefined>;
   geometry?: OsmBuildingPoint[];
+  /** 안뜰 고리. 기하는 메워 그리고, 안에 선 건물을 파묻힌 것으로 보지 않게 할 때만 씀 */
+  holes?: OsmBuildingPoint[][];
 }
 
 export interface BuildingMeshData {
@@ -137,7 +140,7 @@ const DEFAULT_HEIGHT_BY_TYPE: Record<string, number> = {
   stadium: 20,
 };
 
-function parseLengthM(raw: string | undefined): number | null {
+export function parseLengthM(raw: string | undefined): number | null {
   if (!raw) return null;
   const s = raw.trim().toLowerCase().replace(',', '.');
   const m = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*(m|meter|meters|ft|feet|')?$/);
@@ -1529,7 +1532,7 @@ import { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData
 export { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v17_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v18_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1540,7 +1543,7 @@ async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): 
   try {
     const raw = await packBuildingMeshDataAsync(data);
     const gz = (await nativeGzipAsync(raw, true)) ?? (raw.byteLength ? gzipSync(raw) : null);   // 비었으면 워커가 가져간 뒤 실패한 것
-    if (gz) writeAuxBinaryCache(`bldmesh_v17_${key}`, gz);
+    if (gz) writeAuxBinaryCache(`bldmesh_v18_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1602,7 +1605,14 @@ export function pushMvtBuilding(tc: { x: number; y: number; z: number }, extent:
     : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
     : typeof f.props.roof_height === 'string' ? f.props.roof_height
     : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
-  for (const ring of extractOuterRings(f.rings)) {
+  const outers = extractOuterRings(f.rings);
+  let last: OsmBuildingElement | null = null;
+  for (const ring of f.rings) {
+    if (!outers.includes(ring)) {   // 안뜰: 바로 앞 바깥 고리의 것
+      if (last) (last.holes ??= []).push(ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, extent)));
+      continue;
+    }
+    last = null;
     if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
     const { cx, cy } = ringCenterTile(ring);
     if (cx < 0 || cx >= extent || cy < 0 || cy >= extent) continue;
@@ -1615,7 +1625,8 @@ export function pushMvtBuilding(tc: { x: number; y: number; z: number }, extent:
     if (rOrient) tags['roof:orientation'] = rOrient;
     if (rDir) tags['roof:direction'] = rDir;
     if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
-    out.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, extent)) });
+    last = { tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, extent)) };
+    out.push(last);
   }
 }
 
@@ -1688,7 +1699,7 @@ export async function buildNearTiles(tiles: NearTile[], fine: FineTiles | null, 
 async function buildNearElements(
   elements: OsmBuildingElement[], roads: MajorRoadSeg[], feet: PlateauFootprintXZ[], lat: number, lon: number, radiusM: number, stoppedAtDistM?: number,
 ): Promise<BuildingMeshData | null> {
-  const capped = capMobileBuildingElements(suppressOverlappingOsmElements(elements, feet, lat, lon), lat, lon, radiusM, stoppedAtDistM);
+  const capped = capMobileBuildingElements(dropBuriedElements(suppressOverlappingOsmElements(elements, feet, lat, lon), lat, lon), lat, lon, radiusM, stoppedAtDistM);
   const sorted = sortElementsByCell(capped.elements, lat, lon);
   const mesh = (await buildMergedBuildingGeometryNative(sorted, lat, lon, radiusM)) ?? buildMergedBuildingGeometry(sorted, lat, lon, radiusM, roads);
   if (mesh) mesh.detailEndM = capped.detailEndM;
@@ -1826,7 +1837,7 @@ function explicitStyleHint(tags?: Record<string, string | undefined>): number {
   return -1;
 }
 
-function explicitRoofHint(tags?: Record<string, string | undefined>): number {
+export function explicitRoofHint(tags?: Record<string, string | undefined>): number {
   const rs = (tags?.['roof:shape'] ?? '').trim().toLowerCase();
   if (rs === 'flat') return 0;
   if (rs === 'gabled') return 1;

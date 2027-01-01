@@ -29,6 +29,7 @@ struct Val { int kind = 0; std::string_view str{}; double num = 0; };
 
 struct Elem {
   std::vector<LL> ring;
+  std::vector<std::vector<LL>> holes;   // 안뜰. 기하는 메워 그리고, 안에 선 건물을 파묻힌 것으로 보지 않게 할 때만 씀
   double h = 9, minH = 0;          // toFixed(2) 를 거친 값
   bool infer = false;
   std::string cls;                 // 다듬은 소문자 종류. 없거나 yes 면 빈 글자
@@ -257,8 +258,14 @@ inline void pushBuilding(const TileIn& t, double ext, const Val* p, const std::v
     for (const auto& q : r) g.push_back(tileLL(t, q.x, q.y, ext));
   };
   if (rings.size() == 1) { add(rings[0]); return; }
-  bool outer = false;
-  for (const auto& r : rings) if (mvt::ringSignedArea(r) > 0) { add(r); outer = true; }
+  bool outer = false, last = false;   // last = 바로 앞 바깥 고리를 넣었음(안뜰은 그 건물의 것)
+  for (const auto& r : rings) {
+    if (mvt::ringSignedArea(r) > 0) { const size_t n = out.size(); add(r); outer = true; last = out.size() > n; }
+    else if (last) {
+      auto& h = out.back().holes.emplace_back();
+      for (const auto& q : r) h.push_back(tileLL(t, q.x, q.y, ext));
+    }
+  }
   if (!outer) add(rings[0]);
 }
 
@@ -430,6 +437,72 @@ inline void dropOverlapping(std::vector<Elem>& els, const std::vector<Foot>& fee
   }, CancelToken::none());
   size_t w = 0;
   for (size_t i = 0; i < els.size(); i++) if (!drop[i]) { if (w != i) els[w] = std::move(els[i]); w++; }
+  els.resize(w);
+}
+
+/** 다른 건물 속에 완전히 파묻힌 건물을 뺍니다. 규칙 · 이유는 buriedBuildings.ts(JS 짝) */
+inline void dropBuried(std::vector<Elem>& els, double lat, double lon, double kx, double kz) {
+  constexpr double EDGE = 0.1, EDGE_MAX = 1, HIGH = 0.3;
+  struct Body { Foot f; double area = 0; };
+  std::vector<std::vector<Xz>> rings(els.size());
+  std::vector<Body> bodies(els.size());
+  FootGrid grid;
+  auto local = [&](const std::vector<LL>& g, std::vector<Xz>& r) { r.clear(); for (const LL& p : g) r.push_back({ (p.lon - lon) * kx, -(p.lat - lat) * kz }); };
+  for (size_t i = 0; i < els.size(); i++) {
+    auto& r = rings[i];
+    local(els[i].ring, r);
+    Foot f{ 0, 0, 1e300, -1e300, 1e300, -1e300, r.data(), r.size() };
+    double a = 0;
+    for (size_t k = 0, j = r.size() - 1; k < r.size(); j = k++) {
+      const Xz &p = r[k], &q = r[j];
+      f.cx += p.x; f.cz += p.z; a += (q.x - r[0].x) * (p.z - r[0].z) - (p.x - r[0].x) * (q.z - r[0].z);
+      f.x0 = std::min(f.x0, p.x); f.x1 = std::max(f.x1, p.x); f.z0 = std::min(f.z0, p.z); f.z1 = std::max(f.z1, p.z);
+    }
+    f.cx /= (double)r.size(); f.cz /= (double)r.size();
+    bodies[i] = { f, std::fabs(a) / 2 };
+    grid.add(f, (int)i);
+  }
+  auto nearEdge = [](double x, double z, const Foot& f, double tol) {
+    for (size_t i = 0, j = f.n - 1; i < f.n; j = i++) {
+      const Xz &p = f.ring[i], &q = f.ring[j];
+      const double dx = p.x - q.x, dz = p.z - q.z, L2 = dx * dx + dz * dz;
+      const double t = L2 > 0 ? std::max(0.0, std::min(1.0, ((x - q.x) * dx + (z - q.z) * dz) / L2)) : 0;
+      const double ex = q.x + dx * t - x, ez = q.z + dz * t - z;
+      if (ex * ex + ez * ez <= tol * tol) return true;
+    }
+    return false;
+  };
+  auto buriedIn = [&](size_t i, size_t j) {
+    const Foot &a = bodies[i].f, &b = bodies[j].f;
+    const double tol = std::min(EDGE_MAX, EDGE * std::sqrt(bodies[i].area));
+    if (a.x0 < b.x0 - tol || a.x1 > b.x1 + tol || a.z0 < b.z0 - tol || a.z1 > b.z1 + tol) return false;
+    // 지붕 높이가 적힌 뾰족지붕은 처마까지만 가려 줌. 거의 같은 발자국이면 같은 건물
+    const bool twin = bodies[i].area >= bodies[j].area * 0.9;
+    const double roof = els[j].roofHint > 0 ? std::max(0.0, els[j].roofH) : 0, solid = twin ? els[j].h : els[j].h - roof;
+    if (els[i].h > solid + HIGH || els[i].minH < els[j].minH - HIGH) return false;
+    if (inRing(a.cx, a.cz, a.ring, a.n) && !inRing(a.cx, a.cz, b.ring, b.n)) return false;   // ㄱ · ㅁ 자는 중심이 제 몸 밖일 수 있음
+    std::vector<Xz> hole;
+    if (!twin) for (const auto& h : els[j].holes) { local(h, hole); if (!hole.empty() && inRing(a.cx, a.cz, hole.data(), hole.size())) return false; }
+    auto covered = [&](double x, double z) { return inRing(x, z, b.ring, b.n) || nearEdge(x, z, b, tol); };
+    for (size_t k = 0, m = a.n - 1; k < a.n; m = k++) {
+      const Xz &p = a.ring[k], &q = a.ring[m];
+      if (!covered(p.x, p.z) || !covered((p.x + q.x) / 2, (p.z + q.z) / 2)) return false;
+    }
+    for (size_t k = 0; k < b.n; k++) if (inRing(b.ring[k].x, b.ring[k].z, a.ring, a.n) && !nearEdge(b.ring[k].x, b.ring[k].z, a, tol)) return false;
+    return true;
+  };
+  std::vector<uint8_t> gone(els.size(), 0);
+  for (size_t i = 0; i < els.size(); i++) {
+    const auto it = grid.cells.find(FootGrid::key(FootGrid::cell(bodies[i].f.cx), FootGrid::cell(bodies[i].f.cz)));
+    if (it == grid.cells.end()) continue;
+    for (int id : it->second) {
+      const size_t j = (size_t)id;
+      if (j == i || bodies[j].area < bodies[i].area || (bodies[j].area == bodies[i].area && j > i)) continue;   // 늘 더 큰 쪽(같으면 먼저 온 쪽)이 남음
+      if (buriedIn(i, j)) { gone[i] = 1; break; }
+    }
+  }
+  size_t w = 0;
+  for (size_t i = 0; i < els.size(); i++) if (!gone[i]) { if (w != i) els[w] = std::move(els[i]); w++; }
   els.resize(w);
 }
 
@@ -612,6 +685,7 @@ inline std::vector<uint8_t> buildNearBuildings(const uint8_t* in, size_t len) {
   const uint32_t decoded = (uint32_t)els.size();
   inferHeights(els);
   dropOverlapping(els, feet, lat, lon, kx, kz);
+  dropBuried(els, lat, lon, kx, kz);   // 정밀 건물에 빠진 것은 가려 주지 못하므로 그 다음에
 
   double end = radius;
   auto clampEnd = [&](double d) { return std::max(1000.0, std::min(radius, d)); };
