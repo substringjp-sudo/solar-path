@@ -72,16 +72,16 @@ def fit(a: np.ndarray, f: int, rounds: int = 6) -> np.ndarray:
     return np.where(land, np.maximum(out, LAND_MIN), np.minimum(out, 0.0)).astype(np.float32)
 
 
-def read(src: fine_dem.Source, x0: int, y0: int, nx: int, ny: int) -> np.ndarray:
-    """줌 13 타일 범위(짝수로 맞춘 값)의 높이. 자료가 없는 바다는 0."""
+def read(src: fine_dem.Source, x0: int, y0: int, nx: int, ny: int, holes: bool = False) -> np.ndarray:
+    """줌 13 타일 범위(짝수로 맞춘 값)의 높이. 자료가 없는 바다는 0(holes 면 NaN)."""
     assert not (x0 | y0 | nx | ny) & 1
     keys = [(x, y) for y in range(y0 // 2, (y0 + ny) // 2) for x in range(x0 // 2, (x0 + nx) // 2)]
     h = np.zeros((ny * TS, nx * TS), np.float32)
     with ThreadPoolExecutor(16) as pool:
         for (x, y), t in zip(keys, pool.map(lambda k: src.tile(*k), keys)):
             r, c = (y * 2 - y0) * TS, (x * 2 - x0) * TS
-            h[r:r + 512, c:c + 512] = np.nan_to_num(t, nan=0.0)
-    return h
+            h[r:r + 512, c:c + 512] = t
+    return h if holes else np.nan_to_num(h, nan=0.0)
 
 
 class Ground(carve_rivers.Grid):
@@ -92,8 +92,8 @@ class Ground(carve_rivers.Grid):
         w, s, e, n = unified.tile_range_bbox(Z, x0, y0, self.x1, self.y1)
         self.bbox = (w + 1e-6, s + 1e-6, e - 1e-6, n - 1e-6)
         self.px = 40075016.686 * math.cos(math.radians((s + n) / 2)) / (1 << Z) / TS
-        self.h = h
-        self.trust = ~fine_dem.still_water(h)
+        self.trust = ~np.isnan(h)           # 잰 칸. 바다보다 낮은 땅(도쿄 고토 −2 m)도 잰 땅이라 높이로 거르지 않음
+        self.h = np.nan_to_num(h, nan=0.0)
 
 
 def sea_cells(g: Ground, pbf: Path) -> np.ndarray:
@@ -175,11 +175,12 @@ def main() -> int:
     x1, y1 = demb.lonlat_to_tile_xy(e, s, 11)
     x0, y0, nx, ny = x0 * 4, y0 * 4, (x1 - x0 + 1) * 4, (y1 - y0 + 1) * 4
     p = a.pad
-    g = Ground(read(src, x0 - p, y0 - p, nx + 2 * p, ny + 2 * p), x0 - p, y0 - p)
+    g = Ground(read(src, x0 - p, y0 - p, nx + 2 * p, ny + 2 * p, holes=True), x0 - p, y0 - p)
     lap("받기")
-    filled = sea_cells(g, a.pbf) & (g.h > 0) & (g.h < SEA_LID_M)
+    sea = sea_cells(g, a.pbf) & (g.h < SEA_LID_M)
+    filled = sea & (g.h > 0)
     g.h[filled] = 0.0
-    g.trust &= ~filled
+    g.trust &= ~sea
     print(f"[tiered] 땅으로 메워져 있던 바다 칸 {int(filled.sum())}", flush=True)
     lap("해안선")
     shaped, roads, _ = grade_roads.grade(g, g.bbox, a.pbf, carve_rivers.osm)
@@ -200,7 +201,7 @@ def main() -> int:
                 v = src_h[box]
                 tiles[z, x0 // f + i, y0 // f + j] = unified.encode_tile_png(v, quantize_step=4 if z > 11 else 2)
                 if z == Z:
-                    land = g.h[box] > fine_dem.SEA_M
+                    land = ~sea[box]
                     same += int((np.abs(v - g.h[box]) < 0.13).all())
                     if (g.trust[box] & land).sum() >= 0.9 * land.sum():
                         bare.append([x0 + i, y0 + j])
