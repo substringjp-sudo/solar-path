@@ -275,7 +275,8 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   let g = groundXZ + world.eye.xz;
   let elevM = sampleDemElevM(g);
   let seaMask = sampleSeaMask(g);
-  let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5));
+  // 광역 마스크가 못 푸는 좁은 내항은 지도의 물(paveTex.b)이고 해수면 아래면 바다로 봅니다.
+  let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5 || mapWaterAt(g) >= 0.5));
   let surfaceElev = select(elevM, 0.0, isSea > 0.5);
   let worldY = surfaceElev - earthCurvatureDrop(g);
   let worldPos = vec3<f32>(g.x, worldY, g.y);
@@ -827,6 +828,11 @@ fn computeLandcoverAlbedo(
   res.sandCol = sandBase;
   res.rockCol = rockBase;
   return res;
+}
+
+// 지도의 물(1 = 물). 고해상도 덮개 밖은 0 — 가장자리 흐림 없이 그대로.
+fn mapWaterAt(groundXZ: vec2<f32>) -> f32 {
+  return samplePaveMask(groundXZ).b;
 }
 
 // 외해 마스크를 부드럽게(4칸 보간) — 한 칸이 수십~수백 m 라 그대로 쓰면 경계가 계단
