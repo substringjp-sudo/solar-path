@@ -11,7 +11,7 @@ build-unified-dem.py — 권역 통합 지형(DEM) PMTiles v3 빌더.
 
 메모리(16 GB) 안전성과 재시작(resume)을 위해 `z=13`은 `18×18` 코어 타일 + 사방 `2`타일(~8 km) 겹침 패딩
 청크 단위로 분할 처리하며, 각 청크 결과 PNG를 `.cache/dem-unified/<region>/shaped/`에 캐시합니다.
-일본은 `--gsi-5m <캐시 폴더>` 로 국토지리원 5 m 표고를 15 m 칸으로 압축해 1단계와 2단계 사이에 넣습니다(`gsi_dem.py`).
+일본은 `--fine-dem <캐시 폴더>` 로 Mapterhorn 의 맨땅 높이(국토지리원 1~10 m)를 15 m 칸으로 읽어 1단계와 2단계 사이에 넣습니다(`fine_dem.py`).
 추후 한국·일본 고정밀 GeoTIFF를 확보하면 `--geotiff <파일...>` 옵션으로 그대로 다시 빌드할 수 있습니다.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ sys.path.insert(0, str(HERE))
 import bare_earth  # noqa: E402
 import carve_rivers  # noqa: E402
 import grade_roads  # noqa: E402
-import gsi_dem  # noqa: E402
+import fine_dem  # noqa: E402
 
 demb = carve_rivers.demb
 TS = 256
@@ -141,7 +141,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 1), help="병렬 워커 수")
     ap.add_argument("--skip-roads", action="store_true", help="도로 평탄화 생략")
     ap.add_argument("--skip-rivers", action="store_true", help="수계 깎기 생략")
-    ap.add_argument("--gsi-5m", metavar="CACHE_DIR", default=None, help="일본: 국토지리원 5 m 표고를 먼저 합침(받은 타일을 모을 폴더)")
+    ap.add_argument("--fine-dem", metavar="CACHE_DIR", default=None, help="일본: 맨땅 높이(Mapterhorn)를 먼저 합침(받은 타일을 모을 폴더)")
     ap.add_argument("--clean-cache", action="store_true", help="완료 후 중간 bare/shaped 캐시 정리")
     args = ap.parse_args()
 
@@ -264,10 +264,10 @@ def main() -> int:
                 took.append(f"{name} {time.time() - t_step:.1f}초")
                 t_step = time.time()
 
-            if args.gsi_5m:
-                st = gsi_dem.apply(g, Path(args.gsi_5m))
-                lap("5 m 합치기")
-                print(f"[unified-dem]   5 m 자료가 땅의 {st['land_covered'] * 100:.1f}% 를 덮음, 바꾸기 전 치우침 {st['bias_before']:+.2f} m", flush=True)
+            if args.fine_dem:
+                st = fine_dem.apply(g, Path(args.fine_dem))
+                lap("맨땅 합치기")
+                print(f"[unified-dem]   맨땅 자료가 땅의 {st['land_covered'] * 100:.1f}% 를 덮음, 바꾸기 전 치우침 {st['bias_before']:+.2f} m", flush=True)
             out_h = g.h.copy()
             core_mask = None
             if not args.skip_roads:
@@ -290,9 +290,9 @@ def main() -> int:
                     sl = out_h[ly * TS : (ly + 1) * TS, lx * TS : (lx + 1) * TS]
                     png_bytes = encode_tile_png(sl, quantize_step=args.quantize_step)
                     (shaped_dir / f"{z}_{tx}_{ty}.png").write_bytes(png_bytes)
-                    if args.gsi_5m:
+                    if args.fine_dem:
                         box = np.s_[ly * TS : (ly + 1) * TS, lx * TS : (lx + 1) * TS]
-                        land = g.h[box] > gsi_dem.SEA_M
+                        land = g.h[box] > fine_dem.SEA_M
                         if (g.trust[box] & land).sum() >= 0.9 * land.sum():
                             (shaped_dir / f"{z}_{tx}_{ty}.bare").touch()
                     saved_n += 1
@@ -316,9 +316,9 @@ def main() -> int:
         if len(parts) == 3:
             all_tiles[(int(parts[0]), int(parts[1]), int(parts[2]))] = fp.read_bytes()
 
-    if args.gsi_5m:
+    if args.fine_dem:
         # 저줌도 같은 높이를 쓰게 z13 결과를 반으로 줄여 올림(없는 자리는 원본 그대로)
-        source_desc += " + GSI 5m DEM"
+        source_desc += f" + {fine_dem.CREDIT}"
         for lz in range(z - 1, args.min_zoom - 1, -1):
             for key in [k for k in all_tiles if k[0] == lz]:
                 _, lx, ly = key
@@ -336,7 +336,7 @@ def main() -> int:
                     rebuilt.add(key)
 
     # 땅을 그대로 잰 타일 목록(도로 굽기가 읽음)
-    bare = sorted([int(v) for v in fp.stem.split("_")[1:]] for fp in shaped_dir.glob(f"{z}_*.bare")) if args.gsi_5m else []
+    bare = sorted([int(v) for v in fp.stem.split("_")[1:]] for fp in shaped_dir.glob(f"{z}_*.bare")) if args.fine_dem else []
     bare_meta = {"bareZoom": z, "bareTiles": bare} if bare else {}
 
     out_dir = Path(args.out)
