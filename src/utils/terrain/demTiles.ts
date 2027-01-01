@@ -61,6 +61,7 @@ import {
   nativeConnectedSeaMaskSync,
   nativeStitchDemTilesFromPathsAsync,
 } from '../../../modules/native-bake';
+import { DEM_RING_BLOCK, loadDemRing, type DemStitcher } from './demRing';
 export { lonLatToTileFloat, tileSpanMetres };
 
 export const DEM_TILE_SIZE_PX = 256;
@@ -477,6 +478,39 @@ export function clearDemCache(renderer?: object): void {
   }
 }
 
+/** 타일 묶음 한 장을 RGBA 로(앱은 네이티브, 웹은 캔버스). 줌이 낮지 않아 바다 마스크는 없음. */
+export const stitchDemBlock = (signal?: AbortSignal): DemStitcher => async (zoom, originX, originY, block) => {
+  const urls = await Promise.all(Array.from({ length: block * block }, (_, i) =>
+    getDemTileUri(zoom, originX + (i % block), originY + Math.floor(i / block)).catch(() => null)));
+  if (signal?.aborted) return null;
+  if (isWebBrowserEnv()) return loadWebDemStitched(urls, block, zoom, computeConnectedSeaMask, signal);
+  return hasNativeStitchDemTiles() ? nativeStitchDemTilesFromPathsAsync(block, zoom, urls.map((u) => u ?? '')) : null;
+};
+
+async function loadRingPatch(lat: number, lon: number, radiusM: number, renderer: THREE.WebGLRenderer, signal?: AbortSignal): Promise<DemPatch | null> {
+  const zoom = demZoomForRadius(radiusM, lat);
+  const t = lonLatToTileFloat(lon, lat, zoom);
+  const { originX, originY } = pickBlockOrigin(t.x, t.y, DEM_RING_BLOCK);
+  const key = `${zoom}/${originX}/${originY}/${DEM_RING_BLOCK}`, cache = cacheFor(renderer), hit = cache.get(key);
+  if (hit) {
+    moveObserver(hit, lat, lon);
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const r = await loadDemRing(lat, lon, zoom, stitchDemBlock(signal));
+  if (!r || signal?.aborted) return null;
+  const texture = createTerrariumDataTexture(r.rgba, DEM_TILE_SIZE_PX * r.block);
+  const patch: DemPatch = {
+    texture, originTileX: r.originX, originTileY: r.originY, zoom, blockTiles: r.block, tileSpanM: tileSpanMetres(zoom, lat),
+    observerU: t.x - r.originX, observerV: t.y - r.originY, coverage: 1, hasSeaMask: false, rawRgba: r.rgba,
+    dispose: () => { if (cache.get(key) === patch) cache.delete(key); patch.flattenedTexture?.dispose(); texture.dispose(); },
+  };
+  cache.set(key, patch);
+  while (cache.size > CACHE_MAX) { const k0 = cache.keys().next().value as string; const o = cache.get(k0); cache.delete(k0); o?.dispose(); }
+  return patch;
+}
+
 export async function loadDemPatch(
   lat: number,
   lon: number,
@@ -496,9 +530,15 @@ export async function loadDemPatch(
     block?: number;
     /** 위치 변경·언마운트 시 진행 중인 타일 패치 중단 신호 */
     signal?: AbortSignal;
+    /** 둘레에 한 단계 성긴 고리를 붙인 5×5 묶음으로(시험, `demRing.ts`) */
+    ring?: boolean;
   },
 ): Promise<DemPatch | null> {
   if (deps.signal?.aborted) return null;
+  if (deps.ring && !deps.block && !deps.tileUrl && !deps.tileUri) {
+    const ringed = await loadRingPatch(lat, lon, radiusM, deps.renderer, deps.signal);
+    if (ringed || deps.signal?.aborted) return ringed;
+  }
   const block = oddBlock(deps.block ?? DEM_BLOCK_TILES);
   const zoom = demZoomForRadius(radiusM, lat, { block });
   const tileSpanM = tileSpanMetres(zoom, lat);

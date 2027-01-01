@@ -11,7 +11,9 @@ import {
   DEM_TILE_SIZE_PX,
   demZoomForRadius,
   pickBlockOrigin,
+  stitchDemBlock,
 } from '../utils/terrain/demTiles';
+import { demRingOn, loadDemRing } from '../utils/terrain/demRing';
 import { lonLatToTileFloat, tileSpanMetres } from '../utils/terrain/demGeometry';
 import { getDemTileUri } from '../utils/terrain/demTileCache';
 import { loadFarDemBlock } from '../utils/terrain/farDemTiles';
@@ -70,6 +72,18 @@ async function loadSingleWebGpuDemPatch(
   };
 }
 
+async function loadNear(lat: number, lon: number, signal?: AbortSignal): Promise<WebGpuDemPatchData | null> {
+  if (demRingOn()) {
+    const zoom = demZoomForRadius(3500, lat);
+    const r = await loadDemRing(lat, lon, zoom, stitchDemBlock(signal));
+    if (signal?.aborted) return null;
+    const t = lonLatToTileFloat(lon, lat, zoom);
+    if (r) return { rgba: r.rgba, size: DEM_TILE_SIZE_PX * r.block, zoom, originTileX: r.originX, originTileY: r.originY, blockTiles: r.block,
+      tileSpanM: tileSpanMetres(zoom, lat), observerU: t.x - r.originX, observerV: t.y - r.originY, seaMask: null };
+  }
+  return loadSingleWebGpuDemPatch(lat, lon, 3500, DEM_BLOCK_TILES, signal);
+}
+
 /**
  * 근거리(3.5 km)와 원거리(45 km, 바다 마스크 포함) DEM 패치를 병렬로 로드합니다.
  */
@@ -79,7 +93,7 @@ export async function loadWebGpuDemBundle(
   signal?: AbortSignal,
 ): Promise<{ near: WebGpuDemPatchData | null; far: WebGpuDemPatchData | null }> {
   const [near, far] = await Promise.all([
-    loadSingleWebGpuDemPatch(lat, lon, 3500, DEM_BLOCK_TILES, signal),
+    loadNear(lat, lon, signal),
     loadSingleWebGpuDemPatch(lat, lon, 45000, DEM_BLOCK_TILES, signal),
   ]);
   return { near, far };
