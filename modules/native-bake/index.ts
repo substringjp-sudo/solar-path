@@ -69,6 +69,7 @@ export interface NativeBakeNative {
   decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
   rasterNearGround?(inputBytes: Uint8Array): Promise<unknown>;
   raymarchFarHorizonRing?(inputBytes: Uint8Array): Promise<unknown>;
+  photoCvOp?(inputBytes: Uint8Array): unknown;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -755,6 +756,21 @@ export async function nativeRaymarchFarHorizonRing(pack: () => Uint8Array): Prom
   if (typeof b?.raymarchFarHorizonRing !== 'function') return null;
   const res = await bytesFrom((v) => b.raymarchFarHorizonRing!(v), pack());
   return res?.byteLength ? res : null;
+}
+
+/** 사진/AR 컴퓨터비전 핫루프 동기 C++/WASM 커널(photo_cv_bake.h). 미준비·실패 시 null(JS 폴백) */
+export function nativePhotoCvOpSync(pack: () => Uint8Array): Uint8Array | null {
+  const b = getBackend();
+  if (typeof b?.photoCvOp !== 'function') return null;
+  try {
+    const res = b.photoCvOp(pack());
+    if (res instanceof Uint8Array) return res.byteLength ? res : null;
+    if (res instanceof ArrayBuffer) return res.byteLength ? new Uint8Array(res) : null;
+    if (ArrayBuffer.isView(res)) return res.byteLength ? new Uint8Array(res.buffer, res.byteOffset, res.byteLength) : null;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */

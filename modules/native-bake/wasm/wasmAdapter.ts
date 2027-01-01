@@ -76,6 +76,7 @@ export interface WasmBakeNativeLike {
   cityRasterAsync(ints: number[], polyBytes: Uint8Array, roadBytes: Uint8Array): Promise<Uint8Array | null>;
   rasterNearGround(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   raymarchFarHorizonRing(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  photoCvOp(inputBytes: Uint8Array): Uint8Array | null;
 }
 
 interface EmscriptenBakeModule {
@@ -134,6 +135,7 @@ interface EmscriptenBakeModule {
   _wasm_city_raster(px: number, pPtr: number, pLen: number, rPtr: number, rLen: number): number;
   _wasm_raster_near_ground(inPtr: number, inLen: number): number;
   _wasm_raymarch_far_horizon_ring(inPtr: number, inLen: number): number;
+  _wasm_photo_cv_op(inPtr: number, inLen: number): number;
 }
 
 let cachedAdapter: WasmBakeNativeLike | null = null;
@@ -466,6 +468,11 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
       try { return readOut(mod._wasm_raymarch_far_horizon_ring(inPtr, inputBytes.byteLength)); }
       finally { freeAll(inPtr); }
     },
+    photoCvOp: (inputBytes) => {
+      const inPtr = allocU8(inputBytes);
+      try { return readOut(mod._wasm_photo_cv_op(inPtr, inputBytes.byteLength)); }
+      finally { freeAll(inPtr); }
+    },
   };
   return adapter;
 }
@@ -559,6 +566,7 @@ function createPoolBackedAdapter(
       pool.call('cityRaster', [ints, polyBytes, roadBytes]),
     rasterNearGround: (inputBytes) => pool.call('rasterNearGround', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     raymarchFarHorizonRing: (inputBytes) => pool.call('raymarchFarHorizonRing', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    photoCvOp: (inputBytes) => getSync()?.photoCvOp(inputBytes) ?? null,
   };
 }
 

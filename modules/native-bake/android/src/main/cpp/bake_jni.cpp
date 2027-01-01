@@ -98,6 +98,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "far_dem_bake.h"
 #include "near_ground_bake.h"
 #include "far_horizon_bake.h"
+#include "photo_cv_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -1001,6 +1002,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeRaymarchFarHorizonRing(JNIEnv
   std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
   env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
   const auto out = bake::raymarchFarHorizonRingCpp(in.data(), in.size());
+  if (out.empty() || out.size() > (size_t)32 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 사진/AR 컴퓨터비전 핫루프 동기 커널 (photo_cv_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativePhotoCvOp(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto out = bake::photoCvOpCpp(in.data(), in.size());
   if (out.empty() || out.size() > (size_t)32 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   if (!arr) return nullptr;

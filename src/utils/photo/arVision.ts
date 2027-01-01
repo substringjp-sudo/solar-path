@@ -37,6 +37,7 @@ const REFRACTION_K = 0.13;
 
 export const wrap180 = (d: number): number => ((((d + 180) % 360) + 360) % 360) - 180;
 import { wrap360 } from '../math';
+import { nativePhotoCvOpSync } from '../../../modules/native-bake';
 export { wrap360 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -300,6 +301,38 @@ export function detectSkyline(frame: RgbFrame, opts: SkylineOptions = {}): Skyli
   const { width: w, height: h, data, channels: ch } = frame;
   const smooth = opts.smoothness ?? 0.6;
   const minStrength = opts.minStrength ?? 0.06;
+  const masks = opts.maskColumns ?? [];
+  const nativeOut = nativePhotoCvOpSync(() => {
+    const imgBytes = w * h * ch;
+    const total = 36 + masks.length * 8 + imgBytes;
+    const buf = new ArrayBuffer(total);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    dv.setInt32(0, 1, true);
+    dv.setInt32(4, w, true);
+    dv.setInt32(8, h, true);
+    dv.setInt32(12, ch, true);
+    dv.setInt32(16, masks.length, true);
+    dv.setFloat64(20, smooth, true);
+    dv.setFloat64(28, minStrength, true);
+    let off = 36;
+    for (let i = 0; i < masks.length; i++) {
+      dv.setFloat32(off, masks[i][0], true);
+      dv.setFloat32(off + 4, masks[i][1], true);
+      off += 8;
+    }
+    u8.set(data.subarray(0, imgBytes), off);
+    return u8;
+  });
+  if (nativeOut && nativeOut.byteLength === w * 3 * 4) {
+    const aligned = (nativeOut.byteOffset & 3) === 0 ? nativeOut : nativeOut.slice();
+    const f32 = new Float32Array(aligned.buffer, aligned.byteOffset, w * 3);
+    return {
+      row: f32.slice(0, w),
+      strength: f32.slice(w, w * 2),
+      alt: f32.slice(w * 2, w * 3),
+    };
+  }
   // 밝기·푸름 (0~1)
   const L = new Float32Array(w * h), Bl = new Float32Array(w * h);
   for (let i = 0, p = 0; i < w * h; i++, p += ch) {

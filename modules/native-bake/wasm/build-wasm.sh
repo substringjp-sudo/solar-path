@@ -37,7 +37,7 @@ emcc "$DIR/bake_wasm.cpp" \
     "_wasm_canvas_composite_frame","_wasm_canvas_resolve_accum","_wasm_canvas_sky_post",
     "_wasm_canvas_downsample_2x2","_wasm_canvas_cloud_shadow","_wasm_canvas_rgba_to_luma",
     "_wasm_canvas_pack_optical_masks","_wasm_build_city_light_points","_wasm_city_raster",
-    "_wasm_raster_near_ground","_wasm_raymarch_far_horizon_ring"
+    "_wasm_raster_near_ground","_wasm_raymarch_far_horizon_ring","_wasm_photo_cv_op"
   ]' \
   -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","HEAPU8","HEAP32","HEAPF64"]' \
   -o "$OUT"

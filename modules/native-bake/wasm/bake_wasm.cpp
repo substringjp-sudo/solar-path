@@ -30,6 +30,7 @@
 #include "../android/src/main/cpp/far_dem_bake.h"
 #include "../android/src/main/cpp/near_ground_bake.h"
 #include "../android/src/main/cpp/far_horizon_bake.h"
+#include "../android/src/main/cpp/photo_cv_bake.h"
 #include "../android/src/main/cpp/road_mesh_bake.h"
 #include "../android/src/main/cpp/near_buildings_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
@@ -578,5 +579,11 @@ WASM_EXPORT uint32_t wasm_raster_near_ground(const uint8_t* inBytes, uint32_t in
 WASM_EXPORT uint32_t wasm_raymarch_far_horizon_ring(const uint8_t* inBytes, uint32_t inLen) {
   if (!inBytes || inLen < 88) { g_out.clear(); return 0; }
   g_out = bake::raymarchFarHorizonRingCpp(inBytes, (size_t)inLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_photo_cv_op(const uint8_t* inBytes, uint32_t inLen) {
+  if (!inBytes || inLen < 4) { g_out.clear(); return 0; }
+  g_out = bake::photoCvOpCpp(inBytes, (size_t)inLen);
   return (uint32_t)g_out.size();
 }

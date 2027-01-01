@@ -24,6 +24,7 @@ import {
 
 import { smoothstep } from '../../math';
 import { computeThinLensCoc, focalLengthFromIntrinsics, FULL_FRAME_35MM, type SensorSpec } from './lensOpticsModel';
+import { nativePhotoCvOpSync } from '../../../../modules/native-bake';
 
 const D2R = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -199,6 +200,38 @@ export function refineSkylineWithImagePrior(
       meanConfidence: 0,
       meanLiftPct: 0,
       snappedRatio: 0,
+    };
+  }
+
+  const nativeOut = nativePhotoCvOpSync(() => {
+    const priorBytes = cols * 4;
+    const imgBytes = imgW * imgH * 4;
+    const buf = new ArrayBuffer(40 + priorBytes + imgBytes);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    dv.setInt32(0, 2, true);
+    dv.setInt32(4, imgW, true);
+    dv.setInt32(8, imgH, true);
+    dv.setInt32(12, cols, true);
+    dv.setFloat64(16, priorW, true);
+    dv.setFloat64(24, radiusNorm, true);
+    dv.setFloat64(32, smooth, true);
+    new Float32Array(buf, 40, cols).set(priorYNorm);
+    u8.set(rgba.subarray(0, imgBytes), 40 + priorBytes);
+    return u8;
+  });
+  if (nativeOut && nativeOut.byteLength === (cols * 2 + 3) * 4) {
+    const aligned = (nativeOut.byteOffset & 3) === 0 ? nativeOut : nativeOut.slice();
+    const f32 = new Float32Array(aligned.buffer, aligned.byteOffset, cols * 2 + 3);
+    refinedYNorm.set(f32.subarray(0, cols));
+    confidence.set(f32.subarray(cols, cols * 2));
+    return {
+      priorYNorm,
+      refinedYNorm,
+      confidence,
+      meanConfidence: f32[cols * 2],
+      meanLiftPct: f32[cols * 2 + 1],
+      snappedRatio: f32[cols * 2 + 2],
     };
   }
 

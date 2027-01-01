@@ -16,6 +16,7 @@ import {
 } from '../arVision';
 import { mat3Mul, mat3Transpose, type Mat3 } from '../astroStackMath';
 import { D2R, clamp } from '../../math';
+import { nativePhotoCvOpSync } from '../../../../modules/native-bake';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 내부 3×3 행렬·UV 유틸
@@ -193,6 +194,24 @@ export function scoreFrameSharpness(
   const x1 = Math.min(width - 2, Math.floor(roi?.x1 ?? width - 2));
   const y1 = Math.min(height - 2, Math.floor(roi?.y1 ?? height - 2));
 
+  const nativeOut = nativePhotoCvOpSync(() => {
+    const nPix = width * height;
+    const buf = new ArrayBuffer(28 + nPix * 4);
+    const dv = new DataView(buf);
+    dv.setInt32(0, 3, true);
+    dv.setInt32(4, width, true);
+    dv.setInt32(8, height, true);
+    dv.setInt32(12, x0, true);
+    dv.setInt32(16, y0, true);
+    dv.setInt32(20, x1, true);
+    dv.setInt32(24, y1, true);
+    new Float32Array(buf, 28, nPix).set(luma.subarray(0, nPix));
+    return new Uint8Array(buf);
+  });
+  if (nativeOut && nativeOut.byteLength === 8) {
+    return new DataView(nativeOut.buffer, nativeOut.byteOffset, 8).getFloat64(0, true);
+  }
+
   let count = 0;
   let sum = 0;
   let sumSq = 0;
@@ -266,6 +285,27 @@ export function estimateSubpixelShift(
   const wSpan = width - 2 * margin;
   const hSpan = height - 2 * margin;
   if (wSpan <= 4 || hSpan <= 4) return { dx: 0, dy: 0, confidence: 0 };
+
+  const nativeOut = nativePhotoCvOpSync(() => {
+    const nPix = width * height;
+    const buf = new ArrayBuffer(16 + nPix * 8);
+    const dv = new DataView(buf);
+    dv.setInt32(0, 4, true);
+    dv.setInt32(4, width, true);
+    dv.setInt32(8, height, true);
+    dv.setInt32(12, R, true);
+    new Float32Array(buf, 16, nPix).set(refLuma.subarray(0, nPix));
+    new Float32Array(buf, 16 + nPix * 4, nPix).set(curLuma.subarray(0, nPix));
+    return new Uint8Array(buf);
+  });
+  if (nativeOut && nativeOut.byteLength === 24) {
+    const dv = new DataView(nativeOut.buffer, nativeOut.byteOffset, 24);
+    return {
+      dx: dv.getFloat64(0, true),
+      dy: dv.getFloat64(8, true),
+      confidence: dv.getFloat64(16, true),
+    };
+  }
 
   const sadAt = (sx: number, sy: number): number => {
     let err = 0;
