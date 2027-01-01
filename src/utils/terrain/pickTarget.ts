@@ -91,6 +91,8 @@ function sampleLocalRidge(
   const maxR = distM * 1.28;
   const rSamples = 12;
 
+  const nearFlatGround = distM <= FAR_PICK_M && el0 < -0.15;
+
   const traceSide = (dir: -1 | 1): PickedRidgePoint[] => {
     const pts: PickedRidgePoint[] = [];
     let prevEl = el0;
@@ -101,17 +103,28 @@ function sampleLocalRidge(
       let bestE = 0;
       let bestS = 0;
       let bestH = 0;
-      for (let ri = 0; ri <= rSamples; ri++) {
-        const d = minR + ((maxR - minR) * ri) / rSamples;
-        const [e, s] = groundXZ(az, d);
+      if (nearFlatGround) {
+        const [e, s] = groundXZ(az, distM);
         const h = sample(e, s);
-        if (h == null) continue;
-        const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
-        if (el > bestEl) {
-          bestEl = el;
+        if (h != null) {
+          bestEl = (Math.atan2(h - eyeM - curvatureDropM(distM), distM) * 180) / Math.PI;
           bestE = e;
           bestS = s;
           bestH = h;
+        }
+      } else {
+        for (let ri = 0; ri <= rSamples; ri++) {
+          const d = minR + ((maxR - minR) * ri) / rSamples;
+          const [e, s] = groundXZ(az, d);
+          const h = sample(e, s);
+          if (h == null) continue;
+          const el = (Math.atan2(h - eyeM - curvatureDropM(d), d) * 180) / Math.PI;
+          if (el > bestEl) {
+            bestEl = el;
+            bestE = e;
+            bestS = s;
+            bestH = h;
+          }
         }
       }
       if (!Number.isFinite(bestEl)) break;

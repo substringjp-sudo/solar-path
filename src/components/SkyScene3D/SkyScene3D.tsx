@@ -82,7 +82,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   },
   ref
 ) => {
-  const c0: C0 = { sim, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, theme, layers, fullScreen, skySettings, trackingTarget, onSelectTrackingTarget, timeline, isActive, isSliding, cameraAzimuthProp, registerPrimary, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, hideCompassBar, onAscendedChange, onSpaceModeChange, telephotoX, onChangeTelephoto, onPinchZoomState, onZoomMinLimit, onChangeEyeHeight, showLensInfo, topInset, bottomInset, eyeHeightM, exposureScale, shutterS, toyboxMode, pickEnabled, onPickTarget, onContextMenuPick, pickedTarget, ref };
+  const c0: C0 = { sim, currentTime, sunAltitude, sunAzimuth, prediction, location, interpolatedWeather, theme, layers, fullScreen, skySettings, trackingTarget, onSelectTrackingTarget, timeline, isActive, isSliding, cameraAzimuthProp, registerPrimary, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, hideCompassBar, onAscendedChange, onSpaceModeChange, telephotoX, onChangeTelephoto, onPinchZoomState, onZoomMinLimit, onChangeEyeHeight, showLensInfo, topInset, bottomInset, eyeHeightM, exposureScale, shutterS, toyboxMode, pickEnabled, onPickTarget, onContextMenuPick, pickedTarget, previewTarget, ref };
   const c1 = { ...c0, ...useSky3D0(c0) };
   const c2 = { ...c1, ...useSky3D1(c1) };
   const c3 = { ...c2, ...useSky3D2(c2) };
@@ -90,6 +90,34 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
   const c5 = { ...c4, ...useSky3D4(c4) };
   const c6 = { ...c5, ...useSky3D5(c5) };
   const { width, height, SCENE_WIDTH, SCENE_HEIGHT, cameraAzimuth, cameraElevation, cameraFov, celestialLabels, glRef, altitudeMState, zoomProgressState, viewAdjusting, divingLocation, pendingPick, setPendingPick, mapGlobeRef, satelliteBridgeRef, onGlobeReadyChange, glOpacityAnim, bridgeOpacityAnim, mapOpacityAnim, cardRadiusAnim, sceneWidthRef, layoutSizeRef, syncGlDrawingBufferSize, requestRender, sunEdgeRef, compassRulerRef, language, startDivingLanding, globeCelestialData, allTerminators, cloudRing, cloudRingCenter, panResponder, skyContainerRef, onContextCreate, sceneW, sceneH, curLat, curLon, mapMounted, globeVisible, bridgeMounted, bridgeStart, isGlobeMode, globeStart, onMapLongPress, confirmPick, atMapStage, hintOn, pickPin, onGlobeViewChanging, onBridgeViewChanging, onGlobeViewChange } = c6;
+
+  // 선택·프리뷰 테두리 투영용 실시간 카메라·눈 해발(m MSL) 및 실제 GL 뷰포트 크기
+  // (주의: groundYRef 는 해수평선 부각 씬 Y 오프셋이므로 지반 해발에 절대 쓰면 안 됩니다)
+  const outlineAltM = Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6);
+  const outlineActiveTarget = pickedTarget ?? previewTarget;
+  const outlineGroundMsl = (() => {
+    const tu = c6.terrainFieldRef.current?.material?.uniforms;
+    if (Number(tu?.uEyeGroundValid?.value ?? 0) > 0.5 && Number.isFinite(Number(tu?.uEyeGroundElevM?.value))) {
+      return Number(tu!.uEyeGroundElevM.value);
+    }
+    if (c6.eyeGroundElevRef.current != null && Number.isFinite(c6.eyeGroundElevRef.current)) {
+      return c6.eyeGroundElevRef.current;
+    }
+    if (outlineActiveTarget) {
+      return outlineActiveTarget.eyeElevM - outlineAltM;
+    }
+    return sim?.terrain?.observerElevation ?? 0;
+  })();
+  const outlineW = c6.pickedOutlineCam?.w ?? (layoutSizeRef.current.w > 0 ? layoutSizeRef.current.w : sceneW);
+  const outlineH = c6.pickedOutlineCam?.h ?? (layoutSizeRef.current.h > 0 ? layoutSizeRef.current.h : sceneH);
+  const outlineCam = c6.pickedOutlineCam ?? {
+    az: c6.cameraAzRef.current,
+    el: c6.cameraElevRef.current,
+    fov: c6.fovRef.current,
+    eyeElevM: outlineGroundMsl + outlineAltM,
+    offsetYFrac: c6.viewCenterOffsetYFracRef?.current ?? 0,
+    rollDeg: c6.cameraRollRef?.current ?? 0,
+  };
 
   return (
     <View ref={skyContainerRef} collapsable={false}
@@ -140,30 +168,18 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
       {pickedTarget && zoomProgressState <= P_FOV_END + 0.05 && (
         <PickedOutlineOverlay
           picked={pickedTarget}
-          width={sceneW}
-          height={sceneH}
-          cam={{
-            az: cameraAzimuth,
-            el: cameraElevation,
-            fov: cameraFov,
-            eyeElevM: c6.groundYRef.current + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
-            offsetYFrac: c6.viewCenterOffsetYFracRef?.current ?? 0,
-          }}
+          width={outlineW}
+          height={outlineH}
+          cam={outlineCam}
           tone="selected"
         />
       )}
       {previewTarget && zoomProgressState <= P_FOV_END + 0.05 && (
         <PickedOutlineOverlay
           picked={previewTarget}
-          width={sceneW}
-          height={sceneH}
-          cam={{
-            az: cameraAzimuth,
-            el: cameraElevation,
-            fov: cameraFov,
-            eyeElevM: c6.groundYRef.current + Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6),
-            offsetYFrac: c6.viewCenterOffsetYFracRef?.current ?? 0,
-          }}
+          width={outlineW}
+          height={outlineH}
+          cam={outlineCam}
           tone="preview"
         />
       )}

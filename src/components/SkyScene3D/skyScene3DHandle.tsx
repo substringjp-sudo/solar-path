@@ -34,6 +34,7 @@ export function useSky3D1(c: C1) {
     const here = eyeCoords();
     if (!f || !here) return;
     const ground = f.ground(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+    if (Number.isFinite(ground)) c.eyeGroundElevRef.current = ground;
     const eye = ground + (eyeHeightRef.current ?? 1.6);
     const o = localOffsetM(here, pt.latitude, pt.longitude);
     const tp = targetPointAt(f.ground, eye, o.eastM, -o.northM, pt.elevM);

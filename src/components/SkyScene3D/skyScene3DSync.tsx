@@ -275,6 +275,7 @@ export function useSky3D2(c: C2) {
     const azDeg = ((Math.atan2(v.x, -v.z) * 180) / Math.PI + 360) % 360;
     const elDeg = (Math.asin(Math.max(-1, Math.min(1, v.y / len))) * 180) / Math.PI;
     const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
+    if (Number.isFinite(ground)) c.eyeGroundElevRef.current = ground;
     const eye = ground + (eyeHeightRef.current ?? 1.6);
     // 처음 닿는 지형이나 건물(utils/pickTarget.ts). 건물 층이 꺼져 있으면 건물은 고르지 않습니다. 먼 대상은 손끝 12 px 여유.
     const here = eyeCoords();
