@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -130,7 +131,11 @@ def resolve_city(token: str) -> Tuple[str, str, str]:
 
 
 def has_built_pmtiles(out_dir: Path, prefix: str) -> List[Path]:
-    return sorted(out_dir.glob(f"{prefix}_bldg3d_lod*_v1.pmtiles"))
+    """지금 굽는 판(BAKE_VERSION)의 파일만. 옛 판만 있으면 다시 굽습니다."""
+    m = re.search(r"^BAKE_VERSION = (\d+)", BUILDER.read_text(encoding="utf-8"), re.M)
+    if not m:
+        raise SystemExit(f"판 번호(BAKE_VERSION)가 없습니다: {BUILDER}")
+    return sorted(out_dir.glob(f"{prefix}_bldg3d_lod*_v{m.group(1)}.pmtiles"))
 
 
 def load_state(state_path: Path) -> Dict[str, Dict[str, object]]:

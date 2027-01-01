@@ -725,15 +725,6 @@ def _weld_and_filter_tris(
     return out
 
 
-def _canon_plane(n: Vec3, p: Vec3) -> Tuple[Vec3, float]:
-    """방향 부호에 무관한 정규 평면 법선과 원점 거리를 반환합니다."""
-    nx, ny, nz = n
-    if (nx < -1e-4) or (abs(nx) <= 1e-4 and ny < -1e-4) or (abs(nx) <= 1e-4 and abs(ny) <= 1e-4 and nz < -1e-4):
-        nx, ny, nz = -nx, -ny, -nz
-    d = nx * p[0] + ny * p[1] + nz * p[2]
-    return (nx, ny, nz), d
-
-
 def _proj_axis(n: Vec3) -> int:
     ax, ay, az = abs(n[0]), abs(n[1]), abs(n[2])
     if ay >= ax and ay >= az:
@@ -751,146 +742,71 @@ def _proj_pt(p: Vec3, drop_axis: int) -> Tuple[float, float]:
     return (p[0], p[1])
 
 
-def _strict_point_in_tri_2d(
-    px: float, py: float,
-    ax: float, ay: float, bx: float, by: float, cx: float, cy: float,
-) -> bool:
-    c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
-    c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
-    c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
-    eps = 1e-4
-    return (c1 > eps and c2 > eps and c3 > eps) or (c1 < -eps and c2 < -eps and c3 < -eps)
+# 모양이 바뀌게 고치면 올림: 서버 파일은 1년 캐시라 같은 이름으로 덮어쓰지 않습니다
+BAKE_VERSION = 2
+
+# 삼각형 안에 고르게 놓은 21점(무게중심 좌표). 덮인 비율을 잴 때 씀
+_COVER_SAMPLES = [(a / 6 + 1 / 18, b / 6 + 1 / 18) for a in range(6) for b in range(6 - a)]
+_COVER_NEED = 0.9
+_DEDUP_CELL_M = 8.0
 
 
-def _tris_coplanar_overlap(a: ProcessedTri, b: ProcessedTri, plane_tol_m: float, cos_tol: float = 0.994) -> bool:
-    """두 삼각형이 같은 평면상에서 실제로 겹치는지(단순 인접 변 공유 제외) 판정합니다."""
-    dot = abs(a.n[0] * b.n[0] + a.n[1] * b.n[1] + a.n[2] * b.n[2])
-    if dot < cos_tol:
+def _is_covered(t: ProcessedTri, refs: Sequence[ProcessedTri], plane_tol_m: float) -> bool:
+    """t 가 같은 평면에서 **같은 쪽을 보는** refs 에 거의 다(90 %) 덮였는지. 얇은 벽의 앞뒤 면은 서로 덮은 것이 아닙니다."""
+    n, drop = t.n, _proj_axis(t.n)
+    flat = [
+        (r, _proj_pt(r.a, drop), _proj_pt(r.b, drop), _proj_pt(r.c, drop))
+        for r in refs if r.n[0] * n[0] + r.n[1] * n[1] + r.n[2] * n[2] >= 0.994
+    ]
+    if not flat:
         return False
-    na, da = _canon_plane(a.n, a.a)
-    nb, db = _canon_plane(b.n, b.a)
-    if abs(da - db) > plane_tol_m:
-        return False
-    drop = _proj_axis(na)
-    a0, a1, a2 = _proj_pt(a.a, drop), _proj_pt(a.b, drop), _proj_pt(a.c, drop)
-    b0, b1, b2 = _proj_pt(b.a, drop), _proj_pt(b.b, drop), _proj_pt(b.c, drop)
-    if (
-        max(a0[0], a1[0], a2[0]) <= min(b0[0], b1[0], b2[0])
-        or max(b0[0], b1[0], b2[0]) <= min(a0[0], a1[0], a2[0])
-        or max(a0[1], a1[1], a2[1]) <= min(b0[1], b1[1], b2[1])
-        or max(b0[1], b1[1], b2[1]) <= min(a0[1], a1[1], a2[1])
-    ):
-        return False
-    acx, acy = (a0[0] + a1[0] + a2[0]) / 3.0, (a0[1] + a1[1] + a2[1]) / 3.0
-    if _strict_point_in_tri_2d(acx, acy, b0[0], b0[1], b1[0], b1[1], b2[0], b2[1]):
-        return True
-    bcx, bcy = (b0[0] + b1[0] + b2[0]) / 3.0, (b0[1] + b1[1] + b2[1]) / 3.0
-    if _strict_point_in_tri_2d(bcx, bcy, a0[0], a0[1], a1[0], a1[1], a2[0], a2[1]):
-        return True
-    for px, py in (a0, a1, a2):
-        ix = px + (acx - px) * 0.15
-        iy = py + (acy - py) * 0.15
-        if _strict_point_in_tri_2d(ix, iy, b0[0], b0[1], b1[0], b1[1], b2[0], b2[1]):
-            return True
-    for px, py in (b0, b1, b2):
-        ix = px + (bcx - px) * 0.15
-        iy = py + (bcy - py) * 0.15
-        if _strict_point_in_tri_2d(ix, iy, a0[0], a0[1], a1[0], a1[1], a2[0], a2[1]):
-            return True
-    return False
+    total, hit = len(_COVER_SAMPLES), 0
+    for i, (u, v) in enumerate(_COVER_SAMPLES):
+        w = 1.0 - u - v
+        p = tuple(t.a[k] * u + t.b[k] * v + t.c[k] * w for k in range(3))
+        q = _proj_pt(p, drop)  # type: ignore[arg-type]
+        for r, a, b, c in flat:
+            off = (p[0] - r.a[0]) * r.n[0] + (p[1] - r.a[1]) * r.n[1] + (p[2] - r.a[2]) * r.n[2]
+            if abs(off) <= plane_tol_m and _point_in_tri_2d(q[0], q[1], a[0], a[1], b[0], b[1], c[0], c[1]):
+                hit += 1
+                break
+        if hit + total - i - 1 < _COVER_NEED * total:
+            return False
+    return hit >= _COVER_NEED * total
 
 
-def _dedup_coplanar_against(
-    candidates: List[ProcessedTri],
-    refs: Sequence[ProcessedTri],
-    plane_tol_m: float,
-) -> List[ProcessedTri]:
-    """ref 삼각형들과 공면으로 겹치는 후보 삼각형(Z-fighting 원인)을 제거합니다."""
-    if not candidates or not refs:
-        return candidates
-    n_step = 0.08
-    d_step = max(0.08, plane_tol_m)
-    buckets: Dict[Tuple[int, int, int, int], List[ProcessedTri]] = {}
-    for rt in refs:
-        rn, rd = _canon_plane(rt.n, rt.a)
-        key = (
-            int(round(rn[0] / n_step)),
-            int(round(rn[1] / n_step)),
-            int(round(rn[2] / n_step)),
-            int(round(rd / d_step)),
+def _drop_covered(tris: List[ProcessedTri], refs: Sequence[ProcessedTri], plane_tol_m: float) -> List[ProcessedTri]:
+    """refs 나 서로에게 덮인 삼각형(깜빡임 원인)만 큰 면 우선으로 지웁니다. 일부만 걸친 면은 구멍이 나므로 남깁니다."""
+    grid: Dict[Tuple[int, int], List[Tuple[ProcessedTri, List[float], List[float]]]] = {}
+
+    def box(t: ProcessedTri) -> Tuple[List[float], List[float]]:
+        return (
+            [min(t.a[k], t.b[k], t.c[k]) - plane_tol_m for k in range(3)],
+            [max(t.a[k], t.b[k], t.c[k]) + plane_tol_m for k in range(3)],
         )
-        buckets.setdefault(key, []).append(rt)
 
+    def cells(lo: List[float], hi: List[float]) -> Iterator[Tuple[int, int]]:
+        for x in range(math.floor(lo[0] / _DEDUP_CELL_M), math.floor(hi[0] / _DEDUP_CELL_M) + 1):
+            for z in range(math.floor(lo[2] / _DEDUP_CELL_M), math.floor(hi[2] / _DEDUP_CELL_M) + 1):
+                yield x, z
+
+    def put(t: ProcessedTri, lo: List[float], hi: List[float]) -> None:
+        for c in cells(lo, hi):
+            grid.setdefault(c, []).append((t, lo, hi))
+
+    for r in refs:
+        put(r, *box(r))
     kept: List[ProcessedTri] = []
-    for ct in candidates:
-        cn, cd = _canon_plane(ct.n, ct.a)
-        bx = int(round(cn[0] / n_step))
-        by = int(round(cn[1] / n_step))
-        bz = int(round(cn[2] / n_step))
-        bd = int(round(cd / d_step))
-        hit = False
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for dd in (-1, 0, 1):
-                        bucket = buckets.get((bx + dx, by + dy, bz + dz, bd + dd))
-                        if not bucket:
-                            continue
-                        for rt in bucket:
-                            if _tris_coplanar_overlap(ct, rt, plane_tol_m):
-                                hit = True
-                                break
-                        if hit:
-                            break
-                    if hit:
-                        break
-                if hit:
-                    break
-            if hit:
-                break
-        if not hit:
-            kept.append(ct)
-    return kept
-
-
-def _dedup_coplanar_self(tris: List[ProcessedTri], plane_tol_m: float) -> List[ProcessedTri]:
-    """같은 리스트 내 공면 중복 삼각형(서로 다른 분할로 겹쳐 지그재그 Z-fighting 유발)을 큰 면 우선으로 정리합니다."""
-    if len(tris) <= 1:
-        return tris
-    ordered = sorted(tris, key=lambda t: t.area, reverse=True)
-    n_step = 0.08
-    d_step = max(0.08, plane_tol_m)
-    buckets: Dict[Tuple[int, int, int, int], List[ProcessedTri]] = {}
-    kept: List[ProcessedTri] = []
-    for ct in ordered:
-        cn, cd = _canon_plane(ct.n, ct.a)
-        bx = int(round(cn[0] / n_step))
-        by = int(round(cn[1] / n_step))
-        bz = int(round(cn[2] / n_step))
-        bd = int(round(cd / d_step))
-        hit = False
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for dd in (-1, 0, 1):
-                        bucket = buckets.get((bx + dx, by + dy, bz + dz, bd + dd))
-                        if not bucket:
-                            continue
-                        for rt in bucket:
-                            if _tris_coplanar_overlap(ct, rt, plane_tol_m):
-                                hit = True
-                                break
-                        if hit:
-                            break
-                    if hit:
-                        break
-                if hit:
-                    break
-            if hit:
-                break
-        if not hit:
-            kept.append(ct)
-            buckets.setdefault((bx, by, bz, bd), []).append(ct)
+    for t in sorted(tris, key=lambda t: t.area, reverse=True):
+        lo, hi = box(t)
+        near = {
+            id(r): r for c in cells(lo, hi) for r, rlo, rhi in grid.get(c, ())
+            if all(rlo[k] <= hi[k] and rhi[k] >= lo[k] for k in range(3))
+        }
+        if near and _is_covered(t, list(near.values()), plane_tol_m):
+            continue
+        kept.append(t)
+        put(t, lo, hi)
     return kept
 
 
@@ -1103,12 +1019,10 @@ def bake_building_for_lod(
     # 주 골격 단순화 + 외관 장식 별도 단순화
     plane_tol = 0.12 if target_lod == 2 else 0.06
     shell_tris = _weld_and_filter_tris(shell_raw, weld_m=weld_shell_m, min_area_m2=min_area_shell)
-    shell_tris = _dedup_coplanar_self(shell_tris, plane_tol_m=plane_tol)
+    shell_tris = _drop_covered(shell_tris, [], plane_tol)
 
     orn_tris = _weld_and_filter_tris(orn_raw, weld_m=weld_orn_m, min_area_m2=min_area_orn)
-    # 본체 벽/지붕과 공면으로 겹쳐 Z-fighting을 유발하는 BuildingInstallation 면 제거
-    orn_tris = _dedup_coplanar_against(orn_tris, shell_tris, plane_tol_m=plane_tol)
-    orn_tris = _dedup_coplanar_self(orn_tris, plane_tol_m=plane_tol)
+    orn_tris = _drop_covered(orn_tris, shell_tris, plane_tol)
     if max_orn_tris is not None and len(orn_tris) > max_orn_tris:
         orn_tris.sort(key=lambda t: t.area, reverse=True)
         orn_tris = orn_tris[:max_orn_tris]
@@ -1567,9 +1481,9 @@ def run_build(
     prefix: str,
     layer_prefix: str,
     select_mode: str = "smart",
-    lod2_weld_m: float = 0.45,
+    lod2_weld_m: float = 0.15,
     lod3_weld_m: float = 0.18,
-    lod2_orn_weld_m: float = 0.30,
+    lod2_orn_weld_m: float = 0.15,
     lod3_orn_weld_m: float = 0.12,
     max_orn_tris_lod2: int = 1000,
     max_orn_tris_lod3: int = 2400,
@@ -1639,7 +1553,7 @@ def run_build(
     if tiles_lod2_blds:
         for (z, tx, ty), blds in tiles_lod2_blds.items():
             lod2_tiles_bin[(z, tx, ty)] = encode_p3d1_tile(z, tx, ty, 2, blds)
-        p2 = out_dir / f"{prefix}_bldg3d_lod2_v1.pmtiles"
+        p2 = out_dir / f"{prefix}_bldg3d_lod2_v{BAKE_VERSION}.pmtiles"
         lid2 = f"{layer_prefix}-bldg3d-lod2"
         _write_custom_pmtiles(p2, lod2_tiles_bin, bbox, LOD2_ZOOM, lid2, 2)
         demb.merge_manifest(
@@ -1651,7 +1565,7 @@ def run_build(
                 "bbox": [round(v, 5) for v in bbox],
                 "minZoom": LOD2_ZOOM,
                 "maxZoom": LOD2_ZOOM,
-                "version": "v1",
+                "version": f"v{BAKE_VERSION}",
                 "priority": priority,
             },
         )
@@ -1660,7 +1574,7 @@ def run_build(
     if tiles_lod3_blds:
         for (z, tx, ty), blds in tiles_lod3_blds.items():
             lod3_tiles_bin[(z, tx, ty)] = encode_p3d1_tile(z, tx, ty, 3, blds)
-        p3 = out_dir / f"{prefix}_bldg3d_lod3_v1.pmtiles"
+        p3 = out_dir / f"{prefix}_bldg3d_lod3_v{BAKE_VERSION}.pmtiles"
         lid3 = f"{layer_prefix}-bldg3d-lod3"
         _write_custom_pmtiles(p3, lod3_tiles_bin, bbox, LOD3_ZOOM, lid3, 3)
         demb.merge_manifest(
@@ -1672,7 +1586,7 @@ def run_build(
                 "bbox": [round(v, 5) for v in bbox],
                 "minZoom": LOD3_ZOOM,
                 "maxZoom": LOD3_ZOOM,
-                "version": "v1",
+                "version": f"v{BAKE_VERSION}",
                 "priority": priority,
             },
         )
@@ -1742,9 +1656,9 @@ def main() -> int:
     ap.add_argument("--prefix", default="jp_plateau", help="출력 PMTiles 파일명 접두사")
     ap.add_argument("--layer-prefix", default="jp-plateau", help="manifest.json 레이어 ID 접두사")
     ap.add_argument("--select-mode", choices=("smart", "all", "landmarks-only"), default="smart", help="건물 선별 모드 (기본 smart)")
-    ap.add_argument("--lod2-weld-m", type=float, default=0.45, help="LOD2 주 골격 정점 병합 간격(m)")
+    ap.add_argument("--lod2-weld-m", type=float, default=0.15, help="LOD2 주 골격 정점 병합 간격(m)")
     ap.add_argument("--lod3-weld-m", type=float, default=0.18, help="LOD3 주 골격 정점 병합 간격(m)")
-    ap.add_argument("--lod2-orn-weld-m", type=float, default=0.30, help="LOD2 외관 장식 정점 병합 간격(m)")
+    ap.add_argument("--lod2-orn-weld-m", type=float, default=0.15, help="LOD2 외관 장식 정점 병합 간격(m)")
     ap.add_argument("--lod3-orn-weld-m", type=float, default=0.12, help="LOD3 외관 장식 정점 병합 간격(m)")
     ap.add_argument("--max-orn-tris-lod2", type=int, default=1000, help="LOD2 건물당 외관 장식 최대 삼각형 수")
     ap.add_argument("--max-orn-tris-lod3", type=int, default=2400, help="LOD3 건물당 외관 장식 최대 삼각형 수")
