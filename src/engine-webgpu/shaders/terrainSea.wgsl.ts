@@ -1106,7 +1106,13 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
   // 포장(시멘트 인도·건물 주변 + 아스팔트 도로) 제외 — 수면이 해안 도로·건물 부지를 침수하지 않도록 보호
   let paveAny = max(smoothstep(0.44, 0.56, pave.r), smoothstep(0.46, 0.54, pave.g));
-  let dryGuard = (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard;
+  let elevPx = sampleDemElevM(in.groundXZ);
+  let seaSmooth = sampleSeaMaskSmooth(in.groundXZ);
+  // 해수면 아래 바다 바닥은 경사 가드에서 뺍니다(수면은 0 m 로 평평하고, 가드는 땅 비탈로 물이 오르는 것을 막는 몫).
+  let seaBed = elevPx <= 0.0 && (seaSmooth > 0.5 || mapSeaAt(in.groundXZ));
+  // 바다 구역의 지도 물은 해수면에서 1 m 안팎까지만(WebGL 의 seaHillGuard 와 같은 값).
+  let seaHillGuard = 1.0 - smoothstep(0.35, 1.5, elevPx) * step(0.5, seaSmooth);
+  let dryGuard = select((1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard * seaHillGuard, 1.0, seaBed);
 
   // 물 판별은 화소마다(정점값을 쓰면 삼각형 모양으로 잘림):
   // 근거리(paveTex 3.125 m/px)에서는 다중 탭 스무딩된 pave.b 로 교체해 모래사장 계단 현상 완화
@@ -1117,9 +1123,6 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let waterRaw = mix(urban.g, paveWater.x, paveEdge);
   let waterBroad = mix(urban.g, paveWater.y, paveEdge);
   let waterRawFlat = waterRaw * dryGuard;
-
-  let elevPx = sampleDemElevM(in.groundXZ);
-  let seaSmooth = sampleSeaMaskSmooth(in.groundXZ);
 
   // 자연 모래사장에 한해 미세한 해안선 출렁임으로 다각형 직선·계단 완화 (콘크리트 호안/도로 제외)
   let nearCoastSand = lc.weights.a * (1.0 - smoothstep(3.0, 10.0, elevPx)) * smoothstep(0.20, 0.55, seaSmooth)
