@@ -433,8 +433,10 @@ void main() {
 
   // 왕복 경로라 수심의 두 배를 지납니다.
   float seaEdgeBlend = smoothstep(0.45, 0.95, seaSoft);
-  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0)) * seaEdgeBlend;
-  vec3 seaWaterAlb = mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaEdgeBlend);
+  // 강물은 떠다니는 흙 · 유기물로 탁해 바닥이 비치지 않습니다. 강어귀에서 바다로 나가며 맑아지게 해, 강(TerrainField)과 만나는 자리의 색이 이어집니다.
+  float seaClear = uDemValid > 0.5 ? dem_seaClear(vGround.xz) : 1.0;
+  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0)) * seaEdgeBlend * seaClear;
+  vec3 seaWaterAlb = mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaEdgeBlend * seaClear);
 
 #ifdef SEA_LIT_OUT
   // §129 볼륨 하늘 — 색 대신 수체·바닥·포말의 알베도(rgb)만(구름 그늘은 합성이 그 자리 실제 구름으로 곱함). 하늘 되비침(프레넬)·윤슬·
@@ -442,7 +444,7 @@ void main() {
   {
     float fd = max(0.02, uFoamDepthM);
     float fg = clamp(40.0 / (fd / max(bedSlope, 1e-5)), 0.0, 1.0);
-    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend;
+    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend * seaClear;
     if (fm > 0.004) fm *= seaSurfExposure(vGround.xz);
     // §157 알베도는 sqrt 로 적습니다(지형과 같은 규약 — TerrainField 주석). 하늘빛 몫 1(열린 바다) · 젖음 0(바다는 자기 되비침이 있음).
     gl_FragColor = vec4(sqrt(clamp(mix(seaWaterAlb + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
@@ -455,7 +457,7 @@ void main() {
 #endif
 
   // 수체가 되돌리는 몫 + 바닥이 비치는 몫. 둘 다 조도 × 알베도입니다.
-  vec3 body = uSurfaceIrr * (uWaterAlbedo + uBedAlbedo * thru);
+  vec3 body = uSurfaceIrr * (mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaClear) + uBedAlbedo * thru);
 
   // ── 하늘 되비침 (프레넬) ─────────────────────────────────────────────────
   //
@@ -558,7 +560,7 @@ void main() {
   float foamDepth = max(0.02, uFoamDepthM);
   float surfWidthM = foamDepth / max(bedSlope, 1e-5);
   float foamGain = clamp(40.0 / surfWidthM, 0.0, 1.0);
-  float foam = (1.0 - smoothstep(0.0, foamDepth, depthM)) * foamGain;
+  float foam = (1.0 - smoothstep(0.0, foamDepth, depthM)) * foamGain * seaClear;
   if (foam > 0.004) foam *= seaSurfExposure(vGround.xz);
   col = mix(col, uSurfaceIrr * vec3(0.70, 0.71, 0.72), foam);
 

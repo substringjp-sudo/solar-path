@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <queue>
 #include <utility>
 #include <vector>
 #include "terrain_ops.h"
@@ -78,16 +79,17 @@ static std::vector<uint8_t> buildOceanZone(const std::vector<float>& heights, in
 }
 
 // 바닷가 고도를 지도의 물 경계에 맞춥니다. ocean(buildOceanZone)은 지도로 이어진 바다까지 넓혀 돌려주고,
-// sea 에는 바다 칸(셰이더가 읽는 알파 표시), raised 에는 잠긴 땅을 들어 올린 칸(뒤에서 해수면으로 되돌리지 않게)을 적습니다.
+// sea 에는 바다 칸(셰이더가 읽는 알파 표시), dist 에는 물 경계까지의 거리, raised 에는 잠긴 땅을 들어 올린 칸(뒤에서 해수면으로 되돌리지 않게)을 적습니다.
 static bool conformCoastPass(
     std::vector<float>& heights, int n, double tileSpanM, double texelM, double observerU, double observerV,
     const std::vector<WaterGridRef>& waterGrids,
     std::vector<float>& scratchA, std::vector<float>& scratchB, std::vector<float>& scratchC,
-    std::vector<uint8_t>& ocean, std::vector<uint8_t>& sea, std::vector<uint8_t>& raised, DemFlattenStats& stats,
+    std::vector<uint8_t>& ocean, std::vector<uint8_t>& sea, std::vector<float>& dist, std::vector<uint8_t>& raised, DemFlattenStats& stats,
     const CancelToken& cancel = CancelToken::none()) {
   const size_t N2 = (size_t)n * n;
   raised.assign(N2, 0);
   sea.assign(N2, 0);
+  dist.clear();
   for (size_t k = 0; k < N2; k++) if (ocean[k] && heights[k] <= 0.25f) sea[k] = 1;   // 지도에 바다가 빠진 칸도 바다로
   if (waterGrids.empty() || waterGrids[0].size < 2) return true;
   if (std::find(ocean.begin(), ocean.end(), (uint8_t)1) == ocean.end()) return true;
@@ -102,7 +104,7 @@ static bool conformCoastPass(
   const WaterGridRef& g = waterGrids[0];
   const double sc = (double)g.size / (2.0 * g.halfM);
   const float dScale = (float)(2.0 * COAST_SDF_HALF_PX / sc / 255.0);
-  std::vector<float> dist(N2, std::numeric_limits<float>::quiet_NaN());
+  dist.assign(N2, std::numeric_limits<float>::quiet_NaN());
   if (!parallelFor(n, [&](int j) {
     const double v = (((j + 0.5) / DEM_TILE_SIZE_PX_D - observerV) * tileSpanM + g.halfM) * sc - 0.5;
     const int vi = (int)std::floor(v);
@@ -278,6 +280,107 @@ static bool conformCoastPass(
     if (heights[k] > bed) put(k, bed);
   }
   for (size_t k = 0; k < N2; k++) if (sea[k]) ocean[k] = 1;
+  return true;
+}
+
+// 바다 칸의 맑기(0 = 강물, 255 = 바닷물). 강 · 개천이 바다 칸과 맞닿는 자리에서 0 으로 시작해 바다로 나갈수록 맑아집니다.
+// 섞이는 거리는 물길 폭에 비례하고(분류가 흩어지는 거리 ≈ 폭의 몇 배), 둘레에 물이 적은 좁은 물길 안에서는 거의 섞이지 않습니다.
+// 높이도 같이 잇습니다: 강 수면은 어귀로 오며 0 m 로 내려오고, 바다 바닥은 어귀에서부터 깊어집니다(한 줄로 계단이 지면 그 자리에 땅 띠가 드러남).
+static bool joinRiversToSea(
+    std::vector<float>& heights, const std::vector<uint8_t>& sea, const std::vector<float>& dist, int n, double texelM,
+    std::vector<float>& scratchA, std::vector<float>& scratchB, std::vector<float>& scratchC,
+    std::vector<uint8_t>& marine, DemFlattenStats& stats, const CancelToken& cancel) {
+  if (dist.empty()) return true;
+  constexpr double OPEN_M = 200.0;                         // 트인 정도를 재는 창의 반폭
+  constexpr float MIX_WIDTHS = 5.0f, MIX_MIN_M = 60.0f, MIX_MAX_M = 800.0f;
+  constexpr float SHUT_RATE = 0.1f;                        // 좁은 물길 안에서 섞이는 빠르기(트인 바다 = 1)
+  constexpr float RIVER_FALL = 0.015f, RIVER_JOIN_M = 300.0f;   // 강 수면을 0 m 까지 내리는 기울기 · 가장 먼 거리
+  constexpr float BED_FALL = 0.02f, BED_JOIN_M = 400.0f;       // 바다 바닥이 깊어지는 기울기 · 거리
+  const size_t N2 = (size_t)n * n;
+  const float T = (float)texelM;
+  std::vector<uint8_t> mouth(N2, 0);                       // 강물과 맞닿은 바다 칸(1 = 아직 안 묶음)
+  std::vector<int32_t> ends;
+  for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+    const size_t k = (size_t)j * n + i;
+    if (!sea[k]) continue;
+    auto fresh = [&](size_t m) { return !sea[m] && dist[m] > 0.0f; };      // 물 덮개 밖(NaN)은 아님
+    if ((i > 0 && fresh(k - 1)) || (i + 1 < n && fresh(k + 1)) || (j > 0 && fresh(k - n)) || (j + 1 < n && fresh(k + n))) {
+      mouth[k] = 1;
+      ends.push_back((int32_t)k);
+    }
+  }
+  if (ends.empty()) return true;
+  for (size_t k = 0; k < N2; k++) scratchB[k] = sea[k] ? 1.0f : 0.0f;
+  if (!boxBlurParallel(scratchB.data(), scratchC.data(), scratchA.data(), n, std::max(1, (int)std::llround(OPEN_M / texelM)), cancel)) return false;
+
+  using Node = std::pair<float, int32_t>;                  // (섞인 몫 0..1, 칸)
+  std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
+  std::vector<float> mixed(N2, 1.0f), reach(N2, MIX_MIN_M);
+  std::vector<int32_t> q;
+  for (int32_t start : ends) {
+    if (mouth[start] != 1) continue;
+    mouth[start] = 2;
+    q.assign(1, start);
+    for (size_t hd = 0; hd < q.size(); hd++) {
+      const int cx = q[hd] % n, cy = q[hd] / n;
+      for (int b = std::max(0, cy - 1); b <= std::min(n - 1, cy + 1); b++) for (int a = std::max(0, cx - 1); a <= std::min(n - 1, cx + 1); a++) {
+        const int32_t m = b * n + a;
+        if (mouth[m] == 1) { mouth[m] = 2; q.push_back(m); }
+      }
+    }
+    const float len = std::min(MIX_MAX_M, std::max(MIX_MIN_M, MIX_WIDTHS * T * (float)q.size()));
+    for (int32_t c : q) { mixed[c] = 0.0f; reach[c] = len; pq.emplace(0.0f, c); }
+  }
+  while (!pq.empty()) {
+    const auto [v, c] = pq.top();
+    pq.pop();
+    if (v > mixed[c]) continue;
+    const int cx = c % n, cy = c / n;
+    for (int b = std::max(0, cy - 1); b <= std::min(n - 1, cy + 1); b++) for (int a = std::max(0, cx - 1); a <= std::min(n - 1, cx + 1); a++) {
+      const int32_t m = b * n + a;
+      if (m == c || !sea[m]) continue;
+      const float o = std::min(1.0f, std::max(0.0f, (scratchC[m] - 0.35f) / 0.4f));
+      const float rate = SHUT_RATE + (1.0f - SHUT_RATE) * o * o * (3.0f - 2.0f * o);
+      const float w = v + (a != cx && b != cy ? 1.41421356f : 1.0f) * T * rate / reach[c];
+      if (w < mixed[m]) { mixed[m] = w; reach[m] = reach[c]; pq.emplace(w, m); }
+    }
+  }
+  for (size_t k = 0; k < N2; k++) if (sea[k]) marine[k] = (uint8_t)std::lround(255.0f * mixed[k] * mixed[k] * (3.0f - 2.0f * mixed[k]));
+
+  // 어귀에서 물을 따라간 거리(m)마다 높이를 고칩니다. inSea = 바다 쪽, 아니면 강 쪽.
+  auto walk = [&](bool inSea, float reachM, auto&& apply) {
+    std::vector<float> geo(N2, std::numeric_limits<float>::infinity());
+    for (int32_t c : ends) { geo[c] = 0.0f; pq.emplace(0.0f, c); }
+    while (!pq.empty()) {
+      const auto [v, c] = pq.top();
+      pq.pop();
+      if (v > geo[c]) continue;
+      if (inSea == (sea[c] != 0)) apply((size_t)c, v);
+      const int cx = c % n, cy = c / n;
+      for (int b = std::max(0, cy - 1); b <= std::min(n - 1, cy + 1); b++) for (int a = std::max(0, cx - 1); a <= std::min(n - 1, cx + 1); a++) {
+        const int32_t m = b * n + a;
+        if (m == c || !(dist[m] > 0.0f) || inSea != (sea[m] != 0)) continue;
+        const float w = v + (a != cx && b != cy ? 1.41421356f : 1.0f) * T;
+        if (w <= reachM && w < geo[m]) { geo[m] = w; pq.emplace(w, m); }
+      }
+    }
+  };
+  auto put = [&](size_t k, float v) {
+    const float d = heights[k] - v;
+    if (d == 0.0f) return;
+    heights[k] = v;
+    stats.touched++;
+    if (d > stats.maxDropM) stats.maxDropM = d;
+    if (-d > stats.maxRaiseM) stats.maxRaiseM = -d;
+  };
+  walk(false, RIVER_JOIN_M, [&](size_t k, float g) {
+    if (!(heights[k] > 0.05f)) return;
+    const float t = std::min(1.0f, g / std::min(RIVER_JOIN_M, std::max(2.0f * T, heights[k] / RIVER_FALL)));
+    put(k, std::max(0.05f, heights[k] * t * t * (3.0f - 2.0f * t)));
+  });
+  walk(true, BED_JOIN_M, [&](size_t k, float g) {
+    if (dist[k] > T) put(k, std::max(heights[k], -(0.05f + BED_FALL * g)));     // 물가 칸은 해안선 비탈 그대로
+  });
   return true;
 }
 

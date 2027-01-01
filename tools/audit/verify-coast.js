@@ -4,6 +4,7 @@
  *   안벽(3 m)이 지도와 몇 m 어긋난 합성 항구에서
  *   1. 지도의 바다가 땅 위로 오르지 않고, 지도의 땅이 잠기지 않음(경계에서 3 m 넘는 자리)
  *   2. 경계에서 먼 땅 · 높은 강 · 해수면 아래 넓은 평지는 그대로
+ *   3. 바다로 이어지는 낮은 강(폭 120 m)에서 수면 높이와 물빛 표시(알파)가 계단 없이 이어짐
  */
 const path = require('path'), os = require('os'), fs = require('fs'), assert = require('assert');
 const { execFileSync } = require('child_process');
@@ -22,20 +23,21 @@ const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수
   const { nativeFlattenDemPatch } = require(out);
   const at = (h, e, s) => { const x = e / T + C - 0.5, y = s / T + C - 0.5, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, g = (a, b) => h[b * N + a]; return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
   /** shiftM: 고도 자료의 안벽이 지도 경계에서 밀린 거리(+ 면 바다 쪽으로 땅이 튀어나옴). */
-  const run = async (shiftM) => {
+  const run = async (shiftM, low = null) => {
     const before = new Float32Array(N * N), rgba = new Uint8Array(N * N * 4), sdf = new Uint8Array(WN * WN);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const e = (i + 0.5 - C) * T, s = (j + 0.5 - C) * T, d = shore(e, s) - shiftM;
       let h = polder(e, s) ? -2 : d > 0 ? Math.max(-4, 3 - d / 5) : 3 + Math.min(17, -d * 0.02);
+      if (low && low(e, s) > 0 && d <= 0) h = Math.min(h, Math.max(0, -d * 0.004));
       const q = Math.round((h + 32768) * 256), k = j * N + i;
       before[k] = q / 256 - 32768; rgba[4 * k] = q >> 16; rgba[4 * k + 1] = (q >> 8) & 255; rgba[4 * k + 2] = q & 255; rgba[4 * k + 3] = 255;
     }
     for (let j = 0; j < WN; j++) for (let i = 0; i < WN; i++) {
-      const e = (i + 0.5) * CELL - HALF, s = (j + 0.5) * CELL - HALF, d = Math.max(shore(e, s), river(e, s)) / CELL;
+      const e = (i + 0.5) * CELL - HALF, s = (j + 0.5) * CELL - HALF, d = Math.max(shore(e, s), low ? low(e, s) : river(e, s)) / CELL;
       sdf[j * WN + i] = Math.max(0, Math.min(255, Math.round((0.5 + d / 5.5) * 255)));
     }
     const r = await nativeFlattenDemPatch({ rgba, n: N, tileSpanM: 256 * T, observerU: C / 256, observerV: C / 256, coverSize: 8, coverHalfM: HALF, coverData: new Uint8Array(64), water: [{ size: WN, halfM: HALF, data: sdf }], footprints: [], pave: null, roads: null });
-    return { before, after: Float32Array.from(before, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768) };
+    return { before, alpha: Float32Array.from(before, (_, k) => r.rgba[4 * k + 3]), after: Float32Array.from(before, (_, k) => r.rgba[4 * k] * 256 + r.rgba[4 * k + 1] + r.rgba[4 * k + 2] / 256 - 32768) };
   };
   const miss = (h) => {
     let hill = 0, flood = 0, n = 0;
@@ -56,5 +58,19 @@ const polder = (e, s) => e > 300 && e < 900 && s < -500 && s > -1000;  // 해수
     });
     check('  강은 바다 높이로 안 내려감', () => { for (let s = -900; s < -400; s += 20) assert(at(r.after, -600, s) > 2, `${s}: ${at(r.after, -600, s)}`); });
   }
+  const low = (e, s) => 60 - Math.abs(e), r = await run(0, low);
+  const clear = (s) => { const i = Math.round(C - 0.5), j = Math.round(s / T + C - 0.5); return (r.alpha[j * N + i] - 208) / 47; };
+  check('강어귀 수면 · 바닥이 계단 없이 이어짐', () => {
+    let m = 0;
+    for (let s = -900; s < 600; s += T) m = Math.max(m, Math.abs(at(r.after, 0, s + T) - at(r.after, 0, s)) / T);
+    assert(m < 0.06, `기울기 ${(m * 100).toFixed(1)}%`);
+    return `가장 가파른 곳 ${(m * 100).toFixed(1)}%`;
+  });
+  check('  물빛은 강물에서 시작해 바다에서 맑아짐', () => {
+    let first = null, prev = 0, jump = 0;
+    for (let s = -900; s < 900; s += T) { const v = clear(s); if (v < 0) continue; if (first === null) first = v; jump = Math.max(jump, Math.abs(v - prev)); prev = v; }
+    assert(first !== null && first < 0.05, `시작 ${first}`); assert(jump < 0.15, `한 칸에 ${jump.toFixed(2)}`); assert(prev > 0.95, `먼바다 ${prev}`);
+    return `시작 ${first.toFixed(2)}, 한 칸 최대 ${jump.toFixed(2)}, 먼바다 ${prev.toFixed(2)}`;
+  });
   process.exit(bad ? 1 : 0);
 })();

@@ -189,7 +189,7 @@ export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): stri
   const includeShore = !seaOnly && opts.shore !== false;
   const includeExtended = !seaOnly && opts.extended !== false;
 
-  const seaDecl = includeSea ? /* glsl */ `uniform float u${U}SeaValid;   // 1 이면 u${U}Tex.a 에 외해 마스크가 패킹됨 (0=결측, ~0.63=내륙, 1.0=외해)
+  const seaDecl = includeSea ? /* glsl */ `uniform float u${U}SeaValid;   // 1 이면 u${U}Tex.a 에 외해 마스크가 패킹됨 (0=결측, ~0.63=내륙, 0.82~1.0=바다 — 강물 → 바닷물)
 ` : '';
   const seaFn = includeSea ? /* glsl */ `
 /** 화소 하나의 외해 연결 바다 여부 (1 = 바다, 0 = 내륙). */
@@ -219,6 +219,25 @@ float ${p}_seaAt(vec2 groundM) {
 }
 ` : '';
 
+  const clearFn = includeSea && includeShore ? /* glsl */ `
+/** 바닷물의 맑기 (0 = 강물이 막 나온 자리, 1 = 바닷물). 바다 칸끼리만 섞어 물가의 땅 칸에 끌려 탁해지지 않게 함. */
+float ${p}_seaClear(vec2 groundM) {
+  if (u${U}Valid < 0.5 || ${p}_inside(groundM) < 0.5) return 1.0;
+  float n = u${U}Block * 256.0;
+  vec2 t = ${p}_uv(groundM) * n - 0.5;
+  vec2 i = floor(t);
+  vec2 f = t - i;
+  vec2 acc = vec2(0.0);
+  for (int q = 0; q < 4; q++) {
+    vec2 o = vec2(mod(float(q), 2.0), floor(float(q) * 0.5));
+    vec2 w = mix(1.0 - f, f, o);
+    float a = texture2D(u${U}Tex, (clamp(i + o, vec2(0.0), vec2(n - 1.0)) + 0.5) / n).a;
+    acc += w.x * w.y * step(0.8, a) * vec2(clamp((a * 255.0 - 208.0) / 47.0, 0.0, 1.0), 1.0);
+  }
+  return acc.y > 0.001 ? acc.x / acc.y : 1.0;
+}
+` : '';
+
   const header = /* glsl */ `
 uniform sampler2D u${U}Tex;
 uniform vec2  u${U}Obs;      // 관측자의 블록 내 타일 좌표 (0~u${U}Block)
@@ -237,7 +256,7 @@ float ${p}_inside(vec2 groundM) {
   vec2 k = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return k.x * k.y;
 }
-${seaFn}`;
+${seaFn}${clearFn}`;
   if (seaOnly) return header;
 
   const coreElev = /* glsl */ `
