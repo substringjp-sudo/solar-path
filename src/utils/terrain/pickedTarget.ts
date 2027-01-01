@@ -24,10 +24,22 @@ export function targetPointOf(t: PickedTarget): (TargetPoint & { latitude: numbe
  */
 export function rebuildPicked(kind: PickedTarget['kind'], building: BuildingInfo | undefined, tp: TargetPoint & { eyeElevM: number }): PickedTarget {
   if (kind === 'building' && building) {
+    const de = tp.eastM - building.topPoint.eastM;
+    const ds = tp.southM - building.topPoint.southM;
+    const shiftedRing = building.ringXZ
+      ? building.ringXZ.map(([x, z]): readonly [number, number] => [x + de, z + ds])
+      : undefined;
     return {
       kind: 'building',
       ...tp,
-      building: { ...building, topPoint: tp, hitPoint: tp, snapped: true, angularHeightDeg: apparentHeightDeg(tp.eyeElevM, tp.distM, building.baseElevM, building.topElevM) },
+      building: {
+        ...building,
+        ringXZ: shiftedRing,
+        topPoint: tp,
+        hitPoint: tp,
+        snapped: true,
+        angularHeightDeg: apparentHeightDeg(tp.eyeElevM, tp.distM, building.baseElevM, building.topElevM),
+      },
     };
   }
   return { kind: 'terrain', ...tp };

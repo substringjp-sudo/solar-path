@@ -16,7 +16,7 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import type { GK4 } from './skyScene3DGlVolStep';
 
 export function glStage4(k: GK4) {
-  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, pickedViewRef, prevLabelsRef, setCelestialLabels, observerWeather, groundYRef, lastCityLightValRef, gst } = k;
+  const { sunRef, moonRef, skySettingsRef, volRef, terrainFieldRef, farHorizonFieldRef, buildingFieldRef, seaPlaneRef, volDrewRef, volFreshRef, accumDirectiveRef, renderer, scene, camera, liveAccumRef, activeBatchAccumResolveRef, isSceneReadyRef, pixelRatioRef, layoutSizeRef, sceneWidthRef, gl, viewSizeRef, sunEdgeRef, compassRulerRef, bottomInsetRef, sunAltRef, sunAzRef, cameraAzRef, cameraElevRef, cameraRollRef, viewCenterOffsetYFracRef, toyboxModeRef, hideHudOverlayRef, layersRef, zoomProgressRef, remoteViewRef, lastLabelUpdateMsRef, sunDiscRadiusDegRef, eyeHeightRef, simRef, equToHorizonRef, pickedTargetRef, previewTargetRef, pickedViewRef, eyeGroundElevRef, setPickedOutlineCam, prevLabelsRef, setCelestialLabels, observerWeather, groundYRef, lastCityLightValRef, gst } = k;
 
 
     const renderFrameWithComposer = (composerNow: SceneComposerHandle, dw: number, dh: number, volTex: THREE.Texture | null, timewarpMat: THREE.Matrix3 | null = null) => {
@@ -177,6 +177,45 @@ export function glStage4(k: GK4) {
         bottomInset: bottomInsetRef.current,
         visible: groundHudVisible,
       });
+      const activeOutlineTarget = pickedTargetRef.current ?? previewTargetRef.current;
+      if (activeOutlineTarget && zoomProgressRef.current <= P_FOV_END + 0.05 && remoteViewRef.current === null) {
+        const tu = terrainFieldRef.current?.material?.uniforms;
+        const liveAltM = Math.max(0.5, camera.position.y - groundYRef.current);
+        const gElev =
+          Number(tu?.uEyeGroundValid?.value ?? 0) > 0.5 && Number.isFinite(Number(tu?.uEyeGroundElevM?.value))
+            ? Number(tu!.uEyeGroundElevM.value)
+            : (eyeGroundElevRef.current != null && Number.isFinite(eyeGroundElevRef.current)
+                ? eyeGroundElevRef.current
+                : (simRef.current?.terrain?.observerElevation ?? (activeOutlineTarget.eyeElevM - liveAltM)));
+        const nextCam = {
+          az: cameraAzRef.current,
+          el: cameraElevRef.current,
+          fov: camera.fov,
+          eyeElevM: gElev + liveAltM,
+          offsetYFrac: viewCenterOffsetYFracRef.current,
+          rollDeg: cameraRollRef.current,
+          w: curVw,
+          h: curVh,
+        };
+        setPickedOutlineCam((prev) => {
+          if (
+            prev &&
+            Math.abs(prev.az - nextCam.az) < 0.02 &&
+            Math.abs(prev.el - nextCam.el) < 0.02 &&
+            Math.abs(prev.fov - nextCam.fov) < 0.02 &&
+            Math.abs((prev.eyeElevM ?? 0) - nextCam.eyeElevM) < 0.02 &&
+            Math.abs((prev.offsetYFrac ?? 0) - nextCam.offsetYFrac) < 0.0005 &&
+            Math.abs((prev.rollDeg ?? 0) - nextCam.rollDeg) < 0.02 &&
+            Math.abs(prev.w - nextCam.w) < 0.5 &&
+            Math.abs(prev.h - nextCam.h) < 0.5
+          ) {
+            return prev;
+          }
+          return nextCam;
+        });
+      } else {
+        setPickedOutlineCam((prev) => (prev === null ? prev : null));
+      }
       if (isInteracting) {
         lastLabelUpdateMsRef.current = 0;
         return;

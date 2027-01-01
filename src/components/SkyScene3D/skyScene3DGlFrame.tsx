@@ -18,7 +18,7 @@ import { P_FOV_END, cameraPoseForProgress } from '../../utils/navigation/zoomCon
 import type { GK1 } from './skyScene3DGlSetup';
 
 export function glStage1(k: GK1) {
-  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundYRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
+  const { gl, bufSizeRef, renderer, camera, composerRef, volRef, volSizeRef, pixelRatioRef, sceneWidthRef, volViewRef, sceneDirtyRef, volHasSceneRef, trackingTargetRef, trackingActiveUntilRef, sunRef, moonRef, equToHorizonRef, simRef, sunDiscRadiusDegRef, cameraAzRef, cameraElevRef, onSelectTrackingTargetRef, isSlidingRef, lastTrackingHudSyncMsRef, setCameraAzimuth, setCameraElevation, remoteViewRef, cameraAzimuthPropRef, cameraElevationPropRef, fovPropRef, fovRef, groundYRef, eyeGroundElevRef, zoomProgressRef, aerialAzUnwrappedRef, homeRef, eyeHeightRef, starFieldRef, milkyWayRef, celestialPathsRef, compassGroupRef, viewCenterOffsetYFracRef, cameraRollRef, eyeCoords, terrainFieldRef, farHorizonFieldRef, noiseOriginRef, urbanCenterRef, seaPlaneRef, buildingFieldRef, bldCenterRef, buildingLoadedKeyRef, layersRef, volDrewRef, rendererRef, volInteractingRef, gst } = k;
 
 
     // Render loop
@@ -232,9 +232,12 @@ export function glStage1(k: GK1) {
           // 건물 · 다리 · 가로등과 10 m 넘게 어긋나 땅에서 떠 보였습니다. 깎은 뒤의 같은 자료로 맞춥니다.
           const tm = terrainFieldRef.current.material, dp = tm.userData.demPatches as Record<string, DemPatch | null | undefined> | undefined;
           const eyePatch = dp?.demEye ?? dp?.dem, ground = eyePatch ? makeDemSampler(renderer, eyePatch)?.(0, 0) : null;
-          if (tm.uniforms.uEyeGroundElevM && ground != null && Number.isFinite(ground)) {
-            tm.uniforms.uEyeGroundElevM.value = ground;
-            tm.uniforms.uEyeGroundValid.value = 1;
+          if (ground != null && Number.isFinite(ground)) {
+            eyeGroundElevRef.current = ground;
+            if (tm.uniforms.uEyeGroundElevM) {
+              tm.uniforms.uEyeGroundElevM.value = ground;
+              tm.uniforms.uEyeGroundValid.value = 1;
+            }
           }
         }
         if (curEye) {

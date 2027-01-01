@@ -20,6 +20,8 @@ export interface PickedOutlineCam {
   eyeElevM?: number;
   /** 카메라 setViewOffset 세로 오프셋 비율 (WebGL 해·달 정렬 시 사용) */
   offsetYFrac?: number;
+  /** 카메라 롤 각도(°) */
+  rollDeg?: number;
 }
 
 interface Props {
@@ -38,7 +40,7 @@ interface ScreenPt {
 
 interface CamBasis {
   fwdX: number; fwdY: number; fwdZ: number;
-  rightX: number; rightZ: number;
+  rightX: number; rightY: number; rightZ: number;
   upX: number; upY: number; upZ: number;
   tanY: number;
   aspect: number;
@@ -54,20 +56,37 @@ function buildBasis(cam: PickedOutlineCam, width: number, height: number): CamBa
   const fwdX = Math.sin(az) * cosEl;
   const fwdY = Math.sin(el);
   const fwdZ = -Math.cos(az) * cosEl;
-  const rightX = Math.cos(az);
-  const rightZ = Math.sin(az);
-  const upX = -rightZ * fwdY;
-  const upY = rightZ * fwdX - rightX * fwdZ;
-  const upZ = rightX * fwdY;
+  const baseRightX = Math.cos(az);
+  const baseRightZ = Math.sin(az);
+  const baseUpX = -baseRightZ * fwdY;
+  const baseUpY = baseRightZ * fwdX - baseRightX * fwdZ;
+  const baseUpZ = baseRightX * fwdY;
+  let rightX = baseRightX;
+  let rightY = 0;
+  let rightZ = baseRightZ;
+  let upX = baseUpX;
+  let upY = baseUpY;
+  let upZ = baseUpZ;
+  if (cam.rollDeg && Math.abs(cam.rollDeg) > 1e-4) {
+    const r = cam.rollDeg * DEG2RAD;
+    const cr = Math.cos(r);
+    const sr = Math.sin(r);
+    rightX = baseRightX * cr - baseUpX * sr;
+    rightY = -baseUpY * sr;
+    rightZ = baseRightZ * cr - baseUpZ * sr;
+    upX = baseUpX * cr + baseRightX * sr;
+    upY = baseUpY * cr;
+    upZ = baseUpZ * cr + baseRightZ * sr;
+  }
   const aspect = Math.max(1, width) / Math.max(1, height);
   const tanY = Math.tan(Math.max(1, Math.min(140, cam.fov)) * 0.5 * DEG2RAD);
-  return { fwdX, fwdY, fwdZ, rightX, rightZ, upX, upY, upZ, tanY, aspect, width, height, offsetYFrac: cam.offsetYFrac ?? 0 };
+  return { fwdX, fwdY, fwdZ, rightX, rightY, rightZ, upX, upY, upZ, tanY, aspect, width, height, offsetYFrac: cam.offsetYFrac ?? 0 };
 }
 
 function projectDir(dx: number, dy: number, dz: number, b: CamBasis): ScreenPt | null {
   const cd = dx * b.fwdX + dy * b.fwdY + dz * b.fwdZ;
   if (cd <= 0.02) return null;
-  const cx = (dx * b.rightX + dz * b.rightZ) / (cd * b.tanY * b.aspect);
+  const cx = (dx * b.rightX + dy * b.rightY + dz * b.rightZ) / (cd * b.tanY * b.aspect);
   const cy = (dx * b.upX + dy * b.upY + dz * b.upZ) / (cd * b.tanY);
   if (cx < -2.6 || cx > 2.6 || cy < -2.6 || cy > 2.6) return null;
   return {
@@ -245,7 +264,7 @@ export const PickedOutlineOverlay: React.FC<Props> = React.memo(({ picked, width
 
   const basis = useMemo(
     () => (picked && width > 0 && height > 0 ? buildBasis(cam, width, height) : null),
-    [picked, width, height, cam.az, cam.el, cam.fov, cam.offsetYFrac],
+    [picked, width, height, cam.az, cam.el, cam.fov, cam.offsetYFrac, cam.rollDeg],
   );
 
   const liveEyeElevM = cam.eyeElevM ?? picked?.eyeElevM ?? 0;
