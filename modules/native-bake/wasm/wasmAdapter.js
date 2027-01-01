@@ -150,6 +150,15 @@ function createAdapter(mod) {
                 freeAll(p);
             }
         },
+        buildNearBuildings: async (inputBytes) => {
+            const p = allocU8(inputBytes);
+            try {
+                return readOut(mod._wasm_build_near_buildings(p, inputBytes.byteLength));
+            }
+            finally {
+                freeAll(p);
+            }
+        },
         packBuildingMesh: async (inputBytes) => {
             const p = allocU8(inputBytes);
             try {

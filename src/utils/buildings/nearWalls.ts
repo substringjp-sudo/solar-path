@@ -55,6 +55,10 @@ function wallRun(d: WallSrc, i: number): number {
 }
 
 export const REFINE_RADIUS_M = 650;
+/** 눈이 이만큼 옮겨 가면 벽을 다시 다듬음 */
+export const REBUILD_MOVE_M = 45;
+/** 다듬을 칸을 고르는 거리 */
+export const NEAR_REACH_M = REFINE_RADIUS_M + REBUILD_MOVE_M;
 const FAR_SKIP_R2 = REFINE_RADIUS_M * REFINE_RADIUS_M;
 
 /** C++ 짝: near_walls_bake.h refineNearWalls — 바이트까지 같게 둘을 함께 고칩니다. 보통은 `refineWalls` 로 부릅니다. */

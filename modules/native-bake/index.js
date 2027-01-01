@@ -28,6 +28,7 @@ exports.nativeBuildBuildings = nativeBuildBuildings;
 exports.nativeBuildDeckMesh = nativeBuildDeckMesh;
 exports.nativeBuildBakedBuildings = nativeBuildBakedBuildings;
 exports.nativeBuildRoads = nativeBuildRoads;
+exports.nativeBuildNearBuildings = nativeBuildNearBuildings;
 exports.nativePackBuildingMesh = nativePackBuildingMesh;
 exports.nativePackBuildingVerts = nativePackBuildingVerts;
 exports.nativeCanRefineNearWalls = nativeCanRefineNearWalls;
@@ -653,6 +654,63 @@ async function nativeBuildRoads(pack) {
     const res = await bytesFrom((v) => b.buildRoads(v), pack());
     return res?.byteLength ? res : null;
 }
+function unpackBuildings(bytes) {
+    if (!bytes || bytes.length < 16)
+        return null;
+    const aligned = new Uint8Array(bytes.length);
+    aligned.set(bytes);
+    const buf = aligned.buffer;
+    const hdr = new Uint32Array(buf, 0, 4);
+    const buildingCount = hdr[0];
+    const vertexCount = hdr[1];
+    const totalRingPts = hdr[2];
+    if (buildingCount === 0 || vertexCount === 0)
+        return null;
+    const expected = 16 + vertexCount * 13 * 4 + buildingCount * 5 * 4 + (buildingCount + 1) * 4 + totalRingPts * 2 * 4;
+    if (bytes.length !== expected)
+        return null;
+    let off = 16;
+    const f32 = (len) => { const a = new Float32Array(buf, off, len); off += len * 4; return a; };
+    const u32 = (len) => { const a = new Uint32Array(buf, off, len); off += len * 4; return a; };
+    const positions = f32(vertexCount * 3);
+    const normals = f32(vertexCount * 3);
+    const groundPos = f32(vertexCount * 2);
+    const wallCoords = f32(vertexCount * 4);
+    const styles = f32(vertexCount);
+    const cx = f32(buildingCount);
+    const cz = f32(buildingCount);
+    const topH = f32(buildingCount);
+    const botH = f32(buildingCount);
+    const rad = f32(buildingCount);
+    const ringStart = u32(buildingCount + 1);
+    const ring = f32(totalRingPts * 2);
+    return {
+        positions,
+        normals,
+        groundPos,
+        wallCoords,
+        styles,
+        pick: { count: buildingCount, cx, cz, topH, botH, rad, ringStart, ring },
+        buildingCount,
+        vertexCount,
+    };
+}
+async function nativeBuildNearBuildings(pack) {
+    const b = await getBackendAsync();
+    if (typeof b?.buildNearBuildings !== 'function')
+        return null;
+    try {
+        const res = await b.buildNearBuildings(pack());
+        if (Array.isArray(res) && b.takeHeld) {
+            const out = new Uint8Array(res[1]);
+            return b.takeHeld(res[0], out) ? out : null;
+        }
+        return res instanceof Uint8Array ? (res.byteOffset % 4 ? res.slice() : res) : null;
+    }
+    catch {
+        return null;
+    }
+}
 async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM, elemMeta, elemCoords, gen) {
     const b = await getBackendAsync();
     if (typeof b?.buildBuildings !== 'function' || elemCount <= 0)
@@ -673,45 +731,7 @@ async function nativeBuildBuildings(elemCount, centerLat, centerLon, maxRadiusM,
             bytes = new Uint8Array(res);
         else if (ArrayBuffer.isView(res))
             bytes = new Uint8Array(res.buffer, res.byteOffset, res.byteLength);
-        if (!bytes || bytes.length < 16)
-            return null;
-        const aligned = new Uint8Array(bytes.length);
-        aligned.set(bytes);
-        const buf = aligned.buffer;
-        const hdr = new Uint32Array(buf, 0, 4);
-        const buildingCount = hdr[0];
-        const vertexCount = hdr[1];
-        const totalRingPts = hdr[2];
-        if (buildingCount === 0 || vertexCount === 0)
-            return null;
-        const expected = 16 + vertexCount * 13 * 4 + buildingCount * 5 * 4 + (buildingCount + 1) * 4 + totalRingPts * 2 * 4;
-        if (bytes.length !== expected)
-            return null;
-        let off = 16;
-        const f32 = (len) => { const a = new Float32Array(buf, off, len); off += len * 4; return a; };
-        const u32 = (len) => { const a = new Uint32Array(buf, off, len); off += len * 4; return a; };
-        const positions = f32(vertexCount * 3);
-        const normals = f32(vertexCount * 3);
-        const groundPos = f32(vertexCount * 2);
-        const wallCoords = f32(vertexCount * 4);
-        const styles = f32(vertexCount);
-        const cx = f32(buildingCount);
-        const cz = f32(buildingCount);
-        const topH = f32(buildingCount);
-        const botH = f32(buildingCount);
-        const rad = f32(buildingCount);
-        const ringStart = u32(buildingCount + 1);
-        const ring = f32(totalRingPts * 2);
-        return {
-            positions,
-            normals,
-            groundPos,
-            wallCoords,
-            styles,
-            pick: { count: buildingCount, cx, cz, topH, botH, rad, ringStart, ring },
-            buildingCount,
-            vertexCount,
-        };
+        return unpackBuildings(bytes);
     }
     catch {
         return null;

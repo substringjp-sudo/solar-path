@@ -6,7 +6,8 @@
  * - 요청 타일 `(z, x, y)`이 등록된 권역 bbox·줌 범위에 걸리면 PMTiles HTTP Range 요청으로 먼저 읽고,
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
-import { EtagMismatch, PMTiles, type RangeResponse, type Source } from 'pmtiles';
+import { Compression, EtagMismatch, PMTiles, SharedPromiseCache, type RangeResponse, type Source } from 'pmtiles';
+import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
 import { createInFlightShare } from './inFlightShare';
@@ -325,10 +326,23 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
   return manifestInFlight;
 }
 
-function getArchive(url: string): PMTiles {
+/** 앱에는 브라우저의 DecompressionStream 이 없어, 라이브러리에 맡기면 JS 스레드에서 풉니다 → 네이티브 별도 스레드로 */
+async function unzipOffThread(buf: ArrayBuffer, compression: Compression): Promise<ArrayBuffer> {
+  if (compression === Compression.None || compression === Compression.Unknown) return buf;
+  if (compression !== Compression.Gzip) throw new Error('Compression method not supported');
+  const gz = new Uint8Array(buf), raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
+  return (raw.byteLength === raw.buffer.byteLength ? raw.buffer : raw.slice().buffer) as ArrayBuffer;
+}
+/** 받는 쪽(C++)이 풀 때까지 압축된 채로 둠 */
+const keepZipped = async (buf: ArrayBuffer): Promise<ArrayBuffer> => buf;
+
+function getArchive(url: string, kind: GeoTileKind): PMTiles {
   let archive = archiveCache.get(url);
   if (!archive) {
-    archive = isReactNativeRuntime() ? new PMTiles(new ReactNativeXhrSource(url)) : new PMTiles(url);
+    const keep = kind === 'bldg3d-lod2' || kind === 'bldg3d-lod3' ? keepZipped : undefined;
+    archive = isReactNativeRuntime()
+      ? new PMTiles(new ReactNativeXhrSource(url), new SharedPromiseCache(undefined, undefined, unzipOffThread), keep ?? unzipOffThread)
+      : new PMTiles(url, undefined, keep);
     archiveCache.set(url, archive);
   }
   return archive;
@@ -429,7 +443,7 @@ async function fetchFromArchive(
   const checkTransport = kind === 'mvt' && candidates.length > 1;
   for (const entry of candidates) {
     try {
-      const read = () => getArchive(entry.url).getZxy(z, x, y, safeSignal);
+      const read = () => getArchive(entry.url, kind).getZxy(z, x, y, safeSignal);
       // 여러 곳이 같은 타일을 같은 순간에 부르면 한쪽 응답이 깨지기도 함 → 아래 층으로 넘어가기 전에 한 번 더
       const res = await read().catch((err) => { if (signal?.aborted) throw err; return read(); });
       if (res?.data && res.data.byteLength > 0) {
@@ -549,7 +563,7 @@ export async function hasCustomBldg3dAt(lat: number, lon: number): Promise<{ lod
   return { lod2, lod3 };
 }
 
-/** 등록된 3D 정밀 건물(PLATEAU P3D1) PMTiles에서 `{z}/{x}/{y}` 타일 바이트를 읽습니다. 없거나 실패 시 `null`. */
+/** 등록된 3D 정밀 건물(PLATEAU P3D1) PMTiles에서 `{z}/{x}/{y}` 타일 바이트를 압축(gzip)된 채로 읽습니다. 없거나 실패 시 `null`. */
 export async function fetchCustomBldg3dTile(
   lod: 2 | 3,
   z: number,

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.typedarray.TypedArray
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -38,6 +39,8 @@ class NativeBakeModule : Module() {
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
   private external fun nativeBuildDeckMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBakedBuildings(inputBytes: ByteArray): ByteArray?
+  private external fun nativeBuildNearBuildings(inputBytes: ByteArray): DoubleArray?
+  private external fun nativeTakeHeld(id: Double, out: ByteBuffer): Boolean
   private external fun nativeBuildRoads(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
@@ -282,6 +285,9 @@ class NativeBakeModule : Module() {
     // 상판 묶음이 바뀔 때만 부르고, 지난 결과는 JS 쪽이 버림 — 건물 굽기와 채널을 나눠 쓰면 서로 취소하므로 세대 번호는 쓰지 않음
     AsyncFunction("buildDeckMesh") { inputBytes: ByteArray -> nativeBuildDeckMesh(inputBytes) }
     AsyncFunction("buildBakedBuildings") { inputBytes: ByteArray -> nativeBuildBakedBuildings(inputBytes) }
+    // 결과가 100 MB 안팎이라 자바 힙에 올리지 않고 핵에 둔 채 [번호, 바이트 수]만 돌려줌. JS 가 버퍼를 잡아 바로 꺼냄
+    AsyncFunction("buildNearBuildings") { inputBytes: ByteArray -> nativeBuildNearBuildings(inputBytes)?.toList() }
+    Function("takeHeld") { id: Double, out: TypedArray -> nativeTakeHeld(id, out.toDirectBuffer()) }
     AsyncFunction("buildRoads") { inputBytes: ByteArray -> nativeBuildRoads(inputBytes) }
     AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->

@@ -12,15 +12,14 @@ import { BAKED_BYTES, BAKED_INTS } from '../../utils/buildings/bakedTileCodec';
 import type { DeckMesh } from '../../utils/buildings/bridgeDecks';
 import { DECK_INTS, deckStep, joinDeckVerts, packDeckVerts, type DeckVerts } from '../../utils/buildings/meshVerts';
 import { createBuildingThreeGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
-import { farVertsOf } from '../../utils/buildings/farVerts';
-import { joinWalls, REFINE_RADIUS_M, refineWalls, type RefinedWalls, type WallRun } from '../../utils/buildings/nearWalls';
+import { farVertsOf, readyWallsOf } from '../../utils/buildings/farVerts';
+import { joinWalls, NEAR_REACH_M, REBUILD_MOVE_M, refineWalls, type RefinedWalls, type WallRun } from '../../utils/buildings/nearWalls';
 import { buildingCells, chunkCells, pushVisibleCells, splitCells, type ViewCells } from '../../utils/terrain/viewCells';
 import { nearDetailOn } from './terrainLook';
 import { drawVisibleRanges } from './viewCulling';
 
-/** 눈이 이만큼 옮겨 가면 벽을 다시 다듬음 */
-const REBUILD_MOVE_M = 45;
-const NEAR_REACH_M = REFINE_RADIUS_M + REBUILD_MOVE_M;
+/** 메시와 함께 가운데(0, 0)에서 다듬어 둔 벽을 눈이 이 안일 때만 씀 */
+const READY_EYE_M = 10;
 
 function createPackedGeometry(p: PackedBuildings): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
@@ -75,6 +74,8 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   let wantE = Number.NaN, wantS = Number.NaN;   // 벽을 다듬을 눈 자리
   /** 화면에 있는 것과, 그것을 다듬은 눈 자리 */
   let shown: BuildingMeshData | null = null, shownE = Number.NaN, shownS = Number.NaN;
+  /** 지금 올려 둔 먼 쪽 정수 정점 · 가까운 벽. 같은 것이면 다시 올리지 않음 */
+  let farInts: Int16Array | null = null, nearOf: RefinedWalls | null = null;
   let running = false, queued = false, disposed = false;
   let deckParts: [DeckVerts | null, DeckMesh | null] = [null, null];
 
@@ -88,7 +89,8 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   const show = (d: BuildingMeshData, e: number, s: number, near?: { walls: RefinedWalls; box: Float32Array; farCells: ViewCells; farPacked: ViewCells | null }) => {
     if (shown !== d) {
       const v = farVertsOf(d), tiles = (v ?? d.packed)?.tiles;
-      far.upload(v ? createPackedGeometry(v) : d.vertexCount > 0 ? createBuildingThreeGeometry(d) : null);
+      if (!v || v.ints !== farInts) far.upload(v ? createPackedGeometry(v) : d.vertexCount > 0 ? createBuildingThreeGeometry(d) : null);
+      farInts = v?.ints ?? null;
       if (shown?.packed !== d.packed) packed.upload(d.packed ? createPackedGeometry(d.packed) : null);
       if (tiles) tileOrigins.set(tiles);
       shown = d;
@@ -97,6 +99,8 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
     far.draw(near ? near.farCells : cells);
     packed.draw(near ? near.farPacked : d.packed?.cells ?? null);
     const w = near?.walls;
+    if (w && w === nearOf) return;
+    nearOf = w ?? null;
     if (!w || w.vertexCount === 0) { setNear(new THREE.BufferGeometry(), null); return; }
     const n = w.start.length;
     setNear(createBuildingThreeGeometry(w), { n, start: w.start, count: w.start.map((a, c) => (c + 1 < n ? w.start[c + 1] : w.vertexCount) - a), box: near!.box });
@@ -104,9 +108,16 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
 
   const start = () => {
     queued = false;
-    const d = data, e = wantE, s = wantS;
+    const d = data, e = wantE, s = wantS, ready = d && readyWallsOf(d);
     if (!d || disposed) return;
     cells ??= farVertsOf(d)?.cells ?? buildingCells(d);
+    if (ready && ready.detail === nearDetailOn() && Math.hypot(e, s) < READY_EYE_M) {
+      const a = splitCells(cells, 0, 0, NEAR_REACH_M), b = d.packed ? splitCells(d.packed.cells, 0, 0, NEAR_REACH_M) : null;
+      if (!b?.near.length && a.near.length === ready.runs.length / 2 && a.near.every((c, i) => cells!.start[c] === ready.runs[2 * i] && cells!.count[c] === ready.runs[2 * i + 1])) {
+        show(d, e, s, { walls: ready.walls, box: Float32Array.from(a.near.flatMap((c) => [...cells!.box.subarray(c * 4, c * 4 + 4)])), farCells: a.far, farPacked: b?.far ?? null });
+        return;
+      }
+    }
     // 새 자리의 건물이면 다듬기를 기다리지 않고 먼저 보임. 같은 자리면 다 될 때까지 지금 그림을 둠
     if (shown !== d && !(Math.hypot(e - shownE, s - shownS) < REBUILD_MOVE_M)) show(d, Number.NaN, Number.NaN);
     if (running) return;
@@ -142,6 +153,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
       data = d; wantE = eye.x; wantS = eye.y;
       if (d) { if (refineWalls.isAsync()) kick(); else start(); return; }
       shown = null; shownE = shownS = Number.NaN;
+      farInts = null; nearOf = null;
       far.upload(null); far.draw(null); packed.upload(null); packed.draw(null);
       setNear(new THREE.BufferGeometry(), null);
     },

@@ -6,6 +6,8 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <map>
+#include <mutex>
 #include <vector>
 
 static jbyteArray safeNewByteArray(JNIEnv* env, const void* data, size_t size) {
@@ -81,6 +83,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "deck_mesh_bake.h"
 #include "baked_buildings.h"
 #include "road_mesh_bake.h"
+#include "near_buildings_bake.h"
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
@@ -304,6 +307,47 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBakedBuildings(JNIEnv* e
   if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
+}
+
+// 큰 결과를 JS 가 꺼낼 때까지 들고 있는 곳. 안 꺼낸 것이 쌓이지 않게 셋까지만
+static std::mutex g_heldLock;
+static std::map<int64_t, std::vector<uint8_t>> g_held;
+static int64_t g_heldNext = 1;
+
+// 가까운 건물: 받은 타일 → 메시 · 정수 정점 · 벽(near_buildings_bake.h). 입력 = nearBuildingsNative.ts. [번호, 바이트 수]를 돌려줌
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildNearBuildings(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  auto packed = bake::buildNearBuildings(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)512 * 1024 * 1024) return nullptr;
+  jdouble r[2] = {0, (jdouble)packed.size()};
+  {
+    std::lock_guard<std::mutex> lock(g_heldLock);
+    r[0] = (jdouble)g_heldNext;
+    g_held.emplace(g_heldNext++, std::move(packed));
+    while (g_held.size() > 3) g_held.erase(g_held.begin());
+  }
+  jdoubleArray out = env->NewDoubleArray(2);
+  if (out) env->SetDoubleArrayRegion(out, 0, 2, r);
+  return out;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeTakeHeld(JNIEnv* env, jobject, jdouble id, jobject out) {
+  std::vector<uint8_t> bytes;
+  {
+    std::lock_guard<std::mutex> lock(g_heldLock);
+    const auto it = g_held.find((int64_t)id);
+    if (it == g_held.end()) return JNI_FALSE;
+    bytes = std::move(it->second);
+    g_held.erase(it);
+  }
+  void* to = out ? env->GetDirectBufferAddress(out) : nullptr;
+  if (!to || env->GetDirectBufferCapacity(out) < (jlong)bytes.size()) return JNI_FALSE;
+  std::memcpy(to, bytes.data(), bytes.size());
+  return JNI_TRUE;
 }
 
 // 도로 메시 · 도로 지도(road_mesh_bake.h). 입력 = roadMeshNative.ts

@@ -2,13 +2,16 @@
  * farVerts.ts — 그 자리에서 만든 건물 메시(float 52 B/정점)를 미리 만든 타일과 같은 정수 정점(24 B)으로 바꿔 둡니다.
  *
  * 바꾸기는 C++(`building_verts_bake.h`, 별도 스레드)이 조각마다 하고, 두 엔진이 `farVertsOf` 로 꺼내 씁니다.
+ * 가까운 건물은 메시를 만드는 C++ 호출이 정점까지 바꿔 오므로(`keepNearVerts`) 다시 바꾸지 않습니다.
  * 핵이 없거나 자리가 모자라면 아무것도 두지 않으며, 그때 엔진은 float 을 그대로 그립니다.
  */
 import { nativePackBuildingVerts } from '../../../modules/native-bake';
-import { buildingCells } from '../terrain/viewCells';
+import { buildingCells, type ViewCells } from '../terrain/viewCells';
 import type { PackedBuildings } from './bakedBuildings';
-import { BAKED_BYTES, BAKED_INTS, BAKED_TILE_SLOTS } from './bakedTileCodec';
+import { BAKED_BYTES, BAKED_INTS, BAKED_TILE_SLOTS, bakedSlot } from './bakedTileCodec';
 import type { BuildingMeshData } from './buildingTiles';
+import { lonLatToTileXY } from './mvtTiles';
+import type { RefinedWalls } from './nearWalls';
 
 const CHUNK_VERTS = 262144;
 /** 동시에 바꾸는 조각 수(입력 사본이 이만큼만 떠 있음) */
@@ -19,7 +22,15 @@ const TABLE = BAKED_TILE_SLOTS * 4;
 const HEAD_BYTES = 16 + TABLE * 4;
 
 /** `with` = 자리 표를 함께 쓰는 미리 만든 타일 */
-interface Entry { with: PackedBuildings | undefined; job: Promise<void>; verts: PackedBuildings | null }
+interface Entry {
+  with: PackedBuildings | undefined; job: Promise<void>; verts: PackedBuildings | null;
+  /** 가까운 건물: 자리를 몇 개만 써서, 미리 만든 타일이 뒤늦게 붙어도 그 자리가 비어 있으면 그대로 씀 */
+  joined?: WeakMap<PackedBuildings, PackedBuildings | typeof CLASH>;
+  walls?: ReadyWalls;
+}
+const CLASH = 'clash';
+/** 눈이 가운데(0, 0)일 때로 미리 다듬은 벽. `runs` = 다듬은 칸마다 원래 start, count */
+export interface ReadyWalls { runs: Uint32Array; walls: RefinedWalls; detail: boolean }
 const entries = new WeakMap<Float32Array, Entry>();
 /** 앞부분이 다른 메시 그대로인 것: 그쪽이 바꿔 두었으면 이어 붙이기만 함 */
 const heads = new WeakMap<Float32Array, Float32Array>();
@@ -33,9 +44,9 @@ export function noteHead(all: BuildingMeshData, head: BuildingMeshData): void {
 /** 칸 크기(m)와 단계 수 — building_verts_bake.h 와 짝. 단계마다 칸과 단위가 네 배 */
 const CELL_M = 2000, LEVELS = 5;
 
-/** 쓸 자리를 미리 다 적은 표. 미리 만든 타일이 쓰는 자리는 두고 빈 자리에, 가운데 칸부터 적습니다(모자라면 C++ 이 한 단계 거친 칸을 씀). */
-function tableFor(packed: PackedBuildings | undefined): Float32Array {
-  const t = packed ? packed.tiles.slice() : new Float32Array(TABLE), want: number[][] = [];
+/** 쓸 자리를 미리 다 적은 표. 이미 쓰는 자리는 두고 빈 자리에, 가운데 칸부터 적습니다(모자라면 C++ 이 한 단계 거친 칸을 씀). */
+function tableFor(used: Float32Array | undefined): Float32Array {
+  const t = used ? used.slice() : new Float32Array(TABLE), want: number[][] = [];
   for (let l = 0; l < LEVELS; l++) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
     const ring = Math.max(Math.abs(i), Math.abs(j)), s = 4 ** l;
     if (ring < 2 || l === 0) want.push([ring === 2 ? LEVELS : l, i * CELL_M * s, j * CELL_M * s, s, s]);
@@ -45,19 +56,52 @@ function tableFor(packed: PackedBuildings | undefined): Float32Array {
   return t;
 }
 
-const entryOf = (d: BuildingMeshData): Entry | undefined => {
-  const e = entries.get(d.positions);
-  return e && e.with === d.packed ? e : undefined;
-};
+/** 이 안(m)의 건물은 가운데 칸 아홉으로 다 담김 */
+const NEAR_TABLE_M = 2500;
+/** 가까운 건물용 표. 미리 만든 타일(줌 14)은 눈 둘레 몇 장만 쓰므로, 네 장 떨어진 줄과 열의 자리를 골라 나중에 함께 그릴 수 있게 합니다. */
+export function nearTable(lat: number, lon: number, radiusM: number): Float32Array {
+  if (radiusM > NEAR_TABLE_M) return tableFor(undefined);
+  const c = lonLatToTileXY(lat, lon, 14), t = new Float32Array(TABLE);
+  for (let k = 0; k < 9; k++) {
+    const slot = k < 8 ? bakedSlot(c.x + 4, c.y + k) : bakedSlot(c.x + 3, c.y + 4);
+    t.set([((k % 3) - 1) * CELL_M, (Math.floor(k / 3) - 1) * CELL_M, 1, 1], 4 * (slot - 1));
+  }
+  return t;
+}
+
+/** 메시를 만들 때 함께 나온 정수 정점과 다듬은 벽을 적어 둡니다. */
+export function keepNearVerts(d: BuildingMeshData, ints: Int16Array, bytes: Int8Array, tiles: Float32Array, cells: ViewCells, walls?: ReadyWalls): void {
+  const verts = { ints, bytes, vertexCount: d.vertexCount, buildingCount: d.buildingCount, tiles, cells };
+  entries.set(d.positions, { with: undefined, job: Promise.resolve(), verts, joined: new WeakMap(), walls });
+}
+
+/** `key` 의 정점을 `packed` 와 함께 그릴 수 있는 모양으로. undefined = 아직 안 바꿈(또는 자리가 겹쳐 다시 바꿔야 함) */
+function entryFor(key: Float32Array, packed: PackedBuildings | undefined): Entry | undefined {
+  const e = entries.get(key);
+  if (!e || e.with === packed) return e;
+  if (!e.joined || !e.verts || !packed) return undefined;
+  let v = e.joined.get(packed);
+  if (!v) {
+    const t = packed.tiles.slice(), own = e.verts.tiles;
+    let clash = false;
+    for (let k = 0; k < TABLE; k += 4) if (own[k + 2] !== 0) { if (t[k + 2] !== 0) clash = true; else t.set(own.subarray(k, k + 4), k); }
+    v = clash ? CLASH : { ...e.verts, tiles: t };
+    e.joined.set(packed, v);
+  }
+  return v === CLASH ? undefined : { ...e, with: packed, verts: v };
+}
+const entryOf = (d: BuildingMeshData): Entry | undefined => entryFor(d.positions, d.packed);
 
 /** 바꿔 둔 정점. `tiles` 는 `d.packed` 의 자리까지 든 표라 둘을 함께 그릴 수 있습니다. */
 export const farVertsOf = (d: BuildingMeshData): PackedBuildings | null => entryOf(d)?.verts ?? null;
+/** 메시를 만들 때 함께 다듬어 둔 가까운 벽 */
+export const readyWallsOf = (d: BuildingMeshData): ReadyWalls | null => entries.get(d.positions)?.walls ?? null;
 
 async function pack(d: BuildingMeshData): Promise<PackedBuildings | null> {
   const V = d.vertexCount, G = d.groundPos;
-  const of = heads.get(d.positions), before = of && entries.get(of), same = before && before.with === d.packed ? before : null;
+  const of = heads.get(d.positions), same = of && entryFor(of, d.packed);
   await same?.job;
-  const head = same?.verts ?? null, tiles = head?.tiles ?? tableFor(d.packed);
+  const head = same?.verts ?? null, tiles = tableFor((head ?? d.packed)?.tiles);
   const parts: [number, number][] = [];
   for (let s = head?.vertexCount ?? 0; s < V;) {
     let e = Math.min(V, s + CHUNK_VERTS);
@@ -108,6 +152,8 @@ function prepare(d: BuildingMeshData): Promise<void> {
   if (old) return old.job;
   const e: Entry = { with: d.packed, verts: null, job: Promise.resolve() };
   e.job = pack(d).then((v) => { e.verts = v; }, () => {});
+  const before = entries.get(d.positions);
+  e.walls = before?.walls;
   entries.set(d.positions, e);
   return e.job;
 }

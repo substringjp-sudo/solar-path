@@ -30,16 +30,21 @@ import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeigh
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
+import { nearDetailOn } from '../../engine/scene/terrainLook';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
 import { prebuildDeckMesh } from './deckMeshNative';
 import {
-  fetchPlateau3dOverlay,
+  buildPlateauOverlay,
+  fetchFineTiles,
   mergePlateauIntoBuildingMesh,
   PLATEAU_LOD2_RADIUS_M,
   suppressOverlappingOsmElements,
+  type FineTiles,
+  type PlateauFootprintXZ,
 } from './plateauMeshTiles';
+import { buildNearBuildingsNative, type NearTile } from './nearBuildingsNative';
 
 const IS_WEB = isBrowserRuntime();
 
@@ -1544,6 +1549,8 @@ function cacheKey(lat: number, lon: number, radiusM: number): string {
   return `${lat.toFixed(3)}|${lon.toFixed(3)}|${Math.round(radiusM)}`;
 }
 
+/** 이 안(타일 가운데까지의 거리)은 큰길도 읽고, 더 넓게 받을 때 먼저 만들어 보여 줌 */
+const NEAR_FIRST_M = 1800;
 const BUILDING_ONLY_MVT_LAYERS = new Set(['building']);
 const BUILDING_ROAD_MVT_LAYERS = new Set(['building', 'transportation']);
 
@@ -1612,154 +1619,80 @@ export function pushMvtBuilding(tc: { x: number; y: number; z: number }, extent:
   }
 }
 
-async function fetchBuildingsFromMvt(
-  lat: number,
-  lon: number,
-  radiusM: number,
-  signal: AbortSignal,
-  onProgress?: (p: BuildingFetchProgress) => void,
-  forceRefresh = false,
-  onCenterReady?: (res: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => void,
-): Promise<{ elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[]; partial: boolean; stoppedAtDistM?: number }> {
-  const mPerDegLatR = 111320.0;
-  const mPerDegLonR = 111320.0 * Math.cos((lat * Math.PI) / 180);
-  const tileDistM = (tc: { x: number; y: number; z: number }) => {
-    const mid = tilePointToLonLat(tc.x, tc.y, tc.z, 0.5, 0.5, 1);
-    return Math.hypot((mid.lon - lon) * mPerDegLonR, (mid.lat - lat) * mPerDegLatR);
+/** 반경 안의 지도 타일을 가까운 순서로 받습니다(풀지는 않음). 넓게 받을 때는 가운데 타일이 다 오면 먼저 `onCenter`. 한 장도 못 받으면 던짐 */
+async function fetchNearTiles(
+  lat: number, lon: number, radiusM: number, signal: AbortSignal,
+  onProgress?: (p: BuildingFetchProgress) => void, forceRefresh = false, onCenter?: (tiles: NearTile[]) => void,
+): Promise<{ tiles: NearTile[]; partial: boolean }> {
+  const kz = 111320.0, kx = 111320.0 * Math.cos((lat * Math.PI) / 180);
+  const at = (tc: { x: number; y: number; z: number }, u: number, v: number) => {
+    const p = tilePointToLonLat(tc.x, tc.y, tc.z, u, v, 1);
+    return { x: (p.lon - lon) * kx, z: -(p.lat - lat) * kz };
   };
-  const tileMinDistM = (tc: { x: number; y: number; z: number }) => {
-    const nw = tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1);
-    const se = tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
-    const minX = Math.min((nw.lon - lon) * mPerDegLonR, (se.lon - lon) * mPerDegLonR);
-    const maxX = Math.max((nw.lon - lon) * mPerDegLonR, (se.lon - lon) * mPerDegLonR);
-    const minZ = Math.min(-(nw.lat - lat) * mPerDegLatR, -(se.lat - lat) * mPerDegLatR);
-    const maxZ = Math.max(-(nw.lat - lat) * mPerDegLatR, -(se.lat - lat) * mPerDegLatR);
-    const dx = 0 < minX ? minX : 0 > maxX ? -maxX : 0;
-    const dz = 0 < minZ ? minZ : 0 > maxZ ? -maxZ : 0;
-    return Math.hypot(dx, dz);
+  const plan = tileListForRadius(lat, lon, radiusM, 14).map((tc) => {
+    const mid = at(tc, 0.5, 0.5), nw = at(tc, 0, 0), se = at(tc, 1, 1);
+    const distM = Math.hypot(mid.x, mid.z), minDistM = Math.hypot(Math.max(nw.x, -se.x, 0), Math.max(nw.z, -se.z, 0));
+    return { tc, distM, minDistM, roads: distM <= NEAR_FIRST_M };   // 벽에 큰길이 보이는지는 가까운 곳만 따짐
+  }).sort((a, b) => a.minDistM - b.minDistM || a.distM - b.distM);
+
+  const got: Array<NearTile | null> = new Array(plan.length).fill(null);
+  const have = (centerOnly: boolean) => got.filter((t): t is NearTile => t !== null && (!centerOnly || t.roads));
+  let centerLeft = plan.filter((t) => t.roads).length, done = 0, next = 0;
+  const wantCenter = centerLeft < plan.length ? onCenter : undefined;
+  onProgress?.({ done, total: plan.length });
+  const worker = async () => {
+    while (next < plan.length && !signal.aborted) {
+      const i = next++, { tc, minDistM, roads } = plan[i];
+      try { got[i] = { tc, minDistM, roads, raw: await fetchMvtTileRaw(tc, { signal, forceRefresh }) }; } catch { /* 빠진 타일은 partial 로 알림 */ }
+      if (signal.aborted) return;
+      onProgress?.({ done: ++done, total: plan.length });
+      if (roads && --centerLeft === 0 && wantCenter && have(true).length) wantCenter(have(true));
+    }
   };
-  const tiles = tileListForRadius(lat, lon, radiusM, 14)
-    .map((tc) => ({ tc, distM: tileDistM(tc), minDistM: tileMinDistM(tc) }))
-    .sort((a, b) => a.minDistM - b.minDistM || a.distM - b.distM);
+  await Promise.all(Array.from({ length: Math.min(plan.length, IS_WEB ? 10 : 8) }, worker));
+  const tiles = have(false);
+  if (!tiles.length) throw new Error('MVT building tiles unavailable');
+  return { tiles, partial: tiles.length < plan.length };
+}
 
-  const centerCutoffM = 1800;
-  let centerTotal = 0;
-  for (const t of tiles) if (t.distM <= centerCutoffM) centerTotal++;
-  let centerDone = 0;
-  let centerFired = false;
-  let centerExtractPromise: Promise<void> | null = null;
-  const centerOk: { tc: { x: number; y: number; z: number }; distM: number; minDistM: number; bld: ReturnType<typeof decodeMvtTile>['building'] | null; tr: ReturnType<typeof decodeMvtTile>['transportation'] | null }[] = [];
+interface NearBuilt { mesh: BuildingMeshData | null; els: number; roads: number; /** 놓은 정밀 건물 수 */ fine: number; native: boolean }
 
+/** 받은 타일 → 메시(정밀 건물까지). C++ 핵이 정수 정점 · 벽 다듬기까지 한 번에 하고, 없으면 JS 로 메시만 만듭니다. */
+export async function buildNearTiles(tiles: NearTile[], fine: FineTiles | null, lat: number, lon: number, radiusM: number, signal: AbortSignal): Promise<NearBuilt> {
+  const nat = await buildNearBuildingsNative(tiles, fine, lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, nearDetailOn());
+  if (nat) return { mesh: nat.mesh, els: nat.decoded, roads: nat.roads, fine: nat.fine, native: true };
+  const overlay = await buildPlateauOverlay(fine, lat, lon);
+  const elements: OsmBuildingElement[] = [], roads: MajorRoadSeg[] = [];
+  const kz = 111320.0, kx = 111320.0 * Math.cos((lat * Math.PI) / 180);
   let stoppedAtDistM: number | undefined;
-  const extractTiles = async (
-    list: typeof centerOk,
-    outElements: OsmBuildingElement[],
-    outRoads: MajorRoadSeg[],
-  ) => {
-    const sorted = [...list].sort((a, b) => a.minDistM - b.minDistM || a.distM - b.distM);
-    let lastYield = Date.now();
-    for (const { tc, minDistM: tileEdgeDist, bld, tr } of sorted) {
-      if (signal.aborted) throw new Error('aborted');
-      if (!IS_WEB && outElements.length >= MOBILE_MAX_BUILDINGS) {
-        stoppedAtDistM = stoppedAtDistM == null ? tileEdgeDist : Math.min(stoppedAtDistM, tileEdgeDist);
-        break;
-      }
-      if (tr) {
-        for (const f of tr.features) {
-          if (f.type !== 2) continue;
-          const cls = typeof f.props.class === 'string' ? f.props.class : '';
-          if (!MAJOR_ROAD_CLASSES.has(cls)) continue;
-          for (const r of f.rings) {
-            for (let i = 0; i < r.length - 1; i++) {
-              const p0 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i].x, r[i].y, tr.extent);
-              const p1 = tilePointToLonLat(tc.x, tc.y, tc.z, r[i + 1].x, r[i + 1].y, tr.extent);
-              outRoads.push({
-                ax: (p0.lon - lon) * mPerDegLonR,
-                az: -(p0.lat - lat) * mPerDegLatR,
-                bx: (p1.lon - lon) * mPerDegLonR,
-                bz: -(p1.lat - lat) * mPerDegLatR,
-              });
-            }
-          }
-        }
-      }
-      if (!bld) continue;
-      let featIdx = 0;
-      for (const f of bld.features) {
-        if ((++featIdx & 127) === 0 && Date.now() - lastYield >= 10) {
-          await new Promise<void>(r => setTimeout(r, 0));
-          lastYield = Date.now();
-          if (signal.aborted) throw new Error('aborted');
-        }
-        pushMvtBuilding(tc, bld.extent, f, outElements);
+  for (const { tc, minDistM, roads: withRoads, raw } of tiles) {
+    await new Promise<void>((r) => setTimeout(r, 0));
+    if (signal.aborted) throw new Error('aborted');
+    if (!IS_WEB && elements.length >= MOBILE_MAX_BUILDINGS) { stoppedAtDistM = minDistM; break; }
+    const { building, transportation } = decodeMvtTile(raw, withRoads ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
+    for (const f of transportation?.features ?? []) {
+      if (f.type !== 2 || !MAJOR_ROAD_CLASSES.has(String(f.props.class ?? ''))) continue;
+      for (const r of f.rings) for (let i = 0; i + 1 < r.length; i++) {
+        const a = tilePointToLonLat(tc.x, tc.y, tc.z, r[i].x, r[i].y, transportation.extent), b = tilePointToLonLat(tc.x, tc.y, tc.z, r[i + 1].x, r[i + 1].y, transportation.extent);
+        roads.push({ ax: (a.lon - lon) * kx, az: -(a.lat - lat) * kz, bx: (b.lon - lon) * kx, bz: -(b.lat - lat) * kz });
       }
     }
-  };
-
-  let done = 0;
-  onProgress?.({ done, total: tiles.length });
-  const centerElements: OsmBuildingElement[] = [];
-  const majorRoads: MajorRoadSeg[] = [];
-  const fetchConcurrency = Math.min(tiles.length, IS_WEB ? 10 : 8);
-  const results: Array<(typeof centerOk[number] & { isCenter: boolean }) | null> = new Array(tiles.length).fill(null);
-  let nextTileIdx = 0;
-  let lastDecodeYield = Date.now();
-  const runWorker = async () => {
-    while (nextTileIdx < tiles.length && !signal.aborted) {
-      const idx = nextTileIdx++;
-      const { tc, distM, minDistM } = tiles[idx];
-      const isCenter = distM <= centerCutoffM;
-      try {
-        const raw = await fetchMvtTileRaw(tc, { signal, forceRefresh });
-        if (signal.aborted) return;
-        if (Date.now() - lastDecodeYield >= 12) {
-          await new Promise<void>((r) => setTimeout(r, 0));
-          lastDecodeYield = Date.now();
-          if (signal.aborted) return;
-        }
-        // 큰 길가 판정이 필요한 근거리 타일만 transportation을 디코딩해 외곽 25~30장 디코딩 시간을 대폭 절감
-        const layers = decodeMvtTile(raw, isCenter ? BUILDING_ROAD_MVT_LAYERS : BUILDING_ONLY_MVT_LAYERS);
-        const item = { tc, distM, minDistM, bld: layers.building ?? null, tr: layers.transportation ?? null };
-        if (isCenter) centerOk.push(item);
-        results[idx] = { ...item, isCenter };
-      } catch {
-        results[idx] = null;
-      } finally {
-        done += 1;
-        onProgress?.({ done, total: tiles.length });
-        if (isCenter) {
-          centerDone += 1;
-          if (!centerFired && centerDone >= centerTotal && onCenterReady && centerOk.length > 0 && !signal.aborted && tiles.length > centerTotal) {
-            centerFired = true;
-            centerExtractPromise = extractTiles([...centerOk], centerElements, majorRoads).then(() => {
-              if (signal.aborted || centerElements.length === 0) return;
-              applyLowRiseHeightInference(centerElements);
-              onCenterReady({ elements: centerElements, majorRoads });
-            }).catch(() => {});
-          }
-        }
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: fetchConcurrency }, () => runWorker()));
-  const okTiles = results.filter((r): r is NonNullable<typeof r> => r !== null);
-  if (okTiles.length === 0) throw new Error('MVT building tiles unavailable');
-
-  if (centerExtractPromise) await centerExtractPromise;
-  const elements: OsmBuildingElement[] = centerFired ? [...centerElements] : [];
-  const todoTiles = centerFired ? okTiles.filter((r) => !r.isCenter) : okTiles;
-  let abortedPartial = false;
-  try {
-    await extractTiles(todoTiles, elements, majorRoads);
-  } catch (err) {
-    if (elements.length > 0 && signal.aborted) {
-      abortedPartial = true;
-    } else {
-      throw err;
-    }
+    for (const f of building?.features ?? []) pushMvtBuilding(tc, building.extent, f, elements);
   }
   applyLowRiseHeightInference(elements);
-  return { elements, majorRoads, partial: abortedPartial || okTiles.length < tiles.length, stoppedAtDistM };
+  const map = await buildNearElements(elements, roads, overlay?.footprints ?? [], lat, lon, radiusM, stoppedAtDistM);
+  return { mesh: mergePlateauIntoBuildingMesh(map, overlay?.mesh ?? null), els: elements.length, roads: roads.length, fine: overlay?.footprints.length ?? 0, native: false };
+}
+
+/** 건물 목록(Overpass · JS 예비 경로) → 메시 */
+async function buildNearElements(
+  elements: OsmBuildingElement[], roads: MajorRoadSeg[], feet: PlateauFootprintXZ[], lat: number, lon: number, radiusM: number, stoppedAtDistM?: number,
+): Promise<BuildingMeshData | null> {
+  const capped = capMobileBuildingElements(suppressOverlappingOsmElements(elements, feet, lat, lon), lat, lon, radiusM, stoppedAtDistM);
+  const sorted = sortElementsByCell(capped.elements, lat, lon);
+  const mesh = (await buildMergedBuildingGeometryNative(sorted, lat, lon, radiusM)) ?? buildMergedBuildingGeometry(sorted, lat, lon, radiusM, roads);
+  if (mesh) mesh.detailEndM = capped.detailEndM;
+  return tagNearWallExposure(mesh, sorted, roads, lat, lon);
 }
 
 function pointInRingLatLon(lat: number, lon: number, ring: OsmBuildingPoint[]): boolean {
@@ -2150,86 +2083,65 @@ async function fetchBuildingMesh(
   opts.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const plateauPromise = fetchPlateau3dOverlay(
+    const finePromise = fetchFineTiles(
       lat,
       lon,
       Math.min(opts.fineM ?? radiusM, PLATEAU_LOD2_RADIUS_M),
       ctl.signal,
     ).catch(() => null);
 
-    let elements: OsmBuildingElement[];
-    let majorRoads: MajorRoadSeg[] = [];
+    let tiles: NearTile[] | null = null;
     let partialMvt = false;
-    let stoppedAtDistM: number | undefined;
+    let fullFinished = false;
     const mvtCtl = new AbortController();
     const mvtTimer = setTimeout(() => mvtCtl.abort(), IS_WEB ? 36_000 : 35_000);
     const onOuterAbort = () => mvtCtl.abort();
     ctl.signal.addEventListener('abort', onOuterAbort, { once: true });
-    let fullFinished = false;
-    const onCenterReady = opts.onNearReady && radiusM > 1800
-      ? ({ elements: cEls, majorRoads: cRoads }: { elements: OsmBuildingElement[]; majorRoads: MajorRoadSeg[] }) => {
-          void (async () => {
-            if (ctl.signal.aborted || fullFinished) return;
-            const { elements: nearest, detailEndM: nearDetailEndM } = capMobileBuildingElements(cEls, lat, lon, 1600);
-            const capped = sortElementsByCell(nearest, lat, lon);
-            const pNearBuild = perfBegin('건물:1차근거리빌드', { els: capped.length, rawEls: cEls.length, roads: cRoads.length, nearDetailEndM: Math.round(nearDetailEndM) });
-            const builtNat = await buildMergedBuildingGeometryNative(capped, lat, lon, 1600);
-            const built = builtNat ?? buildMergedBuildingGeometry(capped, lat, lon, 1600, cRoads);
-            perfEnd(pNearBuild, { native: Boolean(builtNat), blds: built?.buildingCount ?? 0, verts: built?.vertexCount ?? 0 });
-            if (ctl.signal.aborted || fullFinished || !built) return;
-            built.detailEndM = nearDetailEndM;
-            const pNearTag = perfBegin('건물:1차벽면태깅', { verts: built.vertexCount });
-            tagNearWallExposure(built, capped, cRoads, lat, lon);
-            perfEnd(pNearTag);
-            opts.onNearReady?.(built);
-          })();
+    const onCenter = opts.onNearReady && radiusM > NEAR_FIRST_M
+      ? async (center: NearTile[]) => {
+          const p = perfBegin('건물:1차근거리빌드', { tiles: center.length });
+          const near = await buildNearTiles(center, null, lat, lon, 1600, ctl.signal).catch(() => null);
+          perfEnd(p, { native: near?.native ?? false, els: near?.els ?? 0, verts: near?.mesh?.vertexCount ?? 0 });
+          if (near?.mesh && !ctl.signal.aborted && !fullFinished) opts.onNearReady?.(near.mesh);
         }
       : undefined;
+    const pMvt = perfBegin('건물:MVT수신', { key, radiusM: Math.round(radiusM) });
     try {
-      const pMvt = perfBegin('건물:MVT수신+추출', { key, radiusM: Math.round(radiusM) });
-      const mvtRes = await fetchBuildingsFromMvt(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh, onCenterReady);
-      if (ctl.signal.aborted) throw new Error('aborted');
-      elements = mvtRes.elements;
-      majorRoads = mvtRes.majorRoads;
-      partialMvt = mvtRes.partial;
-      stoppedAtDistM = mvtRes.stoppedAtDistM;
-      perfEnd(pMvt, { els: elements.length, roads: majorRoads.length, partial: partialMvt });
-    } catch (mvtErr) {
-      if (ctl.signal.aborted) throw mvtErr;
-      perfMark('건물:Overpass폴백', { key });
-      opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
-      const pOvp = perfBegin('건물:Overpass수신', { key });
-      elements = await fetchBuildingsFromOverpass(lat, lon, Math.min(radiusM, 1000), ctl.signal);
-      perfEnd(pOvp, { els: elements.length });
-    } finally {
+      const got = await fetchNearTiles(lat, lon, radiusM, mvtCtl.signal, opts.onProgress, forceRefresh, onCenter);
+      tiles = got.tiles;
+      partialMvt = got.partial;
+    } catch { /* 아래에서 예비 경로로 */ } finally {
       clearTimeout(mvtTimer);
       ctl.signal.removeEventListener('abort', onOuterAbort);
     }
+    perfEnd(pMvt, { tiles: tiles?.length ?? 0, bytes: tiles?.reduce((n, t) => n + t.raw.byteLength, 0) ?? 0, partial: partialMvt });
+    if (ctl.signal.aborted) throw new Error('aborted');
 
     const pPlat = perfBegin('건물:PLATEAU대기');
-    const plateauOverlay = await plateauPromise;
-    perfEnd(pPlat, { hasMesh: Boolean(plateauOverlay?.mesh), fp: plateauOverlay?.footprints.length ?? 0 });
-    if (plateauOverlay && plateauOverlay.footprints.length > 0) {
-      elements = suppressOverlappingOsmElements(elements, plateauOverlay.footprints, lat, lon);
+    const waitFine = async () => {
+      const fine = await finePromise, all = fine ? [...fine.lod3, ...fine.lod2] : [];
+      perfEnd(pPlat, { tiles: all.length, bytes: all.reduce((n, t) => n + t.byteLength, 0) });
+      return fine;
+    };
+    let data: BuildingMeshData | null, hasFine: boolean;
+    if (tiles) {
+      const fine = await waitFine();
+      const pBuild = perfBegin('건물:풀기+메시', { tiles: tiles.length });
+      const built = await buildNearTiles(tiles, fine, lat, lon, radiusM, ctl.signal);
+      data = built.mesh; hasFine = built.fine > 0;
+      perfEnd(pBuild, { native: built.native, els: built.els, roads: built.roads, fine: built.fine, blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
+    } else {
+      perfMark('건물:Overpass폴백', { key });
+      opts.onProgress?.({ done: 0, total: 0 });   // 예비 경로는 한 번에 받으므로 전체를 모릅니다
+      const pOvp = perfBegin('건물:Overpass수신', { key });
+      const elements = await fetchBuildingsFromOverpass(lat, lon, Math.min(radiusM, 1000), ctl.signal);
+      perfEnd(pOvp, { els: elements.length });
+      const overlay = await buildPlateauOverlay(await waitFine(), lat, lon);
+      data = mergePlateauIntoBuildingMesh(await buildNearElements(elements, [], overlay?.footprints ?? [], lat, lon, radiusM), overlay?.mesh ?? null);
+      hasFine = !!overlay;
     }
-
-    const rawElsCount = elements.length;
-    const cappedRes = capMobileBuildingElements(elements, lat, lon, radiusM, stoppedAtDistM);
-    elements = sortElementsByCell(cappedRes.elements, lat, lon);
-    const detailEndM = cappedRes.detailEndM;
-    const pBuild = perfBegin('건물:전체메시빌드', { els: elements.length, rawEls: rawElsCount, radiusM: Math.round(radiusM), detailEndM: Math.round(detailEndM) });
-    const osmNat = await buildMergedBuildingGeometryNative(elements, lat, lon, radiusM);
-    const osmData = osmNat ?? buildMergedBuildingGeometry(elements, lat, lon, radiusM, majorRoads);
-    if (osmData) osmData.detailEndM = detailEndM;
-    perfEnd(pBuild, { native: Boolean(osmNat), blds: osmData?.buildingCount ?? 0, verts: osmData?.vertexCount ?? 0 });
-    const pTag = perfBegin('건물:벽면태깅', { verts: osmData?.vertexCount ?? 0 });
-    tagNearWallExposure(osmData, elements, majorRoads, lat, lon);
-    perfEnd(pTag);
     fullFinished = true;
-    const pMerge = perfBegin('건물:PLATEAU병합');
-    const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
-    perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
-    if (data && opts.fineM && plateauOverlay?.mesh) data.fineM = opts.fineM;
+    if (data && opts.fineM && hasFine) data.fineM = opts.fineM;
     if (!partialMvt) {
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0 && (!opts.fineM || data.fineM)) {   // 정밀 건물을 못 받은 것은 저장하지 않음
