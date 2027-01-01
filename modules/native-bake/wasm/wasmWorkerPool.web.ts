@@ -47,7 +47,8 @@ export type WasmWorkerOp =
   | 'canvasRgbaToLuma'
   | 'canvasPackOpticalMasks'
   | 'buildCityLightPoints'
-  | 'cityRaster';
+  | 'cityRaster'
+  | 'rasterNearGround';
 
 const WORKER_SCRIPT = /* js */ `
 'use strict';
@@ -344,6 +345,11 @@ function runOp(op, a) {
       const rPtr = allocU8(a[2]);
       try { return readOut(mod._wasm_city_raster(a[0][0], pPtr, a[1] ? a[1].byteLength : 0, rPtr, a[2] ? a[2].byteLength : 0)); }
       finally { freeAll(pPtr, rPtr); }
+    }
+    case 'rasterNearGround': {
+      const inPtr = allocU8(a[0]);
+      try { return readOut(mod._wasm_raster_near_ground(inPtr, a[0] ? a[0].byteLength : 0)); }
+      finally { freeAll(inPtr); }
     }
     default:
       return null;

@@ -4,6 +4,7 @@
  */
 import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, tileListForRadius, tilePointToLonLat, PAVE_SIZE } from './mvtTiles';
 import { clipToTile } from './bridgeDecks';
+import { nativeRasterNearGround } from '../../../modules/native-bake';
 
 export const NEAR_GROUND_HALF_M = 400;
 export const NEAR_GROUND_CELLS = 512;
@@ -329,12 +330,64 @@ async function loadFootprints(lat: number, lon: number, signal?: AbortSignal): P
   return all;
 }
 
+function packNearGroundInput(
+  footprints: Float32Array[],
+  plazas: Float32Array[],
+  footways: FootwayLine[],
+): Uint8Array {
+  let totalBytes = 36;
+  for (const f of footprints) totalBytes += 4 + (f.length >> 1) * 8;
+  for (const p of plazas) totalBytes += 4 + (p.length >> 1) * 8;
+  for (const fw of footways) totalBytes += 8 + fw.pts.length * 8;
+
+  const buf = new ArrayBuffer(totalBytes);
+  const i32 = new Int32Array(buf);
+  const f32 = new Float32Array(buf);
+  i32[0] = NEAR_GROUND_CELLS;
+  i32[1] = PAVE_SIZE;
+  i32[2] = footprints.length;
+  i32[3] = plazas.length;
+  i32[4] = footways.length;
+  f32[5] = NEAR_GROUND_HALF_M;
+  f32[6] = NEAR_BLD_DIST_M;
+  f32[7] = NEAR_PLAZA_SDF_HALF_M;
+  f32[8] = NEAR_FOOTWAY_SDF_HALF_M;
+
+  let w = 9;
+  for (const f of footprints) {
+    const n = f.length >> 1;
+    i32[w++] = n;
+    for (let i = 0; i < n * 2; i++) f32[w++] = f[i];
+  }
+  for (const p of plazas) {
+    const n = p.length >> 1;
+    i32[w++] = n;
+    for (let i = 0; i < n * 2; i++) f32[w++] = p[i];
+  }
+  for (const fw of footways) {
+    const n = fw.pts.length;
+    i32[w++] = n;
+    f32[w++] = fw.halfW;
+    for (let i = 0; i < n; i++) {
+      f32[w++] = fw.pts[i].x;
+      f32[w++] = fw.pts[i].z;
+    }
+  }
+  return new Uint8Array(buf);
+}
+
 /** 포장 텍스처 아래에 붙일 바이트(RGBA, 폭 PAVE_SIZE × NEAR_GROUND_ROWS). 못 받은 타일 자리는 비워 둡니다(그늘 없음). */
 export async function buildNearGround(
   lat: number, lon: number, signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const out = new Uint8Array(PAVE_SIZE * NEAR_GROUND_ROWS * 4);
+  const expectedLen = PAVE_SIZE * NEAR_GROUND_ROWS * 4;
   const [transport, footprints] = await Promise.all([loadNearTransport(lat, lon, signal), loadFootprints(lat, lon, signal)]);
+  if (signal?.aborted) return new Uint8Array(expectedLen);
+  const nativeOut = await nativeRasterNearGround(() => packNearGroundInput(footprints, transport.plazas, transport.footways));
+  if (nativeOut && nativeOut.byteLength === expectedLen) {
+    return nativeOut;
+  }
+  const out = new Uint8Array(expectedLen);
   rasterBuildingDistance(out, PAVE_SIZE, 0, footprints);
   rasterPlazaSdf(out, PAVE_SIZE, 0, transport.plazas);
   rasterFootwaySdf(out, PAVE_SIZE, 0, transport.footways);

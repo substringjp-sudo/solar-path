@@ -96,6 +96,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "building_verts_bake.h"
 #include "near_walls_bake.h"
 #include "far_dem_bake.h"
+#include "near_ground_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -975,6 +976,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeDecodeFarDem(JNIEnv* env, job
   jbyteArray arr = env->NewByteArray((jsize)decoded.size());
   if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)decoded.size(), reinterpret_cast<const jbyte*>(decoded.data()));
+  return arr;
+}
+
+// 근경 정밀 지면(건물거리·광장SDF·보행로SDF) 래스터화 (near_ground_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeRasterNearGround(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto out = bake::rasterNearGroundCpp(in.data(), in.size());
+  if (out.empty() || out.size() > (size_t)32 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)out.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
   return arr;
 }
 

@@ -28,6 +28,7 @@
 #include "../android/src/main/cpp/building_verts_bake.h"
 #include "../android/src/main/cpp/near_walls_bake.h"
 #include "../android/src/main/cpp/far_dem_bake.h"
+#include "../android/src/main/cpp/near_ground_bake.h"
 #include "../android/src/main/cpp/road_mesh_bake.h"
 #include "../android/src/main/cpp/near_buildings_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
@@ -564,5 +565,11 @@ WASM_EXPORT uint32_t wasm_city_raster(int px, const uint8_t* polyBytes, uint32_t
   const float* polys = (polyBytes && polyLen >= sizeof(float)) ? reinterpret_cast<const float*>(polyBytes) : nullptr;
   const float* roads = (roadBytes && roadLen >= sizeof(float)) ? reinterpret_cast<const float*>(roadBytes) : nullptr;
   bake::fillCityShapesCpp(px, polys, polyLen / sizeof(float), roads, roadLen / sizeof(float), g_out.data());
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_raster_near_ground(const uint8_t* inBytes, uint32_t inLen) {
+  if (!inBytes || inLen < 36) { g_out.clear(); return 0; }
+  g_out = bake::rasterNearGroundCpp(inBytes, (size_t)inLen);
   return (uint32_t)g_out.size();
 }

@@ -67,6 +67,7 @@ export interface NativeBakeNative {
   packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
   decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
+  rasterNearGround?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -736,6 +737,14 @@ export async function nativeDecodeFarDem(pack: () => Uint8Array): Promise<Uint8A
   const b = await getBackendAsync();
   if (typeof b?.decodeFarDem !== 'function') return null;
   const res = await bytesFrom((v) => b.decodeFarDem!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 근경 정밀 지면(건물거리·광장SDF·보행로SDF) C++/WASM 래스터화(near_ground_bake.h). 미지원·실패 시 null */
+export async function nativeRasterNearGround(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.rasterNearGround !== 'function') return null;
+  const res = await bytesFrom((v) => b.rasterNearGround!(v), pack());
   return res?.byteLength ? res : null;
 }
 
