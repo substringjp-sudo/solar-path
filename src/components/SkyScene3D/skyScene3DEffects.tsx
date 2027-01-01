@@ -20,6 +20,7 @@ import { createTerrainClipmapManager, createDemService, publishBuildingPatch, ty
 import { loadFarDemTile } from '../../utils/terrain/farDemTiles';
 import { skiaTileDecoder } from '../../utils/photo/arVisionNative';
 import { FIELD_FAR_M } from '../../engine';
+import { demRingOn } from '../../utils/terrain/demRing';
 import { fetchNearbyBuildings, BUILDING_RADIUS_M, readyBuildings } from '../../utils/buildings/buildingTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
 import { apronInputFromUrbanMask, type BuildingApronInput } from '../../utils/buildings/buildingAprons';
@@ -135,6 +136,7 @@ export function useSky3D4(c: C4) {
         renderer,
         loadTexture: (url: string) => loadTextureAsync({ asset: url }),
         signal: demCtl.signal,
+        ring: radiusM === FIELD_FAR_M && demRingOn(),
       });
       const tNear = perfStart('Location', 'demNear');
       const nearPromise = (needUpgradeMask && cur) ? Promise.resolve(cur) : load(FIELD_FAR_M);

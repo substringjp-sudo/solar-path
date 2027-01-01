@@ -49,6 +49,12 @@ WIDE_DROP_M = 2.0      # 넓은 강은 이만큼 더 내림(표면 자료의 강
 WIDE_HALF_M = 40.0     # 넓은 강 = 물가까지 이보다 먼 자리가 있는 물
 BANK_SLOPE = 0.5       # 물가 비탈(1:2)
 BANK_FREE_M = 0.4      # 물가 땅은 수면보다 이만큼 위에서 시작
+# 땅을 그대로 잰 칸(g.trust, 예: 5 m 표고)에서 쓰는 값. 나무 · 건물이 섞이지 않아 이웃 최솟값 · 긴 고르기 · 비탈 깎기가 필요 없습니다.
+TRUST_MAX_CUT = {"river": 4.0, "canal": 3.0, "stream": 3.0, "drain": 2.0, "ditch": 2.0}
+TRUST_MAX_RAISE = 1.0   # 맨땅 자료를 쓸 때 수면이 그 칸에서 잰 높이보다 높아질 수 있는 한계
+TIDE_M = 0.5            # 이보다 낮게 잰 수면은 바다와 이어진 물이라 올리지 않음(강 물 도형이 중심선보다 바다 쪽으로 더 뻗은 어귀)
+TRUST_SMOOTH_M = 60.0
+TRUST_BANK_SLOPE = 1.0 # 물길이 낮아진 만큼만, 물가에서 1:1 로 줄어들게
 KEEP_M = 0.5           # 화소 하나라도 이만큼 바뀐 타일만 담음
 
 
@@ -187,6 +193,7 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
             weir_nodes.update((round(x, 7), round(y, 7)) for x, y in cs)
     print(f"[river] 물길 {len(ways)} (복개 {sum(w[2] for w in ways)}), 물 면 {n_water}, 섬 {len(polys) - n_water}, 보 꼭짓점 {len(weir_nodes)}", flush=True)
 
+    trust = getattr(g, "trust", None)
     # 물 면 마스크. 호수는 따로 번호를 줍니다.
     im, d = g.mask()
     lake_im = Image.new("I", (W, H), 0)
@@ -195,6 +202,9 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
         q = np.asarray(ring, float)
         x, y = q[:, 0] - q[0, 0], q[:, 1] - q[0, 1]
         return abs(float(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))))
+
+    # 땅을 그대로 잰 칸에서는 물이 칸을 반 넘게 덮은 자리만 물입니다(도형이 스치기만 한 둑 · 절벽 칸은 땅). 3배로 그려 셉니다.
+    big = Image.new("L", (W * 3, H * 3), 0) if trust is not None else None
 
     li = steep = 0
     unnamed = set()
@@ -224,9 +234,23 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
         if flow == 2:
             unnamed.add(li)
         im.paste(0 if flow is None else 1, (bx, by), one)
+        if big is not None:
+            up3 = lambda q: [((x + 0.5 - bx) * 3 - 0.5, (y + 0.5 - by) * 3 - 0.5) for x, y in q]
+            one3 = Image.new("L", ((ex - bx) * 3, (ey - by) * 3), 0)
+            od = ImageDraw.Draw(one3)
+            od.polygon(up3(out), fill=255)
+            for q in holes:
+                od.polygon(up3(q), fill=0)
+            big.paste(0 if flow is None else 1, (bx * 3, by * 3), one3)
         lake_im.paste(li if flow in (0, 2) else 0, (bx, by), one)
     water = np.asarray(im).astype(bool)
     lake = np.asarray(lake_im).astype(np.int32)
+    if big is not None:
+        cov = np.asarray(big).reshape(H, 3, W, 3).sum((1, 3), dtype=np.uint8)
+        land = trust & (cov < 5)
+        water &= ~land
+        lake[land] = 0
+        del big, cov
     # 물 면을 가로지르는 다리 자리는 물이지만 높이는 못 믿습니다.
     print(f"[river] 기울어 뺀 물 도형 {steep}", flush=True)
     halfw = ndimage.distance_transform_edt(water) * g.px
@@ -351,6 +375,10 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     # ── 수위 ──
     level = np.full(N, np.nan)
     obs = at(low, P).astype(float)
+    in_trust = np.zeros(N, bool)
+    if trust is not None:       # 이웃 최솟값은 비탈에서 골짜기 바닥이 아니라 아래쪽 비탈을 읽음
+        in_trust = at(trust, P) & ~at(bridge, P)
+        obs[in_trust] = at(g.h, P)[in_trust]
     obs[~np.isfinite(obs)] = np.nan
     obs[np.array(closed_pt, dtype=bool)] = np.nan
     outside = (P[:, 0] < 0) | (P[:, 1] < 0) | (P[:, 0] >= W) | (P[:, 1] >= H)
@@ -389,6 +417,7 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     from scipy.spatial import cKDTree
     trees: dict = {}
     r = int(round(SMOOTH_M / 2 / STEP_M))
+    r_trust = int(round(TRUST_SMOOTH_M / 2 / STEP_M))
     waiting = 0
     done = [False] * len(stems)
 
@@ -420,7 +449,7 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
             lv = np.full(k, base if base is not None else np.nan)
         br = [i for i in range(1, k) if weir[path[i]]]
         if len(lv):
-            lv = smooth(lv, br, r)
+            lv = smooth(lv, br, r_trust if in_trust[path[:k]].mean() > 0.5 else r)
         # 호수를 지나는 동안은 나가는 자리 높이 하나로
         lp = lk[path[:k]]
         i = k - 1
@@ -500,6 +529,9 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     ground = at(np.where(np.isfinite(low), low, g.h), P)
     opened = ~np.array(closed_pt, dtype=bool) & np.isfinite(level) & ~outside
     cap = np.array([MAX_CUT[c] for c in cls], dtype=float)
+    if in_trust.any():
+        ground = np.where(in_trust, at(g.h, P), ground)
+        cap = np.where(in_trust, [TRUST_MAX_CUT[c] for c in cls], cap)
     deep = opened & ~in_water & (ground - level > cap)
     # 물 면 없는 물길: 너무 깊은 자리는 짧은 이웃까지 묶어 뺌
     skip = np.zeros(N, bool)
@@ -522,6 +554,17 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     wseed = has & water
     surf = np.full((H, W), np.nan, np.float32)
     d_idx = ndimage.distance_transform_edt(~wseed, return_distances=False, return_indices=True)
+    for _ in range(3 if trust is not None else 0):
+        # 맡은 물 칸들이 잰 높이보다 1 m 넘게 높은 줄기는 이 물의 수위가 아님(강어귀 가장자리에서 끝나는 옆 개울이 어귀 전체로 번지던 것)
+        cell = np.flatnonzero(water & trust)
+        own = (d_idx[0] * W + d_idx[1]).ravel()[cell]
+        cnt = np.bincount(own, minlength=H * W)
+        mean = np.bincount(own, weights=g.h.ravel()[cell], minlength=H * W) / np.maximum(cnt, 1)
+        wrong = (wseed & (cnt.reshape(H, W) > 0)) & (seed > mean.reshape(H, W) + TRUST_MAX_RAISE)
+        if not wrong.any():
+            break
+        wseed &= ~wrong
+        d_idx = ndimage.distance_transform_edt(~wseed, return_distances=False, return_indices=True)
     fed = np.zeros(nc + 1, bool)
     fed[np.unique(comp[wseed])] = True
     m = water & fed[comp]
@@ -551,6 +594,8 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
         surf = np.where(np.isfinite(lv) & (lake > 0), lv, surf)
     line_cell = has & ~water
     surf[line_cell] = seed[line_cell]
+    if trust is not None:       # 잰 수면보다 높으면 물길 방향 · 이음이 틀린 것(방향이 거꾸로 그려진 운하가 상류 높이로 솟던 자리)
+        surf = np.minimum(surf, g.h + np.where(g.h <= TIDE_M, 0, TRUST_MAX_RAISE)).astype(np.float32)   # NaN 은 NaN 그대로
     wet = np.isfinite(surf)
     if not wet.any():
         print("[river] 이 구역에 깎을 수계가 없어 건너뜁니다.", flush=True)
@@ -561,6 +606,10 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     limit = near_l + BANK_FREE_M + np.maximum(0, dist - 1) * g.px * BANK_SLOPE
     out = top.copy()
     out[wet] = surf[wet]
+    if trust is not None:       # 골짜기 비탈은 그대로 두고, 물길이 낮아진 만큼만 물가를 따라 내림
+        # 낮아진 양은 물가의 가장 낮은 땅에서 잼(물에 걸친 둑 높이가 아니라)
+        dug = np.maximum(0, (ndimage.minimum_filter(top, 3) - surf)[jy, jx]) - np.maximum(0, dist - 1) * g.px * TRUST_BANK_SLOPE
+        limit = np.where(trust, top - np.maximum(0, dug), limit)
     bank = ~wet & (dist * g.px < 60)
     if keep is not None:
         bank &= ~keep

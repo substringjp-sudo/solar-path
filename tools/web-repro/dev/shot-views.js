@@ -5,6 +5,7 @@
  * → /tmp/out/name-0.png, -1.png … (shots 순서). 셰이더 항 가리기: 번들(.harness/web-repro/_expo/static/js/web/*.js) 안 GLSL 문자열을 잠깐 바꿔 찍음(저장소 코드는 그대로).
  * DEM_DIR=폴더 면 그 폴더의 z_x_y.png 를 고도 타일 대신 씁니다(`tools/geo/bare_earth.py` 확인용).
  * GEO_DIR=폴더 면 그 폴더의 PMTiles 층을 함께 씁니다(예: `.cache/geo-trial`, look:{"nature":1} 자연 지형 실험).
+ * QS='?demring=1' 처럼 주소 스위치를 붙입니다. CHROME_BIN=실행 파일(컨테이너).
  * look:{"near":1} 이면 근경 정밀(실험)로 찍음(`terrainLook.near`).
  */
 const { chromium } = require((process.env.PW_DIR || '/tmp/pw') + '/node_modules/playwright-core');
@@ -14,7 +15,7 @@ const [out, hashJson, waitMs = '40000'] = process.argv.slice(2);
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.bin': 'application/octet-stream' };
 const server = http.createServer((req, res) => { const f = path.join(dir, decodeURIComponent(req.url.split('?')[0].split('#')[0])); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); }).listen(0);
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu'] });
+  const b = await chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu'] });
   const Q = JSON.parse(hashJson);
   const ctx = await b.newContext({ viewport: { width: Q.w, height: Q.h }, deviceScaleFactor: 1 });
   const CACHE = path.join(os.tmpdir(), 'solar-path-demcache'); fs.mkdirSync(CACHE, { recursive: true });
@@ -43,7 +44,7 @@ const server = http.createServer((req, res) => { const f = path.join(dir, decode
   const logs = [];
   p.on('console', m => { if (m.type() === 'error') logs.push(m.text().slice(0, 200)); });
   p.on('pageerror', e => logs.push('PAGEERROR ' + (e.message).slice(0, 300)));
-  await p.goto(`http://localhost:${server.address().port}/repro.html#${encodeURIComponent(hashJson)}`);
+  await p.goto(`http://localhost:${server.address().port}/repro.html${process.env.QS || ''}#${encodeURIComponent(hashJson)}`);
   await p.waitForTimeout(+waitMs);
   const views = Q.shots || [Q.view];
   for (let i = 0; i < views.length; i++) {

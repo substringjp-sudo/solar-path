@@ -11,7 +11,9 @@ import {
   DEM_TILE_SIZE_PX,
   demZoomForRadius,
   pickBlockOrigin,
+  stitchDemBlock,
 } from '../utils/terrain/demTiles';
+import { demRingOn, loadDemRing } from '../utils/terrain/demRing';
 import { lonLatToTileFloat, tileSpanMetres } from '../utils/terrain/demGeometry';
 import { getDemTileUri } from '../utils/terrain/demTileCache';
 import { loadFarDemBlock } from '../utils/terrain/farDemTiles';
@@ -70,6 +72,18 @@ async function loadSingleWebGpuDemPatch(
   };
 }
 
+async function loadNear(lat: number, lon: number, signal?: AbortSignal): Promise<WebGpuDemPatchData | null> {
+  if (demRingOn()) {
+    const zoom = demZoomForRadius(3500, lat);
+    const r = await loadDemRing(lat, lon, zoom, stitchDemBlock(signal));
+    if (signal?.aborted) return null;
+    const t = lonLatToTileFloat(lon, lat, zoom);
+    if (r) return { rgba: r.rgba, size: DEM_TILE_SIZE_PX * r.block, zoom, originTileX: r.originX, originTileY: r.originY, blockTiles: r.block,
+      tileSpanM: tileSpanMetres(zoom, lat), observerU: t.x - r.originX, observerV: t.y - r.originY, seaMask: null };
+  }
+  return loadSingleWebGpuDemPatch(lat, lon, 3500, DEM_BLOCK_TILES, signal);
+}
+
 /**
  * 근거리(3.5 km)와 원거리(45 km, 바다 마스크 포함) DEM 패치를 병렬로 로드합니다.
  */
@@ -79,7 +93,7 @@ export async function loadWebGpuDemBundle(
   signal?: AbortSignal,
 ): Promise<{ near: WebGpuDemPatchData | null; far: WebGpuDemPatchData | null }> {
   const [near, far] = await Promise.all([
-    loadSingleWebGpuDemPatch(lat, lon, 3500, DEM_BLOCK_TILES, signal),
+    loadNear(lat, lon, signal),
     loadSingleWebGpuDemPatch(lat, lon, 45000, DEM_BLOCK_TILES, signal),
   ]);
   return { near, far };
@@ -91,6 +105,16 @@ function decodeTerrariumAt(rgba: Uint8Array, size: number, tx: number, ty: numbe
   const idx = (cy * size + cx) * 4;
   if (rgba[idx + 3] < 128) return 0;
   return rgba[idx] * 256 + rgba[idx + 1] + rgba[idx + 2] / 256 - 32768;
+}
+
+/** 관측자가 선 땅의 높이. 다듬은 땅(알파 160)이면 바다보다 낮아도 그대로, 바다이거나 아직 모르면 0 m 아래로 내려가지 않음(물속에 서지 않게). */
+export function observerGroundM(patch: WebGpuDemPatchData | null, eastM: number, southM: number): number | null {
+  const h = sampleWebGpuDemElevM(patch, eastM, southM);
+  if (!patch || h == null || !Number.isFinite(h)) return null;
+  if (h >= 0) return h;
+  const at = (obs: number, d: number) => Math.max(0, Math.min(patch.size - 1, Math.floor(((obs + d / patch.tileSpanM) / patch.blockTiles) * patch.size)));
+  const a = patch.rgba[(at(patch.observerV, southM) * patch.size + at(patch.observerU, eastM)) * 4 + 3];
+  return a > 128 && a < 200 ? h : 0;
 }
 
 /**

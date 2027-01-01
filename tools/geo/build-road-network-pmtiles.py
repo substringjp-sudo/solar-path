@@ -609,7 +609,7 @@ class DemPmtilesSampler:
         if hdr[:7] != b"PMTiles" or hdr[7] != 3:
             self._fp.close()
             raise ValueError(f"지원하지 않는 DEM PMTiles 헤더: {pmtiles_path}")
-        root_off, root_len, _md_off, _md_len, leaf_off, _leaf_len, self._data_off, _data_len = struct.unpack_from("<8Q", hdr, 8)
+        root_off, root_len, md_off, md_len, leaf_off, _leaf_len, self._data_off, _data_len = struct.unpack_from("<8Q", hdr, 8)
         self._internal_comp = hdr[97]
         self._tile_comp = hdr[98]
         self.zoom = zoom if zoom is not None else int(hdr[101])
@@ -623,6 +623,14 @@ class DemPmtilesSampler:
         def _read_dir(off: int, ln: int) -> List[Tuple[int, int, int, int]]:
             self._fp.seek(off)
             return far1._decode_pmtiles_directory(_decomp(self._fp.read(ln), self._internal_comp))
+
+        # 땅을 그대로 잰 타일(5 m 표고). 도로 높이가 이 땅을 훨씬 세게 따름(road_profile.py)
+        self.bare_tiles = frozenset()
+        if md_len:
+            self._fp.seek(md_off)
+            md = json.loads(_decomp(self._fp.read(md_len), self._internal_comp) or b"{}")
+            if md.get("bareZoom") == self.zoom:
+                self.bare_tiles = frozenset((x, y) for x, y in md.get("bareTiles", ()))
 
         stack = _read_dir(root_off, root_len)
         while stack:

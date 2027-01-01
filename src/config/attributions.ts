@@ -60,6 +60,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://registry.opendata.aws/terrain-tiles/',
   },
   {
+    name: 'Mapterhorn · 国土地理院 (GSI Japan)',
+    meta: 'Japan Bare-Earth Elevation',
+    license: '© Mapterhorn · 国土地理院 基盤地図情報 数値標高モデル · 測量法に基づく国土地理院長承認（使用）R 8JHs 131',
+    url: 'https://mapterhorn.com/attribution',
+  },
+  {
     name: 'NASA Blue Marble & MODIS GIBS',
     meta: 'Seasonal Earth Albedo, Night Lights & Cloud Snapshots',
     license: 'NASA Earth Observatory (Public Domain)',

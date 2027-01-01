@@ -202,6 +202,10 @@ export interface GeoTileLayerEntry {
   priority?: number;
   /** 다시 싼 층(`REPACKED`)만: 바탕이 된 파일 이름. 바탕을 새로 구웠는데 이 층이 옛것이면 쓰지 않습니다 */
   source?: string;
+  /** `dem` 층만: 건물 · 나무가 섞이지 않은 맨땅 자료로 구움(`build-tiered-dem.py`) → 땅 다듬기가 "건물 높이 지우기"를 건너뜀 */
+  bare?: boolean;
+  /** `bare` 층에서 맨땅 자료로 덮이지 않은 줌 13 타일 [x, y] */
+  notBare?: Array<[number, number]>;
 }
 
 export interface GeoTileManifest {
@@ -512,6 +516,18 @@ export async function fetchCustomDemTile(
     bytes = got ?? bytes;
   }
   return { bytes, sure: false };
+}
+
+/** 이 타일의 땅이 맨땅 자료인가(그 자리에서 가장 앞선 `dem` 층의 표시). 층 범위의 경계에 닿기만 한 이웃 타일이 걸리지 않게 타일 가운데로 봅니다. */
+export async function isBareDemTile(z: number, x: number, y: number): Promise<boolean> {
+  const [w, s, e, n] = tileBoundsWgs84(z, x, y), lon = (w + e) / 2, lat = (s + n) / 2;
+  const at = (l: GeoTileLayerEntry) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3];
+  const layers = (await loadManifest())?.layers ?? [];
+  if (riversOn() && layers.some((l) => l.kind === 'dem-rivers' && at(l))) return false;
+  const top = layers.find((l) => l.kind === 'dem' && at(l));
+  if (!top?.bare) return false;
+  const d = 2 ** (z - 13);
+  return !top.notBare?.some(([tx, ty]) => tx === Math.floor(x / d) && ty === Math.floor(y / d));
 }
 
 /** 먼 땅 고도(`dem-far`, 줌 7~9) 층의 판 이름. 그 자리에 층이 없으면 null */

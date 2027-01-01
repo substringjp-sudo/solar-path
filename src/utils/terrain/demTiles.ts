@@ -61,6 +61,7 @@ import {
   nativeConnectedSeaMaskSync,
   nativeStitchDemTilesFromPathsAsync,
 } from '../../../modules/native-bake';
+import { DEM_RING_BLOCK, loadDemRing, type DemStitcher } from './demRing';
 export { lonLatToTileFloat, tileSpanMetres };
 
 export const DEM_TILE_SIZE_PX = 256;
@@ -189,7 +190,7 @@ export function demGlsl(prefix: string = 'dem', opts: DemGlslOptions = {}): stri
   const includeShore = !seaOnly && opts.shore !== false;
   const includeExtended = !seaOnly && opts.extended !== false;
 
-  const seaDecl = includeSea ? /* glsl */ `uniform float u${U}SeaValid;   // 1 이면 u${U}Tex.a 에 외해 마스크가 패킹됨 (0=결측, ~0.63=내륙, 1.0=외해)
+  const seaDecl = includeSea ? /* glsl */ `uniform float u${U}SeaValid;   // 1 이면 u${U}Tex.a 에 외해 마스크가 패킹됨 (0=결측, ~0.63=내륙, 0.82~1.0=바다 — 강물 → 바닷물)
 ` : '';
   const seaFn = includeSea ? /* glsl */ `
 /** 화소 하나의 외해 연결 바다 여부 (1 = 바다, 0 = 내륙). */
@@ -198,9 +199,8 @@ float ${p}_seaTexel(vec2 t) {
   vec2 tc = clamp(t, vec2(0.0), vec2(n - 1.0));
   return step(0.8, texture2D(u${U}Tex, (tc + 0.5) / n).a);
 }
-/** 외해와 연결된 해역 가중치 (0..1 연속, 4화소 쌍선형 보간). 마스크 없으면 1. */
-float ${p}_seaSoft(vec2 groundM) {
-  if (u${U}SeaValid < 0.5) return 1.0;
+/** 알파에 적힌 바다 표시 (0..1 연속, 4화소 쌍선형 보간). 땅 다듬기가 지도의 물로 적고, 그 전에는 전부 1. */
+float ${p}_seaFlag(vec2 groundM) {
   vec2 t = clamp(${p}_uv(groundM), 0.0, 1.0) * (u${U}Block * 256.0) - 0.5;
   vec2 i = floor(t);
   vec2 f = t - i;
@@ -210,9 +210,32 @@ float ${p}_seaSoft(vec2 groundM) {
   float s11 = ${p}_seaTexel(i + vec2(1.0, 1.0));
   return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
 }
+/** 외해와 연결된 해역 가중치 (0..1 연속). 마스크 없으면 1. */
+float ${p}_seaSoft(vec2 groundM) {
+  return u${U}SeaValid < 0.5 ? 1.0 : ${p}_seaFlag(groundM);
+}
 /** 외해와 연결된 해역인가 (1 = 바다 구역, 0 = 내륙 저지대). 마스크 없으면 1. */
 float ${p}_seaAt(vec2 groundM) {
   return step(0.5, ${p}_seaSoft(groundM));
+}
+` : '';
+
+  const clearFn = includeSea && includeShore ? /* glsl */ `
+/** 바닷물의 맑기 (0 = 강물이 막 나온 자리, 1 = 바닷물). 바다 칸끼리만 섞어 물가의 땅 칸에 끌려 탁해지지 않게 함. */
+float ${p}_seaClear(vec2 groundM) {
+  if (u${U}Valid < 0.5 || ${p}_inside(groundM) < 0.5) return 1.0;
+  float n = u${U}Block * 256.0;
+  vec2 t = ${p}_uv(groundM) * n - 0.5;
+  vec2 i = floor(t);
+  vec2 f = t - i;
+  vec2 acc = vec2(0.0);
+  for (int q = 0; q < 4; q++) {
+    vec2 o = vec2(mod(float(q), 2.0), floor(float(q) * 0.5));
+    vec2 w = mix(1.0 - f, f, o);
+    float a = texture2D(u${U}Tex, (clamp(i + o, vec2(0.0), vec2(n - 1.0)) + 0.5) / n).a;
+    acc += w.x * w.y * step(0.8, a) * vec2(clamp((a * 255.0 - 208.0) / 47.0, 0.0, 1.0), 1.0);
+  }
+  return acc.y > 0.001 ? acc.x / acc.y : 1.0;
 }
 ` : '';
 
@@ -234,7 +257,7 @@ float ${p}_inside(vec2 groundM) {
   vec2 k = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return k.x * k.y;
 }
-${seaFn}`;
+${seaFn}${clearFn}`;
   if (seaOnly) return header;
 
   const coreElev = /* glsl */ `
@@ -455,6 +478,39 @@ export function clearDemCache(renderer?: object): void {
   }
 }
 
+/** 타일 묶음 한 장을 RGBA 로(앱은 네이티브, 웹은 캔버스). 줌이 낮지 않아 바다 마스크는 없음. */
+export const stitchDemBlock = (signal?: AbortSignal): DemStitcher => async (zoom, originX, originY, block) => {
+  const urls = await Promise.all(Array.from({ length: block * block }, (_, i) =>
+    getDemTileUri(zoom, originX + (i % block), originY + Math.floor(i / block)).catch(() => null)));
+  if (signal?.aborted) return null;
+  if (isWebBrowserEnv()) return loadWebDemStitched(urls, block, zoom, computeConnectedSeaMask, signal);
+  return hasNativeStitchDemTiles() ? nativeStitchDemTilesFromPathsAsync(block, zoom, urls.map((u) => u ?? '')) : null;
+};
+
+async function loadRingPatch(lat: number, lon: number, radiusM: number, renderer: THREE.WebGLRenderer, signal?: AbortSignal): Promise<DemPatch | null> {
+  const zoom = demZoomForRadius(radiusM, lat);
+  const t = lonLatToTileFloat(lon, lat, zoom);
+  const { originX, originY } = pickBlockOrigin(t.x, t.y, DEM_RING_BLOCK);
+  const key = `${zoom}/${originX}/${originY}/${DEM_RING_BLOCK}`, cache = cacheFor(renderer), hit = cache.get(key);
+  if (hit) {
+    moveObserver(hit, lat, lon);
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const r = await loadDemRing(lat, lon, zoom, stitchDemBlock(signal));
+  if (!r || signal?.aborted) return null;
+  const texture = createTerrariumDataTexture(r.rgba, DEM_TILE_SIZE_PX * r.block);
+  const patch: DemPatch = {
+    texture, originTileX: r.originX, originTileY: r.originY, zoom, blockTiles: r.block, tileSpanM: tileSpanMetres(zoom, lat),
+    observerU: t.x - r.originX, observerV: t.y - r.originY, coverage: 1, hasSeaMask: false, rawRgba: r.rgba,
+    dispose: () => { if (cache.get(key) === patch) cache.delete(key); patch.flattenedTexture?.dispose(); texture.dispose(); },
+  };
+  cache.set(key, patch);
+  while (cache.size > CACHE_MAX) { const k0 = cache.keys().next().value as string; const o = cache.get(k0); cache.delete(k0); o?.dispose(); }
+  return patch;
+}
+
 export async function loadDemPatch(
   lat: number,
   lon: number,
@@ -474,9 +530,15 @@ export async function loadDemPatch(
     block?: number;
     /** 위치 변경·언마운트 시 진행 중인 타일 패치 중단 신호 */
     signal?: AbortSignal;
+    /** 둘레에 한 단계 성긴 고리를 붙인 5×5 묶음으로(시험, `demRing.ts`) */
+    ring?: boolean;
   },
 ): Promise<DemPatch | null> {
   if (deps.signal?.aborted) return null;
+  if (deps.ring && !deps.block && !deps.tileUrl && !deps.tileUri) {
+    const ringed = await loadRingPatch(lat, lon, radiusM, deps.renderer, deps.signal);
+    if (ringed || deps.signal?.aborted) return ringed;
+  }
   const block = oddBlock(deps.block ?? DEM_BLOCK_TILES);
   const zoom = demZoomForRadius(radiusM, lat, { block });
   const tileSpanM = tileSpanMetres(zoom, lat);

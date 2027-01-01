@@ -34,6 +34,7 @@ LANE_M = 3.25
 STEP_M = 10.0
 CUT_SLOPE = 1.0           # 깎은 비탈 1:1
 FILL_SLOPE = 1 / 1.5      # 쌓은 비탈 1:1.5
+TRUST_SLOPE = 2.0         # 땅을 그대로 잰 칸(g.trust): 길 옆 비탈은 이미 자료에 있으니 옹벽보다 가파른 자리만 고침
 MAX_CUT_M, MAX_FILL_M = 12.0, 8.0
 MAX_CUT_UNDER_M = 25.0    # 고가 밑은 상판 높이만큼 더 내려가도 됨
 REACH_M = 60.0            # 비탈이 닿는 가장 먼 거리
@@ -190,6 +191,7 @@ def grade(g, bbox, pbf: Path, osm):
     cells = np.flatnonzero(ndimage.distance_transform_edt(near).ravel() * g.px < REACH_M + 25)
     out = g.h.astype(np.float32).ravel().copy()
     core = np.zeros(H * W, bool)
+    trust = getattr(g, "trust", None)
     flat = halfw + 0.6 * g.px       # 두 칸 사이는 곧게 이어지므로 노면 밖 반 칸까지 평평해야 노면이 평평함
     for a in range(0, len(cells), 2_000_000):
         c = cells[a:a + 2_000_000]
@@ -204,9 +206,14 @@ def grade(g, bbox, pbf: Path, osm):
         ws = np.maximum(wt.sum(1), 1e-30)
         level = (wt * (z[k] + gr[k] * along)).sum(1) / ws
         away = np.where(hit, np.sqrt(d2) - flat[k], np.inf).min(1)
+        cut_s, fill_s = CUT_SLOPE, FILL_SLOPE
+        if trust is not None:       # 노면 폭만 평평하게(반 칸 여유는 산비탈을 깎음)
+            tc = trust.ravel()[c]
+            away = np.where(tc, away + 0.6 * g.px, away)
+            cut_s, fill_s = np.where(tc, TRUST_SLOPE, CUT_SLOPE), np.where(tc, TRUST_SLOPE, FILL_SLOPE)
         e = np.maximum(away, 0)
         h = g.h.ravel()[c]
-        new = np.clip(h, level - e * FILL_SLOPE, level + e * CUT_SLOPE)
+        new = np.clip(h, level - e * fill_s, level + e * cut_s)
         new = h + (new - h) * np.clip((REACH_M - e) / 20, 0, 1)
         new = h + np.clip(new - h, -MAX_CUT_UNDER_M, MAX_FILL_M)
         new = np.where((h < SEA_M) & (new > h), h, new)

@@ -189,7 +189,7 @@ void main() {
  * |---|---|
  * | 얕은 물의 청록 | 흡수 `exp(−k·2d)` — 붉은빛이 먼저 먹힙니다 |
  * | 바닥이 비침 | 같은 투과율로 바닥 알베도가 올라옵니다 |
- * | 물가 포말 띠 | 수심 < `uFoamDepthM` — 거리가 아니라 수심으로 재므로 폭이 경사를 따릅니다 |
+ * | 물가 포말 띠 | 수심 < `uFoamDepthM` — 거리가 아니라 수심으로 재므로 폭이 경사를 따릅니다. 좁은 물길 · 내항은 끔(`seaSurfExposure`) |
  * | **노을 하늘이 비침 · 발밑은 짙은 청록** | `waterFresnel(cosV)` — 스치는 각(지평선 쪽)일수록 하늘이 이깁니다 |
  *
  * ## 시선 방향은 `vViewDir` 하나로 풉니다
@@ -335,6 +335,23 @@ float seaShoreMask(vec2 g) {
   if (wN >= 0.0) wMin = min(wMin, wN);
   return 1.0 - smoothstep(0.35, 0.95, wMin);
 }
+
+/**
+ * 파도가 들어올 만큼 트인 물가인가 (0=좁은 물길 · 내항, 1=열린 해변). 부서지는 파도는 트인 물을 달려와야 생기므로,
+ * 둘레 200m 여덟 방향 가운데 지도의 물인 몫으로 잽니다(곧은 해변이면 절반, 폭 20m 물길이면 많아야 둘). 지도에 물이 빠진 곳은 1.
+ */
+float seaSurfExposure(vec2 g) {
+  if (uWaterMaskValid < 0.5) return 1.0;
+  float wC = seaMvtWaterAt(g);
+  if (wC < 0.25) return 1.0;
+  float open = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = 0.3927 + 0.7854 * float(i);
+    float w = seaMvtWaterAt(g + 200.0 * vec2(cos(a), sin(a)));
+    open += w < 0.0 ? 1.0 : smoothstep(0.35, 0.65, w);
+  }
+  return smoothstep(0.25, 0.45, open / 8.0);
+}
 #endif
 
 void main() {
@@ -346,8 +363,8 @@ void main() {
   float seaFarSoft = seaMask_seaSoft(vGround.xz);
   float seaNearSoft = dem_seaSoft(vGround.xz);
   float seaSoft = uSeaMaskSeaValid > 0.5 ? seaFarSoft : (uDemSeaValid > 0.5 ? seaNearSoft : 1.0);
-  if (vWater < 0.5 || seaSoft < 0.45) discard;
-  if (uWaterMaskValid > 0.5 && vSeaDeep < 0.5 && vElevM >= -0.35) {
+  bool water = vWater >= 0.5;
+  if (uWaterMaskValid > 0.5 && vSeaDeep < 0.5 && (vElevM >= -0.35 || seaSoft < 0.45)) {
     vec2 wUv = (vGround.xz + uWaterMaskEyeOffset + uWaterMaskHalfM) / max(1.0, 2.0 * uWaterMaskHalfM);
     if (wUv.x > 0.02 && wUv.x < 0.98 && wUv.y > 0.02 && wUv.y < 0.98) {
       float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
@@ -362,9 +379,12 @@ void main() {
           mvtWater = mix(mvtWater, texture2D(uWaterMaskHiTex, pUv).b, hiEdge);
         }
       }
-      if (mvtWater < 0.46 && mvtUrban >= 0.45) discard;
+      // 지도의 물이고 땅 다듬기가 바다로 적은 칸은 성긴 정점 · 광역 마스크와 상관없이 바다(TerrainField 와 같은 규칙 — 땅이 더 높으면 땅이 가림).
+      if (mvtWater >= 0.46 && dem_seaFlag(vGround.xz) > 0.45) { water = true; seaSoft = 1.0; }
+      if (mvtWater < 0.46 && mvtUrban >= 0.45 && vElevM >= -0.35) discard;
     }
   }
+  if (!water || seaSoft < 0.45) discard;
 #ifdef SEA_DIST_OUT
   // §129 지형 거리 판에 바다도 적습니다 — B = 1 이 "바다" 표시(볼륨 하늘이 이 화소에 하늘 되비침을 칠함).
   vec4 seaDist = terrainDistEncode(vSlantM / 1000.0);
@@ -413,8 +433,10 @@ void main() {
 
   // 왕복 경로라 수심의 두 배를 지납니다.
   float seaEdgeBlend = smoothstep(0.45, 0.95, seaSoft);
-  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0)) * seaEdgeBlend;
-  vec3 seaWaterAlb = mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaEdgeBlend);
+  // 강물은 떠다니는 흙 · 유기물로 탁해 바닥이 비치지 않습니다. 강어귀에서 바다로 나가며 맑아지게 해, 강(TerrainField)과 만나는 자리의 색이 이어집니다.
+  float seaClear = uDemValid > 0.5 ? dem_seaClear(vGround.xz) : 1.0;
+  vec3 thru = exp(-SEA_ABSORB * 2.0 * clamp(depthM, 0.0, 40.0)) * seaEdgeBlend * seaClear;
+  vec3 seaWaterAlb = mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaEdgeBlend * seaClear);
 
 #ifdef SEA_LIT_OUT
   // §129 볼륨 하늘 — 색 대신 수체·바닥·포말의 알베도(rgb)만(구름 그늘은 합성이 그 자리 실제 구름으로 곱함). 하늘 되비침(프레넬)·윤슬·
@@ -422,7 +444,8 @@ void main() {
   {
     float fd = max(0.02, uFoamDepthM);
     float fg = clamp(40.0 / (fd / max(bedSlope, 1e-5)), 0.0, 1.0);
-    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend;
+    float fm = (1.0 - smoothstep(0.0, fd, depthM)) * fg * seaEdgeBlend * seaClear;
+    if (fm > 0.004) fm *= seaSurfExposure(vGround.xz);
     // §157 알베도는 sqrt 로 적습니다(지형과 같은 규약 — TerrainField 주석). 하늘빛 몫 1(열린 바다) · 젖음 0(바다는 자기 되비침이 있음).
     gl_FragColor = vec4(sqrt(clamp(mix(seaWaterAlb + uBedAlbedo * thru, vec3(0.70, 0.71, 0.72), fm), 0.0, 1.0)), 1.0);
     pc_fragColor1 = lit2Encode(1.0, 0.0, uLookFill);
@@ -434,7 +457,7 @@ void main() {
 #endif
 
   // 수체가 되돌리는 몫 + 바닥이 비치는 몫. 둘 다 조도 × 알베도입니다.
-  vec3 body = uSurfaceIrr * (uWaterAlbedo + uBedAlbedo * thru);
+  vec3 body = uSurfaceIrr * (mix(vec3(0.010, 0.036, 0.054), uWaterAlbedo, seaClear) + uBedAlbedo * thru);
 
   // ── 하늘 되비침 (프레넬) ─────────────────────────────────────────────────
   //
@@ -537,7 +560,8 @@ void main() {
   float foamDepth = max(0.02, uFoamDepthM);
   float surfWidthM = foamDepth / max(bedSlope, 1e-5);
   float foamGain = clamp(40.0 / surfWidthM, 0.0, 1.0);
-  float foam = (1.0 - smoothstep(0.0, foamDepth, depthM)) * foamGain;
+  float foam = (1.0 - smoothstep(0.0, foamDepth, depthM)) * foamGain * seaClear;
+  if (foam > 0.004) foam *= seaSurfExposure(vGround.xz);
   col = mix(col, uSurfaceIrr * vec3(0.70, 0.71, 0.72), foam);
 
   if (uAerial > 0.5) {

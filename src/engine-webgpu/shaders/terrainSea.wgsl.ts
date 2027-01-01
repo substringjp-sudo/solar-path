@@ -275,7 +275,8 @@ fn vsMain(@location(0) groundXZ: vec2<f32>) -> TerrainVsOut {
   let g = groundXZ + world.eye.xz;
   let elevM = sampleDemElevM(g);
   let seaMask = sampleSeaMask(g);
-  let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5));
+  // 광역 마스크가 못 푸는 좁은 내항은 지도의 물(paveTex.b)이고 땅 다듬기가 바다로 적은 칸이면 바다로 봅니다.
+  let isSea = select(0.0, 1.0, (elevM <= 0.15) && (seaMask > 0.5 || mapSeaAt(g)));
   let surfaceElev = select(elevM, 0.0, isSea > 0.5);
   let worldY = surfaceElev - earthCurvatureDrop(g);
   let worldPos = vec3<f32>(g.x, worldY, g.y);
@@ -829,6 +830,17 @@ fn computeLandcoverAlbedo(
   return res;
 }
 
+// 지도의 물이고 가까운 고도의 알파(땅 다듬기가 적은 바다 표시)도 바다인가
+fn mapSeaAt(groundXZ: vec2<f32>) -> bool {
+  if (world.nearDem.w < 0.5 || samplePaveMask(groundXZ).b < 0.5) {
+    return false;
+  }
+  let dims = vec2<i32>(textureDimensions(nearDemTex, 0));
+  let uv = (world.nearDem.xy + groundXZ / max(world.nearDem.z, 1.0)) / world.nearDem.w;
+  let c = clamp(vec2<i32>(floor(uv * vec2<f32>(dims))), vec2<i32>(0), dims - vec2<i32>(1));
+  return textureLoad(nearDemTex, c, 0).a > 0.8;
+}
+
 // 외해 마스크를 부드럽게(4칸 보간) — 한 칸이 수십~수백 m 라 그대로 쓰면 경계가 계단
 fn sampleSeaMaskSmooth(groundXZ: vec2<f32>) -> f32 {
   if (world.render.x < 0.5 || world.farDem.w < 0.5) {
@@ -846,6 +858,19 @@ fn sampleSeaMaskSmooth(groundXZ: vec2<f32>) -> f32 {
   let c = textureLoad(seaMaskTex, clamp(i + vec2<i32>(0, 1), lo, hi), 0).r;
   let d = textureLoad(seaMaskTex, clamp(i + vec2<i32>(1, 1), lo, hi), 0).r;
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+/** 파도가 들어올 만큼 트인 물가인가 — WebGL seaSurfExposure 와 같은 식(둘레 200m 여덟 방향의 물 몫). */
+fn seaSurfExposure(groundXZ: vec2<f32>) -> f32 {
+  if (world.urbanMeta.w < 0.5 || world.urbanMeta.z <= 1.0) { return 1.0; }
+  var open = 0.0;
+  for (var i = 0; i < 8; i = i + 1) {
+    let a = 0.3927 + 0.7854 * f32(i);
+    let uv = (groundXZ + 200.0 * vec2<f32>(cos(a), sin(a)) + vec2<f32>(world.urbanMeta.z)) / (2.0 * world.urbanMeta.z);
+    let inside = uv.x > 0.004 && uv.x < 0.996 && uv.y > 0.004 && uv.y < 0.996;
+    open += select(1.0, smoothstep(0.35, 0.65, textureSampleLevel(paveTex, linearSamp, uv, 0.0).b), inside);
+  }
+  return smoothstep(0.25, 0.45, open / 8.0);
 }
 
 // 고해상도 물 마스크(pave.b) 다중 탭 스무딩 — 래스터 계단 현상 완화 및 연안 얕은 물/조간대 근접도 추출
@@ -922,7 +947,7 @@ fn sampleWaterBuildingRefl(
     if (bldH <= 2.0) {
       continue;
     }
-    let bldBase = max(sampleDemElevM(p), 0.6);
+    let bldBase = sampleBldBaseElevM(p);
     let rayY = waterElevM + t * tanR;
     if (rayY >= bldBase - 1.5 && rayY <= bldBase + bldH) {
       let localH = clamp(rayY - bldBase, 0.0, bldH);
@@ -1094,7 +1119,13 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
   // 포장(시멘트 인도·건물 주변 + 아스팔트 도로) 제외 — 수면이 해안 도로·건물 부지를 침수하지 않도록 보호
   let paveAny = max(smoothstep(0.44, 0.56, pave.r), smoothstep(0.46, 0.54, pave.g));
-  let dryGuard = (1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard;
+  let elevPx = sampleDemElevM(in.groundXZ);
+  let seaSmooth = sampleSeaMaskSmooth(in.groundXZ);
+  // 해수면 아래 바다 바닥은 경사 가드에서 뺍니다(수면은 0 m 로 평평하고, 가드는 땅 비탈로 물이 오르는 것을 막는 몫).
+  let seaBed = elevPx <= 0.0 && (seaSmooth > 0.5 || mapSeaAt(in.groundXZ));
+  // 바다 구역의 지도 물은 해수면에서 1 m 안팎까지만(WebGL 의 seaHillGuard 와 같은 값).
+  let seaHillGuard = 1.0 - smoothstep(0.35, 1.5, elevPx) * step(0.5, seaSmooth);
+  let dryGuard = select((1.0 - smoothstep(0.45, 0.75, paveAny)) * flatWaterGuard * seaHillGuard, 1.0, seaBed);
 
   // 물 판별은 화소마다(정점값을 쓰면 삼각형 모양으로 잘림):
   // 근거리(paveTex 3.125 m/px)에서는 다중 탭 스무딩된 pave.b 로 교체해 모래사장 계단 현상 완화
@@ -1105,9 +1136,6 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
   let waterRaw = mix(urban.g, paveWater.x, paveEdge);
   let waterBroad = mix(urban.g, paveWater.y, paveEdge);
   let waterRawFlat = waterRaw * dryGuard;
-
-  let elevPx = sampleDemElevM(in.groundXZ);
-  let seaSmooth = sampleSeaMaskSmooth(in.groundXZ);
 
   // 자연 모래사장에 한해 미세한 해안선 출렁임으로 다각형 직선·계단 완화 (콘크리트 호안/도로 제외)
   let nearCoastSand = lc.weights.a * (1.0 - smoothstep(3.0, 10.0, elevPx)) * smoothstep(0.20, 0.55, seaSmooth)
@@ -1142,7 +1170,8 @@ fn fsMain(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let shoreBand = smoothstep(0.30, 0.48, waterRawFlat) * (1.0 - smoothstep(0.56, 0.86, waterRawFlat));
     let shore = shoreBand * paveIn * smoothstep(-0.35, 0.10, elevPx) * (1.0 - smoothstep(1.2, 2.6, elevPx));
     let foamN = valueNoise2(in.groundXZ * 0.22 + vec2<f32>(world.render.z * 0.25, 0.0));
-    let foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
+    var foamW = shore * smoothstep(0.35, 0.78, foamN) * (1.0 - riverW) * smoothstep(0.2, 0.7, seaSmooth) * 0.28;
+    if (foamW > 0.004) { foamW *= seaSurfExposure(in.groundXZ); }
     let wRes = shadeWaterSurface(in.groundXZ, max(elevPx, 0.0), footM, rd, sunDir, light, cloudShadow, depthM, riverW, shoreProx, foamW, highQ);
     waterRad = wRes.rgb;
     waterSsrW = wRes.a;

@@ -24,6 +24,7 @@ import type { DemPatch } from './demTiles';
 import { smoothstep } from '../math';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 import { nativeFlattenDemPatch } from '../../../modules/native-bake';
+import { isBareDemTile } from '../geo/geoTileRouter';
 import { packRoads, type RoadLine } from './roadGrade';
 import { ROAD_SOLVE_HEADER } from '../buildings/roadSurfaceMesh';
 import { applyAdaptiveBankBevel, levelClosedLakes } from './demWaterLevel';
@@ -64,7 +65,24 @@ export interface BuildingCover {
 }
 
 /** 격자가 놓인 자리 — DemPatch 와 WebGPU 의 고도 묶음이 함께 가진 값. */
-export interface DemGrid { blockTiles: number; tileSpanM: number; observerU: number; observerV: number }
+export interface DemGrid { blockTiles: number; tileSpanM: number; observerU: number; observerV: number; zoom?: number; originTileX?: number; originTileY?: number }
+
+/** "건물 높이 지우기"에 쓸 건물 덮개 — 맨땅 자료인 타일 자리는 비움(지울 건물 높이가 없어, 걸면 진짜 언덕과 골을 깎음). */
+export function coverOutsideBareTiles(grid: DemGrid, cover: BuildingCover, bare: readonly boolean[]): Uint8Array {
+  if (!bare.some(Boolean)) return cover.data;
+  if (bare.every(Boolean)) return new Uint8Array(cover.data.length);
+  const out = cover.data.slice(), s = cover.size, b = grid.blockTiles, m = (2 * cover.halfM) / s;
+  const tile = (k: number, obs: number) => Math.floor(((k + 0.5) * m - cover.halfM) / grid.tileSpanM + obs);
+  for (let j = 0; j < s; j++) {
+    const ty = tile(j, grid.observerV);
+    if (ty < 0 || ty >= b) continue;
+    for (let i = 0; i < s; i++) {
+      const tx = tile(i, grid.observerU);
+      if (tx >= 0 && tx < b && bare[ty * b + tx]) out[j * s + i] = 0;
+    }
+  }
+  return out;
+}
 
 /** 발자국 둘레에서 바닥 높이를 재는 고리 폭(m). */
 export const FOOTPRINT_RING_M = 10;
@@ -505,89 +523,27 @@ export function flattenWaterHeights(
 }
 
 /**
- * 패치를 제자리에서 깎습니다(텍스처를 새것으로 바꿈). 같은 덮개로 두 번 부르면 아무것도 안 합니다.
- * 성공하면 통계를, 읽기를 못 하거나 건물이 없으면 null 을 돌려줍니다.
- */
-function footprintsToGrid(grid: DemGrid, footprints: Float32Array[]): Float32Array[] {
-  const px = DEM_TILE_SIZE_PX / grid.tileSpanM;
-  return footprints.map((fp) => {
-    const q = new Float32Array(fp.length);
-    for (let t = 0; t < fp.length; t += 2) {
-      q[t] = fp[t] * px + grid.observerU * DEM_TILE_SIZE_PX;
-      q[t + 1] = fp[t + 1] * px + grid.observerV * DEM_TILE_SIZE_PX;
-    }
-    return q;
-  });
-}
-
-/**
  * **지도에 맞춰 땅을 다듬는 유일한 차례** — 앱(WebGL)과 Windows(WebGPU)가 함께 씁니다. 계산은 모두 C++/WASM(`terrain_compose.h`):
- * 건물 높이 지우기 → 물 고르기 → 도로 다듬기(기울기 한계, `road_grade_bake.h`) → 건물 바닥.
+ * 건물 높이 지우기 → 바닷가를 지도 해안선에 맞추기 → 물 고르기 → 도로 다듬기(기울기 한계, `road_grade_bake.h`) → 건물 바닥.
  * 도로 중심선이 없으면(지도 일부를 못 받음) 도로는 예전처럼 포장 덮개 다림질로 합니다.
  */
-/** 해수면(<= 0.05 m) 비건물 화소가 형태학 닫기나 도로 다듬기로 솟은 경우 원본 해수면 고도로 되돌립니다. */
-function preserveSeaLevelHarborRgba(
-  rawRgba: Uint8Array,
-  outRgba: Uint8Array,
-  n: number,
-  grid: DemGrid,
-  cover: BuildingCover,
-): void {
-  const SEA_MAX_RAW = 8388621; // round((0.05 + 32768) * 256)
-  const cs = cover.size;
-  const ch = cover.halfM;
-  const cScale = cs > 0 && ch > 0 ? cs / (2 * ch) : 0;
-  const cxTable = new Int32Array(n);
-  const cyTable = new Int32Array(n);
-  if (cScale > 0) {
-    for (let i = 0; i < n; i++) {
-      const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - grid.observerU) * grid.tileSpanM;
-      const gz = ((i + 0.5) / DEM_TILE_SIZE_PX - grid.observerV) * grid.tileSpanM;
-      cxTable[i] = Math.floor((gx + ch) * cScale);
-      cyTable[i] = Math.floor((gz + ch) * cScale);
-    }
-  }
-  for (let j = 0; j < n; j++) {
-    const cy = cScale > 0 ? cyTable[j] : -1;
-    const cyValid = cy >= 0 && cy < cs;
-    const cRow = cyValid ? cy * cs : 0;
-    const row = j * n;
-    for (let i = 0; i < n; i++) {
-      const o = (row + i) * 4;
-      if (rawRgba[o + 3] < 128) continue;
-      const rawV = (rawRgba[o] << 16) | (rawRgba[o + 1] << 8) | rawRgba[o + 2];
-      if (rawV > SEA_MAX_RAW) continue;
-      const outV = (outRgba[o] << 16) | (outRgba[o + 1] << 8) | outRgba[o + 2];
-      if (outV <= rawV) continue;
-      if (cyValid) {
-        const cx = cxTable[i];
-        if (cx >= 0 && cx < cs && cover.data[cRow + cx] >= 128) continue;
-      }
-      outRgba[o] = rawRgba[o];
-      outRgba[o + 1] = rawRgba[o + 1];
-      outRgba[o + 2] = rawRgba[o + 2];
-      outRgba[o + 3] = rawRgba[o + 3];
-    }
-  }
-}
-
 export async function shapeTerrainRgba(
   rgba: Uint8Array, grid: DemGrid, cover: BuildingCover, shouldAbort?: () => boolean,
 ): Promise<{ rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array } | null> {
   const n = DEM_TILE_SIZE_PX * grid.blockTiles;
   const roads = cover.roads?.length ? packRoads(cover.roads, ROAD_SOLVE_HEADER) : null;
+  const { zoom, originTileX: ox, originTileY: oy, blockTiles: b } = grid;
+  const bare = zoom === undefined || ox === undefined || oy === undefined ? []
+    : await Promise.all(Array.from({ length: b * b }, (_, i) => isBareDemTile(zoom, ox + (i % b), oy + Math.floor(i / b)).catch(() => false)));
   const res = await nativeFlattenDemPatch({
     rgba, n, tileSpanM: grid.tileSpanM, observerU: grid.observerU, observerV: grid.observerV,
-    coverSize: cover.size, coverHalfM: cover.halfM, coverData: cover.data,
-    // 외해(바다)는 물 고르기 · 제방에서 빼 해안가 침수와 바닥 경사 파괴를 막습니다.
-    water: stripOceanFromWaterGrids(rgba, n, grid, cover.water),
+    coverSize: cover.size, coverHalfM: cover.halfM, coverData: coverOutsideBareTiles(grid, cover, bare),
+    water: cover.water,
     footprints: cover.footprints,
     pave: cover.pave,
     roads,
   });
-  if (shouldAbort?.() || !res) return null;
-  preserveSeaLevelHarborRgba(rgba, res.rgba, n, grid, cover);
-  return res;
+  return shouldAbort?.() ? null : res;
 }
 
 /** 패치의 원본 Terrarium RGBA 를 읽습니다. 네이티브 rawRgba 가 있으면 GPU readRenderTargetPixels 를 건너뜁니다. */
@@ -611,279 +567,12 @@ function readPatchSourceRgba(
   return rgba;
 }
 
-export function flattenDemPatchUnderBuildings(
-  renderer: THREE.WebGLRenderer,
-  patch: DemPatch,
-  cover: BuildingCover,
-): FlattenStats | null {
-  if (patch.flattenedBy === cover) return null;
-  const n = DEM_TILE_SIZE_PX * patch.blockTiles;
-  const rgba = readPatchSourceRgba(renderer, patch, n);
-  if (!rgba) return null;
-  const h = new Float32Array(n * n);
-  for (let k = 0; k < n * n; k++) {
-    const o = k * 4;
-    h[k] = rgba[o] * 256 + rgba[o + 1] + rgba[o + 2] / 256 - 32768;
-  }
-  const texelM = patch.tileSpanM / DEM_TILE_SIZE_PX;
-  const cs = cover.size, ch = cover.halfM, cScale = cs / (2 * ch);
-  // DEM 칸 (i, j) 중심의 지상 좌표: 직후 boxBlur(반경 6~16칸)가 공간 평균을 수행하므로 칸당 1회 샘플링으로 530만 회 중복 루프를 줄입니다.
-  const coverAt = (i: number, j: number): number => {
-    const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
-    const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
-    const cx = Math.floor((gx + ch) * cScale), cy = Math.floor((gz + ch) * cScale);
-    if (cx < 0 || cy < 0 || cx >= cs || cy >= cs) return 0;
-    return cover.data[cy * cs + cx] >= 128 ? 1 : 0;
-  };
-  // 외해 바다는 물 고르기에서 뺍니다(해안가 침수 · 바닥 경사 파괴 방지)
-  const inlandWater = stripOceanFromWaterGrids(rgba, n, patch, cover.water);
-  const waterAt = (i: number, j: number): number => {
-    const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
-    const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
-    for (const g of inlandWater ?? []) {
-      const sc = g.size / (2 * g.halfM);
-      const cx = Math.floor((gx + g.halfM) * sc), cy = Math.floor((gz + g.halfM) * sc);
-      if (cx < 0 || cy < 0 || cx >= g.size || cy >= g.size) continue;
-      return g.data[cy * g.size + cx] >= 128 ? 1 : 0;
-    }
-    return 0;
-  };
-  // Pass 1: 건물 밀도 형태학 필터(물 칸은 땅으로 세지 않음)
-  const bRes = flattenHeights(h, n, texelM, coverAt, waterAt);
-  let heights = bRes.heights;
-  const stats = bRes.stats;
-  let waterMask: Uint8Array | undefined;
-  // Pass 2: 수계 레벨링 + 적응형 제방 경사 (외해 바다는 제외해 해안가 침수·해저 경사 파괴 방지)
-  if (inlandWater?.length) {
-    const wRes = flattenWaterHeights(heights, n, texelM, waterAt);
-    heights = wRes.heights;
-    waterMask = wRes.waterMask;
-    stats.touched += wRes.stats.touched;
-    stats.maxDropM = Math.max(stats.maxDropM, wRes.stats.maxDropM);
-    stats.maxRaiseM = Math.max(stats.maxRaiseM, wRes.stats.maxRaiseM);
-  }
-  // Pass 3: 도로·인도 노면 고도 다림질 (교량·수면 보호)
-  if (cover.pave) {
-    const pv = cover.pave;
-    const pScale = pv.size / (2 * pv.halfM);
-    const roadW = new Float32Array(n * n);
-    let rx0 = n, rx1 = -1, ry0 = n, ry1 = -1;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i;
-      if (
-        waterMask &&
-        (waterMask[k] ||
-          (i > 0 && waterMask[k - 1]) ||
-          (i + 1 < n && waterMask[k + 1]) ||
-          (j > 0 && waterMask[k - n]) ||
-          (j + 1 < n && waterMask[k + n]))
-      ) continue;
-      const gx = ((i + 0.5) / DEM_TILE_SIZE_PX - patch.observerU) * patch.tileSpanM;
-      const gz = ((j + 0.5) / DEM_TILE_SIZE_PX - patch.observerV) * patch.tileSpanM;
-      const cx = Math.floor((gx + pv.halfM) * pScale), cy = Math.floor((gz + pv.halfM) * pScale);
-      if (cx < 0 || cy < 0 || cx >= pv.size || cy >= pv.size) continue;
-      const o = (cy * pv.size + cx) * 2;
-      const maxP = Math.max(pv.data[o], pv.data[o + 1]) / 255;
-      const w = smoothstep(0.25, 0.55, maxP);
-      roadW[k] = w;
-      if (w > 0.01) {
-        if (i < rx0) rx0 = i;
-        if (i > rx1) rx1 = i;
-        if (j < ry0) ry0 = j;
-        if (j > ry1) ry1 = j;
-      }
-    }
-    if (rx1 >= 0) {
-      const rRoad = Math.max(2, Math.round(45 / texelM));
-      let smoothRoad = rankFilter(
-        heights,
-        n,
-        Math.max(1, Math.round(25 / texelM)),
-        true,
-        Math.max(0, ry0 - rRoad),
-        Math.min(n - 1, ry1 + rRoad),
-        Math.max(0, rx0 - rRoad),
-        Math.min(n - 1, rx1 + rRoad),
-      );
-      smoothRoad = rankFilter(
-        smoothRoad,
-        n,
-        Math.max(1, Math.round(25 / texelM)),
-        false,
-        Math.max(0, ry0 - rRoad),
-        Math.min(n - 1, ry1 + rRoad),
-        Math.max(0, rx0 - rRoad),
-        Math.min(n - 1, rx1 + rRoad),
-      );
-      smoothRoad = boxBlur(smoothRoad, n, rRoad);
-      smoothRoad = boxBlur(smoothRoad, n, Math.max(1, Math.round(rRoad * 0.6)));
-      const rwBlur = boxBlur(roadW, n, 1);
-      for (let k = 0; k < n * n; k++) {
-        if (waterMask && waterMask[k]) continue;
-        const wk = Math.max(roadW[k], rwBlur[k] * 0.75);
-        if (wk <= 0.01) continue;
-        const v = heights[k] + wk * (smoothRoad[k] - heights[k]);
-        const d = heights[k] - v;
-        heights[k] = v;
-        stats.touched++;
-        if (d > stats.maxDropM) stats.maxDropM = d;
-        if (-d > stats.maxRaiseM) stats.maxRaiseM = -d;
-      }
-    }
-  }
-  // Pass 4: 건물 발자국 바닥 평탄화 (수면 보호 + 마른 땅 고리 기준)
-  if (cover.footprints?.length) {
-    const polys = footprintsToGrid(patch, cover.footprints);
-    const fRes = flattenFootprints(heights, n, texelM, polys, waterMask);
-    heights = fRes.heights;
-    stats.touched += fRes.stats.touched;
-    stats.maxDropM = Math.max(stats.maxDropM, fRes.stats.maxDropM);
-    stats.maxRaiseM = Math.max(stats.maxRaiseM, fRes.stats.maxRaiseM);
-  }
-  if (stats.touched === 0) { patch.flattenedBy = cover; return stats; }
-  const out = new Uint8Array(n * n * 4);
-  for (let k = 0; k < n * n; k++) {
-    const o = k * 4;
-    if (rgba[o + 3] === 0) continue;   // 타일이 비었던 자리는 그대로(투명)
-    const v = Math.max(0, Math.min(16777215, Math.round((heights[k] + 32768) * 256)));
-    out[o] = (v >> 16) & 255;
-    out[o + 1] = (v >> 8) & 255;
-    out[o + 2] = v & 255;
-    out[o + 3] = 255;
-  }
-  applyFlattenedBytes(patch, cover, out, n);
-  return stats;
-}
-
-
-/**
- * DEM 고도 격자에서 외해(바다) 연결 성분을 찾고 해안 완충(약 45 m)만큼 팽창한 마스크(0/1)를 만듭니다.
- * MVT water 레이어에 포함된 바다 폴리곤(class=ocean)이 수계 평탄화·제방 베벨(applyAdaptiveBankBevel)에
- * 들어가 해안가·항구·언덕 발치를 깎아 침수시키고 MVT 타일 경계에 직선 수심 이음매를 만드는 것을 막습니다.
- */
-function buildDilatedOceanMaskFromHeights(h: Float32Array, n: number, texelM: number): Uint8Array | null {
-  const N2 = n * n;
-  const passable = new Uint8Array(N2);
-  for (let k = 0; k < N2; k++) {
-    const v = h[k];
-    if (Number.isFinite(v) && v <= 0.25) passable[k] = 1;
-  }
-  const visited = new Uint8Array(N2);
-  const sea = new Uint8Array(N2);
-  const queue = new Int32Array(N2);
-  const comp = new Int32Array(N2);
-  let hasOcean = false;
-  for (let start = 0; start < N2; start++) {
-    if (!passable[start] || visited[start]) continue;
-    visited[start] = 1;
-    let head = 0, tail = 0, compLen = 0;
-    let touchesBorder = false;
-    let minElev = Infinity;
-    queue[tail++] = start;
-    while (head < tail) {
-      const c = queue[head++];
-      comp[compLen++] = c;
-      const elev = h[c];
-      if (elev < minElev) minElev = elev;
-      const x = c % n;
-      const y = (c - x) / n;
-      if (x === 0 || x === n - 1 || y === 0 || y === n - 1) touchesBorder = true;
-      if (x > 0 && passable[c - 1] && !visited[c - 1]) { visited[c - 1] = 1; queue[tail++] = c - 1; }
-      if (x + 1 < n && passable[c + 1] && !visited[c + 1]) { visited[c + 1] = 1; queue[tail++] = c + 1; }
-      if (y > 0 && passable[c - n] && !visited[c - n]) { visited[c - n] = 1; queue[tail++] = c - n; }
-      if (y + 1 < n && passable[c + n] && !visited[c + n]) { visited[c + n] = 1; queue[tail++] = c + n; }
-    }
-    const isOcean =
-      (touchesBorder && (minElev <= -1.5 || (minElev <= 0.05 && compLen >= 300))) ||
-      (compLen >= 400 && minElev <= -2.0);
-    if (!isOcean) continue;
-    hasOcean = true;
-    for (let k = 0; k < compLen; k++) sea[comp[k]] = 1;
-  }
-  if (!hasOcean) return null;
-  const r = Math.max(2, Math.min(4, Math.round(45 / Math.max(1, texelM))));
-  const tmp = new Uint8Array(N2);
-  for (let y = 0; y < n; y++) {
-    const row = y * n;
-    let count = 0;
-    for (let x = 0; x <= Math.min(n - 1, r); x++) count += sea[row + x];
-    for (let x = 0; x < n; x++) {
-      if (count > 0) tmp[row + x] = 1;
-      if (x - r >= 0) count -= sea[row + x - r];
-      if (x + r + 1 < n) count += sea[row + x + r + 1];
-    }
-  }
-  const out = new Uint8Array(N2);
-  for (let x = 0; x < n; x++) {
-    let count = 0;
-    for (let y = 0; y <= Math.min(n - 1, r); y++) count += tmp[y * n + x];
-    for (let y = 0; y < n; y++) {
-      if (count > 0) out[y * n + x] = 1;
-      if (y - r >= 0) count -= tmp[(y - r) * n + x];
-      if (y + r + 1 < n) count += tmp[(y + r + 1) * n + x];
-    }
-  }
-  return out;
-}
-
-/**
- * 수계 평탄화 입력(`cover.water`)에서 외해(바다) 연결 영역을 제거한 사본을 반환합니다.
- * 내륙 강·호수는 그대로 유지되고, 바다와 해안 완충대만 빠져 네이티브/WASM 평탄화가 해안가를 깎지 않게 됩니다.
- */
-function stripOceanFromWaterGrids(
-  rgba: Uint8Array,
-  n: number,
-  patch: DemGrid,
-  waterGrids: Array<{ size: number; halfM: number; data: Uint8Array }> | undefined,
-): Array<{ size: number; halfM: number; data: Uint8Array }> | undefined {
-  if (!waterGrids?.length) return waterGrids;
-  const N2 = n * n;
-  const h = new Float32Array(N2);
-  for (let k = 0; k < N2; k++) {
-    const o = k * 4;
-    h[k] = rgba[o + 3] < 128 ? NaN : rgba[o] * 256 + rgba[o + 1] + rgba[o + 2] / 256 - 32768;
-  }
-  const texelM = patch.tileSpanM / DEM_TILE_SIZE_PX;
-  const oceanMask = buildDilatedOceanMaskFromHeights(h, n, texelM);
-  if (!oceanMask) return waterGrids;
-
-  const pxPerM = DEM_TILE_SIZE_PX / patch.tileSpanM;
-  const obsPxX = patch.observerU * DEM_TILE_SIZE_PX;
-  const obsPxY = patch.observerV * DEM_TILE_SIZE_PX;
-  const filtered: Array<{ size: number; halfM: number; data: Uint8Array }> = [];
-  for (const g of waterGrids) {
-    const out = new Uint8Array(g.data.length);
-    const stepM = (2 * g.halfM) / g.size;
-    let anyKept = false;
-    for (let cy = 0; cy < g.size; cy++) {
-      const gz = (cy + 0.5) * stepM - g.halfM;
-      const dj = Math.floor(gz * pxPerM + obsPxY);
-      const rowOff = cy * g.size;
-      const jValid = dj >= 0 && dj < n;
-      const demRow = dj * n;
-      for (let cx = 0; cx < g.size; cx++) {
-        const v = g.data[rowOff + cx];
-        if (v < 128) continue;
-        if (jValid) {
-          const gx = (cx + 0.5) * stepM - g.halfM;
-          const di = Math.floor(gx * pxPerM + obsPxX);
-          if (di >= 0 && di < n && oceanMask[demRow + di]) continue;
-        }
-        out[rowOff + cx] = v;
-        anyKept = true;
-      }
-    }
-    if (anyKept) filtered.push({ size: g.size, halfM: g.halfM, data: out });
-  }
-  return filtered.length ? filtered : undefined;
-}
-
 const DEM_FLAT_MEM_MAX = 3;
 const demFlatMemCache = new Map<string, { rgba: Uint8Array; stats: FlattenStats; solidRoads?: Float32Array }>();
 
 function makeDemFlatKey(patch: DemPatch, cover: BuildingCover, n: number): string {
   return (
-    `dem_flat_v11_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
+    `dem_flat_v13_${patch.zoom}_${patch.originTileX}_${patch.originTileY}_${patch.blockTiles}_` +
     `${n}_${Math.round(patch.observerU * 256)}_${Math.round(patch.observerV * 256)}_` +
     `${cover.size}_${cover.footprints?.length ?? 0}_${cover.water?.length ?? 0}_${cover.pave ? 1 : 0}_${cover.roads ? 1 : 0}`
   );
@@ -907,7 +596,7 @@ function applyFlattenedBytes(patch: DemPatch, cover: BuildingCover, out: Uint8Ar
 }
 
 /**
- * `flattenDemPatchUnderBuildings`의 비동기 청크 분할 버전 + 디스크/메모리 캐시.
+ * 가까운 땅 패치를 제자리에서 다듬습니다(텍스처를 새것으로 바꿈) + 디스크/메모리 캐시. 같은 덮개로 두 번 부르면 아무것도 안 합니다.
  * 이미 같은 DEM 블록·도시 마스크 조합으로 평탄화한 결과가 디스크에 있으면 `readRenderTargetPixels` 와
  * 모든 형태학·발자국·도로 필터를 100% 생략하고 즉시 복원합니다.
  */

@@ -39,6 +39,10 @@
 * **라이선스**: Creative Commons Attribution 4.0 International (**CC BY 4.0**)
 * **출처**: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium ([esa-worldcover.org](https://esa-worldcover.org))
 
+### Mapterhorn · 国土地理院 (GSI Japan)
+* **제공 데이터**: 일본의 건물 · 나무를 뺀 땅 높이(1 · 5 · 10 m 수치표고모형을 묶은 것)
+* **출처**: © [Mapterhorn](https://mapterhorn.com/attribution) · 国土地理院 基盤地図情報 数値標高モデル · 測量法に基づく国土地理院長承認（使用）R 8JHs 131
+
 ### AWS Open Data / Mapzen Terrarium DEM
 * **제공 데이터**: 전 지구 및 지역 지형 고도(DEM)·해저 수심 타일
 * **출처**: Public Domain / CC BY / ODbL (SRTM, GMTED, NED, ETOPO1) via [AWS Registry of Open Data](https://registry.opendata.aws/terrain-tiles/)

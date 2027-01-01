@@ -331,6 +331,7 @@ void main() {
   float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
   vec4 uSample = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0));
+  if (inW > 0.5 && vSeaDeep < 0.5 && uSample.g >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
   bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && uSample.g < 0.25 && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
@@ -454,6 +455,7 @@ void main() {
   float inW = step(0.02, wUv.x) * step(wUv.x, 0.98) * step(0.02, wUv.y) * step(wUv.y, 0.98) * step(0.5, uMvtWaterValid);
   float wEdge = 1.0 - smoothstep(0.82, 0.96, max(abs(wUv.x * 2.0 - 1.0), abs(wUv.y * 2.0 - 1.0)));
   vec4 uSample = texture2D(uUrbanTex, clamp(wUv, 0.0, 1.0));
+  if (inW > 0.5 && vSeaDeep < 0.5 && uSample.g >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
   bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && uSample.g < 0.25 && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   if (uDepthOnly > 0.5) {
