@@ -24,6 +24,7 @@ export interface WasmBakeNativeLike {
   buildDeckMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildBakedBuildings(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildRoads(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildNearBuildings(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   buildFarLights(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   packBuildingMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   packBuildingVerts(inputBytes: Uint8Array): Promise<Uint8Array | null>;
@@ -84,6 +85,7 @@ interface EmscriptenBakeModule {
   _wasm_build_deck_mesh(inPtr: number, inLen: number): number;
   _wasm_build_baked_buildings(inPtr: number, inLen: number): number;
   _wasm_build_roads(inPtr: number, inLen: number): number;
+  _wasm_build_near_buildings(inPtr: number, inLen: number): number;
   _wasm_build_far_lights(inPtr: number, inLen: number): number;
   _wasm_pack_building_mesh(inPtr: number, inLen: number): number;
   _wasm_pack_building_verts(inPtr: number, inLen: number): number;
@@ -206,6 +208,11 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     buildRoads: async (inputBytes) => {
       const p = allocU8(inputBytes);
       try { return readOut(mod._wasm_build_roads(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildNearBuildings: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_near_buildings(p, inputBytes.byteLength)); }
       finally { freeAll(p); }
     },
     packBuildingMesh: async (inputBytes) => {
@@ -384,6 +391,7 @@ function createPoolBackedAdapter(
     buildDeckMesh: (inputBytes) => pool.call('buildDeckMesh', [inputBytes]),
     buildBakedBuildings: (inputBytes) => pool.call('buildBakedBuildings', [inputBytes]),
     buildRoads: (inputBytes) => pool.call('buildRoads', [inputBytes]),
+    buildNearBuildings: (inputBytes) => pool.call('buildNearBuildings', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     buildFarLights: (inputBytes) => pool.call('buildFarLights', [inputBytes]),
     packBuildingMesh: (inputBytes) => pool.call('packBuildingMesh', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     packBuildingVerts: (inputBytes) => pool.call('packBuildingVerts', [inputBytes], [inputBytes.buffer as ArrayBuffer]),

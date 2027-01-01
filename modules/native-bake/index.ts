@@ -37,6 +37,7 @@ export interface NativeBakeNative {
   buildDeckMesh?(inputBytes: Uint8Array): Promise<unknown>;
   buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   buildRoads?(inputBytes: Uint8Array): Promise<unknown>;
+  buildNearBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
   buildingHeightTexAsync?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<unknown>;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
@@ -744,6 +745,56 @@ export async function nativePackBuildingMesh(pack: () => Uint8Array): Promise<Ui
   return res?.byteLength ? res : null;
 }
 
+/** buildMergedBuildingsPacked 의 결과를 배열들로. 버퍼는 복사해 정렬을 맞춤. 깨졌거나 비면 null */
+function unpackBuildings(bytes: Uint8Array | null): NativeBuildingMeshOut | null {
+  if (!bytes || bytes.length < 16) return null;
+  const aligned = new Uint8Array(bytes.length);
+  aligned.set(bytes);
+  const buf = aligned.buffer;
+  const hdr = new Uint32Array(buf, 0, 4);
+  const buildingCount = hdr[0];
+  const vertexCount = hdr[1];
+  const totalRingPts = hdr[2];
+  if (buildingCount === 0 || vertexCount === 0) return null;
+  const expected = 16 + vertexCount * 13 * 4 + buildingCount * 5 * 4 + (buildingCount + 1) * 4 + totalRingPts * 2 * 4;
+  if (bytes.length !== expected) return null;
+  let off = 16;
+  const f32 = (len: number) => { const a = new Float32Array(buf, off, len); off += len * 4; return a; };
+  const u32 = (len: number) => { const a = new Uint32Array(buf, off, len); off += len * 4; return a; };
+  const positions = f32(vertexCount * 3);
+  const normals = f32(vertexCount * 3);
+  const groundPos = f32(vertexCount * 2);
+  const wallCoords = f32(vertexCount * 4);
+  const styles = f32(vertexCount);
+  const cx = f32(buildingCount);
+  const cz = f32(buildingCount);
+  const topH = f32(buildingCount);
+  const botH = f32(buildingCount);
+  const rad = f32(buildingCount);
+  const ringStart = u32(buildingCount + 1);
+  const ring = f32(totalRingPts * 2);
+  return {
+    positions,
+    normals,
+    groundPos,
+    wallCoords,
+    styles,
+    pick: { count: buildingCount, cx, cz, topH, botH, rad, ringStart, ring },
+    buildingCount,
+    vertexCount,
+  };
+}
+
+/** 지도 타일 바이트 → 가까운 건물 메시(near_buildings_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+export async function nativeBuildNearBuildings(pack: () => Uint8Array): Promise<{ mesh: NativeBuildingMeshOut | null; decoded: number; roads: number; kept: number; detailEndM: number } | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildNearBuildings !== 'function') return null;
+  const res = await bytesFrom((v) => b.buildNearBuildings!(v), pack());
+  if (!res || res.byteLength < 48) return null;
+  const dv = new DataView(res.buffer, res.byteOffset, 32);
+  return { mesh: unpackBuildings(res.subarray(32)), decoded: dv.getUint32(0, true), roads: dv.getUint32(4, true), kept: dv.getUint32(8, true), detailEndM: dv.getFloat64(16, true) };
+}
+
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
 export async function nativeBuildBuildings(
   elemCount: number,
@@ -767,42 +818,7 @@ export async function nativeBuildBuildings(
     if (res instanceof Uint8Array) bytes = res;
     else if (res instanceof ArrayBuffer) bytes = new Uint8Array(res);
     else if (ArrayBuffer.isView(res)) bytes = new Uint8Array((res as ArrayBufferView).buffer, (res as ArrayBufferView).byteOffset, (res as ArrayBufferView).byteLength);
-    if (!bytes || bytes.length < 16) return null;
-    const aligned = new Uint8Array(bytes.length);
-    aligned.set(bytes);
-    const buf = aligned.buffer;
-    const hdr = new Uint32Array(buf, 0, 4);
-    const buildingCount = hdr[0];
-    const vertexCount = hdr[1];
-    const totalRingPts = hdr[2];
-    if (buildingCount === 0 || vertexCount === 0) return null;
-    const expected = 16 + vertexCount * 13 * 4 + buildingCount * 5 * 4 + (buildingCount + 1) * 4 + totalRingPts * 2 * 4;
-    if (bytes.length !== expected) return null;
-    let off = 16;
-    const f32 = (len: number) => { const a = new Float32Array(buf, off, len); off += len * 4; return a; };
-    const u32 = (len: number) => { const a = new Uint32Array(buf, off, len); off += len * 4; return a; };
-    const positions = f32(vertexCount * 3);
-    const normals = f32(vertexCount * 3);
-    const groundPos = f32(vertexCount * 2);
-    const wallCoords = f32(vertexCount * 4);
-    const styles = f32(vertexCount);
-    const cx = f32(buildingCount);
-    const cz = f32(buildingCount);
-    const topH = f32(buildingCount);
-    const botH = f32(buildingCount);
-    const rad = f32(buildingCount);
-    const ringStart = u32(buildingCount + 1);
-    const ring = f32(totalRingPts * 2);
-    return {
-      positions,
-      normals,
-      groundPos,
-      wallCoords,
-      styles,
-      pick: { count: buildingCount, cx, cz, topH, botH, rad, ringStart, ring },
-      buildingCount,
-      vertexCount,
-    };
+    return unpackBuildings(bytes);
   } catch {
     return null;
   }

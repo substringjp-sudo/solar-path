@@ -38,6 +38,7 @@ class NativeBakeModule : Module() {
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
   private external fun nativeBuildDeckMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBakedBuildings(inputBytes: ByteArray): ByteArray?
+  private external fun nativeBuildNearBuildings(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildRoads(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
@@ -282,6 +283,7 @@ class NativeBakeModule : Module() {
     // 상판 묶음이 바뀔 때만 부르고, 지난 결과는 JS 쪽이 버림 — 건물 굽기와 채널을 나눠 쓰면 서로 취소하므로 세대 번호는 쓰지 않음
     AsyncFunction("buildDeckMesh") { inputBytes: ByteArray -> nativeBuildDeckMesh(inputBytes) }
     AsyncFunction("buildBakedBuildings") { inputBytes: ByteArray -> nativeBuildBakedBuildings(inputBytes) }
+    AsyncFunction("buildNearBuildings") { inputBytes: ByteArray -> nativeBuildNearBuildings(inputBytes) }
     AsyncFunction("buildRoads") { inputBytes: ByteArray -> nativeBuildRoads(inputBytes) }
     AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->

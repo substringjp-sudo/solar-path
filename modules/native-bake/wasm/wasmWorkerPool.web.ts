@@ -20,6 +20,7 @@ export type WasmWorkerOp =
   | 'buildDeckMesh'
   | 'buildBakedBuildings'
   | 'buildRoads'
+  | 'buildNearBuildings'
   | 'buildFarLights'
   | 'packBuildingMesh'
   | 'packBuildingVerts'
@@ -130,6 +131,11 @@ function runOp(op, a) {
     case 'buildBakedBuildings': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_baked_buildings(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildNearBuildings': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_near_buildings(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'buildRoads': {
