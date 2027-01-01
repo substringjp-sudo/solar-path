@@ -273,7 +273,6 @@ static inline void pushRingCmd(
   out.meta.push_back(p0);
   out.meta.push_back(p1);
   out.meta.push_back((float)n);
-  out.coords.reserve(out.coords.size() + n * 2);
   for (size_t i = 0; i < n; i++) {
     double lon = ((tx + ring[i].x * invExt) * invN) * 360.0 - 180.0;
     double mercN = PI - (2.0 * PI * (ty + ring[i].y * invExt)) * invN;
@@ -325,12 +324,27 @@ static inline std::vector<std::vector<RingPt>> ringsWithHoles(const std::vector<
   return out;
 }
 
-// 단일 비압축 MVT(.pbf) 타일에서 도시 마스크 8개 레이어의 래스터 명령을 추출합니다.
+// 가벼운 타일(lite-mvt-tiles.ts)의 건물 점지도 → 가로로 이어진 칸마다 네모 하나(op 9: 건물처럼 칠하되 윤곽 목록에는 안 넣음).
+// skip 의 비트(북서 1 · 북동 2 · 남서 4 · 남동 8)가 선 사분면은 줌 14 윤곽이 대신합니다.
+static inline void coverRuns(const uint8_t* d, size_t len, int z, int tx, int ty, double lat0, double lon0, double mLat, double mLon, int skip, UrbanCmdBuffer& out) {
+  if (len < 2) return;
+  const int n = d[0] | (d[1] << 8), half = n / 2;
+  if (n < 2 || n > 4096 || len < 2 + ((size_t)n * n + 7) / 8) return;
+  auto on = [&](int x, int y) { const size_t k = (size_t)y * n + x; return ((d[2 + (k >> 3)] >> (k & 7)) & 1) && !((skip >> ((y >= half ? 2 : 0) + (x >= half ? 1 : 0))) & 1); };
+  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+    if (!on(x, y)) continue;
+    const int from = x;
+    while (x + 1 < n && on(x + 1, y)) x++;
+    pushRingCmd(out, 9, 0, 0, tx, ty, z, (double)n, lat0, lon0, mLat, mLon, { { from, y }, { x + 1, y }, { x + 1, y + 1 }, { from, y + 1 } });
+  }
+}
+
+// 단일 비압축 MVT(.pbf) 타일에서 도시 마스크 8개 레이어의 래스터 명령을 추출합니다. buildingsOnly = 같은 자리의 줌 13 이 나머지를 이미 줌.
 static inline void extractUrbanCommandsFromPbfTile(
     const uint8_t* pbfBytes, size_t pbfLen,
     int z, int tx, int ty,
     double centerLat, double centerLon, double mPerDegLat, double mPerDegLon,
-    UrbanCmdBuffer& out) {
+    UrbanCmdBuffer& out, bool buildingsOnly = false, int coverSkip = 0) {
   if (!pbfBytes || pbfLen == 0) return;
 
   // 레이어별로 슬라이스 수집 (mvtTiles.ts 의 고정 레이어 처리 순서와 동일하게 유지)
@@ -373,6 +387,11 @@ static inline void extractUrbanCommandsFromPbfTile(
       if (kind != UrbanLayerKind::None) {
         layerSlices[(int)kind] = { lStart, lEnd, true };
       }
+    } else if (fn == 15 && wt == 2) {
+      const uint64_t len = readVarint(tileCur);
+      const size_t n = (size_t)std::min<uint64_t>(len, tileCur.len - tileCur.pos);
+      if (!buildingsOnly) coverRuns(pbfBytes + tileCur.pos, n, z, tx, ty, centerLat, centerLon, mPerDegLat, mPerDegLon, coverSkip, out);
+      tileCur.pos += n;
     } else {
       skipField(tileCur, wt);
     }
@@ -404,7 +423,7 @@ static inline void extractUrbanCommandsFromPbfTile(
 
   for (UrbanLayerKind kind : kOrder) {
     const auto& sl = layerSlices[(int)kind];
-    if (!sl.present) continue;
+    if (!sl.present || (buildingsOnly && kind != UrbanLayerKind::Building)) continue;
 
     keys.clear();
     values.clear();

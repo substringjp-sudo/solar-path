@@ -11,7 +11,8 @@
  * 화소보다 가는 길은 넓히지 않고 "화소에서 차지하는 몫"으로 땅색과 섞어(셰이더) 멀수록 저절로 옅어집니다.
  */
 import { customRoadsBounds, fetchCustomRoadsTile } from '../geo/geoTileRouter';
-import { decodeRdn1Tile, isRailClass } from '../terrain/rdn1TileCodec';
+import { isRailClass } from '../terrain/rdn1TileCodec';
+import { decodeRoadTile, roadPackBytes } from '../terrain/roadTilePack';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge, type RoadXZ } from './roadGraph';
 import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
 import { clipToTile, mvtRailClassAndWidth, type BridgeMvtLoader } from './bridgeDecks';
@@ -31,35 +32,54 @@ export interface FarRoadLine {
   widthM: number;
   cls: string;
 }
-export interface FarRoadSet { z11: FarRoadLine[]; z9: FarRoadLine[] }
+export interface FarRoadSet {
+  z11: FarRoadLine[];
+  z9: FarRoadLine[];
+  /** 작게 싼 타일(RDC1): 풀지 않고 C++ 에 넘김. 핵이 없으면 `withTileLines` 로 풉니다 */
+  tiles: { z: number; bytes: Uint8Array }[];
+}
 
 const RINGS = [
   { z: 11, reach: RING_Z11_M, inner: RING_Z13_M, minRank: ROAD_RANK.tertiary },
   { z: 9, reach: RING_Z9_M, inner: RING_Z11_M, minRank: ROAD_RANK.primary },
 ] as const;
 
-async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (typeof RINGS)[number]): Promise<{ lines: FarRoadLine[]; ok: boolean }> {
+/** 자체 도로망 타일에서 그 고리에 그리는 길만(C++ readFarTile 과 같은 거르기) */
+function linesOfTile(raw: Uint8Array, minRank: number, lat: number, lon: number): FarRoadLine[] {
+  const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)), lines: FarRoadLine[] = [];
+  for (const e of decodeRoadTile(raw)?.edges ?? []) {
+    if (e.tunnel || (ROAD_RANK[e.cls] ?? 0) < minRank || (e.bakedDeck && e.layer < 0)) continue;
+    const deck = e.bakedDeck && e.lifts && e.pts.every((p) => p[2] !== null);
+    lines.push({
+      pts: e.pts.map((p) => ({ x: (p[1] - lon) * mLon, z: -(p[0] - lat) * mLat })),
+      lifts: deck ? e.lifts : undefined,
+      elevM: deck ? e.pts.map((p) => p[2] as number) : undefined,
+      widthM: e.widthM,
+      cls: e.cls,
+    });
+  }
+  return lines;
+}
+
+/** 싼 타일을 JS 로 풀어 줄로(C++ 핵이 없을 때). 차례도 C++ 와 같게 타일이 뒤 */
+export function withTileLines(far: FarRoadSet, lat: number, lon: number): FarRoadSet {
+  const of = (i: 0 | 1) => far.tiles.filter((t) => t.z === RINGS[i].z).flatMap((t) => linesOfTile(t.bytes, RINGS[i].minRank, lat, lon));
+  return far.tiles.length === 0 ? far : { z11: [...far.z11, ...of(0)], z9: [...far.z9, ...of(1)], tiles: [] };
+}
+
+async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (typeof RINGS)[number]): Promise<{ lines: FarRoadLine[]; tiles: FarRoadSet['tiles']; ok: boolean }> {
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  const lines: FarRoadLine[] = [];
+  const lines: FarRoadLine[] = [], tiles: FarRoadSet['tiles'] = [];
   const bounds = await customRoadsBounds(ring.z).catch(() => []);
   const covered = (la: number, lo: number) => bounds.some(([w, s, e, n]) => lo >= w && lo <= e && la >= s && la <= n);
   let ok = true;
   await Promise.all(mvt.tileListForRadius(lat, lon, ring.reach, ring.z).map(async (tc) => {
     const own = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const rdn = own ? decodeRdn1Tile(own) : null;
-    for (const e of rdn?.edges ?? []) {
-      if (e.tunnel || (ROAD_RANK[e.cls] ?? 0) < ring.minRank || (e.bakedDeck && e.layer < 0)) continue;
-      const deck = e.bakedDeck && e.lifts && e.pts.every((p) => p[2] !== null);
-      lines.push({
-        pts: e.pts.map((p) => ({ x: (p[1] - lon) * mLon, z: -(p[0] - lat) * mLat })),
-        lifts: deck ? e.lifts : undefined,
-        elevM: deck ? e.pts.map((p) => p[2] as number) : undefined,
-        widthM: e.widthM,
-        cls: e.cls,
-      });
-    }
+    const bytes = own && roadPackBytes(own);
+    if (bytes) tiles.push({ z: ring.z, bytes });
+    else if (own) for (const l of linesOfTile(own, ring.minRank, lat, lon)) lines.push(l);
     const corner = (u: number, v: number) => mvt.tilePointToLonLat(tc.x, tc.y, tc.z, u, v, 1);
-    if (rdn && [corner(0, 0), corner(1, 1), corner(0, 1), corner(1, 0)].every((c) => covered(c.lat, c.lon))) return;
+    if (own && [corner(0, 0), corner(1, 1), corner(0, 1), corner(1, 0)].every((c) => covered(c.lat, c.lon))) return;
     const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
     if (!raw) { ok = false; return; }
     const { transportation } = mvt.decodeMvtTile(raw, new Set(['transportation'])), ext = transportation?.extent || 4096;
@@ -75,14 +95,14 @@ async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (t
         const flush = () => { if (pts.length > 1) lines.push({ pts, widthM, cls }); pts = []; };
         for (const p of piece) {
           const c = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
-          if (rdn && covered(c.lat, c.lon)) { flush(); continue; }
+          if (own && covered(c.lat, c.lon)) { flush(); continue; }
           pts.push({ x: (c.lon - lon) * mLon, z: -(c.lat - lat) * mLat });
         }
         flush();
       }
     }
   }));
-  return { lines, ok };
+  return { lines, tiles, ok };
 }
 
 const cache = new Map<string, Promise<FarRoadSet>>();
@@ -93,8 +113,8 @@ export function loadFarRoads(lat: number, lon: number, mvt: BridgeMvtLoader): Pr
   if (!job) {
     job = Promise.all(RINGS.map((r) => loadRing(lat, lon, mvt, r))).then(([a, b]) => {
       if (!a.ok || !b.ok) cache.delete(key);
-      return { z11: a.lines, z9: b.lines };
-    }).catch(() => { cache.delete(key); return { z11: [], z9: [] }; });
+      return { z11: a.lines, z9: b.lines, tiles: [...a.tiles, ...b.tiles] };
+    }).catch(() => { cache.delete(key); return { z11: [], z9: [], tiles: [] }; });
     cache.set(key, job);
     if (cache.size > 2) cache.delete(cache.keys().next().value!);
   }

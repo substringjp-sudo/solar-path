@@ -54,7 +54,7 @@ async function fetchDemTileBitmap(
   tryCustomDem = false,
 ): Promise<ImageBitmap | HTMLImageElement | null> {
   const zxy = parseZxyFromTileUrl(url);
-  const cacheKey = zxy ? `dem_png_v4_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
+  const cacheKey = zxy ? `dem_png_v5_${RIVER_CACHE_TAG}${zxy.z}_${zxy.x}_${zxy.y}` : null;
   if (cacheKey && !signal?.aborted) {
     const cachedBytes = await readAuxBinaryCache(cacheKey);
     if (cachedBytes && cachedBytes.byteLength > 0 && !signal?.aborted) {
@@ -114,7 +114,7 @@ export async function decodeWebImageRgba(
   signal?: AbortSignal,
 ): Promise<{ width: number; height: number; data: Uint8Array } | null> {
   if (!isBrowserRuntime()) return null;
-  const bmp = await fetchDemTileBitmap(url, signal);
+  const bmp = await fetchDemTileBitmap(url, signal, true);   // 앱 · 땅과 같은 자료(가짜 봉우리를 고친 서버 타일)부터
   if (!bmp || signal?.aborted) {
     if (bmp && 'close' in bmp && typeof bmp.close === 'function') bmp.close();
     return null;

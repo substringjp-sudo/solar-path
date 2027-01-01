@@ -414,28 +414,3 @@ export function buildWaterPontoonMesh(
     deckEnd: new Float32Array(vertexCount * 3),
   };
 }
-
-/** 두 `DeckMesh`(예: 교량 상판 + 수면 부유 폰툰)를 단일 `DeckMesh` 로 합칩니다. */
-export function concatDeckMeshes(a: DeckMesh | null, b: DeckMesh | null): DeckMesh | null {
-  if (!a) return b;
-  if (!b) return a;
-  const total = a.vertexCount + b.vertexCount;
-  const join = (fa: Float32Array | undefined, fb: Float32Array | undefined, stride: number) => {
-    const out = new Float32Array(total * stride);
-    if (fa) out.set(fa, 0);
-    if (fb) out.set(fb, a.vertexCount * stride);
-    return out;
-  };
-  return {
-    positions: join(a.positions, b.positions, 3),
-    normals: join(a.normals, b.normals, 3),
-    groundPos: join(a.groundPos, b.groundPos, 2),
-    wallCoords: join(a.wallCoords, b.wallCoords, 4),
-    styles: join(a.styles, b.styles, 1),
-    buildingCount: a.buildingCount + b.buildingCount,
-    vertexCount: total,
-    deckAB: join(a.deckAB, b.deckAB, 4),
-    deckT: join(a.deckT, b.deckT, 1),
-    deckEnd: join(a.deckEnd, b.deckEnd, 3),
-  };
-}

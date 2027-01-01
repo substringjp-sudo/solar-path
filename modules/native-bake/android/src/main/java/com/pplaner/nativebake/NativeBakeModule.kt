@@ -36,6 +36,9 @@ class NativeBakeModule : Module() {
   private external fun nativeWaveBakeProfile(ints: IntArray, scalars: DoubleArray, modes: DoubleArray, profile: DoubleArray, gen: Long): ByteArray?
   private external fun nativeBarnesMacro(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeFarSunMap(ints: IntArray, scalars: DoubleArray, ringPts: DoubleArray): ByteArray?
+  private external fun nativeBuildDeckMesh(inputBytes: ByteArray): ByteArray?
+  private external fun nativeBuildBakedBuildings(inputBytes: ByteArray): ByteArray?
+  private external fun nativeBuildRoads(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildBuildings(elemCount: Int, scalars: DoubleArray, metaBytes: ByteArray, coordBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildingHeightTex(count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray): ByteArray?
   private external fun nativeFlattenDemPatch(ints: IntArray, scalars: DoubleArray, rgbaBytes: ByteArray, coverBytes: ByteArray, waterBytes: ByteArray, fpLensBytes: ByteArray, fpCoordsBytes: ByteArray, paveBytes: ByteArray, gen: Long): ByteArray?
@@ -50,7 +53,11 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasCloudShadow(ints: IntArray, scalars: DoubleArray, elevs: DoubleArray, covers: DoubleArray, gen: Long): ByteArray?
   private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
-  private external fun nativeBuildFarLights(ints: IntArray, scalars: DoubleArray, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Long): ByteArray?
+  private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
+  private external fun nativePackBuildingMesh(inputBytes: ByteArray): ByteArray?
+  private external fun nativePackBuildingVerts(inputBytes: ByteArray): ByteArray?
+  private external fun nativeRefineNearWalls(inputBytes: ByteArray): ByteArray?
+  private external fun nativeDecodeFarDem(inputBytes: ByteArray): ByteArray?
   private external fun nativeBuildCityLightPoints(ints: IntArray, scalars: DoubleArray, mapBytes: ByteArray, occBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBakeGlobalCloudGrid(ints: IntArray, scalars: DoubleArray, samples: DoubleArray): ByteArray?
   private external fun nativeBuildRegionalTerrainMesh(ints: IntArray, scalars: DoubleArray, demRgbaBytes: ByteArray): ByteArray?
@@ -272,6 +279,10 @@ class NativeBakeModule : Module() {
         nativeWaveBakeProfile(ints.toIntArray(), scalars.toDoubleArray(), modes.toDoubleArray(), profile.toDoubleArray(), activeGen)
       }
     }
+    // 상판 묶음이 바뀔 때만 부르고, 지난 결과는 JS 쪽이 버림 — 건물 굽기와 채널을 나눠 쓰면 서로 취소하므로 세대 번호는 쓰지 않음
+    AsyncFunction("buildDeckMesh") { inputBytes: ByteArray -> nativeBuildDeckMesh(inputBytes) }
+    AsyncFunction("buildBakedBuildings") { inputBytes: ByteArray -> nativeBuildBakedBuildings(inputBytes) }
+    AsyncFunction("buildRoads") { inputBytes: ByteArray -> nativeBuildRoads(inputBytes) }
     AsyncFunction("buildBuildings") { elemCount: Int, scalars: List<Double>, metaBytes: ByteArray, coordBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildBuildings(elemCount, scalars.toDoubleArray(), metaBytes, coordBytes, activeGen)
@@ -324,11 +335,14 @@ class NativeBakeModule : Module() {
         nativeCanvasPackOpticalMasks(ints.toIntArray(), horizonBytes, gridsBytes, activeGen)
       }
     }
-    AsyncFunction("buildFarLights") { ints: List<Int>, scalars: List<Double>, bldgBytes: ByteArray, lampBytes: ByteArray, gen: Double ->
-      runLatestWins(CH_BUILDINGS, gen) { activeGen ->
-        nativeBuildFarLights(ints.toIntArray(), scalars.toDoubleArray(), bldgBytes, lampBytes, activeGen)
-      }
+    AsyncFunction("buildingHeightTexAsync") { count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray ->
+      nativeBuildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes)
     }
+    AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
+    AsyncFunction("packBuildingMesh") { inputBytes: ByteArray -> nativePackBuildingMesh(inputBytes) }
+    AsyncFunction("packBuildingVerts") { inputBytes: ByteArray -> nativePackBuildingVerts(inputBytes) }
+    AsyncFunction("refineNearWalls") { inputBytes: ByteArray -> nativeRefineNearWalls(inputBytes) }
+    AsyncFunction("decodeFarDem") { inputBytes: ByteArray -> nativeDecodeFarDem(inputBytes) }
     AsyncFunction("buildCityLightPoints") { ints: List<Int>, scalars: List<Double>, mapBytes: ByteArray, occBytes: ByteArray, gen: Double ->
       runLatestWins(CH_BUILDINGS, gen) { activeGen ->
         nativeBuildCityLightPoints(ints.toIntArray(), scalars.toDoubleArray(), mapBytes, occBytes, activeGen)

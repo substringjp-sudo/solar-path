@@ -118,10 +118,10 @@ export function writeWebBinaryCache(key: string, bytes: Uint8Array): void {
   void openDb().then((db) => {
     if (!db) return;
     try {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
+      // put 이 그 자리에서 복사하므로 따로 복사하지 않음. 큰 버퍼의 일부만 가리키면 버퍼 전체가 저장되니 그때만 잘라 냄
+      const whole = bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put({ key, ts: Date.now(), bytes: copy } as CacheRecord);
+      tx.objectStore(STORE_NAME).put({ key, ts: Date.now(), bytes: whole } as CacheRecord);
       if (++writesSincePrune >= PRUNE_EVERY_WRITES) {
         writesSincePrune = 0;
         void pruneOldEntriesIfNeeded(db);

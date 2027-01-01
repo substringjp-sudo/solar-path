@@ -7,6 +7,7 @@
  *   2) 벽 좌표계 시선 레이캐스트(`wgRoomInterior`)로 방 안쪽(천장·형광등·벽·바닥·블라인드/커튼) 입체 시차 표현
  *   3) 창문마다 미세하게 다른 유리 각도(±1.4°)로 Bruneton LUT 하늘 반사 + 프레넬 + 태양 정반사 글린트 합성
  */
+import { BAKED_STYLE, BAKED_TILE_SLOTS, BAKED_U, BAKED_XZ, BAKED_Y } from '../../utils/buildings/bakedTileCodec';
 import { DECK_HEIGHT_MAX_M } from '../../utils/buildings/bridgeDecks';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
@@ -29,6 +30,8 @@ struct BuildingExtraUniforms {
   climateSnow: vec4<f32>,
   // x: farCityInnerM, y: farCityFadeIn1M, z: 0, w: 0
   farCityMeta: vec4<f32>,
+  // 미리 만든 건물 타일의 자리마다 x · y: 원점(동, 남 m), z: 동서 배율
+  bldTile: array<vec4<f32>, ${BAKED_TILE_SLOTS}>,
 };
 @group(1) @binding(0) var<uniform> bldExtra: BuildingExtraUniforms;
 @group(1) @binding(1) var bldHeightTex: texture_2d<f32>;
@@ -202,8 +205,32 @@ struct BuildingVsOut {
   @location(6) localY: f32,
 };
 
+struct BakedVsIn {
+  @location(0) place: vec4<i32>,   // x, y, z, 자리 번호
+  @location(1) ground: vec2<i32>,
+  @location(2) wall: vec4<i32>,
+  @location(3) normalStyle: vec4<f32>,
+};
+
+// 미리 만든 타일의 정점(정수 24 B)을 풀어 같은 길로 보냅니다. 단위는 bakedTileCodec.ts
 @vertex
-fn vsMain(in: BuildingVsIn) -> BuildingVsOut {
+fn vsBaked(in: BakedVsIn) -> BuildingVsOut {
+  let o = bldExtra.bldTile[in.place.w - 1];
+  let k = o.zw / ${BAKED_XZ}.0;
+  let xz = o.xy + vec2<f32>(in.place.xz) * k;
+  var v: BuildingVsIn;
+  v.position = vec3<f32>(xz.x, f32(in.place.y) / ${BAKED_Y}.0, xz.y);
+  v.normal = normalize(in.normalStyle.xyz);
+  v.groundPos = o.xy + vec2<f32>(in.ground) * k;
+  v.wallCoord = vec4<f32>(f32(in.wall.x) / ${BAKED_U}.0, f32(in.wall.y) / ${BAKED_Y}.0, f32(in.wall.z), f32(in.wall.w));
+  v.style = in.normalStyle.w * ${(127 / BAKED_STYLE).toFixed(2)};
+  return buildingVertex(v);
+}
+
+@vertex
+fn vsMain(in: BuildingVsIn) -> BuildingVsOut { return buildingVertex(in); }
+
+fn buildingVertex(in: BuildingVsIn) -> BuildingVsOut {
   // 해안·부두 매립지 DEM 오차로 해수면(0 m) 아래에 잠기지 않도록 최소 0.6 m 확보
   let baseElevM = max(sampleDemElevM(in.groundPos), 0.6);
   let worldXZ = vec2<f32>(in.position.x, in.position.z);

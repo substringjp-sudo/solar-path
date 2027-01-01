@@ -7,7 +7,7 @@ import { WINDOW_CELL_M } from '../../utils/buildings/buildingTiles';
 import { EARTH_RADIUS_EFFECTIVE_M_GLSL } from './groundProjection';
 import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
 import { DECK_CITY_GLSL, DECK_LAMP_GLSL, DECK_MATERIAL_GLSL } from '../../utils/buildings/bridgeDecks';
-import { GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
+import { BUILDING_SEED_GLSL, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
 import { NEAR_WINDOW_GLSL, NEAR_WINDOW_LIGHT_GLSL, NEAR_WINDOW_LIT_GLSL } from './nearDetailGlsl'; import { getDefaultEngineProfile } from '../volumetric/engineProfile';
 
 const BLD_BUDGET = getDefaultEngineProfile().budget;
@@ -664,7 +664,7 @@ void main() {
   if (hz.alive <= 0.001) discard;
   float hazeAmt = hz.hazeAmt;
 
-  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBuildPos')};
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
   float bTempBias = (bf_hash13(vec3(bSeed, 79.3)) - 0.5) * 0.38 + (vStyle > 0.5 && vStyle < 1.5 ? 0.18 : 0.0);
 
@@ -837,7 +837,7 @@ void main() {
     ndlMoon *= 1.0 - moonShadowFade * bf_neighborBuildingShadow(vGroundRel, vLocalH, vec2(sin(uMoonAzRad), -cos(uMoonAzRad)), max(0.002, uMoonAltRad));
   }
 
-  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBuildPos')};
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
   float detailFade = (1.0 - smoothstep(320.0, 680.0, vDistM)) * (1.0 - smoothstep(140.0, 340.0, uEyeHeightM));
@@ -1054,7 +1054,7 @@ void main() {
   vec3 directLit = (uSunRadiance * ndl * cloudT + uMoonRadiance * ndlMoon) / 3.14159265;
 
   // 건물 씨앗 + 타입별 외장 스타일 (0=아파트/주거, 1=오피스/커튼월, 2=상가/벽돌·석재, 3=창고/산업)
-  vec2 bSeed = fract(vBuildPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBuildPos')};
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
   float detailFade = (1.0 - smoothstep(320.0, 680.0, vDistM)) * (1.0 - smoothstep(140.0, 340.0, uEyeHeightM));

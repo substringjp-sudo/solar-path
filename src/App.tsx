@@ -18,6 +18,7 @@ import { parseTeleportUrl } from './utils/navigation/teleport';
 import { isSharedPlaceUrl, resolveSharedPlaceLocation } from './utils/navigation/sharedPlace';
 import { t, L3 } from './utils/ui/i18n';
 import { loadingStageLabel } from './utils/perf/loadingProgress';
+import { useAfterFirstPaint } from './hooks/useAfterFirstPaint';
 import { useAppLoadingProgress } from './hooks/useAppLoadingProgress';
 import { PressScale } from './components/ui';
 import { perfMark } from './utils/perf/appPerf';
@@ -123,6 +124,7 @@ function AppContent() {
     return () => sub.remove();
   }, []);
 
+  const bodyReady = useAfterFirstPaint();
   const progressVal = React.useRef(new Animated.Value(0.05)).current;
   const contentFade = React.useRef(new Animated.Value(0)).current;
 
@@ -318,7 +320,7 @@ function AppContent() {
         />
         
         <Animated.View style={[styles.mainContent, { backgroundColor: '#000000' }]}>
-        <TabNavigator
+        {bodyReady && <TabNavigator
           activeTab={activeTab as AppTab}
           setActiveTab={setActiveTab}
           contentOpacity={contentOpacity}
@@ -339,7 +341,7 @@ function AppContent() {
           onOpenDatePicker={() => setShowDatePicker(true)}
           isCameraOverlayActive={isSunCameraVisible}
           isSuspended={!isAppActive || (isSunCameraVisible && cameraViewMode === 'camera') || isMapVisible || isSettingsVisible || isSavedListVisible || showGuide}
-        />
+        />}
         </Animated.View>
 
       {showDatePicker && (

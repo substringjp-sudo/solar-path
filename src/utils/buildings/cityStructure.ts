@@ -131,7 +131,7 @@ export async function shareOf(act: Float32Array, n: number, halfM: number, sat: 
 export async function loadCityDetail(lat: number, lon: number, halfKm: number, sat: (u: number, v: number) => number): Promise<CityDetail | null> {
   const halfM = halfKm * 1000, raster: Raster = { act: new Float32Array(N * N), road: new Float32Array(N * N) };
   const tiles = tileListForRadius(lat, lon, SUPPORT_M, ZOOM);
-  const raws = await Promise.all(tiles.map(t => fetchMvtTileRaw(t).catch(() => null)));
+  const raws = await Promise.all(tiles.map(t => fetchMvtTileRaw(t, { lite: true }).catch(() => null)));
   for (let i = 0; i < tiles.length; i++) {
     const raw = raws[i];
     if (!raw) return null;

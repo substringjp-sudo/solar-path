@@ -411,6 +411,51 @@ function hasAreaOverlappingFootprint(
   return false;
 }
 
+function footprintAt(tile: DecodedP3d1Tile, b: number, dx: number, dz: number): Omit<PlateauFootprintXZ, 'cx' | 'cz'> | null {
+  const k0 = tile.fpStart[b], k1 = tile.fpStart[b + 1];
+  if (k1 - k0 < 3) return null;
+  const o = { ring: [] as { x: number; z: number }[], minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (let k = k0; k < k1; k++) {
+    const x = dx + tile.fpCoords[k * 2], z = dz + tile.fpCoords[k * 2 + 1];
+    if (x < o.minX) o.minX = x;
+    if (x > o.maxX) o.maxX = x;
+    if (z < o.minZ) o.minZ = z;
+    if (z > o.maxZ) o.maxZ = z;
+    o.ring.push({ x, z });
+  }
+  return o;
+}
+
+interface Lod2Pick extends Omit<PlateauFootprintXZ, 'cx' | 'cz'> { hash: number; gx: number; gz: number; area: number; topH: number; vertCount: number }
+
+/** 높이(같으면 정점 수) 내림차순으로, 이미 고른 것과 발자국이 30 % 이상 겹치지 않는 LOD2 건물만 남깁니다. */
+function acceptLod2<T extends Lod2Pick>(candidates: T[], seen: ReadonlySet<number>): T[] {
+  candidates.sort((a, b) => (b.topH - a.topH) || (b.vertCount - a.vertCount));
+  const taken = new Set(seen), grid = createFootprintGrid(0), stamps = new Uint32Array(candidates.length);
+  const out: T[] = [], fps: PlateauFootprintXZ[] = [], areas: number[] = [];
+  candidates.forEach((c, i) => {
+    if (taken.has(c.hash)) return;
+    if (fps.length && hasAreaOverlappingFootprint(grid, fps, areas, stamps, i + 1, c.ring, c.area, c.minX, c.maxX, c.minZ, c.maxZ)) return;
+    const fp: PlateauFootprintXZ = { cx: c.gx, cz: c.gz, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, ring: c.ring };
+    insertFootprintGrid(grid, fp, fps.length);
+    fps.push(fp); areas.push(c.area); taken.add(c.hash); out.push(c);
+  });
+  return out;
+}
+
+/** LOD2 타일들에서 앱이 실제로 놓는 건물의 발자국(중심 기준 m). 건물 타일을 미리 구울 때 가려지는 건물을 가리는 데 씁니다. */
+export function lod2Footprints(tiles: DecodedP3d1Tile[], centerLat: number, centerLon: number): PlateauFootprintXZ[] {
+  const kx = 111320 * Math.cos((centerLat * Math.PI) / 180), all: Lod2Pick[] = [];
+  for (const t of tiles) {
+    const dx = (t.tileLon - centerLon) * kx, dz = -(t.tileLat - centerLat) * 111320;
+    for (let b = 0; b < t.buildingCount; b++) {
+      const fp = footprintAt(t, b, dx, dz), vertCount = t.vertStart[b + 1] - t.vertStart[b];
+      if (fp && vertCount > 0) all.push({ ...fp, hash: t.bldHash[b], gx: dx + t.cx[b], gz: dz + t.cz[b], area: polygonAreaXZ(fp.ring), topH: t.topH[b], vertCount });
+    }
+  }
+  return acceptLod2(all, new Set()).map((c) => ({ cx: c.gx, cz: c.gz, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, ring: c.ring }));
+}
+
 /**
  * 관측자 위치 기준 0~200m(LOD3) + 200m~1km(LOD2) 구간의 PLATEAU 3D 타일을 병렬 조회해
  * 단일 `BuildingMeshData`와 OSM 억제용 발자국 목록을 반환합니다.
@@ -671,20 +716,9 @@ export async function fetchPlateau3dOverlay(
       const d2 = gx * gx + gz * gz;
       if (d2 > lod3MaxR2) continue;
 
-      const fp0 = tile.fpStart[b];
-      const fp1 = tile.fpStart[b + 1];
-      if (fp1 - fp0 < 3) continue;
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      const ring: { x: number; z: number }[] = [];
-      for (let k = fp0; k < fp1; k++) {
-        const rx = tileDx + tile.fpCoords[k * 2];
-        const rz = tileDz + tile.fpCoords[k * 2 + 1];
-        if (rx < minX) minX = rx;
-        if (rx > maxX) maxX = rx;
-        if (rz < minZ) minZ = rz;
-        if (rz > maxZ) maxZ = rz;
-        ring.push({ x: rx, z: rz });
-      }
+      const fp = footprintAt(tile, b, tileDx, tileDz);
+      if (!fp) continue;
+      const { ring, minX, maxX, minZ, maxZ } = fp;
       if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
       if (tile.vertStart[b + 1] <= tile.vertStart[b]) continue;
 
@@ -733,20 +767,9 @@ export async function fetchPlateau3dOverlay(
       const d2 = gx * gx + gz * gz;
       if (d2 > lod2MaxR2) continue;
 
-      const fp0 = tile.fpStart[b];
-      const fp1 = tile.fpStart[b + 1];
-      if (fp1 - fp0 < 3) continue;
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      const ring: { x: number; z: number }[] = [];
-      for (let k = fp0; k < fp1; k++) {
-        const rx = tileDx + tile.fpCoords[k * 2];
-        const rz = tileDz + tile.fpCoords[k * 2 + 1];
-        if (rx < minX) minX = rx;
-        if (rx > maxX) maxX = rx;
-        if (rz < minZ) minZ = rz;
-        if (rz > maxZ) maxZ = rz;
-        ring.push({ x: rx, z: rz });
-      }
+      const fp = footprintAt(tile, b, tileDx, tileDz);
+      if (!fp) continue;
+      const { ring, minX, maxX, minZ, maxZ } = fp;
       if (d2 < 9 || (minX <= 2.5 && maxX >= -2.5 && minZ <= 2.5 && maxZ >= -2.5)) continue;
 
       const v0 = tile.vertStart[b];
@@ -784,28 +807,9 @@ export async function fetchPlateau3dOverlay(
     }
   }
 
-  lod2Candidates.sort((a, b) => (b.topH - a.topH) || (b.vertCount - a.vertCount));
-  const lod2Grid = createFootprintGrid(0);
-  const lod2AcceptedFps: PlateauFootprintXZ[] = [];
-  const lod2AcceptedAreas: number[] = [];
-  const lod2SeenStamp = new Uint32Array(lod2Candidates.length);
-  let lod2Stamp = 0;
-
-  for (let i = 0; i < lod2Candidates.length; i++) {
-    const c = lod2Candidates[i];
-    if (seenHashes.has(c.hash)) continue;
-    if (lod2AcceptedFps.length > 0) {
-      lod2Stamp++;
-      if (hasAreaOverlappingFootprint(lod2Grid, lod2AcceptedFps, lod2AcceptedAreas, lod2SeenStamp, lod2Stamp, c.ring, c.area, c.minX, c.maxX, c.minZ, c.maxZ)) {
-        lod2DedupCount++;
-        continue;
-      }
-    }
-    const fpIdx = lod2AcceptedFps.length;
-    const fpObj: PlateauFootprintXZ = { cx: c.gx, cz: c.gz, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, ring: c.ring };
-    lod2AcceptedFps.push(fpObj);
-    lod2AcceptedAreas.push(c.area);
-    insertFootprintGrid(lod2Grid, fpObj, fpIdx);
+  const accepted = acceptLod2(lod2Candidates, seenHashes);
+  lod2DedupCount = lod2Candidates.length - accepted.length;
+  for (const c of accepted) {
     emitBuilding(c.tile, c.b, c.tileDx, c.tileDz, c.scaleE, c.scaleS, c.scaleH, c.gx, c.gz, c.minX, c.maxX, c.minZ, c.maxZ, c.ring, false);
   }
 

@@ -3,6 +3,7 @@
  * 네이티브 빌드가 없는 환경(Web · iOS · 미빌드 개발 클라이언트)에서는 unavailable — 그때는 지금의 JS 굽기를 씁니다.
  */
 import { getWasmNativeBake, initNativeBakeWasm } from './wasm/wasmAdapter';
+import { zipInWorker } from './zipWorker';
 export { initNativeBakeWasm };
 
 function loadExpoNative(): NativeBakeNative | null {
@@ -33,7 +34,11 @@ export interface NativeBakeNative {
   gzipAsync?(srcBytes: Uint8Array): Promise<unknown>;
   gunzipAsync?(gzBytes: Uint8Array): Promise<unknown>;
   buildBuildings?(elemCount: number, scalars: number[], metaBytes: Uint8Array, coordBytes: Uint8Array, gen?: number): Promise<unknown>;
+  buildDeckMesh?(inputBytes: Uint8Array): Promise<unknown>;
+  buildBakedBuildings?(inputBytes: Uint8Array): Promise<unknown>;
+  buildRoads?(inputBytes: Uint8Array): Promise<unknown>;
   buildingHeightTex?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): unknown;
+  buildingHeightTexAsync?(count: number, size: number, halfM: number, topHBytes: Uint8Array, ringStartBytes: Uint8Array, ringBytes: Uint8Array): Promise<unknown>;
   flattenDemPatch?(ints: number[], scalars: number[], rgbaBytes: Uint8Array, coverBytes: Uint8Array, waterBytes: Uint8Array, fpLensBytes: Uint8Array, fpCoordsBytes: Uint8Array, paveBytes: Uint8Array): Promise<unknown>;
   horizonProfile?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): unknown;
   horizonProfileAsync?(ints: number[], scalars: number[], fineRgba: Uint8Array, farRgba: Uint8Array): Promise<unknown>;
@@ -54,7 +59,11 @@ export interface NativeBakeNative {
   canvasCloudShadowAsync?(ints: number[], scalars: number[], elevs: number[], covers: number[], gen?: number): Promise<unknown>;
   canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
-  buildFarLights?(ints: number[], scalars: number[], bldgBytes: Uint8Array, lampBytes: Uint8Array, gen?: number): Promise<unknown>;
+  buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
+  packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
+  packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
+  refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
+  decodeFarDem?(inputBytes: Uint8Array): Promise<unknown>;
   buildCityLightPoints?(ints: number[], scalars: number[], mapBytes: Uint8Array, occBytes: Uint8Array, gen?: number): Promise<unknown>;
   bakeGlobalCloudGrid?(ints: number[], scalars: number[], samples: number[]): unknown;
   bakeGlobalCloudGridAsync?(ints: number[], scalars: number[], samples: number[]): Promise<unknown>;
@@ -604,10 +613,33 @@ export async function nativeFarSunMapAsync(
   }
 }
 
-/** 네이티브 워커 스레드 GZIP 압축(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
-export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array | null> {
+/** 워커에 보낼 만큼 큰 것(이보다 작으면 오가는 값이 더 듦) */
+const ZIP_WORKER_MIN_BYTES = 64 * 1024;
+
+/**
+ * 웹 압축 · 풀기. 브라우저 내장 압축은 부른 스레드에서 돌므로 큰 것은 전용 워커에 맡기고(zipWorker.ts), 작은 것 · 워커를 못 쓰는 곳만 여기서 합니다.
+ * 없는 환경(RN Hermes)이나 실패는 null.
+ */
+async function pipeThroughStream(kind: 'gzip' | 'gunzip', bytes: Uint8Array, give = false): Promise<Uint8Array | null> {
+  if (bytes.byteLength >= ZIP_WORKER_MIN_BYTES) {
+    const done = await zipInWorker(kind, bytes, give);
+    if (done || bytes.byteLength === 0) return done;
+  }
+  const g = globalThis as { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
+  const Ctor = kind === 'gzip' ? g.CompressionStream : g.DecompressionStream;
+  if (typeof Ctor !== 'function' || typeof Blob === 'undefined' || typeof Response === 'undefined') return null;
+  try {
+    const out = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new Ctor('gzip'));
+    return new Uint8Array(await new Response(out).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** 별도 스레드 GZIP 압축(Android java.util.zip · 웹 전용 워커). `give` 면 웹에서 버퍼를 복사 없이 넘겨 srcBytes 가 비게 됨(큰 것 · 다시 안 쓸 것만). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+export async function nativeGzipAsync(srcBytes: Uint8Array, give = false): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
-  if (typeof b?.gzipAsync !== 'function') return null;
+  if (typeof b?.gzipAsync !== 'function') return pipeThroughStream('gzip', srcBytes, give);
   try {
     const raw = toRawBytes(await b.gzipAsync(srcBytes));
     if (!raw) return null;
@@ -619,10 +651,10 @@ export async function nativeGzipAsync(srcBytes: Uint8Array): Promise<Uint8Array 
   }
 }
 
-/** 네이티브 워커 스레드 GZIP 해제(Android java.util.zip). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
+/** 별도 스레드 GZIP 해제(Android java.util.zip · 웹 전용 워커). 미지원/실패 시 null — 호출 측에서 fflate 폴백. */
 export async function nativeGunzipAsync(gzBytes: Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
-  if (typeof b?.gunzipAsync !== 'function') return null;
+  if (typeof b?.gunzipAsync !== 'function') return pipeThroughStream('gunzip', gzBytes);
   try {
     const raw = toRawBytes(await b.gunzipAsync(gzBytes));
     if (!raw) return null;
@@ -652,6 +684,64 @@ export interface NativeBuildingMeshOut {
   };
   buildingCount: number;
   vertexCount: number;
+}
+
+async function bytesFrom(call: (b: Uint8Array) => Promise<unknown>, input: Uint8Array): Promise<Uint8Array | null> {
+  try {
+    const res = await call(input);
+    if (res instanceof Uint8Array) return res;
+    if (res instanceof ArrayBuffer) return new Uint8Array(res);
+    return ArrayBuffer.isView(res) ? new Uint8Array(res.buffer, res.byteOffset, res.byteLength) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 고가 · 다리 · 램프 메시(deck_mesh_bake.h). 입력 만들기도 비싸므로 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildDeckMesh(pack: () => Float64Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildDeckMesh !== 'function') return null;
+  const input = pack();
+  return bytesFrom((v) => b.buildDeckMesh!(v), new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+}
+
+/** 미리 만든 건물 타일들 → 그래픽카드용 정점(baked_buildings.h). 미지원 · 실패 시 null */
+export async function nativeBuildBakedBuildings(input: Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  return typeof b?.buildBakedBuildings === 'function' ? bytesFrom((v) => b.buildBakedBuildings!(v), input) : null;
+}
+
+/** 도로 메시 · 도로 지도(road_mesh_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildRoads(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildRoads !== 'function') return null;
+  const res = await bytesFrom((v) => b.buildRoads!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+export function nativeCanRefineNearWalls(): boolean {
+  return typeof getBackend()?.refineNearWalls === 'function';
+}
+/** 가까운 벽 다듬기(near_walls_bake.h). 핵이 준비되지 않았으면 곧바로 null(부른 쪽이 그 자리에서 JS 로). 입력 버퍼는 넘겨 버림. 실패하면 null 로 풀림 */
+export function nativeRefineNearWalls(pack: () => Uint8Array): Promise<Uint8Array | null> | null {
+  const b = nativeCanRefineNearWalls() ? getBackend() : null;
+  return b ? bytesFrom((v) => b.refineNearWalls!(v), pack()) : null;
+}
+
+/** 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기(far_dem_bake.h). 입력 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+export async function nativeDecodeFarDem(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.decodeFarDem !== 'function') return null;
+  const res = await bytesFrom((v) => b.decodeFarDem!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 건물 메시를 저장용(BLM2)으로 싸는 조각 하나(building_pack_bake.h). 핵이 있을 때만 pack 을 부르고 그 버퍼는 넘겨 버림(다시 쓰지 말 것). 미지원 · 실패 시 null */
+export async function nativePackBuildingMesh(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.packBuildingMesh !== 'function') return null;
+  const res = await bytesFrom((v) => b.packBuildingMesh!(v), pack());
+  return res?.byteLength ? res : null;
 }
 
 /** 주변 건물 3D 병합 기하 + PickIndex 생성(백그라운드 C++ 멀티스레드). 미지원/취소/실패 시 null. */
@@ -738,6 +828,20 @@ export function nativeBuildingHeightTexSync(
     const rgba = new Uint8Array(raw.length);
     rgba.set(raw);
     return rgba;
+  } catch {
+    return null;
+  }
+}
+
+/** nativeBuildingHeightTexSync 와 같은 결과를 별도 스레드에서. 미지원/실패 시 null. */
+export async function nativeBuildingHeightTexAsync(
+  count: number, size: number, halfM: number, topH: Float32Array, ringStart: Uint32Array, ring: Float32Array,
+): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildingHeightTexAsync !== 'function' || count <= 0) return null;
+  const u8 = (a: Float32Array | Uint32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  try {
+    return toBytes(await b.buildingHeightTexAsync(count, size, halfM, u8(topH), u8(ringStart), u8(ring)), size * size * 4);
   } catch {
     return null;
   }
@@ -1495,54 +1599,12 @@ export async function nativeCanvasPackOpticalMasks(args: {
   }
 }
 
-/** 원거리 건물 야간 불빛·실루엣·가로등 FRL1 바이너리 번들(비동기 C++ 워커). 미지원/취소/실패 시 null. */
-export async function nativeBuildFarLightsRaw(args: {
-  bldgCount: number;
-  lampPairCount: number;
-  lat0: number;
-  lon0: number;
-  floorHeightM?: number;
-  maxFloorsPerBldg?: number;
-  maxPoints?: number;
-  innerM: number;
-  outerM: number;
-  maxLamps?: number;
-  bldgData: Float32Array;
-  lampData: Float32Array;
-  gen?: number;
-}): Promise<Uint8Array | null> {
+/** 먼 건물 불빛 · 윤곽 · 가로등(far_lights_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildFarLights(pack: () => Uint8Array): Promise<Uint8Array | null> {
   const b = await getBackendAsync();
   if (typeof b?.buildFarLights !== 'function') return null;
-  const activeGen = resolveActiveGen('buildings', args.gen ?? -1);
-  if (activeGen === null) return null;
-  try {
-    const bldgBytes = args.bldgCount > 0
-      ? new Uint8Array(args.bldgData.buffer, args.bldgData.byteOffset, args.bldgCount * 5 * 4)
-      : EMPTY_U8;
-    const lampBytes = args.lampPairCount > 0
-      ? new Uint8Array(args.lampData.buffer, args.lampData.byteOffset, args.lampPairCount * 2 * 4)
-      : EMPTY_U8;
-    const maxPts = args.maxPoints !== undefined && Number.isFinite(args.maxPoints) ? args.maxPoints : 0;
-    const scalars = [
-      args.lat0,
-      args.lon0,
-      args.floorHeightM ?? 3.2,
-      args.maxFloorsPerBldg ?? 24,
-      maxPts,
-      args.innerM,
-      args.outerM,
-      args.maxLamps ?? 120000,
-    ];
-    const res = await b.buildFarLights([args.bldgCount, args.lampPairCount], scalars, bldgBytes, lampBytes, activeGen);
-    if (activeGen > 0 && jsChannelGen.buildings !== activeGen) return null;
-    const raw = toRawBytes(res);
-    if (!raw || raw.byteLength < 16) return null;
-    const out = new Uint8Array(raw.byteLength);
-    out.set(raw);
-    return out;
-  } catch {
-    return null;
-  }
+  const res = await bytesFrom((v) => b.buildFarLights!(v), pack());
+  return res?.byteLength ? res : null;
 }
 
 export interface NativeCityLightPointsOut {
@@ -1944,4 +2006,10 @@ export async function nativeAssimilateMacroRingAsync(args: {
   } catch {
     return null;
   }
+}
+
+/** 건물 메시 → 그래픽카드용 정수 정점(building_verts_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativePackBuildingVerts(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  return typeof b?.packBuildingVerts === 'function' ? bytesFrom((v) => b.packBuildingVerts!(v), pack()) : null;
 }

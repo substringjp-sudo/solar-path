@@ -20,15 +20,20 @@ import {
   tilePointToLonLat,
 } from './mvtTiles';
 import { cellKeyOf } from '../terrain/viewCells';
-import { createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
+import { concatPickIndex, createPickIndexBuilder, type BuildingPickIndex } from './buildingPick';
+import { loadBakedBuildings, type PackedBuildings } from './bakedBuildings';
+import { BAKED_FROM_M } from './bakedTileCodec';
+import { prepareFarVerts } from './farVerts';
+import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
-import { nativeBuildBuildings, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
+import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { getOverpassUrls } from '../../config/endpoints';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
 import { loadBridgeSet, type BridgeDeck, type TunnelPortal } from './bridgeDecks';
+import { prebuildDeckMesh } from './deckMeshNative';
 import {
   fetchPlateau3dOverlay,
   mergePlateauIntoBuildingMesh,
@@ -79,6 +84,10 @@ export interface BuildingMeshData {
   tunnelPortals?: TunnelPortal[];
   /** 정밀 3D 건물 로딩이 끝난 반경(m). 모바일 상한으로 일찍 멈추면 그 거리부터 원거리 실루엣을 띄웁니다. */
   detailEndM?: number;
+  /** 정밀 3D 건물(PLATEAU)을 놓은 거리(m). 미리 만든 타일과 함께 쓸 때만 */
+  fineM?: number;
+  /** 미리 만든 타일에서 온 먼 쪽 건물(정점은 위 배열에 없음 — `vertexCount` 밖, `buildingCount` · `pick` 에는 들어 있음). */
+  packed?: PackedBuildings;
 }
 
 const DEFAULT_HEIGHT_BY_TYPE: Record<string, number> = {
@@ -830,7 +839,9 @@ export function buildMergedBuildingGeometry(
     const areaM2 = Math.abs(rawArea);
     // 550m 밖의 아주 작은 부속 건물(창고·가건물 < 26m², 높이 < 6m)은 서브픽셀이므로 정점 폭증을 막기 위해 생략
     if (distSq > (IS_WEB ? 1100 * 1100 : 550 * 550) && areaM2 < (IS_WEB ? 14 : 26) && topH < (IS_WEB ? 4.5 : 6)) continue;
-    const styleId = classifyBuildingStyle(el.tags, topH, areaM2, cx, cz);
+    // 겉모습 씨앗은 건물 첫 점의 경위도(약 1 m 단위) — 어디서 보든, 미리 구워도 같은 건물은 같은 모습(C++ 와 같은 식)
+    const seedX = geom[0].lon * 1e5, seedZ = -geom[0].lat * 1e5;
+    const styleId = classifyBuildingStyle(el.tags, topH, areaM2, seedX, seedZ);
     const oriented = ccw ? rawPts : [...rawPts].reverse();
     // 근거리(320m 이내)는 곡률 보정을 위해 18m 간격 분할을 유지하고, 중거리(320~550m)는 36m, 원거리(>550m)는 원본 정점을 그대로 써 정점 수를 절감
     const ring = distSq <= (IS_WEB ? 640 * 640 : 320 * 320)
@@ -846,7 +857,7 @@ export function buildMergedBuildingGeometry(
     // 원거리 건물이나 공중 적층 building:part(minH > 0.2)는 명시적 roof:shape 태그가 없으면 평지붕으로 유지
     let roofShape: RoofShape = ((distSq > (IS_WEB ? 950 * 950 : 420 * 420) || minH > 0.2) && !el.tags?.['roof:shape'])
       ? 'flat'
-      : classifyRoofShape(el.tags, styleId, topH, areaM2, cx, cz, region);
+      : classifyRoofShape(el.tags, styleId, topH, areaM2, seedX, seedZ, region);
     const span = Math.min(maxX - minX, maxZ - minZ);
     const explicitRoofH = parseLengthM(el.tags?.['roof:height']);
     const maxRoofH = Math.max(0.4, topH - minH - 0.1);
@@ -1217,7 +1228,7 @@ export function buildMergedBuildingGeometry(
             pushTri(pts[0].x, y1, pts[0].z, pts[2].x, y1, pts[2].z, pts[1].x, y1, pts[1].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
             pushTri(pts[0].x, y1, pts[0].z, pts[3].x, y1, pts[3].z, pts[2].x, y1, pts[2].z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
           };
-          const rh = Math.abs(Math.sin(cx * 0.419 + cz * 0.317) * 43758.5453) % 1;
+          const rh = Math.abs(Math.sin(seedX * 0.419 + seedZ * 0.317) * 43758.5453) % 1;
           const hx = Math.min(span * 0.20, 5.2);
           const hz = Math.min(span * 0.16, 4.0);
           if (rh < 0.88) {
@@ -1369,17 +1380,41 @@ export function buildBuildingHeightTexture(
   size = BUILDING_HEIGHT_TEX_SIZE,
 ): { texture: THREE.DataTexture; halfM: number } | null {
   if (!pick || pick.count <= 0) return null;
-  const natRgba = nativeBuildingHeightTexSync(pick.count, size, halfM, pick.topH, pick.ringStart, pick.ring);
-  if (natRgba) {
-    const texture = new THREE.DataTexture(natRgba, size, size, THREE.RGBAFormat);
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
-    texture.wrapS = THREE.ClampToEdgeWrapping;
-    texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.needsUpdate = true;
-    return { texture, halfM };
-  }
+  const own = halfM === BUILDING_HEIGHT_HALF_M && size === BUILDING_HEIGHT_TEX_SIZE ? readyHeights.get(pick) : undefined;
+  if (own) readyHeights.delete(pick);
+  const rgba = own ?? nativeBuildingHeightTexSync(pick.count, size, halfM, pick.topH, pick.ringStart, pick.ring) ?? rasterBuildingHeightJs(pick, halfM, size);
+  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return { texture, halfM };
+}
+
+/** 별도 스레드에서 미리 만들어 둔 높이 지도. buildBuildingHeightTexture 가 한 번 꺼내 씀 */
+const readyHeights = new WeakMap<BuildingPickIndex, Uint8Array>();
+/** 다른 굽기에 밀려 이만큼 늦으면 기다리지 않음(그때는 올리면서 만듦) */
+const HEIGHT_WAIT_MS = 400;
+
+/** 건물을 화면에 올리기(setBuildings) 직전에 거쳐, 정수 정점과 높이 지도를 별도 스레드에서 미리 만들어 둡니다. 받은 것을 그대로 돌려주며 실패하지 않습니다. */
+export async function readyBuildings<T extends BuildingMeshData | null>(data: T): Promise<T> {
+  if (data) await Promise.all([prepareFarVerts(data), readyHeight(data.pick)]);
+  return data;
+}
+
+async function readyHeight(pick: BuildingPickIndex | undefined): Promise<void> {
+  if (!pick || pick.count <= 0 || readyHeights.has(pick)) return;
+  const job = nativeBuildingHeightTexAsync(pick.count, BUILDING_HEIGHT_TEX_SIZE, BUILDING_HEIGHT_HALF_M, pick.topH, pick.ringStart, pick.ring);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const rgba = await Promise.race([job, new Promise<null>((r) => { timer = setTimeout(() => r(null), HEIGHT_WAIT_MS); })]);
+  clearTimeout(timer);
+  if (rgba) readyHeights.set(pick, rgba);
+}
+
+/** terrain_bake.h rasterizeBuildingHeightRgba 의 JS 짝(핵이 없을 때) */
+export function rasterBuildingHeightJs(pick: BuildingPickIndex, halfM: number, size: number): Uint8Array {
   const hGrid = new Float32Array(size * size);
   const scale = size / (2 * halfM);
   const xs: number[] = [];
@@ -1450,32 +1485,26 @@ export function buildBuildingHeightTexture(
     }
   }
 
-  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return { texture, halfM };
+  return rgba;
 }
 
 /** `BuildingMeshData` -> Three.js `BufferGeometry` 래퍼 */
-export function createBuildingThreeGeometry(data: BuildingMeshData): THREE.BufferGeometry {
+export function createBuildingThreeGeometry(data: Pick<BuildingMeshData, 'positions' | 'normals' | 'groundPos' | 'wallCoords' | 'styles' | 'vertexCount'>): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
   geo.setAttribute('aGroundPos', new THREE.BufferAttribute(data.groundPos, 2));
   geo.setAttribute('aWallCoord', new THREE.BufferAttribute(data.wallCoords, 4));
   geo.setAttribute('aStyle', new THREE.BufferAttribute(data.styles ?? new Float32Array(data.vertexCount), 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);   // 늘 그리는 메시라, three 가 정점을 다 훑어 구하지 않게 함
   return geo;
 }
 
-import { packBuildingMeshData, unpackBuildingMeshData } from './buildingMeshCodec';
-export { packBuildingMeshData, unpackBuildingMeshData };
+import { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData } from './buildingMeshCodec';
+export { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData };
 
 async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v15_${key}`);
+  const compressed = await readAuxBinaryCache(`bldmesh_v16_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1484,9 +1513,9 @@ async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData 
 }
 async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): Promise<void> {
   try {
-    const raw = packBuildingMeshData(data);
-    const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(`bldmesh_v15_${key}`, gz);
+    const raw = await packBuildingMeshDataAsync(data);
+    const gz = (await nativeGzipAsync(raw, true)) ?? (raw.byteLength ? gzipSync(raw) : null);   // 비었으면 워커가 가져간 뒤 실패한 것
+    if (gz) writeAuxBinaryCache(`bldmesh_v16_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1512,6 +1541,55 @@ function ringCenterTile(ring: { x: number; y: number }[]): { cx: number; cy: num
 export interface BuildingFetchProgress {
   done: number;
   total: number;
+}
+
+type MvtLayer = NonNullable<ReturnType<typeof decodeMvtTile>['building']>;
+
+/** MVT 건물 한 조각을 높이 · 지붕 태그를 단 외곽 고리로 풀어 out 에 넣습니다. 조각의 중심이 이 타일 밖이면 이웃 타일의 몫. */
+export function pushMvtBuilding(tc: { x: number; y: number; z: number }, extent: number, f: MvtLayer['features'][number], out: OsmBuildingElement[]): void {
+  if (f.type !== 3) return;
+  if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') return;
+  const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
+  const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
+  const bClass = typeof f.props.building === 'string' ? f.props.building
+    : typeof f.props['building:part'] === 'string' ? f.props['building:part']
+    : typeof f.props.class === 'string' ? f.props.class
+    : typeof f.props.type === 'string' ? f.props.type : undefined;
+  const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
+  const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
+  // 거리순 동심원 채우기: 외곽 저층 건물을 임의로 건너뛰지 않고, 상한에 닿으면 타일 추출 자체를 멈춥니다.
+  const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
+    : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
+  const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
+    : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
+  const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction'])
+    : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction']
+    : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction)
+    : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
+  const rLevelsNum = typeof f.props['roof:levels'] === 'number' ? f.props['roof:levels']
+    : typeof f.props['roof:levels'] === 'string' ? parseFloat(f.props['roof:levels'])
+    : typeof f.props.roof_levels === 'number' ? f.props.roof_levels
+    : typeof f.props.roof_levels === 'string' ? parseFloat(f.props.roof_levels) : NaN;
+  const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
+    : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
+    : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
+    : typeof f.props.roof_height === 'string' ? f.props.roof_height
+    : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
+  for (const ring of extractOuterRings(f.rings)) {
+    if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
+    const { cx, cy } = ringCenterTile(ring);
+    if (cx < 0 || cx >= extent || cy < 0 || cy >= extent) continue;
+    const tags: Record<string, string | undefined> = { height: h.toFixed(2) };
+    if (needsInfer) tags._infer_low = '1';
+    if (minH > 0.2) tags.min_height = minH.toFixed(2);
+    if (bClass) tags.building = bClass;
+    if (rShape) tags['roof:shape'] = rShape;
+    if (rHeight) tags['roof:height'] = rHeight;
+    if (rOrient) tags['roof:orientation'] = rOrient;
+    if (rDir) tags['roof:direction'] = rDir;
+    if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
+    out.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, extent)) });
+  }
 }
 
 async function fetchBuildingsFromMvt(
@@ -1593,49 +1671,7 @@ async function fetchBuildingsFromMvt(
           lastYield = Date.now();
           if (signal.aborted) throw new Error('aborted');
         }
-        if (f.type !== 3) continue;
-        if (f.props.hide_3d === true || f.props.hide_3d === 1 || f.props.hide_3d === 'true') continue;
-        const rawH = typeof f.props.render_height === 'number' ? f.props.render_height : undefined;
-        const minH = typeof f.props.render_min_height === 'number' ? Math.max(0, f.props.render_min_height) : 0;
-        const bClass = typeof f.props.building === 'string' ? f.props.building
-          : typeof f.props['building:part'] === 'string' ? f.props['building:part']
-          : typeof f.props.class === 'string' ? f.props.class
-          : typeof f.props.type === 'string' ? f.props.type : undefined;
-        const needsInfer = minH <= 0.2 && isUntaggedLowHeight(rawH, bClass);
-        const h = Math.max(3.5, Math.min(MAX_RENDER_HEIGHT_M, rawH ?? 9));
-        // 거리순 동심원 채우기: 외곽 저층 건물을 임의로 건너뛰지 않고, 상한에 닿으면 타일 추출 자체를 멈춥니다.
-        const rShape = typeof f.props['roof:shape'] === 'string' ? f.props['roof:shape']
-          : typeof f.props.roof_shape === 'string' ? f.props.roof_shape : undefined;
-        const rOrient = typeof f.props['roof:orientation'] === 'string' ? f.props['roof:orientation']
-          : typeof f.props.roof_orientation === 'string' ? f.props.roof_orientation : undefined;
-        const rDir = typeof f.props['roof:direction'] === 'number' ? String(f.props['roof:direction'])
-          : typeof f.props['roof:direction'] === 'string' ? f.props['roof:direction']
-          : typeof f.props.roof_direction === 'number' ? String(f.props.roof_direction)
-          : typeof f.props.roof_direction === 'string' ? f.props.roof_direction : undefined;
-        const rLevelsNum = typeof f.props['roof:levels'] === 'number' ? f.props['roof:levels']
-          : typeof f.props['roof:levels'] === 'string' ? parseFloat(f.props['roof:levels'])
-          : typeof f.props.roof_levels === 'number' ? f.props.roof_levels
-          : typeof f.props.roof_levels === 'string' ? parseFloat(f.props.roof_levels) : NaN;
-        const rHeight = typeof f.props['roof:height'] === 'number' ? String(f.props['roof:height'])
-          : typeof f.props['roof:height'] === 'string' ? f.props['roof:height']
-          : typeof f.props.roof_height === 'number' ? String(f.props.roof_height)
-          : typeof f.props.roof_height === 'string' ? f.props.roof_height
-          : Number.isFinite(rLevelsNum) && rLevelsNum > 0 ? (rLevelsNum * 2.2).toFixed(2) : undefined;
-        for (const ring of extractOuterRings(f.rings)) {
-          if (ring.length < 3 || Math.abs(ringSignedArea(ring)) < 1) continue;
-          const { cx, cy } = ringCenterTile(ring);
-          if (cx < 0 || cx >= bld.extent || cy < 0 || cy >= bld.extent) continue;
-          const tags: Record<string, string | undefined> = { height: h.toFixed(2) };
-          if (needsInfer) tags._infer_low = '1';
-          if (minH > 0.2) tags.min_height = minH.toFixed(2);
-          if (bClass) tags.building = bClass;
-          if (rShape) tags['roof:shape'] = rShape;
-          if (rHeight) tags['roof:height'] = rHeight;
-          if (rOrient) tags['roof:orientation'] = rOrient;
-          if (rDir) tags['roof:direction'] = rDir;
-          if (Number.isFinite(rLevelsNum) && rLevelsNum > 0) tags['roof:levels'] = String(rLevelsNum);
-          outElements.push({ tags, geometry: ring.map((pt) => tilePointToLonLat(tc.x, tc.y, tc.z, pt.x, pt.y, bld.extent)) });
-        }
+        pushMvtBuilding(tc, bld.extent, f, outElements);
       }
     }
   };
@@ -1677,7 +1713,7 @@ async function fetchBuildingsFromMvt(
             centerFired = true;
             centerExtractPromise = extractTiles([...centerOk], centerElements, majorRoads).then(() => {
               if (signal.aborted || centerElements.length === 0) return;
-              applyLowRiseHeightInference(centerElements, lat, lon);
+              applyLowRiseHeightInference(centerElements);
               onCenterReady({ elements: centerElements, majorRoads });
             }).catch(() => {});
           }
@@ -1702,7 +1738,7 @@ async function fetchBuildingsFromMvt(
       throw err;
     }
   }
-  applyLowRiseHeightInference(elements, lat, lon);
+  applyLowRiseHeightInference(elements);
   return { elements, majorRoads, partial: abortedPartial || okTiles.length < tiles.length, stoppedAtDistM };
 }
 
@@ -1911,6 +1947,7 @@ export async function buildMergedBuildingGeometryNative(
     maxRadiusM,
     elemMeta.subarray(0, validCount * 7),
     elemCoords.subarray(0, coordIdx),
+    -1,   // 세대 번호 없이: 1차 근거리와 전체가 겹치면 서로 취소해, 취소된 쪽이 메인 스레드에서 JS 로 다시 만들었음
   );
 }
 
@@ -1933,8 +1970,11 @@ export async function fetchNearbyBuildings(
     onBridgesReady?: (b: { bridges: BridgeDeck[]; tunnelPortals?: TunnelPortal[] }) => void;
   } = {},
 ): Promise<BuildingMeshData | null> {
+  const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader).then(async (b) => {
+    if (!opts.signal?.aborted) await prebuildDeckMesh(b.decks, b.portals);
+    return b;
+  });
   if (opts.onBridgesReady) {
-    const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader);
     const mesh = await fetchBuildingMesh(lat, lon, opts);
     if (!mesh) return null;
     void bridgePromise.then((b) => {
@@ -1943,7 +1983,7 @@ export async function fetchNearbyBuildings(
     });
     return mesh;
   }
-  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), loadBridgeSet(lat, lon, mvtBridgeLoader)]);
+  const [mesh, bridges] = await Promise.all([fetchBuildingMesh(lat, lon, opts), bridgePromise]);
   return mesh ? { ...mesh, bridges: bridges.decks, tunnelPortals: bridges.portals } : null;
 }
 
@@ -1983,11 +2023,71 @@ function capMobileBuildingElements(
   return { elements: out, detailEndM: clampEnd(rawEnd) };
 }
 
+function rememberMesh(key: string, data: BuildingMeshData): void {
+  buildingCache.set(key, data);
+  while (buildingCache.size > CACHE_MAX) buildingCache.delete(buildingCache.keys().next().value!);
+}
+
+/** 정밀 건물과 그에 가려지는 건물은 중심이 조금 달라, 경계에서 둘 다 빠지지 않게 두는 겹침(m) */
+const FINE_SEAM_M = 15;
+
+/** 가까운 곳은 지금처럼 지도 타일에서, 그 밖은 미리 만든 타일에서. 굽지 않은 자리이거나 받지 못하면 `null`(부르는 쪽이 전부 지도 타일로 만듦). */
+async function fetchBakedMesh(
+  lat: number, lon: number, radiusM: number,
+  opts: { signal?: AbortSignal; forceRefresh?: boolean; onProgress?: (p: BuildingFetchProgress) => void; onNearReady?: (mesh: BuildingMeshData) => void },
+): Promise<BuildingMeshData | null> {
+  const layer = await hasCustomBldMeshAt(lat, lon);
+  if (!layer || opts.signal?.aborted) return null;
+  const span = perfBegin('건물:미리만든타일', { version: layer.version });
+  const ctl = new AbortController(), onAbort = () => ctl.abort();
+  // 느린 망 · 기기에서 받던 것을 버리지 않게, 이만큼 진행이 없을 때만 그만둠
+  let timer = setTimeout(onAbort, 30_000);
+  opts.signal?.addEventListener('abort', onAbort, { once: true });
+  const p = { near: 0, nearTotal: 0, far: 0, farTotal: tileListForRadius(lat, lon, radiusM, 14).length };
+  const report = () => {
+    clearTimeout(timer);
+    if (!ctl.signal.aborted) timer = setTimeout(onAbort, 30_000);
+    opts.onProgress?.({ done: p.near + p.far, total: p.nearTotal + p.farTotal });
+  };
+  try {
+    let farDone = false;
+    const nearJob = fetchBuildingMesh(lat, lon, {
+      radiusM: BAKED_FROM_M, fineM: layer.fine ? PLATEAU_LOD2_RADIUS_M : undefined, signal: ctl.signal, forceRefresh: opts.forceRefresh,
+      onProgress: (n) => { p.near = n.done; p.nearTotal = n.total; report(); },
+    }).then((m) => { if (m && !farDone && !ctl.signal.aborted) opts.onNearReady?.(m); return m; });
+    const farJob = loadBakedBuildings(lat, lon, radiusM, IS_WEB ? 0 : MOBILE_MAX_BUILDINGS, layer.version, {
+      signal: ctl.signal, forceRefresh: Boolean(opts.forceRefresh), onTile: () => { p.far++; report(); },
+      fineM: layer.fine ? nearJob.then((m) => Math.max(0, (m?.fineM ?? 0) - FINE_SEAM_M)) : undefined,
+    })
+      .then((f) => { farDone = true; return f; });
+    farJob.catch(() => ctl.abort());
+    const [far, near] = await Promise.all([farJob, nearJob]);
+    if (!near && !far.packed) return null;
+    const none = new Float32Array(0);
+    const base: BuildingMeshData = near ?? { positions: none, normals: none, groundPos: none, wallCoords: none, styles: none, buildingCount: 0, vertexCount: 0 };
+    perfEnd(span, { near: base.buildingCount, far: far.packed?.buildingCount ?? 0, verts: far.packed?.vertexCount ?? 0 });
+    return {
+      ...base, detailEndM: far.endM, pick: concatPickIndex(base.pick, far.pick), buildingCount: base.buildingCount + (far.packed?.buildingCount ?? 0),
+      ...(far.packed ? { packed: far.packed } : {}),
+    };
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    perfEnd(span, { failed: String(err) });
+    return null;
+  } finally {
+    clearTimeout(timer);
+    ctl.abort();   // 한쪽이 실패했으면 다른 쪽 받기도 멈춤
+    opts.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 async function fetchBuildingMesh(
   lat: number,
   lon: number,
   opts: {
     radiusM?: number;
+    /** 정밀 3D 건물을 놓을 거리(없으면 radiusM 까지) */
+    fineM?: number;
     signal?: AbortSignal;
     forceRefresh?: boolean;
     onProgress?: (p: BuildingFetchProgress) => void;
@@ -1995,7 +2095,7 @@ async function fetchBuildingMesh(
   } = {},
 ): Promise<BuildingMeshData | null> {
   const radiusM = opts.radiusM ?? BUILDING_RADIUS_M;
-  const key = cacheKey(lat, lon, radiusM);
+  const key = cacheKey(lat, lon, radiusM) + (opts.fineM ? `|f${opts.fineM}` : '');
   const forceRefresh = Boolean(opts.forceRefresh);
   if (!forceRefresh && buildingCache.has(key)) {
     const hit = buildingCache.get(key)!;
@@ -2005,16 +2105,21 @@ async function fetchBuildingMesh(
     return hit;
   }
 
+  if (radiusM > BAKED_FROM_M) {
+    const baked = await fetchBakedMesh(lat, lon, radiusM, opts);
+    if (baked) {
+      if (!baked.partial) rememberMesh(key, baked);
+      return baked;
+    }
+  }
+
   if (!forceRefresh) {
     const pDisk = perfBegin('건물:디스크캐시조회', { key });
     const diskHit = await readBuildingMeshDiskCache(key);
     perfEnd(pDisk, { hit: Boolean(diskHit), blds: diskHit?.buildingCount ?? 0 });
     if (diskHit) {
-      buildingCache.set(key, diskHit);
-      while (buildingCache.size > CACHE_MAX) {
-        const oldest = buildingCache.keys().next().value;
-        if (oldest !== undefined) buildingCache.delete(oldest);
-      }
+      if (opts.fineM) diskHit.fineM = opts.fineM;   // 정밀 건물이 빠진 것은 저장하지 않으므로
+      rememberMesh(key, diskHit);
       return diskHit;
     }
   }
@@ -2028,7 +2133,7 @@ async function fetchBuildingMesh(
     const plateauPromise = fetchPlateau3dOverlay(
       lat,
       lon,
-      Math.min(radiusM, PLATEAU_LOD2_RADIUS_M),
+      Math.min(opts.fineM ?? radiusM, PLATEAU_LOD2_RADIUS_M),
       ctl.signal,
     ).catch(() => null);
 
@@ -2104,10 +2209,11 @@ async function fetchBuildingMesh(
     const pMerge = perfBegin('건물:PLATEAU병합');
     const data = mergePlateauIntoBuildingMesh(osmData, plateauOverlay?.mesh ?? null);
     perfEnd(pMerge, { blds: data?.buildingCount ?? 0, verts: data?.vertexCount ?? 0 });
+    if (data && opts.fineM && plateauOverlay?.mesh) data.fineM = opts.fineM;
     if (!partialMvt) {
       buildingCache.set(key, data);
-      if (data && data.vertexCount > 0) {
-        // 로딩 직후 packBuildingMeshData 동기 직렬화가 첫 조작을 막지 않도록 충분한 유휴 시점으로 지연
+      if (data && data.vertexCount > 0 && (!opts.fineM || data.fineM)) {   // 정밀 건물을 못 받은 것은 저장하지 않음
+        // 싸기 · 압축은 별도 스레드지만 자료를 넘기는 복사가 있어, 로딩이 몰린 때를 피해 뒤로 미룸
         setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 4500);
       }
     } else {

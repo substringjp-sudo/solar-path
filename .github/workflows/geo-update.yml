@@ -8,7 +8,7 @@ on:
         required: true
         default: "jp-tokyo"
       steps:
-        description: "Comma-separated steps (mvt,dem,far1,signals,roads,terrain)"
+        description: "Comma-separated steps (mvt,dem,far1,far2,signals,roads,terrain)"
         required: false
         default: "roads,terrain"
       workers:

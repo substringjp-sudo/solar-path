@@ -214,7 +214,7 @@ export interface FarCandidate {
   clusterKey?: string;
 }
 
-interface ClusterCellAccum {
+export interface ClusterCellAccum {
   ringIdx: number;
   key: string;
   ox: number;
@@ -240,7 +240,7 @@ function ringSpecForDist(distM: number): number {
   return -1;
 }
 
-function finalizeClusterCells<T extends FarCandidate>(
+export function finalizeClusterCells<T extends FarCandidate>(
   cells: Map<string, ClusterCellAccum>,
   lat0: number,
   lon0: number,
@@ -338,6 +338,38 @@ export interface FarPick<T extends FarCandidate> {
   visibleDeg: number;
 }
 
+/** 낱채로 뽑을지와 그 순위. −Infinity = 뽑지 않음(격자 칸으로 묶음). v = 보이는 각(°), d = 거리(m) */
+export function farPickScore(
+  v: number, d: number, minVis: number,
+  heightM: number, areaM2: number, majorHalfM: number | undefined, isComplex: boolean, bClass?: string,
+): number {
+  let pass = v >= minVis;
+  let score = v;
+  if (minVis > 0 && v > 0) {
+    if (isComplex) {
+      if (!pass && v >= Math.min(minVis, 0.03)) pass = true;
+      score += 0.16;
+    }
+    if (areaM2 > 0 && heightM >= FAR_MIN_VOLUME_HEIGHT_M) {
+      const cls = (bClass ?? '').trim().toLowerCase();
+      if (!cls || !FAR_LOW_VOLUME_EXCLUDED_CLASSES.has(cls)) {
+        const halfSpanM = majorHalfM ?? Math.sqrt(areaM2) * 0.56;
+        const widthDeg = ((2 * halfSpanM) / Math.max(d, 1)) / RAD;
+        const appAreaDeg2 = v * widthDeg;
+        if (
+          !pass &&
+          ((appAreaDeg2 >= minVis * minVis * 2.5 && v >= minVis * 0.35) ||
+            (areaM2 * heightM >= FAR_LANDMARK_VOLUME_M3 && v >= minVis * 0.30))
+        ) {
+          pass = true;
+        }
+        if (pass) score += Math.min(0.25, Math.sqrt(Math.max(0, appAreaDeg2)) * 0.35);
+      }
+    }
+  }
+  return pass ? score : -Infinity;
+}
+
 /**
  * 후보 중 지평선 위로 보이는 건물을 선별합니다.
  * - 기본: 보이는 각높이(`visibleDeg`) >= `minVisibleDeg`
@@ -376,34 +408,9 @@ export function selectVisibleFar<T extends FarCandidate>(
     if (g == null) continue;
     const az = azOf(e, s);
     const v = visibleAngleDeg(profile, az, d, g, it.heightM);
-    let pass = v >= minVis;
-    let score = v;
+    const score = farPickScore(v, d, minVis, it.heightM, it.areaM2 ?? 0, it.majorHalfM, Boolean(it.isComplexShape), it.bClass);
 
-    if (minVis > 0 && v > 0) {
-      if (it.isComplexShape) {
-        if (!pass && v >= Math.min(minVis, 0.03)) pass = true;
-        score += 0.16;
-      }
-      if (it.areaM2 && it.areaM2 > 0 && it.heightM >= FAR_MIN_VOLUME_HEIGHT_M) {
-        const cls = (it.bClass ?? '').trim().toLowerCase();
-        if (!cls || !FAR_LOW_VOLUME_EXCLUDED_CLASSES.has(cls)) {
-          const halfSpanM = it.majorHalfM ?? Math.sqrt(it.areaM2) * 0.56;
-          const widthDeg = ((2 * halfSpanM) / Math.max(d, 1)) / RAD;
-          const appAreaDeg2 = v * widthDeg;
-          const volM3 = it.areaM2 * it.heightM;
-          if (
-            !pass &&
-            ((appAreaDeg2 >= minVis * minVis * 2.5 && v >= minVis * 0.35) ||
-              (volM3 >= FAR_LANDMARK_VOLUME_M3 && v >= minVis * 0.30))
-          ) {
-            pass = true;
-          }
-          if (pass) score += Math.min(0.25, Math.sqrt(Math.max(0, appAreaDeg2)) * 0.35);
-        }
-      }
-    }
-
-    if (pass) {
+    if (score > -Infinity) {
       out.push({ item: it, distM: d, azDeg: az, visibleDeg: v, score });
     } else if (clusterCells && v > 0 && d <= clusterOuterM) {
       const ringIdx = ringSpecForDist(d);

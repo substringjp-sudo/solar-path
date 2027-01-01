@@ -6,6 +6,7 @@
  */
 import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M, UNDERPASS_CURB_H_M } from '../../utils/buildings/bridgeDecks';
+import { DECK_UNPACK_WGSL } from '../../utils/buildings/meshVerts';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
@@ -159,15 +160,7 @@ fn sampleDeckSunShadow(
   return sh * (1.0 - occ * distFade * sunHighFade);
 }
 
-struct DeckVsIn {
-  @location(0) position: vec3<f32>,
-  @location(1) normal: vec3<f32>,
-  @location(2) wallCoord: vec4<f32>,
-  @location(3) deckAB: vec4<f32>,
-  @location(4) deckT: f32,
-  @location(5) deckEnd: vec3<f32>,
-};
-
+${DECK_UNPACK_WGSL}
 struct DeckVsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) worldPos: vec3<f32>,
@@ -178,7 +171,8 @@ struct DeckVsOut {
 };
 
 @vertex
-fn vsMain(in: DeckVsIn) -> DeckVsOut {
+fn vsMain(packed: DeckPacked) -> DeckVsOut {
+  let in = dkUnpack(packed);
   var h: f32;
   if (in.deckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     h = in.deckT - ${DECK_ABS_T_BASE.toFixed(1)};

@@ -221,8 +221,10 @@ async function loadNearTransportFromZoom(
   const footways: FootwayLine[] = [];
   const plazas: Float32Array[] = [];
   const wanted = new Set(['transportation', 'landuse']);
-  for (const tc of tileListForRadius(lat, lon, reach, zoom)) {
-    const raw = await fetchMvtTileRaw(tc, { signal }).catch(() => null);
+  // 받기는 한꺼번에 시작하고, 쓰는 차례는 그대로 둡니다(결과가 같게)
+  const jobs = tileListForRadius(lat, lon, reach, zoom).map((tc) => ({ tc, job: fetchMvtTileRaw(tc, { signal, lite: zoom < 14 }).catch(() => null) }));
+  for (const { tc, job } of jobs) {
+    const raw = await job;
     if (signal?.aborted || !raw) continue;
     const layers = decodeMvtTile(raw, wanted);
     const layer = layers.transportation;
@@ -302,8 +304,10 @@ async function loadNearTransport(lat: number, lon: number, signal?: AbortSignal)
 async function loadFootprints(lat: number, lon: number, signal?: AbortSignal): Promise<Float32Array[]> {
   const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const all: Float32Array[] = [];
-  for (const tc of tileListForRadius(lat, lon, NEAR_GROUND_HALF_M + NEAR_BLD_DIST_M, 14)) {
-    const raw = await fetchMvtTileRaw(tc, { signal }).catch(() => null);
+  // 받기는 한꺼번에 시작하고, 쓰는 차례는 그대로 둡니다(결과가 같게)
+  const jobs = tileListForRadius(lat, lon, NEAR_GROUND_HALF_M + NEAR_BLD_DIST_M, 14).map((tc) => ({ tc, job: fetchMvtTileRaw(tc, { signal }).catch(() => null) }));
+  for (const { tc, job } of jobs) {
+    const raw = await job;
     if (signal?.aborted || !raw) continue;
     const layer = decodeMvtTile(raw, new Set(['building'])).building;
     if (!layer) continue;

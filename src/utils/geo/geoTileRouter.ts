@@ -9,6 +9,7 @@
 import { EtagMismatch, PMTiles, type RangeResponse, type Source } from 'pmtiles';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
+import { createInFlightShare } from './inFlightShare';
 
 function isReactNativeRuntime(): boolean {
   return typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
@@ -171,16 +172,21 @@ class ReactNativeXhrSource implements Source {
 
 export type GeoTileKind =
   | 'mvt'
+  | 'mvt-lite'
   | 'dem'
+  | 'dem-far'
   | 'satellite'
   | 'landcover'
   | 'dem-rivers'
   | 'bldg3d-lod2'
   | 'bldg3d-lod3'
   | 'far-city'
+  | 'far-lod'
+  | 'bldmesh'
   | 'landmarks'
   | 'signals'
-  | 'roads';
+  | 'roads'
+  | 'roads-pack';
 
 export interface GeoTileLayerEntry {
   id: string;
@@ -193,6 +199,8 @@ export interface GeoTileLayerEntry {
   maxZoom: number;
   version?: string;
   priority?: number;
+  /** 다시 싼 층(`REPACKED`)만: 바탕이 된 파일 이름. 바탕을 새로 구웠는데 이 층이 옛것이면 쓰지 않습니다 */
+  source?: string;
 }
 
 export interface GeoTileManifest {
@@ -200,6 +208,9 @@ export interface GeoTileManifest {
   updatedAt?: string;
   layers: GeoTileLayerEntry[];
 }
+
+/** 다시 싼 층 → 바탕 층 */
+const REPACKED: Partial<Record<GeoTileKind, GeoTileKind>> = { 'roads-pack': 'roads', 'mvt-lite': 'mvt', 'dem-far': 'dem' };
 
 const MANIFEST_TIMEOUT_MS = 5000;
 const MANIFEST_RETRY_MS = 60_000;
@@ -285,16 +296,17 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
           .filter((l): l is GeoTileLayerEntry => (
             Boolean(l) &&
             (
-              l.kind === 'mvt' || l.kind === 'dem' || l.kind === 'satellite' ||
+              l.kind === 'mvt' || l.kind === 'mvt-lite' || l.kind === 'dem' || l.kind === 'dem-far' || l.kind === 'satellite' ||
               l.kind === 'landcover' || l.kind === 'dem-rivers' ||
-              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' ||
-              l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads'
+              l.kind === 'bldg3d-lod2' || l.kind === 'bldg3d-lod3' || l.kind === 'far-city' || l.kind === 'far-lod' || l.kind === 'bldmesh' ||
+              l.kind === 'landmarks' || l.kind === 'signals' || l.kind === 'roads' || l.kind === 'roads-pack'
             ) &&
             typeof l.url === 'string' &&
             Array.isArray(l.bbox) &&
             l.bbox.length === 4
           ))
           .map((l) => ({ ...l, url: resolveEntryUrl(l.url, url) }))
+          .filter((l, _, all) => !REPACKED[l.kind] || all.some((r) => r.kind === REPACKED[l.kind] && r.url.split('/').pop() === l.source))
           .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)),
       };
       cachedManifest = normalized;
@@ -447,6 +459,11 @@ export async function fetchCustomMvtTile(
   return fetchFromArchive('mvt', z, x, y, signal, miss);
 }
 
+/** 첫 화면에 쓰는 것만 남긴 벡터 지도(`tools/geo/lite-mvt-tiles.ts`). 줌 9~13 = 건물 없는 땅 + 건물 점지도, 줌 14 = 건물 윤곽만. 없으면 null */
+export async function fetchCustomMvtLiteTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  return fetchFromArchive('mvt-lite', z, x, y, signal);
+}
+
 /**
  * 등록된 자체 DEM(Terrarium PNG) PMTiles에서 `{z}/{x}/{y}` PNG 바이트를 읽습니다.
  * 받다가 실패하면 한 번 더 받습니다. `sure` = 서버의 답이 확실함(받았거나, 정말 없음). 확실하지 않은 타일(실패 뒤 다른 층 · AWS 로 대신한 것)은
@@ -481,6 +498,17 @@ export async function fetchCustomDemTile(
     bytes = got ?? bytes;
   }
   return { bytes, sure: false };
+}
+
+/** 먼 땅 고도(`dem-far`, 줌 7~9) 층의 판 이름. 그 자리에 층이 없으면 null */
+export async function customFarDemVersion(z: number, x: number, y: number): Promise<string | null> {
+  const e = (await loadManifest())?.layers.find((l) => l.kind === 'dem-far' && z >= l.minZoom && z <= l.maxZoom && tileIntersectsBbox(z, x, y, l.bbox)) ?? null;
+  return versionOf(e)?.version ?? null;
+}
+
+/** 먼 땅 고도 타일(FDM1) 바이트. 푸는 곳: `farDemTiles.ts`. 없거나 실패 시 null */
+export async function fetchCustomFarDemTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  return fetchFromArchive('dem-far', z, x, y, signal);
 }
 
 /** 등록된 자체 위성(JPEG/PNG/WebP) PMTiles에서 `{z}/{x}/{y}` 이미지 바이트를 읽습니다. 없거나 실패 시 `null`. */
@@ -537,14 +565,38 @@ export async function hasCustomFarCityAt(
   lat: number,
   lon: number,
 ): Promise<{ minZoom: number; maxZoom: number } | null> {
+  return layerNear('far-city', lat, lon);
+}
+
+/** 현재 좌표에 거리별 3단계 먼 건물(FAR2) 층이 있는지. version 은 디스크 캐시 이름에 씁니다. */
+export async function hasCustomFarLodAt(lat: number, lon: number): Promise<{ version: string } | null> {
+  return versionOf(await layerNear('far-lod', lat, lon));
+}
+
+/** 새로 구우면 파일 이름의 판 번호가 오름 */
+const versionOf = (e: GeoTileLayerEntry | null) => e && { version: e.url.split('/').pop()!.replace(/\W+/g, '_') };
+
+/** 현재 좌표에 미리 만든 건물 기하(BLT1) 층이 있는지. fine = 정밀 3D 건물(PLATEAU) 층도 겹치는 곳. */
+export async function hasCustomBldMeshAt(lat: number, lon: number): Promise<{ version: string; fine: boolean } | null> {
+  const [entry, fine] = await Promise.all([layerNear('bldmesh', lat, lon), hasCustomBldg3dAt(lat, lon)]);
+  const v = versionOf(entry);
+  return v && { ...v, fine: fine.lod2 || fine.lod3 };
+}
+
+/** 미리 만든 건물 기하(BLT1) 타일 바이트(gzip). 굽지 않은 자리이거나 실패하면 `null`(건물이 없는 자리도 빈 타일은 있음). */
+export async function fetchCustomBldMeshTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  return fetchFromArchive('bldmesh', z, x, y, signal);
+}
+
+async function layerNear(kind: GeoTileKind, lat: number, lon: number): Promise<GeoTileLayerEntry | null> {
   const manifest = await loadManifest();
   if (!manifest) return null;
   const pad = 0.02; // ~2 km 여유
   for (const entry of manifest.layers) {
-    if (entry.kind !== 'far-city') continue;
+    if (entry.kind !== kind) continue;
     const [minLon, minLat, maxLon, maxLat] = entry.bbox;
     if (lon + pad < minLon || lon - pad > maxLon || lat + pad < minLat || lat - pad > maxLat) continue;
-    return { minZoom: entry.minZoom, maxZoom: entry.maxZoom };
+    return entry;
   }
   return null;
 }
@@ -557,6 +609,17 @@ export async function fetchCustomFarCityTile(
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   return fetchFromArchive('far-city', z, x, y, signal);
+}
+
+/** FAR2 타일 바이트. `null` = 그 자리에 없음. miss.failed = 받지 못함(저장 · 확정하면 안 됨). */
+export async function fetchCustomFarLodTile(
+  z: number,
+  x: number,
+  y: number,
+  signal?: AbortSignal,
+  miss?: { failed: boolean },
+): Promise<Uint8Array | null> {
+  return fetchFromArchive('far-lod', z, x, y, signal, miss);
 }
 
 let cachedLandmarksBytes: Uint8Array | null = null;
@@ -600,15 +663,28 @@ export async function fetchCustomSignalsTile(
   return fetchFromArchive('signals', z, x, y, signal);
 }
 
-/** 등록된 사전 베이킹 위상 도로망(RDN1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 없거나 실패 시 `null`. */
+/** 등록된 사전 베이킹 위상 도로망(RDN1, 다시 싼 층이 있으면 RDC1) PMTiles에서 `{z}/{x}/{y}` 바이트를 읽습니다. 푸는 곳: `decodeRoadTile`. 없거나 실패 시 `null`. */
 export async function fetchCustomRoadsTile(
   z: number,
   x: number,
   y: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
-  return fetchFromArchive('roads', z, x, y, signal);
+  const key = `${z}/${x}/${y}`;
+  const hit = roadTiles.get(key);
+  if (hit) { roadTiles.delete(key); roadTiles.set(key, hit); return hit; }
+  const bytes = await shareRoadTile(key, signal, async (sig) => (await fetchFromArchive('roads-pack', z, x, y, sig)) ?? fetchFromArchive('roads', z, x, y, sig));
+  if (bytes) {
+    roadTiles.set(key, bytes);
+    if (roadTiles.size > ROAD_TILES_MAX) roadTiles.delete(roadTiles.keys().next().value!);
+  }
+  return bytes;
 }
+
+// 다리 · 지하차도 · 먼 도로가 같은 도로망 타일을 따로 부릅니다. 바이트만 나눠 갖고, 푼 결과는 저마다 고쳐 쓰므로 나누지 않습니다.
+const ROAD_TILES_MAX = 32;
+const roadTiles = new Map<string, Uint8Array>();
+const shareRoadTile = createInFlightShare<Uint8Array | null>();
 
 /** 그 줌의 자체 도로망이 덮는 범위들. 성긴 줌에서는 타일 하나가 범위 밖까지 걸치므로, 밖은 공개 지도로 채웁니다. */
 export async function customRoadsBounds(z: number): Promise<[number, number, number, number][]> {

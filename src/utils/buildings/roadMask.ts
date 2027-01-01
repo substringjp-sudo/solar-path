@@ -4,7 +4,8 @@
 import { DECK_LIFT_M, underpassDepths, type BridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { PIT_MARGIN_M, PIT_MAX, PIT_VEC4S, type PitList } from './roadPits';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
-import { decodeRdn1Tile } from '../terrain/rdn1TileCodec';
+import { decodeRoadTile } from '../terrain/roadTilePack';
+import { rasterRoadMasksNative } from './roadMeshNative';
 
 /** 차도까지의 거리 지도(칸마다 1 바이트): 128 = 차도 가장자리, 255 쪽 = 안쪽. */
 export interface RoadMask { size: number; halfM: number; data: Uint8Array }
@@ -13,14 +14,14 @@ interface MaskLike { size?: number; halfM?: number; pave?: PaveMap; waterHi?: { 
 
 /** 선분 둘레 r 안의 칸마다 부름: (칸 번호, 선분까지 거리, 선분 위 비율) */
 function eachCell(size: number, halfM: number, ax: number, az: number, bx: number, bz: number, r: number, f: (o: number, d: number, t: number) => void): void {
-  const cell = (2 * halfM) / size, ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+  const cell = (2 * halfM) / size, ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez, r2 = r * r;
   const lo = (v: number) => Math.max(0, Math.floor((v - r + halfM) / cell)), hi = (v: number) => Math.min(size - 1, Math.floor((v + r + halfM) / cell));
   for (let j = lo(Math.min(az, bz)); j <= hi(Math.max(az, bz)); j++) {
     const z = (j + 0.5) * cell - halfM - az;
     for (let i = lo(Math.min(ax, bx)); i <= hi(Math.max(ax, bx)); i++) {
       const x = (i + 0.5) * cell - halfM - ax, t = l2 > 1e-6 ? Math.min(1, Math.max(0, (x * ex + z * ez) / l2)) : 0;
-      const d = Math.hypot(x - ex * t, z - ez * t);
-      if (d <= r) f(j * size + i, d, t);
+      const dx = x - ex * t, dz = z - ez * t, d2 = dx * dx + dz * dz;
+      if (d2 <= r2) f(j * size + i, Math.sqrt(d2), t);
     }
   }
 }
@@ -28,14 +29,14 @@ function eachCell(size: number, halfM: number, ax: number, az: number, bx: numbe
 /** @param sdfHalfPx 가장자리에서 값이 0 ~ 255 로 변하는 반폭(칸) */
 export function rasterRoadMask(edges: BridgeSet['groundEdges'], size: number, halfM: number, sdfHalfPx: number): RoadMask {
   const data = new Uint8Array(size * size), span = (4 * sdfHalfPx * halfM) / size;
+  let half = 0;
+  const put = (o: number, d: number) => {
+    const v = Math.max(0, Math.min(255, Math.round((0.5 + (half - d) / span) * 255)));
+    if (v > data[o]) data[o] = v;
+  };
   for (const e of edges) {
-    const half = e.widthM * 0.5;
-    for (let k = 1; k < e.pts.length; k++) {
-      eachCell(size, halfM, e.pts[k - 1].x, e.pts[k - 1].z, e.pts[k].x, e.pts[k].z, half + span / 2, (o, d) => {
-        const v = Math.max(0, Math.min(255, Math.round((0.5 + (half - d) / span) * 255)));
-        if (v > data[o]) data[o] = v;
-      });
-    }
+    half = e.widthM * 0.5;
+    for (let k = 1; k < e.pts.length; k++) eachCell(size, halfM, e.pts[k - 1].x, e.pts[k - 1].z, e.pts[k].x, e.pts[k].z, half + span / 2, put);
   }
   return { size, halfM, data };
 }
@@ -87,7 +88,7 @@ async function cutUnderpasses(pave: PaveMap, lat: number, lon: number, mvt: Brid
   const { size, halfM } = pave, cell = (2 * halfM) / size;
   const segs: { a: readonly number[]; b: readonly number[]; half: number; ends: number; d: number }[] = [];
   await Promise.all(mvt.tileListForRadius(lat, lon, halfM + 100, 13).map(async (tc) => {
-    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? decodeRdn1Tile(raw) : null;
+    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? decodeRoadTile(raw) : null;
     for (const e of rdn?.edges ?? []) {
       if (e.tunnel || !e.bakedDeck || e.layer >= 0 || e.pts.length < 2) continue;
       const p = e.pts.map((q) => [(q[1] - lon) * mLon, -(q[0] - lat) * mLat] as const), along = [0], half = e.widthM * 0.5;
@@ -127,9 +128,9 @@ export async function applyRoadGraph<T extends MaskLike>(mask: T, set: BridgeSet
   for (let i = 1; i < pave.data.length; i += 2) if (pave.data[i] > 204) pave.data[i] = 204;   // 255 는 구멍 표시로만
   if (pave.lamp) clearLampsUnderDecks(pave.lamp, { ...mask, pave }, set);
   pave.pits = await cutUnderpasses(pave, lat, lon, mvt);
-  return {
-    ...mask, pave,
-    roadMask: rasterRoadMask(set.groundEdges, pave.size, pave.halfM, sdfHalfPx),
-    roadWide: mask.size && mask.halfM ? rasterRoadMask(set.groundEdges, mask.size, mask.halfM, 1) : undefined,
-  };
+  const specs = [{ size: pave.size, halfM: pave.halfM, sdfHalfPx }];
+  if (mask.size && mask.halfM) specs.push({ size: mask.size, halfM: mask.halfM, sdfHalfPx: 1 });
+  const data = await rasterRoadMasksNative(set.groundEdges, specs);
+  const [roadMask, roadWide] = specs.map((s, i): RoadMask => (data ? { size: s.size, halfM: s.halfM, data: data[i] } : rasterRoadMask(set.groundEdges, s.size, s.halfM, s.sdfHalfPx)));
+  return { ...mask, pave, roadMask, roadWide };
 }

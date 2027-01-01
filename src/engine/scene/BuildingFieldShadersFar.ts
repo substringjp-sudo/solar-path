@@ -4,7 +4,7 @@ import { TERRAIN_DIST_GLSL } from './SceneComposer';
 import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityGlsl';
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
-import { BF_DETAIL_OCC_VERT_GLSL, BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
+import { BF_DETAIL_OCC_VERT_GLSL, BUILDING_SEED_GLSL, BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
@@ -124,7 +124,7 @@ void main() {
   vec2 nHoriz = sil_faceNormal(sideSample / 0.74, vAxis, faceFwd, faceRight);
   float ndl = max(0.0, dot(vec3(nHoriz.x, 0.0, nHoriz.y), sun)) * cloudT;
 
-  vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBldPos')};
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
   vec3 bldAlb = mix(vec3(0.145, 0.142, 0.138), vec3(0.118, 0.124, 0.134), bWarm) * (0.88 + 0.24 * bTone);
@@ -219,7 +219,7 @@ void main() {
   float ndlMoon = max(0.0, dot(n, moon)) * moonAltFade;
   float litDirect = clamp(mix(ndl, ndlMoon, moonShare), 0.0, 1.0);
 
-  vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBldPos')};
   float bTone = fract(sin(dot(bSeed, vec2(127.1, 311.7))) * 43758.5453);
   float bWarm = fract(sin(dot(bSeed, vec2(269.5, 183.3))) * 43758.5453);
   vec3 bldAlb = mix(FC_WALL_WARM, FC_WALL_COOL, bWarm) * (0.88 + 0.24 * bTone);
@@ -316,7 +316,7 @@ void main() {
   LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
   if (hz.alive <= 0.001) discard;
 
-  vec2 bSeed = fract(vBldPos * 0.0173) * 97.0;
+  vec2 bSeed = ${BUILDING_SEED_GLSL('vBldPos')};
   float seedZ = bSeed.x * 1.31 + bSeed.y * 2.17;
   float bTempBias = (farSilHash13(vec3(bSeed, 79.3)) - 0.5) * 0.36;
   float bOcc = mix(0.38, 1.48, farSilHash13(vec3(bSeed, 11.3)));

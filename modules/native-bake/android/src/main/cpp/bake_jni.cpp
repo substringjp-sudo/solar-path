@@ -78,6 +78,9 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "wave_bake.h"
 #include "macro_farsun_bake.h"
 #include "building_bake.h"
+#include "deck_mesh_bake.h"
+#include "baked_buildings.h"
+#include "road_mesh_bake.h"
 #include "terrain_bake.h"
 #include "urban_bake.h"
 #include "globe_bake.h"
@@ -86,6 +89,10 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "city_raster_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
+#include "building_pack_bake.h"
+#include "building_verts_bake.h"
+#include "near_walls_bake.h"
+#include "far_dem_bake.h"
 #include "assimilation_bake.h"
 // 판구름 원시장 → float32 바이트(S*S*4, 리틀 엔디언). 취소 시 nullptr.
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -266,6 +273,50 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeFarSunMap(
 
   jbyteArray arr = env->NewByteArray((jsize)out.size());
   env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+  return arr;
+}
+
+// 고가 · 다리 · 램프 메시(deck_mesh_bake.h). 입력 = packDeckInput 의 double 줄
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildDeckMesh(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  const jsize len = env->GetArrayLength(inBytes);
+  if (len <= 0 || len % (jsize)sizeof(double) != 0) return nullptr;
+  std::vector<double> in((size_t)len / sizeof(double));
+  env->GetByteArrayRegion(inBytes, 0, len, reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildDeckMeshPacked(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 미리 만든 건물 타일(baked_buildings.h) → 그래픽카드용 정점. 입력 = bakedBuildings.ts 가 이은 타일들
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildBakedBuildings(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildBakedBuildings(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 도로 메시 · 도로 지도(road_mesh_bake.h). 입력 = roadMeshNative.ts
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildRoads(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildRoads(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
   return arr;
 }
 
@@ -813,46 +864,73 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeCanvasPackOpticalMasks(
   return arr;
 }
 
-// 원거리 건물 불빛 + 실루엣 + 가로등 → FRL1 바이너리 번들. 취소 시 nullptr.
-// ints = [bldgCount, lampPairCount]
-// scalars = [lat0, lon0, floorHeightM, maxFloorsPerBldg, maxPoints, innerM, outerM, maxLamps]
+// 먼 건물 불빛 · 윤곽 · 가로등 → FRL3 (far_lights_bake.h)
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(
-    JNIEnv* env, jobject, jintArray intsArr, jdoubleArray scalarsArr, jbyteArray bldgBytes, jbyteArray lampBytes, jlong gen) {
-  if (!intsArr || !scalarsArr || env->GetArrayLength(intsArr) < 2 || env->GetArrayLength(scalarsArr) < 8) return nullptr;
-  auto cancel = bake::CancelToken::forChannel(bake::BAKE_CH_BUILDINGS, gen > 0 ? (uint64_t)gen : 0ULL);
-  if (cancel.isCancelled()) return nullptr;
-  jint* iv = env->GetIntArrayElements(intsArr, nullptr);
-  int bldgCount = iv[0], lampPairCount = iv[1];
-  env->ReleaseIntArrayElements(intsArr, iv, JNI_ABORT);
-  if (bldgCount < 0 || lampPairCount < 0) return nullptr;
-
-  jdouble* sc = env->GetDoubleArrayElements(scalarsArr, nullptr);
-  double scalars[8];
-  std::memcpy(scalars, sc, sizeof(scalars));
-  env->ReleaseDoubleArrayElements(scalarsArr, sc, JNI_ABORT);
-
-  std::vector<float> bldgs;
-  if (bldgCount > 0 && bldgBytes && env->GetArrayLength(bldgBytes) >= (jsize)((size_t)bldgCount * 5 * sizeof(float))) {
-    bldgs.resize((size_t)bldgCount * 5);
-    env->GetByteArrayRegion(bldgBytes, 0, (jsize)(bldgs.size() * sizeof(float)), reinterpret_cast<jbyte*>(bldgs.data()));
-  }
-  std::vector<float> lamps;
-  if (lampPairCount > 0 && lampBytes && env->GetArrayLength(lampBytes) >= (jsize)((size_t)lampPairCount * 2 * sizeof(float))) {
-    lamps.resize((size_t)lampPairCount * 2);
-    env->GetByteArrayRegion(lampBytes, 0, (jsize)(lamps.size() * sizeof(float)), reinterpret_cast<jbyte*>(lamps.data()));
-  }
-
-  auto packed = bake::buildFarLightsAndLampsPacked(
-      bldgs.empty() ? 0 : bldgCount,
-      lamps.empty() ? 0 : lampPairCount,
-      scalars,
-      bldgs.empty() ? nullptr : bldgs.data(),
-      lamps.empty() ? nullptr : lamps.data(),
-      cancel);
-  if (packed.empty() || cancel.isCancelled()) return nullptr;
+Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::buildFarLights(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 건물 메시를 저장용(BLM2)으로 싸는 정점 조각 하나 (building_pack_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativePackBuildingMesh(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::packBuildingMesh(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 건물 메시 → 그래픽카드용 정수 정점 (building_verts_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativePackBuildingVerts(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::packBuildingVerts(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 가까운 건물의 벽 · 지붕을 잘게 나눔 (near_walls_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeRefineNearWalls(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto refined = bake::refineNearWalls(in.data(), in.size());
+  if (refined.empty() || refined.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)refined.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)refined.size(), reinterpret_cast<const jbyte*>(refined.data()));
+  return arr;
+}
+
+// 먼 땅 고도 타일 풀기 · 잇기 · 바다 가르기 (far_dem_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeDecodeFarDem(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto decoded = bake::decodeFarDem(in.data(), in.size());
+  if (decoded.empty() || decoded.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)decoded.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)decoded.size(), reinterpret_cast<const jbyte*>(decoded.data()));
   return arr;
 }
 
