@@ -89,10 +89,19 @@ const nearKey = (map, k) => { const [x, z] = k.split(',').map(Number); for (cons
   check((await assembleBakedBuildings([raws[0].slice(0, -4)], eye.lat, eye.lon, 6000, 0)) === null && (await assembleBakedBuildings([new Uint8Array(40)], eye.lat, eye.lon, 6000, 0)) === null, '잘린 타일 · 모르는 타일은 거름');
   const every3 = await buildMergedBuildingGeometryNative(buildings(bakedTileCenter(Z, X, Y), 0), bakedTileCenter(Z, X, Y).lat, bakedTileCenter(Z, X, Y).lon, -BAKED_FROM_M);
   const flag = encodeBakedTile(Z, X, Y, every3, Array.from({ length: every3.pick.count }, (_, i) => i % 3 === 0)).raw, plain = encodeBakedTile(Z, X, Y, every3).raw;
-  const count = async (raw, fineM) => (await assembleBakedBuildings([raw], eye.lat, eye.lon, 6000, 0, fineM));
+  const count = async (raw, fineM, pick) => (await assembleBakedBuildings([raw], eye.lat, eye.lon, 6000, 0, fineM ? { reachM: fineM, pick } : null));
   const [full, noFine, wide, part] = [await count(plain, 0), await count(flag, 0), await count(flag, 6000), await count(flag, 1600)];
   const lost = full.pick.count - wide.pick.count, beyond = (r) => Array.from(r.pick.cx, (x, i) => Math.hypot(x, r.pick.cz[i])).filter((v) => v > 1600).length;
   check(noFine.pick.count === full.pick.count && lost > full.pick.count * 0.25 && beyond(part) === beyond(full) && part.pick.count < full.pick.count && part.pick.count > wide.pick.count, `가려진 건물: 정밀 건물이 없으면 ${noFine.pick.count} 채 그대로, 끝까지 있으면 ${lost} 채 뺌, 1.6 km 까지면 그 밖 ${beyond(part)} 채는 그대로`);
+  // 정밀 건물이 끝나는 거리 안팎: 거리로 자르지 않고, 놓인 정밀 건물과 겹치는 것만 빠짐
+  const far = (r, i) => Math.hypot(r.pick.cx[i], r.pick.cz[i]), at = (r) => new Set(Array.from(r.pick.cx, (x, i) => `${x.toFixed(1)},${r.pick.cz[i].toFixed(1)}`));
+  const reach = 1900, kept = at(wide), marked = Array.from(full.pick.cx, (_, i) => i).filter((i) => !kept.has(`${full.pick.cx[i].toFixed(1)},${full.pick.cz[i].toFixed(1)}`) && Math.abs(far(full, i) - reach) < 250);
+  const placed = marked.filter((_, i) => i % 2 === 0), ring = placed.flatMap((i) => [...full.pick.ring.subarray(2 * full.pick.ringStart[i], 2 * full.pick.ringStart[i + 1])].map((v) => v + 1.5));
+  const start = [0]; for (const i of placed) start.push(start.at(-1) + full.pick.ringStart[i + 1] - full.pick.ringStart[i]);
+  const pick = { count: placed.length, cx: Float32Array.from(placed, (i) => full.pick.cx[i] + 1.5), cz: Float32Array.from(placed, (i) => full.pick.cz[i] + 1.5), rad: Float32Array.from(placed, (i) => full.pick.rad[i]), ringStart: Uint32Array.from(start), ring: Float32Array.from(ring) };
+  const edge = at(await count(flag, reach, pick)), key = (i) => `${full.pick.cx[i].toFixed(1)},${full.pick.cz[i].toFixed(1)}`;
+  const both = placed.filter((i) => edge.has(key(i))).length, gap = marked.filter((i) => !placed.includes(i) && !edge.has(key(i))).length;
+  check(placed.length > 10 && both === 0 && gap === 0, `정밀 건물 경계 ± 250 m: 정밀 건물과 함께 놓인 것 ${both} / ${placed.length}, 둘 다 빠진 것 ${gap} / ${marked.length - placed.length}`);
   const none = await assembleBakedBuildings([encodeBakedTile(Z, X, Y, null).raw], eye.lat, eye.lon, 6000, 0);
   check(none && none.packed === null, '빈 타일 = 건물 없음');
   fs.rmSync(dir, { recursive: true, force: true });

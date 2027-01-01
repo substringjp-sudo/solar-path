@@ -12,7 +12,7 @@ import {
   type LayerState,
   type SkySettings,
 } from '../../engine';
-import { BUILDING_RADIUS_M, readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
+import { readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';
 import {
@@ -570,7 +570,6 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-      const nearExcludeM = nearBuildingDataRef.current ? (nearBuildingDataRef.current.detailEndM ?? BUILDING_RADIUS_M) : 0;
       let hasPromotableRings = farTilesRef.current.size > 0;
       if (!hasPromotableRings) {
         outer: for (const t of farLightTilesRef.current.values()) {
@@ -578,7 +577,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         }
       }
       const promoted = hasPromotableRings
-        ? await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearExcludeM)
+        ? await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearBuildingDataRef.current)
         : null;
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (promoted) applyPromoted(promoted);

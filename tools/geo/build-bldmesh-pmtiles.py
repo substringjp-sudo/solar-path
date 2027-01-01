@@ -79,7 +79,7 @@ def main() -> int:
 
         with cf.ThreadPoolExecutor(a.workers) as pool:
             done = list(pool.map(bake, range(0, len(todo), k)))
-        total = {"buildings": 0, "verts": 0, "rawVerts": 0, "clipped": 0, "covered": 0}
+        total = {"buildings": 0, "verts": 0, "rawVerts": 0, "clipped": 0, "covered": 0, "buried": 0}
         for res, out in done:
             for key in total:
                 total[key] += json.loads(out.strip().splitlines()[-1])[key]

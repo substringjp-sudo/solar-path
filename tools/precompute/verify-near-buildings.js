@@ -87,6 +87,42 @@ function synthetic() {
   return { lat: mid.lat, lon: mid.lon, radiusM: 1600, tiles, fine };
 }
 
+/** 다른 건물 속에 파묻힌 건물(buriedBuildings.ts ↔ dropBuried). [이름, 바깥, 안쪽들, 남을 수]. 단위는 타일 칸(약 0.48 m) */
+const sq = (x, y, w, h = w) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], U3 = [[0, 0], [150, 0], [150, 150], [100, 150], [100, 50], [50, 50], [50, 150], [0, 150]];
+const box = (ring, height, more = {}, holes = []) => ({ rings: [ring, ...holes.map((h) => [...h].reverse())], props: { render_height: height, ...more } });
+const BURIED = [
+  ['똑같은 건물 두 번', [box(sq(0, 0, 100), 27, { class: 'building' }), box(sq(0, 0, 100), 27, { class: 'apartments' })], 1],
+  ['속에 든 낮은 건물', [box(sq(0, 0, 100), 40), box(sq(20, 20, 40), 20)], 1],
+  ['속에 든 같은 높이, 먼저 온 것이 작음', [box(sq(20, 20, 40), 40), box(sq(0, 0, 100), 40)], 1],
+  ['경계에서 0.5 m 삐져나옴', [box(sq(0, 0, 100), 40), box(sq(-1, 20, 40), 40)], 1],
+  ['세 겹', [box(sq(0, 0, 120), 40), box(sq(10, 10, 80), 40), box(sq(20, 20, 40), 30)], 1],
+  ['똑같은 ㄷ 자 두 번', [box(U3, 27), box(U3, 27)], 1],
+  ['안뜰 있는 똑같은 건물 두 번', [box(sq(0, 0, 150), 40, {}, [sq(40, 40, 70)]), box(sq(0, 0, 150), 40, {}, [sq(40, 40, 70)])], 1],
+  ['저층부 위 타워', [box(sq(0, 0, 100), 20), box(sq(20, 20, 40), 60)], 2],
+  ['안뜰에 선 건물', [box(sq(0, 0, 150), 40, {}, [sq(40, 40, 70)]), box(sq(55, 55, 40), 20)], 2],
+  ['떠 있는 건물 밑', [box(sq(0, 0, 100), 40, { render_min_height: 20 }), box(sq(20, 20, 40), 15)], 2],
+  ['반만 걸침', [box(sq(0, 0, 100), 40), box(sq(60, 20, 80, 40), 20)], 2],
+  ['벽에 붙은 얇은 건물', [box(sq(0, 0, 100), 40), box(sq(100, 20, 30), 20)], 2],
+  ['ㄷ 자 가운데를 메움', [box(U3, 40), box(sq(50, 60, 50, 80), 20)], 2],
+  ['높은 뾰족지붕 처마 위', [box(sq(0, 0, 100), 30, { 'roof:shape': 'hipped', 'roof:height': 15 }), box(sq(5, 5, 30), 28)], 2],
+];
+async function buriedCases() {
+  const tc = { x: 13970, y: 6344, z: 14 }, mid = tilePointToLonLat(tc.x, tc.y, 14, 0.5, 0.5, 1), spot = (i) => [700 + (i % 4) * 600, 900 + Math.floor(i / 4) * 600];
+  const feats = BURIED.flatMap(([, list], i) => list.map((b) => ({ type: 3, props: b.props, rings: b.rings.map((r) => r.map(([x, y]) => [x + spot(i)[0], y + spot(i)[1]])) })));
+  const tiles = [{ tc, minDistM: 0, roads: false, raw: Uint8Array.from(layer('building', feats)) }], kx = 111320 * Math.cos((mid.lat * Math.PI) / 180);
+  for (const js of [false, true]) {
+    globalThis.NEAR_JS = js;
+    const { mesh: { pick } } = await buildNearTiles(tiles, null, mid.lat, mid.lon, 1600, new AbortController().signal);
+    const wrong = BURIED.filter(([, , want], i) => {
+      const a = tilePointToLonLat(tc.x, tc.y, 14, spot(i)[0] - 200, spot(i)[1] - 200, 4096), b = tilePointToLonLat(tc.x, tc.y, 14, spot(i)[0] + 300, spot(i)[1] + 300, 4096);
+      let n = 0;
+      for (let k = 0; k < pick.count; k++) { const lo = mid.lon + pick.cx[k] / kx, la = mid.lat - pick.cz[k] / 111320; if (lo > a.lon && lo < b.lon && la < a.lat && la > b.lat) n++; }
+      return n !== want;
+    }).map(([n]) => n);
+    check(!wrong.length, `파묻힌 건물 빼기 ${BURIED.length} 경우(${js ? 'JS' : 'C++'}): 틀린 것 ${wrong.join(', ') || '없음'}`);
+  }
+}
+
 let bad = 0;
 const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'}: ${msg}`); };
 async function compare(name, c) {
@@ -147,6 +183,7 @@ async function compareExtras(name, m, c) {
     await compare('만든 타일', c);
     await compare('정밀 건물 없이 1 km', { ...c, fine: null, radiusM: 1000 });
     await compare('정밀 건물만', { ...c, tiles: [{ ...c.tiles[0], raw: new Uint8Array(0) }] });
+    await buriedCases();
     const cut = { ...c.tiles[0], raw: c.tiles[0].raw.slice(0, 60000) };
     globalThis.NEAR_JS = false;
     const r = await buildNearTiles([cut, { ...cut, raw: new Uint8Array(0) }], { ...c.fine, lod2: [c.fine.lod2[0].slice(0, 5000), new Uint8Array(3)] }, c.lat, c.lon, 1000, new AbortController().signal).catch(() => 'throw');

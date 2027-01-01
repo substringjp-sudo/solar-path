@@ -15,9 +15,16 @@ import { tileListForRadius } from './mvtTiles';
 const FETCH_CONCURRENCY = 8;
 /** 두 쪽의 중심 자리 반올림 차이(m). 경계의 건물이 양쪽에서 다 빠지지 않게 겹칩니다. */
 const SEAM_M = 0.05;
+/** 정밀 건물이 끝나는 거리 안팎 이만큼은 거리 대신 실제로 겹치는지로 가름(baked_buildings.h 와 같은 값) */
+const FINE_BAND_M = 300;
+/** 경계 밖에 중심이 있는 큰 지도 건물까지 닿을 폭 */
+const FEET_PAD_M = 200;
 const OUT_MAGIC = 0x31504c42;   // 'BLP1'
 /** 건물 수에 한도가 있는 기기(앱)가 먼저 받아 볼 거리(m) */
 const FIRST_REACH_M = 2200;
+
+/** 가까운 쪽이 놓은 정밀 건물: 놓은 거리와 건물 색인 */
+export interface PlacedFine { reachM: number; pick: BuildingPickIndex | undefined }
 
 export interface PackedBuildings {
   /** 정점마다 int16 × 10, int8 × 4 (`bakedTileCodec.ts`) */
@@ -31,12 +38,16 @@ export interface PackedBuildings {
   cells: ViewCells;
 }
 
-/** 타일 하나(gzip 푼 바이트)를 받습니다. 못 받았거나 굽지 않은 자리면 던짐(부르는 쪽이 지금 방식으로 전부 만듦). */
-async function readTile(z: number, x: number, y: number, version: string, signal: AbortSignal, forceRefresh: boolean): Promise<Uint8Array> {
+/** 타일 하나(gzip 푼 바이트)를 받습니다. 바다뿐인 자리면 `null`. 못 받았거나 굽지 않은 자리면 던짐(부르는 쪽이 지금 방식으로 전부 만듦). */
+async function readTile(z: number, x: number, y: number, version: string, signal: AbortSignal, forceRefresh: boolean): Promise<Uint8Array | null> {
   const disk = `bldt_${version}_${z}_${x}_${y}`;
   let gz = forceRefresh ? null : await readAuxBinaryCache(disk);
   const cached = Boolean(gz?.byteLength);
-  if (!gz?.byteLength) gz = await fetchCustomBldMeshTile(z, x, y, signal);
+  if (!gz?.byteLength) {
+    const got = await fetchCustomBldMeshTile(z, x, y, signal);
+    if (got === 'empty') return null;
+    gz = got;
+  }
   if (!gz?.byteLength) throw new Error(`baked building tile missing ${z}/${x}/${y}`);
   const raw = gz[0] === 0x1f && gz[1] === 0x8b ? await nativeGunzipAsync(gz) : gz;
   if (!raw?.byteLength) throw new Error(`baked building tile unreadable ${z}/${x}/${y}`);
@@ -46,12 +57,12 @@ async function readTile(z: number, x: number, y: number, version: string, signal
 
 export interface BakedBuildingsResult { packed: PackedBuildings | null; pick: BuildingPickIndex | undefined; endM: number }
 
-/** (lat, lon) 둘레 [BAKED_FROM_M, radiusM] 의 건물. maxBuildings(0 = 제한 없음)를 넘으면 가까운 것부터(`endM` = 거기까지의 거리). 한 장이라도 못 받으면 던짐. fineM = 정밀 건물을 놓은 거리(그 안의 겹치는 건물은 뺌). */
+/** (lat, lon) 둘레 [BAKED_FROM_M, radiusM] 의 건물. maxBuildings(0 = 제한 없음)를 넘으면 가까운 것부터(`endM` = 거기까지의 거리). 한 장이라도 못 받으면 던짐. fine = 놓은 정밀 건물(그와 겹치는 건물은 뺌). */
 export async function loadBakedBuildings(
   lat: number, lon: number, radiusM: number, maxBuildings: number, version: string,
-  { signal, forceRefresh, onTile, fineM }: { signal: AbortSignal; forceRefresh: boolean; onTile?: () => void; fineM?: Promise<number> },
+  { signal, forceRefresh, onTile, fine }: { signal: AbortSignal; forceRefresh: boolean; onTile?: () => void; fine?: Promise<PlacedFine | null> },
 ): Promise<BakedBuildingsResult> {
-  const all = tileListForRadius(lat, lon, radiusM, 14), have = new Map<string, Uint8Array>();
+  const all = tileListForRadius(lat, lon, radiusM, 14), have = new Map<string, Uint8Array | null>();
   // 수에 한도가 있으면 가까운 쪽만 받아 보고, 한도가 그 안에서 차지 않을 때만 나머지를 받음
   for (const reach of maxBuildings > 0 && radiusM > FIRST_REACH_M ? [FIRST_REACH_M, radiusM] : [radiusM]) {
     const coords = reach === radiusM ? all : tileListForRadius(lat, lon, reach, 14);
@@ -66,7 +77,7 @@ export async function loadBakedBuildings(
       }
     }));
     if (signal.aborted) throw new Error('aborted');
-    const out = await assembleBakedBuildings([...have.values()], lat, lon, reach, maxBuildings, await fineM);
+    const out = await assembleBakedBuildings([...have.values()].filter((t) => t !== null), lat, lon, reach, maxBuildings, await fine);
     if (!out) throw new Error('baked buildings: native core unavailable');
     if (reach === radiusM || out.endM < reach) return out;
   }
@@ -74,12 +85,20 @@ export async function loadBakedBuildings(
 }
 
 /** 푼 타일들을 C++(`baked_buildings.h`)로 이어 펼칩니다. 핵이 없거나 타일이 깨졌으면 `null`. */
-export async function assembleBakedBuildings(tiles: Uint8Array[], lat: number, lon: number, radiusM: number, maxBuildings: number, fineM = 0): Promise<BakedBuildingsResult | null> {
-  const head = Float64Array.from([lat, lon, BAKED_FROM_M - SEAM_M, radiusM, maxBuildings, fineM, tiles.length, ...tiles.map((t) => t.byteLength)]);
-  const input = new Uint8Array(tiles.reduce((s, t) => s + ((t.byteLength + 3) & ~3), head.byteLength));
+export async function assembleBakedBuildings(tiles: Uint8Array[], lat: number, lon: number, radiusM: number, maxBuildings: number, fine: PlacedFine | null = null): Promise<BakedBuildingsResult | null> {
+  const head = Float64Array.from([lat, lon, BAKED_FROM_M - SEAM_M, radiusM, maxBuildings, fine?.reachM ?? 0, tiles.length, 0, ...tiles.map((t) => t.byteLength)]);
+  const feet: number[] = [], p = fine?.pick;
+  for (let i = 0; i < (p?.count ?? 0); i++) {
+    const from = p!.ringStart[i], to = p!.ringStart[i + 1];
+    if (to - from < 3 || Math.abs(Math.hypot(p!.cx[i], p!.cz[i]) - fine!.reachM) > FINE_BAND_M + p!.rad[i] + FEET_PAD_M) continue;
+    feet.push(p!.cx[i], p!.cz[i], to - from, ...p!.ring.subarray(2 * from, 2 * to));
+    head[7]++;
+  }
+  const input = new Uint8Array(tiles.reduce((s, t) => s + ((t.byteLength + 3) & ~3), head.byteLength) + feet.length * 4);
   input.set(new Uint8Array(head.buffer));
   let at = head.byteLength;
   for (const t of tiles) { input.set(t, at); at += (t.byteLength + 3) & ~3; }
+  input.set(new Uint8Array(Float32Array.from(feet).buffer), at);
   const res = await nativeBuildBakedBuildings(input);
   if (!res || res.byteLength < 28) return null;
   const raw = res.byteOffset % 4 ? res.slice() : res;
