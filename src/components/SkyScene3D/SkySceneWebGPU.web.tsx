@@ -1715,16 +1715,6 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           tone="preview"
         />
       )}
-      {pickedScreenPos && spaceStage === 'ground' && (
-        <TouchableOpacity
-          activeOpacity={0.75}
-          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
-          onPress={() => onPickTarget?.(null)}
-          style={[styles.pickRing, { left: pickedScreenPos.x - 15, top: pickedScreenPos.y - 15 }]}
-        >
-          <View style={styles.pickDot} />
-        </TouchableOpacity>
-      )}
 
       {/* 위성 · 우주(지구본): 별도 WebGL(expo-gl) 없이 기존 WebGPU 캔버스에 직접 렌더링 + 순수 제스처 오버레이 */}
       {spaceStage !== 'ground' && (
