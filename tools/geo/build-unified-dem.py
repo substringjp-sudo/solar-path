@@ -11,6 +11,7 @@ build-unified-dem.py — 권역 통합 지형(DEM) PMTiles v3 빌더.
 
 메모리(16 GB) 안전성과 재시작(resume)을 위해 `z=13`은 `18×18` 코어 타일 + 사방 `2`타일(~8 km) 겹침 패딩
 청크 단위로 분할 처리하며, 각 청크 결과 PNG를 `.cache/dem-unified/<region>/shaped/`에 캐시합니다.
+일본은 `--gsi-5m <캐시 폴더>` 로 국토지리원 5 m 표고를 15 m 칸으로 압축해 1단계와 2단계 사이에 넣습니다(`gsi_dem.py`).
 추후 한국·일본 고정밀 GeoTIFF를 확보하면 `--geotiff <파일...>` 옵션으로 그대로 다시 빌드할 수 있습니다.
 """
 from __future__ import annotations
@@ -37,6 +38,7 @@ sys.path.insert(0, str(HERE))
 import bare_earth  # noqa: E402
 import carve_rivers  # noqa: E402
 import grade_roads  # noqa: E402
+import gsi_dem  # noqa: E402
 
 demb = carve_rivers.demb
 TS = 256
@@ -72,6 +74,11 @@ def encode_tile_png(tile_h: np.ndarray, quantize_step: int = 4) -> bytes:
         png_filter="up",
         quantize_step=quantize_step,
     )
+
+
+def decode_tile_png(png: bytes) -> np.ndarray:
+    a = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(np.float32)
+    return a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
 
 
 def render_low_zoom_tiles(
@@ -134,6 +141,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 1), help="병렬 워커 수")
     ap.add_argument("--skip-roads", action="store_true", help="도로 평탄화 생략")
     ap.add_argument("--skip-rivers", action="store_true", help="수계 깎기 생략")
+    ap.add_argument("--gsi-5m", metavar="CACHE_DIR", default=None, help="일본: 국토지리원 5 m 표고를 먼저 합침(받은 타일을 모을 폴더)")
     ap.add_argument("--clean-cache", action="store_true", help="완료 후 중간 bare/shaped 캐시 정리")
     args = ap.parse_args()
 
@@ -248,12 +256,26 @@ def main() -> int:
                 flush=True,
             )
             g = carve_rivers.Grid(pad_box, z, bare_dir, REPO_ROOT / ".cache/terrarium", cop_samplers=samplers)
+            t_step = time.time()
+            took: List[str] = [f"바탕 {t_step - t_chunk:.1f}초"]
+
+            def lap(name: str) -> None:
+                nonlocal t_step
+                took.append(f"{name} {time.time() - t_step:.1f}초")
+                t_step = time.time()
+
+            if args.gsi_5m:
+                st = gsi_dem.apply(g, Path(args.gsi_5m))
+                lap("5 m 합치기")
+                print(f"[unified-dem]   5 m 자료가 땅의 {st['land_covered'] * 100:.1f}% 를 덮음, 바꾸기 전 치우침 {st['bias_before']:+.2f} m", flush=True)
             out_h = g.h.copy()
             core_mask = None
             if not args.skip_roads:
                 out_h, core_mask, _ = grade_roads.grade(g, pad_box, pbf_path, carve_rivers.osm)
+                lap("도로")
             if not args.skip_rivers:
                 out_h, _ = carve_rivers.carve(g, pad_box, pbf_path, graded=out_h, keep=core_mask)
+                lap("물길")
 
             # 내부 코어 타일(cx0..cx1, cy0..cy1)만 잘라내어 저장 (경계 겹침 이음매 제거)
             saved_n = 0
@@ -270,6 +292,8 @@ def main() -> int:
                     (shaped_dir / f"{z}_{tx}_{ty}.png").write_bytes(png_bytes)
                     saved_n += 1
             done_marker.touch()
+            lap("저장")
+            print("[unified-dem]   " + " · ".join(took), flush=True)
             print(
                 f"[unified-dem] ({idx}/{len(chunks)}) 완료: {saved_n}장 저장 ({time.time() - t_chunk:.1f}초)",
                 flush=True,
@@ -278,6 +302,7 @@ def main() -> int:
         for sm in samplers:
             sm.close()
 
+    rebuilt: set = set()
     # 5) z=max_zoom 타일 로드 + 단일 PMTiles v3 패킹
     print(f"[unified-dem] [3/3] z={args.min_zoom}..{args.max_zoom} 단일 PMTiles 패킹 중...", flush=True)
     z_files = sorted(shaped_dir.glob(f"{z}_*.png"))
@@ -285,6 +310,25 @@ def main() -> int:
         parts = fp.stem.split("_")
         if len(parts) == 3:
             all_tiles[(int(parts[0]), int(parts[1]), int(parts[2]))] = fp.read_bytes()
+
+    if args.gsi_5m:
+        # 저줌도 같은 높이를 쓰게 z13 결과를 반으로 줄여 올림(없는 자리는 원본 그대로)
+        source_desc += " + GSI 5m DEM"
+        for lz in range(z - 1, args.min_zoom - 1, -1):
+            for key in [k for k in all_tiles if k[0] == lz]:
+                _, lx, ly = key
+                h = None
+                for q in range(4):
+                    child = all_tiles.get((lz + 1, lx * 2 + q % 2, ly * 2 + q // 2))
+                    if child is None or (lz + 1 < z and (lz + 1, lx * 2 + q % 2, ly * 2 + q // 2) not in rebuilt):
+                        continue
+                    if h is None:
+                        h = decode_tile_png(all_tiles[key])
+                    oy, ox = (q // 2) * 128, (q % 2) * 128
+                    h[oy:oy + 128, ox:ox + 128] = decode_tile_png(child).reshape(128, 2, 128, 2).mean((1, 3))
+                if h is not None:
+                    all_tiles[key] = encode_tile_png(h, quantize_step=args.quantize_step)
+                    rebuilt.add(key)
 
     out_dir = Path(args.out)
     pmtiles_path = out_dir / args.filename

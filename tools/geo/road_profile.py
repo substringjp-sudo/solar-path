@@ -357,6 +357,10 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     t1 = time.time()
 
     # ── 풀이 ──
+    # 고도 자료 밖으로 나간 점(땅 높이를 모름)이 낀 관계는 풀 수 없으니 뺌
+    cross = [q for q in cross if ok[[q[0], q[1], q[3], q[4]]].all()]
+    tie = [q for q in tie if ok[q[0]] and ok[q[1]] and ok[q[2]]]
+    over = [q for q in over if ok[q[0]] and ok[q[1]] and ok[q[2]]]
     free = np.flatnonzero(ok)
     fid = np.full(N, -1)
     fid[free] = np.arange(len(free))
