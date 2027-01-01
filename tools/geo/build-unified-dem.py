@@ -290,6 +290,11 @@ def main() -> int:
                     sl = out_h[ly * TS : (ly + 1) * TS, lx * TS : (lx + 1) * TS]
                     png_bytes = encode_tile_png(sl, quantize_step=args.quantize_step)
                     (shaped_dir / f"{z}_{tx}_{ty}.png").write_bytes(png_bytes)
+                    if args.gsi_5m:
+                        box = np.s_[ly * TS : (ly + 1) * TS, lx * TS : (lx + 1) * TS]
+                        land = g.h[box] > gsi_dem.SEA_M
+                        if (g.trust[box] & land).sum() >= 0.9 * land.sum():
+                            (shaped_dir / f"{z}_{tx}_{ty}.bare").touch()
                     saved_n += 1
             done_marker.touch()
             lap("저장")
@@ -330,6 +335,10 @@ def main() -> int:
                     all_tiles[key] = encode_tile_png(h, quantize_step=args.quantize_step)
                     rebuilt.add(key)
 
+    # 땅을 그대로 잰 타일 목록(도로 굽기가 읽음)
+    bare = sorted([int(v) for v in fp.stem.split("_")[1:]] for fp in shaped_dir.glob(f"{z}_*.bare")) if args.gsi_5m else []
+    bare_meta = {"bareZoom": z, "bareTiles": bare} if bare else {}
+
     out_dir = Path(args.out)
     pmtiles_path = out_dir / args.filename
     demb.write_pmtiles_v3(
@@ -343,6 +352,7 @@ def main() -> int:
             "format": "png",
             "encoding": "terrarium",
             "attribution": source_desc,
+            **bare_meta,
         },
     )
 

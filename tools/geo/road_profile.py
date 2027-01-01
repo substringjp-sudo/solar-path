@@ -37,6 +37,10 @@ K_DATA, TRUST_M = 1 / 8.0 ** 2, 0.5
 K_NEAR = 1 / 9.0 ** 2     # 나란히 겹쳐 지나는 위아래 길
 K_CROSS_M = 60.0          # 교차점 하나의 세기(길이 1 m 짜리 장력의 몇 배인가)
 K_TWIN, K_FORK, K_TOUCH = 1 / 5.0 ** 2, 1 / 2.0 ** 2, 1 / 3.0 ** 2
+# 땅을 그대로 잰 고도(dem.bare_tiles, 예: 5 m 표고)에서 쓰는 값. 나무 · 건물이 섞이지 않아 어긋나면 자료가 아니라 도로 쪽이 틀린 것입니다.
+BARE_K_DATA, BARE_TRUST_M = 1 / 3.0 ** 2, 3.0
+BARE_FOOT = 0.3          # 교대 자리의 고도를 믿는 정도(옛 자료는 0.05)
+BARE_MAX_GRADE, BARE_MAX_RAIL_GRADE = 0.35, 0.06      # 땅이 등급별 한계보다 가파르면 여기까지는 땅을 따름
 TIE_TRUST_M = 0.5        # 맞닿은 길끼리 이보다 크게 벌어지면 옹벽으로 나뉜 길로 보고 덜 당김
 K_GRADE = 300.0
 FORK_M, CROSS_GUARD_M = 80.0, 14.0
@@ -177,7 +181,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         return max(g, RAMP_GRADE) if e.flags & flag_ramp else g
 
     # ── 장력 · 휨 ──
-    sa: List[int] = []; sb: List[int] = []; sl: List[float] = []; sw: List[float] = []; slim: List[float] = []; sten: List[float] = []
+    sa: List[int] = []; sb: List[int] = []; sl: List[float] = []; sw: List[float] = []; slim: List[float] = []; sten: List[float] = []; srail: List[bool] = []
     ch: List[Tuple[int, int, int, float, float, float]] = []      # (앞, 가운데, 뒤, 길이, 길이, 세기)
     adj: Dict[int, List[Tuple[int, float]]] = defaultdict(list)
     ends: Dict[int, List[Tuple[int, float, float, float, float, float]]] = defaultdict(list)
@@ -190,7 +194,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         ls = [max(0.5, math.hypot(X[a] - X[b], Y[a] - Y[b])) for a, b in zip(ids, ids[1:])]
         lim = limit_of(ei)
         sa += ids[:-1]; sb += ids[1:]; sl += ls
-        sw += [w] * len(ls); slim += [lim] * len(ls); sten += [1.0 if dk else GROUND_TENSION] * len(ls)
+        sw += [w] * len(ls); slim += [lim] * len(ls); sten += [1.0 if dk else GROUND_TENSION] * len(ls); srail += [edges[ei].cls_id >= 7] * len(ls)
         if dk:
             for a, b, l in zip(ids, ids[1:], ls):
                 adj[a].append((b, l)); adj[b].append((a, l))
@@ -214,7 +218,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
                     c = lst[cand[1]]
                     ch.append((lst[q][0], nid, c[0], lst[q][1], c[1], lst[q][4] * min(lst[q][5], c[5]) ** 2))
                     left.remove(q)
-    SA, SB, SL, SW, LIM, TEN = (np.array(v) for v in (sa, sb, sl, sw, slim, sten))
+    SA, SB, SL, SW, LIM, TEN, RAIL = (np.array(v) for v in (sa, sb, sl, sw, slim, sten, srail))
     span = np.zeros(N)
     np.add.at(span, SA, 0.5 * SL * SW)
     np.add.at(span, SB, 0.5 * SL * SW)
@@ -366,7 +370,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     fid[free] = np.arange(len(free))
     nf = len(free)
     good = ok[SA] & ok[SB]
-    SA, SB, SL, SW, LIM, TEN = SA[good], SB[good], SL[good], SW[good], LIM[good], TEN[good]
+    SA, SB, SL, SW, LIM, TEN, RAIL = SA[good], SB[good], SL[good], SW[good], LIM[good], TEN[good], RAIL[good]
     ns = len(SA)
     D = sp.csr_matrix((np.concatenate([np.ones(ns), -np.ones(ns)]), (np.tile(np.arange(ns), 2), np.concatenate([fid[SA], fid[SB]]))), shape=(ns, nf))
     c = np.array([q for q in ch if ok[q[0]] and ok[q[1]] and ok[q[2]]])
@@ -385,6 +389,14 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         KT = q[:, 4]
     else:
         T, KT = sp.csr_matrix((0, nf)), np.zeros(0)
+    bt = getattr(dem, "bare_tiles", None)
+    bare_n = np.zeros(N, bool)       # 땅을 그대로 잰 타일 위의 점
+    if bt:
+        nz = 1 << dem.zoom
+        tx = np.floor((xa / m_lon + 180.0) / 360.0 * nz).astype(int)
+        ty = np.floor((1.0 - np.arcsinh(np.tan(np.radians(-ya / m_lat))) / math.pi) * 0.5 * nz).astype(int)
+        bare_n = np.array([t in bt for t in zip(tx.tolist(), ty.tolist())])
+    bare = bare_n[free]
     wt = KT.copy()
     rows, wants, ks = [], [], []
     nc = len(cross)
@@ -402,7 +414,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     kc = np.concatenate(ks) if ks else np.zeros(0)
     g, sf = gnd[free], span[free]
     deck_only = (on_deck & ~foot)[free]
-    data_w = np.where(deck_only, 0.0, np.where(foot[free], 0.05, 1.0)) * K_DATA * sf       # 교대 자리의 고도는 거의 안 믿음(강둑 · 절벽 끝)
+    data_w = np.where(deck_only, 0.0, np.where(foot[free], np.where(bare, BARE_FOOT, 0.05), 1.0)) * np.where(bare, BARE_K_DATA, K_DATA) * sf       # 교대 자리의 고도는 거의 안 믿음(강둑 · 절벽 끝)
     dug = np.zeros(N, bool)
     for ei in sunk:
         if edge_idx[ei] is not None:
@@ -411,6 +423,9 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     soft = np.where((on_core & ~foot)[free], np.minimum(g + np.where(on_emb[free], EMBANKMENT_M, VIADUCT_M), np.maximum(capa[free], g)), -1e9)
     kv, kf = K_VIADUCT * sf, np.where(deck_only, K_FLOOR * sf, 0.0)
     z = np.maximum(g, soft)
+    if bare.any():
+        top = np.where(RAIL, BARE_MAX_RAIL_GRADE, BARE_MAX_GRADE)
+        LIM = np.where((TEN < 1.0) & bare_n[SA] & bare_n[SB], np.maximum(LIM, np.minimum(np.abs(gnd[SA] - gnd[SB]) / SL, top)), LIM)
     lim = LIM * SL
     kg = K_GRADE * SW / SL
     wr = data_w.copy()
@@ -425,7 +440,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         step = np.abs(zn - z)
         z = zn
         wt = KT * np.minimum(1.0, TIE_TRUST_M / np.maximum(np.abs(T @ z), 1e-6))
-        wr = data_w * np.minimum(1.0, TRUST_M / np.maximum(np.abs(z - g), 1e-6))
+        wr = data_w * np.minimum(1.0, np.where(bare, BARE_TRUST_M, TRUST_M) / np.maximum(np.abs(z - g), 1e-6))
         if it > 3 and np.percentile(step, 99.99) < 0.03:
             break
     full = np.full(N, np.nan)
