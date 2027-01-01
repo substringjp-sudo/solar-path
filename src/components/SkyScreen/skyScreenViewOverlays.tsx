@@ -258,7 +258,7 @@ export function SkySandboxAlways({ k }: { k: C9 }) {
   const { isDesktop } = useLayoutMode();
   const viewStage = useCelestialStore(s => s.viewStage);
   const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
-  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver, sheetOpen, sandboxSheetOpen, sceneRef, eyeH, setEyeH, userChangedEyeRef } = k;
+  const { isCameraOverlayActive, expertMode, ascended, dockInset, language, shutterMoveDriver, sheetOpen, sandboxSheetOpen, sceneRef, eyeH, dragEyeH } = k;
   return (
     <>
           {/* 샌드박스 상시 오버레이: stage 안에 두어 SkyFrame 설정 시트/배경막 아래에 놓이도록 배치 (높이·줌은 하단 통합 다이얼로 이동) */}
@@ -277,10 +277,7 @@ export function SkySandboxAlways({ k }: { k: C9 }) {
             <AltitudeEdgeRail
               language={language}
               eyeH={eyeH}
-              onChangeEyeH={(nextM) => {
-                userChangedEyeRef.current = true;
-                setEyeH(nextM);
-              }}
+              onChangeEyeH={dragEyeH}
               viewStage={viewStage}
               satAltKm={stageTelemetry.satAltKm}
               globeDistKm={stageTelemetry.globeDistKm}

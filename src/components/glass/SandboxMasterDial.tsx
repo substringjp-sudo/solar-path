@@ -41,12 +41,15 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
   exposure, onExposureChange, zoomX, onZoomChange,
   externalZoomPinching = false, externalZoomPinchNonce = 0, onZoomMinLimit,
   onEnterSpace, onEnterSpaceFromSatellite, onLandToGround, stageTelemetry = DEFAULT_STAGE_TELEMETRY, onSatelliteDial, onGlobeDial,
-  eyeHeightM, onEyeHeightChange, manualIso, onIsoChange, manualShutterS, onShutterChange, expoAdvice,
+  eyeHeightM: eyeHeightProp, onEyeHeightChange, manualIso, onIsoChange, manualShutterS, onShutterChange, expoAdvice,
   shutterDisabled = false, hiddenParams, initialParam = 'time', paramTrailing, autoResetToTimeMs,
   astroDurationSec = 180, onAstroDurationChange, astroSubShutterSec = null, astroAutoSubShutterSec = 10, onAstroSubShutterChange,
   tlDurationMin = 60, onTlDurationChange, tlVideoSec = 10, onTlVideoSecChange,
 }) => {
   const [width, setWidth] = useState(RULER_WIDTH);
+  /** 끄는 동안의 눈 높이(이 다이얼만 다시 그림). 놓으면 null. */
+  const [dragEyeM, setDragEyeM] = useState<number | null>(null);
+  const eyeHeightM = dragEyeM ?? eyeHeightProp;
   const appActive = useAppActive();
   const ink = useGlassInk();
   const accent = ink.accent;
@@ -564,7 +567,8 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             }
             if (now - ds.lastEmitTs >= 32) {
               ds.lastEmitTs = now;
-              st.onEyeHeightChange(val);
+              setDragEyeM(val);
+              st.onEyeHeightChange(val, false);
             }
             return;
           }
@@ -617,6 +621,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
           stopAutoScroll();
           markDragEnd();
           setDialDragging(false);
+          setDragEyeM(null);
           const st = stateRef.current;
           st.bumpInteraction();
           const ds = dragStartRef.current;
@@ -637,13 +642,14 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
             else if (ds.lastEyeVal < EYE_PITCH_LOCK_M - 5) armedHeightLockRef.current = false;
             else if (ds.lastEyeVal > EYE_PITCH_LOCK_M + 1) armedHeightLockRef.current = true;
             setAltitudeLockBorder(false);
-            st.onEyeHeightChange(ds.lastEyeVal);
+            st.onEyeHeightChange(ds.lastEyeVal, true);
           } else { setAltitudeLockBorder(false); handleStageDialRelease(ds, st.stageTelemetry, st); }
         },
         onPanResponderTerminate: () => {
           stopAutoScroll();
           markDragEnd();
           setDialDragging(false);
+          setDragEyeM(null);
           setAltitudeLockBorder(false);
           const st = stateRef.current;
           st.bumpInteraction();
@@ -1228,7 +1234,7 @@ export const SandboxMasterDial: React.FC<SandboxMasterDialProps> = React.memo(({
                     case 'time': onNow?.(); break;
                     case 'ev': onExposureChange(0); break;
                     case 'zoom': onZoomChange(1); break;
-                    case 'height': onEyeHeightChange(1.6); break;
+                    case 'height': onEyeHeightChange(1.6, true); break;
                     case 'iso': onIsoChange(null); break;
                     case 'shutter': onShutterChange(null); break;
                     case 'astroDuration': onAstroDurationChange?.(180); break;

@@ -202,6 +202,8 @@ export interface SkyScene3DHandle {
   targetFromLatLon?: (latitude: number, longitude: number, elevM: number) => (TargetPoint & { eyeElevM: number }) | null;
   setEyeLocation?: (latitude: number, longitude: number) => void;
   clearEyeLocation?: () => void;
+  /** 눈 높이를 React 를 거치지 않고 바로 바꿉니다(눈금 · 다이얼을 끄는 동안). 놓으면 `eyeHeightM` 으로 확정합니다. */
+  setEyeHeight?: (eyeHeightM: number) => void;
   getEyeState?: () => EyeState;
   getBuildingProgress?: () => LoadProgress;
   loadFarBuildings?: (opts?: { onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void }) => Promise<FarBuildingsResult | null>;

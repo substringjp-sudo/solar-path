@@ -11,12 +11,14 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, P_SATELLITE_MAX, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
+import { EYE_PITCH_LOCK_M, HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, P_SATELLITE_ENTRY, P_SATELLITE_MAX, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
+import { tiltedLonDelta } from '../../utils/terrain/regionalReliefMesh';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { L3 } from '../../utils/ui/i18n';
 import { SatelliteBridgeScene } from './SatelliteBridgeScene';
+import { prepareGlobalMask } from './SatelliteBridgeSlotPool';
 import { useSatelliteBridgeGestures, type BridgeGestureView } from './useSatelliteBridgeGestures';
 
 export interface SatelliteBridgeHandle {
@@ -57,8 +59,35 @@ function effectiveFovZoom(fovZoom: number, lonDelta: number, homeLat: number, as
 }
 
 /** 지상 유휴 시점에 위성 브릿지 진입용 DEM·C++ 지형 메시와 Esri 위성 타일을 로컬 캐시에 미리 구워둡니다. */
-export function prefetchSatelliteBridgeTiles(lat: number, lon: number): void {
-  prewarmRegionalBridge(lat, lon);
+export function prefetchSatelliteBridgeTiles(lat: number, lon: number, aspect: number): void {
+  prewarmRegionalBridge(lat, lon, [P_FADE_START, P_SATELLITE_ENTRY].map((p) => tiltedLonDelta(lonDeltaForProgress(p, lat, aspect), HANDOFF_TILT_DEG)));
+  prepareGlobalMask();
+}
+
+/** 눈높이가 여기를 넘으면 위성으로 오를 낌새로 보고 자료를 미리 받기 시작한다(m). */
+const ASCENT_HINT_M = 100;
+const ASCENT_SETTLE_MS = 250;
+/** 다시 내려온 뒤 준비해 둔 화면을 내리기까지 */
+const ASCENT_RELEASE_MS = 4000;
+/**
+ * 위성 화면 준비 시점. 지상에 가만히 있을 때 미리 띄우면 카메라를 돌리다 끊기므로(2026-12-11 에 뺌) 오를 낌새가 있을 때만 준비한다:
+ * 100 m 를 넘어 멈추면 자료를 받고, 반드시 한 번 멈추는 300 m(시선 고정 시작)에 머물면 화면(GL)을 숨긴 채 만들어 둔다.
+ */
+function useAscentReadiness() {
+  const [ascentNear, setAscentNear] = useState(false);
+  const [bridgeReady, setBridgeReady] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const noteEyeHeight = useCallback((m: number | undefined) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    const h = m ?? 0, near = h >= ASCENT_HINT_M, lock = h >= EYE_PITCH_LOCK_M - 0.5;
+    timerRef.current = setTimeout(() => {
+      if (near) setAscentNear(true);
+      if (lock) { setBridgeReady(true); return; }
+      timerRef.current = setTimeout(() => { setBridgeReady(false); if (!near) setAscentNear(false); }, ASCENT_RELEASE_MS);
+    }, ASCENT_SETTLE_MS);
+  }, []);
+  return { ascentNear, bridgeReady, noteEyeHeight };
 }
 
 /** 위성 브릿지·지구본 배타 전환 상태(온기 타이머·준비 콜백·Opacity Animated)를 묶어 관리합니다. */
@@ -68,6 +97,7 @@ export function useSatelliteBridgeState(
   zoomProgressRef: React.MutableRefObject<number>,
   mapOpacityAnim: Animated.Value,
 ) {
+  const readiness = useAscentReadiness();
   const [bridgeWarm, setBridgeWarm] = useState(false);
   useEffect(() => {
     if (ascended) { setBridgeWarm(true); return; }
@@ -94,17 +124,17 @@ export function useSatelliteBridgeState(
       mapOpacityAnim.setValue(0);
     }
   }, [mapOpacityAnim, zoomProgressRef]);
-  return { bridgeWarm, overlayWarm, setOverlayWarm, satelliteBridgeRef, bridgeOpacityAnim, globeReadyRef, globeReady, onGlobeReadyChange };
+  return { ...readiness, bridgeWarm, overlayWarm, setOverlayWarm, satelliteBridgeRef, bridgeOpacityAnim, globeReadyRef, globeReady, onGlobeReadyChange };
 }
 
-/** 위치 정착 2.5초 후 무료 위성 브릿지 타일을 유휴 시점에 미리 캐시합니다. */
-export function useSatelliteBridgePrefetch(isActive: boolean, lat: number, lon: number): void {
+/** 오를 낌새가 있으면 위성 브릿지가 처음 보여 줄 자료를 미리 받습니다. */
+export function useSatelliteBridgePrefetch(isActive: boolean, lat: number, lon: number, aspect: number): void {
   const keyRef = useRef('');
   useEffect(() => {
     if (!isActive) return;
     const key = `${Math.round(lat * 20) / 20},${Math.round(lon * 20) / 20}`;
     if (keyRef.current === key) return;
-    const t = setTimeout(() => { keyRef.current = key; prefetchSatelliteBridgeTiles(lat, lon); }, 2500);
+    const t = setTimeout(() => { keyRef.current = key; prefetchSatelliteBridgeTiles(lat, lon, aspect); }, 50);
     return () => clearTimeout(t);
   }, [isActive, lat, lon]);
 }
@@ -355,6 +385,7 @@ export const SatelliteBridge = React.memo(React.forwardRef<SatelliteBridgeHandle
     sceneRef.current?.dispose();
     const sc = new SatelliteBridgeScene(gl, { ...viewRef.current, width: sizeRef.current.w, height: sizeRef.current.h, fovZoom: fovZoomRef.current, exagScale: exagScaleRef.current });
     sc.setEnvironment(sunAltitude, sunAzimuth, selectedDateMs ?? Date.now());
+    if (!interactiveRef.current) sc.setQualityCap(0.6); // 지상 3D 와 겹치는 동안 GPU 부하를 낮춤(넘어가면 setView 가 1 로)
     sceneRef.current = sc;
     syncMarkers();
     setTimeout(() => { emitTelemetry(true); syncMarkers(); }, 500);

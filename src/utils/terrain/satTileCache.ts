@@ -12,6 +12,7 @@ import {
   buildRegionalBlockSpecAtZoom,
   isRegionalMeshCached,
   loadRegionalTerrainMesh,
+  regionalZoomForLonDelta,
   type RegionalBlockSpec,
 } from './regionalReliefMesh';
 
@@ -259,17 +260,19 @@ export function prefetchZoomNeighborBlocks(block: RegionalBlockSpec, centerLat: 
     const cacheKey = `${spec.key}_${REGIONAL_GRID_W}x${REGIONAL_GRID_H}_1.0`;
     if (isRegionalMeshCached(cacheKey) || prewarmMeshInFlight.has(cacheKey)) continue;
     prewarmMeshInFlight.add(cacheKey);
-    void loadRegionalTerrainMesh(spec, { vertExag: 1.0 })
+    void loadRegionalTerrainMesh(spec, { vertExag: 1.0, prio: 'lo' })
       .catch(() => {})
       .finally(() => { prewarmMeshInFlight.delete(cacheKey); });
   }
 }
 
-/** 지상 유휴 시점에 위성 브릿지 진입용 주요 줌(z=9, z=10, 기반 z=8)의 DEM·C++ 메시 및 위성 타일을 미리 구워둡니다. */
-export function prewarmRegionalBridge(lat: number, lon: number): void {
+/** 위성으로 오르기 직전, 오르는 동안 실제로 보게 될 확대 폭(`lonDeltas`)의 블록과 그 아래 기반 블록(줌 −2)을 미리 받아 둡니다. */
+export function prewarmRegionalBridge(lat: number, lon: number, lonDeltas: number[]): void {
   const clampedLat = Math.max(-82, Math.min(82, lat));
   const tiles: Array<{ z: number; tx: number; ty: number }> = [];
-  for (const z of [9, 10]) {
+  const fine = [...new Set(lonDeltas.map((d) => regionalZoomForLonDelta(d)))];
+  const zooms = [...new Set([...fine, ...fine.map((z) => Math.max(6, z - 2))])];
+  for (const z of fine) {
     const spec = buildRegionalBlockSpecAtZoom(clampedLat, lon, z);
     const n = Math.pow(2, z);
     for (let dy = 1; dy <= REGIONAL_BLOCK_SIDE - 2; dy++) {
@@ -282,12 +285,12 @@ export function prewarmRegionalBridge(lat: number, lon: number): void {
   prefetchSatTilesToDisk(tiles, 4);
 
   void (async () => {
-    for (const z of [9, 10, 8]) {
+    for (const z of zooms) {
       const spec = buildRegionalBlockSpecAtZoom(clampedLat, lon, z);
       const cacheKey = `${spec.key}_${REGIONAL_GRID_W}x${REGIONAL_GRID_H}_1.0`;
       if (isRegionalMeshCached(cacheKey) || prewarmMeshInFlight.has(cacheKey)) continue;
       prewarmMeshInFlight.add(cacheKey);
-      try { await loadRegionalTerrainMesh(spec, { vertExag: 1.0 }); }
+      try { await loadRegionalTerrainMesh(spec, { vertExag: 1.0, prio: 'lo' }); }
       catch { /* ignore */ }
       finally { prewarmMeshInFlight.delete(cacheKey); }
     }

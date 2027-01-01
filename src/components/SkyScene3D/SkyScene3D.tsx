@@ -93,7 +93,7 @@ export const SkyScene3D = forwardRef<SkyScene3DHandle, SkyScene3DProps>((
 
   // 선택·프리뷰 테두리 투영용 실시간 카메라·눈 해발(m MSL) 및 실제 GL 뷰포트 크기
   // (주의: groundYRef 는 해수평선 부각 씬 Y 오프셋이므로 지반 해발에 절대 쓰면 안 됩니다)
-  const outlineAltM = Math.max(0.5, eyeHeightM ?? altitudeMState ?? 1.6);
+  const outlineAltM = Math.max(0.5, c6.eyeHeightRef.current ?? eyeHeightM ?? altitudeMState ?? 1.6);
   const outlineActiveTarget = pickedTarget ?? previewTarget;
   const outlineGroundMsl = (() => {
     const tu = c6.terrainFieldRef.current?.material?.uniforms;

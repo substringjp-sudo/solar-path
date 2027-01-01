@@ -1,29 +1,32 @@
 /**
- * satelliteBlockLoad.ts — 위성 브릿지 블록의 고도 메시를 점진적으로 불러온다(2026-12-13).
+ * satelliteBlockLoad.ts — 위성 브릿지 블록의 고도 메시를 점진적으로 불러온다(2026-12-13 · 2027-01-01).
  *
- * 고도(DEM) 49장 중 한 장이 늦으면 블록 전체가 기다리던 것을 줄인다: 전체 메시를 PROVISIONAL_WAIT_MS 안에 못 받으면,
- * 이미 디코드 캐시에 있는 타일(≥ MIN_CACHED_FRAC)로 임시 메시를 먼저 만들어 보이고, 전체가 도착하면 `onFull` 로 제자리 교체한다.
- * 빠진 칸은 바깥 고리라 가장자리 페이드(edgeFade)에 가려진다.
+ * 타일은 가운데부터 받는다. PROVISIONAL_WAIT_MS 안에 49장이 다 오면 그대로 쓰고, 늦으면 가운데 5×5 가 모이는 대로 임시 메시를 먼저 보인다.
+ * 아직 안 온 바깥 칸은 이미 있는 더 넓은 타일을 늘려 채우므로 절벽이 생기지 않는다. 전체가 오면 `onFull` 로 제자리 교체한다.
  */
 import {
-  REGIONAL_BLOCK_SIDE, assembleCachedDemRgba, loadRegionalTerrainMesh,
+  loadProvisionalTerrainMesh, loadRegionalTerrainMesh, waitBlockCenterDem,
   type RegionalBlockSpec, type RegionalTerrainMeshData,
 } from '../../utils/terrain/regionalReliefMesh';
 
 const PROVISIONAL_WAIT_MS = 1200;
-const MIN_CACHED_FRAC = 0.6;
 
 export async function loadMeshProgressive(
   block: RegionalBlockSpec,
   vertExag: number,
   onFull: (mesh: RegionalTerrainMeshData) => void,
+  isWanted?: () => boolean,
 ): Promise<RegionalTerrainMeshData> {
-  const full = loadRegionalTerrainMesh(block, { vertExag });
-  const first = await Promise.race([full, new Promise<null>((r) => setTimeout(() => r(null), PROVISIONAL_WAIT_MS))]);
+  const full = loadRegionalTerrainMesh(block, { vertExag, isWanted });
+  const late = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), PROVISIONAL_WAIT_MS));
+  const first = await Promise.race([full, late(null)]);
   if (first) return first;
-  const cached = assembleCachedDemRgba(block);
-  if (!cached || cached.hitCount < REGIONAL_BLOCK_SIDE * REGIONAL_BLOCK_SIDE * MIN_CACHED_FRAC) return full;
-  const quick = await loadRegionalTerrainMesh(block, { vertExag, demRgbaOverride: { w: cached.w, h: cached.h, rgba: cached.rgba } });
+  if (isWanted && !isWanted()) return full;
+  const center = await Promise.race([full, waitBlockCenterDem(block)]);
+  if (typeof center !== 'boolean') return center;
+  if (!center || (isWanted && !isWanted())) return full;
+  const quick = await loadProvisionalTerrainMesh(block, vertExag);
+  if (!quick) return full;
   void full.then(onFull).catch(() => {});
   return quick;
 }

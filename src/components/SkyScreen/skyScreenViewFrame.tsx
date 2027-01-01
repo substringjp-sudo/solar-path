@@ -22,7 +22,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
   const { isDesktop } = useLayoutMode();
   const viewStage = useCelestialStore(s => s.viewStage);
   const stageTelemetry = useCelestialStore(s => s.stageTelemetry);
-  const { isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, triggerMinZoomFlash, eyeH, userChangedEyeRef, setEyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
+  const { dragEyeH, isCameraOverlayActive, language, tz, currentTime, handleBarSlidingStart, handleBarPick, handleBarSlidingComplete, isTimeMachineEnabled, homeCoords, latitude, longitude, expertMode, goNow, events, sunsetText, scoreGraph, onOpenData, setExpertMode, onCameraPress, frameGetView, sceneRef, sheetOpen, spaceMode, cloudCaption, learnAt, isSunriseSide, sheetContent, frameSandbox, collapseNonce, setDockInset, readScene, shootScene, setSceneSheetOpen, aimHere, onOpenDatePicker, setSheetOpen, setSandboxSheetOpen, interpolatedWeather, sandboxExposure, setSandboxExposure, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, triggerMinZoomFlash, eyeH, sandboxIso, setSandboxIso, sandboxShutterS, setSandboxShutterS, sandboxExpoAdvice, sandboxShootMode } = k;
   const hiddenDialParams = hiddenParamsForStage(viewStage, expertMode);
 
   if (isDesktop) {
@@ -130,7 +130,7 @@ export function SkyFrameLayer({ k }: { k: C9 }) {
               onSatelliteDial={(patch) => sceneRef.current?.setSatelliteDial?.(patch)}
               onGlobeDial={(patch) => sceneRef.current?.setGlobeDial?.(patch)}
               eyeHeightM={eyeH}
-              onEyeHeightChange={(h) => { userChangedEyeRef.current = true; setEyeH(h); }}
+              onEyeHeightChange={dragEyeH}
               manualIso={sandboxIso}
               onIsoChange={setSandboxIso}
               manualShutterS={sandboxShutterS}

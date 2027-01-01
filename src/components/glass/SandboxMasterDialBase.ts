@@ -70,7 +70,8 @@ export interface SandboxMasterDialProps {
   onSatelliteDial?: (patch: SatDialPatch) => void;
   onGlobeDial?: (patch: GlobeDialPatch) => void;
   eyeHeightM: number;
-  onEyeHeightChange: (m: number) => void;
+  /** final=false 는 끄는 중(3D 만 바로 반영) */
+  onEyeHeightChange: (m: number, final: boolean) => void;
   manualIso: number | null;
   onIsoChange: (iso: number | null) => void;
   manualShutterS: number | null;

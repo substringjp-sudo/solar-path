@@ -38,6 +38,12 @@ export class NetGate {
     if (q && i >= 0) { this.lo.splice(i, 1); this.hi.push(q); }
   }
 
+  /** 대기 중인 '지금' 요청을 모두 미리 받기로 낮춘다(보려던 곳이 바뀜). 다시 필요한 것은 run('hi') · bump 가 앞으로 당긴다. */
+  demoteHigh(): void {
+    this.lo = this.hi.concat(this.lo);
+    this.hi = [];
+  }
+
   /** 대기 중인 미리 받기를 모두 버린다(시점이 크게 바뀐 뒤 낡은 요청 정리). */
   dropLow(): void {
     for (const e of this.lo) { this.queued.delete(e.key); e.reject(new Error('dropped')); }
