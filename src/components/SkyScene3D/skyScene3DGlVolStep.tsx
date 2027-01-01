@@ -425,7 +425,7 @@ export function glStage3(k: GK3) {
           const qSunStep = Platform.OS === 'web' ? (isSlidingNow ? 4 : 20) : (isSlidingNow ? (1 / 1.5) : (isInteractingNow ? 4 : 20));
           const lightDirKey = lightDirKeyOf(sunAltRef.current, sunAzRef.current, qSunStep, terrainFieldRef.current, buildingFieldRef.current);
           const terrainPassKey = terrainPassKeyOf({ viewKey, lightDirKey, terrain: terrainFieldRef.current, building: buildingFieldRef.current, urbanSerial: urbanSerialRef.current, demSerial: demSerialRef.current });
-          composerNow.setTerrainScale?.(1.0);
+          composerNow.setTerrainScale?.(Platform.OS !== 'web' && eyeMovingRef.current ? 0.65 : 1.0);
           composerNow.setTerrainLit(true);
           const tTer0 = performance.now();
           terrainMrtRendered = composerNow.prepareTerrainDistance(renderer as unknown as THREE.WebGLRenderer, scene, camera, terrainPassKey);
@@ -449,7 +449,7 @@ export function glStage3(k: GK3) {
           if (accumWant !== volAccumOnRef.current) { volAccumOnRef.current = accumWant; vol.setCloudAccumActive?.(accumWant); }
           vol.setGroundGrain?.(isLowSpec ? -1 : (skySettingsRef.current.volumetricGroundGrain ?? (Platform.OS === 'web' ? 0 : 1)));
           vol.setExposureMode?.(skySettingsRef.current.sandboxManualExposure && !skySettingsRef.current.sandboxAutoMeter && zoomProgressRef.current <= P_FOV_END ? 'table' : (skySettingsRef.current.volumetricExposureMode ?? 'metered'), skySettingsRef.current.sandboxExposureEv ?? 0);
-          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 6); }
+          if (syncVolMotionAndAscent(vol, volMotionState, { az: effectiveAz, el: effectiveElev, fov: camera.fov, dtSec, isAscending: !rv && zoomProgressRef.current > P_FOV_END, isEyeMoving: eyeMovingRef.current, isLowSpec, userMaxRes: effRes, isInteracting: isInteractingNow || isSlidingNow, isSettled: !volPendingRef.current, autoRes: volSet.volumetricAutoRes ?? true, cloudCover: Math.max(vol.airShade(), (lastVolSceneRef.current?.total ?? 0) / 100), gov, surfaceScale: volSurfaceScale })) { invalidateTimewarp(timewarpState); volSettleRef.current = Math.max(volSettleRef.current, 6); }
           const rInfo = rendererRef.current?.info as { programs?: { id: number }[]; memory?: { textures: number } } | undefined;
           const maxProgId = () => (rInfo?.programs ?? []).reduce((m, p) => Math.max(m, p.id ?? 0), 0);
           const progs0 = maxProgId(), texs0 = rInfo?.memory?.textures ?? 0;
