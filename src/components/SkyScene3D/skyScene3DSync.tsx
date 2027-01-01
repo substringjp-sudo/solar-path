@@ -41,7 +41,7 @@ import type { C2 } from './skyScene3DHandle';
 import { useSatelliteCloud } from './useSatelliteCloud';
 
 export function useSky3D2(c: C2) {
-  const { registerPrimary, ref, sceneWidthRef, SCENE_WIDTH, requestRender, skySettingsRef, skySettings, sceneDirtyRef, lastAppliedTuningRef, sunAltRef, sunAltitude, sunAzRef, sunAzimuth, predictionRef, prediction, simRef, sim, weatherRef, interpolatedWeather, locationRef, location, prevLocCoordsRef, eyeRef, eyeMovingRef, volSceneOriginRef, volHasSceneRef, volBakeDebounceTimerRef, volPendingRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volKeyRef, volViewRef, lastVolContMinRef, lastVolDateSyncRef, prewarmCancelRef, applyEye, lightMapRef, cityLightKeyRef, nightLightsRef, cachedLightEstRef, cachedCityFieldRef, lastCityLightValRef, lastVolCityLightRef, metarRef, metarsRef, layersRef, layers, timelineRef, timeline, lastCloudSceneMsRef, lastCloudSunAltRef, trackingTargetRef, trackingTarget, onSelectTrackingTargetRef, onSelectTrackingTarget, currentTime, lastSyncedPropTimeMsRef, targetTimeMsRef, lastTargetSyncPerfRef, scrubSettleTimerRef, isSlidingRef, cameraAzimuthProp, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, bottomInset, setCameraAzimuth, setCameraElevation, setCameraFov, pickAtRef, doPickRef, cameraRef, demPatchRef, rendererRef, onPickTargetRef, onContextMenuPickRef, layoutSizeRef, demMaskPatchRef, eyeHeightRef, eyeCoords, mergedBuildingRef, eyeHeightM, reaimPickedTarget, lastViewMoveMsRef, telephotoX, teleRef, zoomProgressRef, fovRef, exposureScale, exposureScaleRef, shutterS, shutterSRef, toyboxMode, toyboxModeRef, cameraAzRef, cameraElevRef, applyZoomProgress, viewSizeRef, homeRef, divingLocationRef, setDivingLocation, startDivingLandingRef, divingAnimFrameRef, settleFrameRef, mapGlobeRef, savedGroundElevRef, isActive, isActiveRef, overlayLive, overlayPrewarm, overlayWarm, zoomProgressState, prewarmMinuteRef, markAdjustingRef, cancelSettleRef, pinchSamplesRef, tapStartMsRef, longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchTeleRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, onChangeEyeHeightRef, applyZoomProgressRef, setPendingPick, lastSentAzElevRef, pickEnabledRef } = c;
+  const { applyEyeHeightRef, noteEyeHeight, registerPrimary, ref, sceneWidthRef, SCENE_WIDTH, requestRender, skySettingsRef, skySettings, sceneDirtyRef, lastAppliedTuningRef, sunAltRef, sunAltitude, sunAzRef, sunAzimuth, predictionRef, prediction, simRef, sim, weatherRef, interpolatedWeather, locationRef, location, prevLocCoordsRef, eyeRef, eyeMovingRef, volSceneOriginRef, volHasSceneRef, volBakeDebounceTimerRef, volPendingRef, clearVolBakeDebounce, volBuildSeqRef, volRef, volKeyRef, volViewRef, lastVolContMinRef, lastVolDateSyncRef, prewarmCancelRef, applyEye, lightMapRef, cityLightKeyRef, nightLightsRef, cachedLightEstRef, cachedCityFieldRef, lastCityLightValRef, lastVolCityLightRef, metarRef, metarsRef, layersRef, layers, timelineRef, timeline, lastCloudSceneMsRef, lastCloudSunAltRef, trackingTargetRef, trackingTarget, onSelectTrackingTargetRef, onSelectTrackingTarget, currentTime, lastSyncedPropTimeMsRef, targetTimeMsRef, lastTargetSyncPerfRef, scrubSettleTimerRef, isSlidingRef, cameraAzimuthProp, cameraElevationProp, fovProp, disableGestures, hideHudOverlay, bottomInset, setCameraAzimuth, setCameraElevation, setCameraFov, pickAtRef, doPickRef, cameraRef, demPatchRef, rendererRef, onPickTargetRef, onContextMenuPickRef, layoutSizeRef, demMaskPatchRef, eyeHeightRef, eyeCoords, mergedBuildingRef, eyeHeightM, reaimPickedTarget, lastViewMoveMsRef, telephotoX, teleRef, zoomProgressRef, fovRef, exposureScale, exposureScaleRef, shutterS, shutterSRef, toyboxMode, toyboxModeRef, cameraAzRef, cameraElevRef, applyZoomProgress, viewSizeRef, homeRef, divingLocationRef, setDivingLocation, startDivingLandingRef, divingAnimFrameRef, settleFrameRef, mapGlobeRef, savedGroundElevRef, isActive, isActiveRef, overlayLive, overlayPrewarm, overlayWarm, zoomProgressState, prewarmMinuteRef, markAdjustingRef, cancelSettleRef, pinchSamplesRef, tapStartMsRef, longPressTimerRef, touchStartLocRef, lastTouchRef, pinchDistRef, pinchTeleRef, onChangeTelephotoRef, onPinchZoomStateRef, onZoomMinLimitRef, onChangeEyeHeightRef, applyZoomProgressRef, setPendingPick, lastSentAzElevRef, pickEnabledRef } = c;
   useEffect(() => {
     if (!registerPrimary) return;
     const h = (ref as React.MutableRefObject<SkyScene3DHandle | null> | null)?.current ?? null;
@@ -298,8 +298,9 @@ export function useSky3D2(c: C2) {
     cb(pickAtRef.current(x, y));
   };
   // 눈 높이 — 바뀌면 다시 그립니다(렌더 루프가 읽음). 고도 상승에 따른 하층 에어로졸/대기 감쇠 변화도 다시 반영합니다.
-  useEffect(() => {
-    const h = eyeHeightM !== undefined && Number.isFinite(eyeHeightM) ? Math.max(0.5, Math.min(2000, eyeHeightM)) : undefined;
+  // 끄는 동안에는 핸들(`setEyeHeight`)이 같은 함수를 바로 불러 화면 전체를 다시 그리지 않습니다.
+  applyEyeHeightRef.current = (next) => {
+    const h = next !== undefined && Number.isFinite(next) ? Math.max(0.5, Math.min(2000, next)) : undefined;
     if (eyeHeightRef.current === h) return;
     markCameraEvent('eyeHeight');
     eyeHeightRef.current = h;
@@ -307,8 +308,10 @@ export function useSky3D2(c: C2) {
     sceneDirtyRef.current = true;
     reaimPickedTarget();
     lastViewMoveMsRef.current = Date.now();
+    noteEyeHeight(h);
     requestRender(6);
-  }, [eyeHeightM, requestRender]);
+  };
+  useEffect(() => { applyEyeHeightRef.current(eyeHeightM); }, [eyeHeightM, requestRender]);
   // 망원/초광각 배율 — 지상에서만. 바뀌면 지상 시야각을 다시 셉니다(손가락 줌의 기본 시야각 ÷ 배율).
   useEffect(() => {
     const t = Math.max(TELE_MIN, Math.min(TELE_MAX, Number.isFinite(telephotoX) ? telephotoX : 1));

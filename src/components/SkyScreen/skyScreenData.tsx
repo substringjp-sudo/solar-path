@@ -50,8 +50,24 @@ export function useSkyHead(c: C0) {
     setMinZoomFlashNonce(n => n + 1);
   }, []);
   // 샌드박스 눈 높이(m)와 이동 모드(걷기 · 자전거 · 차 · 비행). 전문가 모드가 꺼지면 씬에는 눈 높이를 넘기지 않아 원래(1.6 m)로 돌아갑니다.
-  const [eyeH, setEyeH] = useState(1.6);
+  const [eyeH, setEyeHState] = useState(1.6);
   const userChangedEyeRef = useRef(false);
+  const eyeCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (eyeCommitTimerRef.current) clearTimeout(eyeCommitTimerRef.current); }, []);
+  const setEyeH = useCallback((m: number) => {
+    if (eyeCommitTimerRef.current) { clearTimeout(eyeCommitTimerRef.current); eyeCommitTimerRef.current = null; }
+    sceneRef.current?.setEyeHeight?.(m);
+    setEyeHState(m);
+  }, []);
+  /** 눈금 · 다이얼이 부르는 눈 높이. 끄는 동안(final=false)은 3D 장면에만 바로 넣고, 놓거나 잠깐 멈추면 화면 상태로 확정합니다(끌 때마다 화면 전체를 다시 그리지 않게). */
+  const dragEyeH = useCallback((m: number, final: boolean) => {
+    userChangedEyeRef.current = true;
+    const live = sceneRef.current?.setEyeHeight;
+    if (final || !live) { setEyeH(m); return; }
+    live(m);
+    if (eyeCommitTimerRef.current) clearTimeout(eyeCommitTimerRef.current);
+    eyeCommitTimerRef.current = setTimeout(() => setEyeH(m), 250);
+  }, [setEyeH]);
   const baroPressureHpa = useBarometerPressure();
   const [moveMode, setMoveMode] = useState<MoveMode>('bike');
   const homeCoords = useCelestialStore(s => s.homeCoords);
@@ -198,7 +214,7 @@ export function useSkyHead(c: C0) {
   }, [isCacheHydrated, latitude, longitude, terrainCacheList, addTerrainCache]);
 
 
-  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, handlePinchZoomState, minZoomFlashNonce, triggerMinZoomFlash, eyeH, setEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, webContextMenu, setWebContextMenu, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
+  return { sceneRef, styles, expertMode, setExpertMode, teleX, setTeleX, pinchZoomActive, pinchZoomNonce, handlePinchZoomState, minZoomFlashNonce, triggerMinZoomFlash, eyeH, setEyeH, dragEyeH, userChangedEyeRef, baroPressureHpa, moveMode, setMoveMode, homeCoords, picked, setPicked, pickedDetailOpen, setPickedDetailOpen, webContextMenu, setWebContextMenu, goodOnly, setNotifPref, toggleGoodOnly, location, weatherCacheList, terrainCacheList, addTerrainCache, addWeatherCache, language, timezoneOffsetHours, isCacheHydrated, isLayerModalVisible, setLayerModalVisible, trackingTarget, setTrackingTarget, layers, setSkyLayers, skySettings, setSkySettings, latitude, longitude, pickedRef, currentDateStr, initialTerrain, terrainData, setTerrainData, lastFetchedCoordRef };
 }
 export type C1 = C0 & ReturnType<typeof useSkyHead>;
 

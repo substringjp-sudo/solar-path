@@ -819,21 +819,21 @@ export function useSky3D4(c: C4) {
 export type C5 = C4 & ReturnType<typeof useSky3D4>;
 
 export function useSky3D5(c: C5) {
-  const { isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, divingLocationRef, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, cameraAzRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
+  const { ascentNear, bridgeReady, isActive, fullScreen, width, SCENE_WIDTH, height, SCENE_HEIGHT, location, applyZoomProgress, viewSizeRef, divingLocation, divingLocationRef, homeRef, zoomProgressState, ascended, bridgeWarm, globeReady, overlayLive, overlayPrewarm, overlayMode, onSpaceModeChange, overlayMinute, mapCenterRef, obliqueAnchorRef, zoomProgressRef, cameraAzRef, globeMorphRef, pinchDistRef, divingAnimFrameRef, lastViewMoveMsRef, setPendingPick, pendingPick, startDivingLanding, cancelSettle, settleZoom } = c;
   const sceneW = fullScreen ? width : SCENE_WIDTH;
   const sceneH = fullScreen ? height : SCENE_HEIGHT;
 
   const curLat = location?.coords?.latitude ?? 37.5;
   const curLon = location?.coords?.longitude ?? 127.0;
 
-  useSatelliteBridgePrefetch(isActive && ascended, curLat, curLon);
+  useSatelliteBridgePrefetch(isActive && ascentNear && !ascended, curLat, curLon, sceneW / Math.max(1, sceneH));
   viewSizeRef.current = { w: sceneW, h: sceneH };
   if (!divingLocation) homeRef.current = { latitude: curLat, longitude: curLon };
   const currentLonDelta = lonDeltaForProgress(zoomProgressState, homeRef.current.latitude, sceneW / sceneH);
   const mapShown = overlayLive || zoomProgressState >= P_MAP_MOUNT;
   const mapMounted = mapShown || overlayPrewarm;
   const globeVisible = mapMounted && zoomProgressState >= P_GLOBE_FADE_START;
-  const bridgeMounted = isActive && (ascended || bridgeWarm) && (zoomProgressState < P_GLOBE_FADE_END + 0.06 || !globeReady);
+  const bridgeMounted = isActive && (ascended || bridgeWarm || bridgeReady) && (zoomProgressState < P_GLOBE_FADE_END + 0.06 || !globeReady);
   const isGlobeMode = overlayMode === 'globe';
   useEffect(() => { onSpaceModeChange?.(isGlobeMode); }, [isGlobeMode, onSpaceModeChange]);
   useEffect(() => { syncStageToStore(zoomProgressState, isGlobeMode, homeRef.current.latitude, sceneW / Math.max(1, sceneH), mapCenterRef.current); }, [zoomProgressState, isGlobeMode, sceneW, sceneH]);

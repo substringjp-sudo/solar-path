@@ -3,20 +3,20 @@
  * C++ 멀티스레드 메시 굽기(`nativeBuildRegionalTerrainMeshAsync`) + JS 폴백 모듈.
  *
  * - 3×3 Web Mercator 블록(z=7 광역 ~850km / z=8 중역 ~425km)의 AWS Terrarium DEM 타일을
- *   영구 디스크 캐시(`getDemTileUri`)로 가져와 `nativeDecodePngRgbaAsync`로 고속 디코드합니다.
+ *   영구 디스크 캐시(`getDemTileUri`)로 가져와 `decodePngRgbaAsync`로 디코드합니다.
  * - C++ 커널이 96×96 정점의 과장 고도 + 지구 곡률 낙차 + 중심차분 법선을 <1ms에 생성합니다.
  */
 import { NetGate } from '../netGate';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   nativeBuildRegionalTerrainMeshAsync,
-  nativeDecodePngRgbaAsync,
   nativeGunzipAsync,
   nativeGzipAsync,
   type NativeRegionalTerrainOut,
 } from '../../../modules/native-bake';
 import { gzipSync, gunzipSync } from 'fflate';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { decodePngRgbaAsync } from '../image/decodePngRgba';
 import { getDemTileUri } from './demTileCache';
 import { D2R } from '../math';
 import { latLonToMercatorTile } from './satelliteBridgeTiles';
@@ -95,6 +95,11 @@ export function regionalZoomForLonDelta(lonDeltaDeg: number, curZoom?: number): 
     }
   }
   return z;
+}
+
+/** 기울여 보면 가까운 땅이 더 크게 보이므로 그만큼 좁은 폭으로 쳐서 블록 줌을 고른다(장면과 미리 받기가 같이 씀). */
+export function tiltedLonDelta(lonDelta: number, tiltDeg: number): number {
+  return lonDelta * Math.sqrt(Math.max(0.3, Math.cos((tiltDeg * Math.PI) / 180)));
 }
 
 /** 현재 중심 위경도와 가로 경도 폭(°)에 알맞은 7×7 광역 지형 블록 사양을 계산합니다. */
@@ -242,6 +247,22 @@ function putDemTileCache(key: string, img: DecodedDemTile): void {
 }
 
 const demGate = new NetGate(6);
+/** 보려던 블록이 바뀌었을 때: 줄 서 있던 옛 블록의 고도 요청을 뒤로 물린다(새 블록이 부르는 타일은 다시 앞으로 온다). */
+export function demoteQueuedDemTiles(): void { demGate.demoteHigh(); }
+
+/** 블록 타일 49장을 가운데부터의 순서로 — 화면 한가운데 땅이 먼저 도착하게. */
+export function blockTileJobs(block: RegionalBlockSpec): Array<{ dx: number; dy: number; tx: number; ty: number; ring: number }> {
+  const n = Math.pow(2, block.zoom), mid = (REGIONAL_BLOCK_SIDE - 1) / 2;
+  const jobs: Array<{ dx: number; dy: number; tx: number; ty: number; ring: number }> = [];
+  for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
+    const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
+    for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
+      const tx = ((block.originTileX + dx) % n + n) % n;
+      jobs.push({ dx, dy, tx, ty, ring: Math.max(Math.abs(dx - mid), Math.abs(dy - mid)) });
+    }
+  }
+  return jobs.sort((a, b) => a.ring - b.ring);
+}
 async function fetchOneDecodedDemTile(z: number, tx: number, ty: number, prio: 'hi' | 'lo' = 'hi'): Promise<DecodedDemTile | null> {
   const key = demTileKey(z, tx, ty);
   const cached = decodedDemTileCache.get(key);
@@ -258,7 +279,7 @@ async function fetchOneDecodedDemTile(z: number, tx: number, ty: number, prio: '
     try {
       const bytes = await demGate.run(key, prio, async () => readUriBytes(await getDemTileUri(z, tx, ty)));
       if (!bytes) return null;
-      const img = await nativeDecodePngRgbaAsync(bytes);
+      const img = await decodePngRgbaAsync(bytes);
       if (!img || img.w <= 0 || img.h <= 0) return null;
       const withHi: DecodedDemTile = { ...img, hi: packHiTile(img) };
       putDemTileCache(key, withHi);
@@ -302,7 +323,7 @@ function packHiTile(img: { w: number; h: number; rgba: Uint8Array }): Uint8Array
 }
 
 /** 디코드 캐시에 있는 타일들로 블록 전체 고해상 고도(896²) 를 조립(없는 타일은 0 m). 타일마다 행 복사뿐이라 빠르다. */
-export function assembleHiHeight(block: RegionalBlockSpec, into?: Uint8Array): { w: number; h: number; rgba: Uint8Array; hitCount: number } {
+export function assembleHiHeight(block: RegionalBlockSpec, into?: Uint8Array, fill?: Map<string, DecodedDemTile>): { w: number; h: number; rgba: Uint8Array; hitCount: number } {
   const n = Math.pow(2, block.zoom);
   const side = HI_HEIGHT_PX;
   const rgba = into && into.length === side * side * 4 ? into : new Uint8Array(side * side * 4);
@@ -313,7 +334,8 @@ export function assembleHiHeight(block: RegionalBlockSpec, into?: Uint8Array): {
     const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
     for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
       const tx = ((block.originTileX + dx) % n + n) % n;
-      const tile = decodedDemTileCache.get(demTileKey(block.zoom, tx, ty));
+      const key = demTileKey(block.zoom, tx, ty);
+      const tile = decodedDemTileCache.get(key) ?? fill?.get(key);
       if (!tile?.hi) continue;
       hitCount++;
       for (let y = 0; y < HI_TILE_PX; y++) {
@@ -369,6 +391,63 @@ export function assembleCachedDemRgba(
   return stitched.hitCount > 0 ? stitched : null;
 }
 
+/** 아직 안 온 타일을 이미 있는 더 넓은(줌 −1 · −2 …) 타일에서 늘려 만든다(128² 쌍선형). 없으면 null. */
+function upsampleFromParent(z: number, tx: number, ty: number): DecodedDemTile | null {
+  for (let up = 1; up <= 3; up++) {
+    const f = 1 << up;
+    const p = decodedDemTileCache.get(demTileKey(z - up, Math.floor(tx / f), Math.floor(ty / f)));
+    if (!p?.hi) continue;
+    const S = HI_TILE_PX, src = p.hi, step = 1 / f;
+    const u0 = ((tx % f) * S) / f, v0 = ((ty % f) * S) / f;
+    const W = S * 2, hi = new Uint8Array(S * S * 4), rgba = new Uint8Array(W * W * 4); // rgba 는 받은 타일과 같은 256² (한 값을 2×2 로)
+    for (let y = 0; y < S; y++) {
+      const fy = Math.max(0, Math.min(S - 1, v0 + (y + 0.5) * step - 0.5)), y0 = Math.min(S - 2, Math.floor(fy)), b = fy - y0;
+      for (let x = 0; x < S; x++) {
+        const fx = Math.max(0, Math.min(S - 1, u0 + (x + 0.5) * step - 0.5)), x0 = Math.min(S - 2, Math.floor(fx)), a = fx - x0;
+        const i = (y0 * S + x0) * 4, j = i + S * 4;
+        const q = ((src[i] * 256 + src[i + 1]) * (1 - a) + (src[i + 4] * 256 + src[i + 5]) * a) * (1 - b)
+          + ((src[j] * 256 + src[j + 1]) * (1 - a) + (src[j + 4] * 256 + src[j + 5]) * a) * b;
+        const o = (y * S + x) * 4, qi = Math.round(q), t = (q * 9000) / 65535 + 32768, ti = Math.floor(t);
+        hi[o] = qi >> 8; hi[o + 1] = qi & 255; hi[o + 3] = 255;
+        for (let k = 0; k < 4; k++) {
+          const w = ((y * 2 + (k >> 1)) * W + x * 2 + (k & 1)) * 4;
+          rgba[w] = ti >> 8; rgba[w + 1] = ti & 255; rgba[w + 2] = Math.floor((t - ti) * 256); rgba[w + 3] = 255;
+        }
+      }
+    }
+    return { w: W, h: W, rgba, hi };
+  }
+  return null;
+}
+
+/** 지금 있는 타일 + 빈 칸은 더 넓은 타일에서 늘린 것으로 임시 고도를 조립. 가운데 5×5 가 모인 뒤 먼저 보여 줄 때 쓴다. */
+function assembleProvisionalDem(block: RegionalBlockSpec): { w: number; h: number; rgba: Uint8Array; fill: Map<string, DecodedDemTile> } | null {
+  const fill = new Map<string, DecodedDemTile>();
+  const items = blockTileJobs(block).map(({ dx, dy, tx, ty }) => {
+    const key = demTileKey(block.zoom, tx, ty);
+    const have = decodedDemTileCache.get(key);
+    if (have) return { dx, dy, img: have };
+    const made = upsampleFromParent(block.zoom, tx, ty);
+    if (made) fill.set(key, made);
+    return { dx, dy, img: made };
+  });
+  const s = stitchDemTiles(items);
+  return s.hitCount > 0 ? { w: s.w, h: s.h, rgba: s.rgba, fill } : null;
+}
+
+/** 블록 가운데 5×5(바깥 고리 빼고)의 고도가 모두 왔을 때. 요청은 이미 나갔다고 보고 같은 요청에 얹힌다. */
+export async function waitBlockCenterDem(block: RegionalBlockSpec): Promise<boolean> {
+  const inner = blockTileJobs(block).filter((j) => j.ring < (REGIONAL_BLOCK_SIDE - 1) / 2);
+  const got = await Promise.all(inner.map((j) => fetchOneDecodedDemTile(block.zoom, j.tx, j.ty)));
+  return got.every(Boolean);
+}
+
+/** 전부 오기 전에 먼저 보여 줄 임시 메시(저장하지 않음). */
+export async function loadProvisionalTerrainMesh(block: RegionalBlockSpec, vertExag: number): Promise<RegionalTerrainMeshData | null> {
+  const dem = assembleProvisionalDem(block);
+  return dem ? loadRegionalTerrainMesh(block, { vertExag, demRgbaOverride: dem, hiFill: dem.fill }) : null;
+}
+
 /** 현재 3×3 블록 외곽 1링(상하좌우 12타일)의 DEM을 백그라운드에서 미리 디코드 캐시에 워밍합니다. */
 export function prefetchAdjacentDemTiles(block: RegionalBlockSpec): void {
   const n = Math.pow(2, block.zoom);
@@ -388,21 +467,13 @@ export function prefetchAdjacentDemTiles(block: RegionalBlockSpec): void {
 }
 
 /** 3×3 Terrarium DEM PNG 타일을 캐시 우선으로 디코드해 단일 768×768 RGBA 버퍼로 합칩니다. */
-async function fetchStitchedDemRgba(block: RegionalBlockSpec): Promise<{ w: number; h: number; rgba: Uint8Array } | null> {
-  const n = Math.pow(2, block.zoom);
-  const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
-  for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
-    const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
-    for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
-      const tx = ((block.originTileX + dx) % n + n) % n;
-      jobs.push({ dx, dy, tx, ty });
-    }
-  }
+async function fetchStitchedDemRgba(block: RegionalBlockSpec, prio: 'hi' | 'lo' = 'hi', isWanted?: () => boolean): Promise<{ w: number; h: number; rgba: Uint8Array; complete: boolean } | null> {
   const decoded = await Promise.all(
-    jobs.map(async (job) => ({ dx: job.dx, dy: job.dy, img: await fetchOneDecodedDemTile(block.zoom, job.tx, job.ty) })),
+    blockTileJobs(block).map(async (job) => ({ dx: job.dx, dy: job.dy, img: await fetchOneDecodedDemTile(block.zoom, job.tx, job.ty, prio) })),
   );
+  if (isWanted && !isWanted()) throw new Error('superseded');
   const stitched = stitchDemTiles(decoded);
-  return stitched.hitCount > 0 ? { w: stitched.w, h: stitched.h, rgba: stitched.rgba } : null;
+  return stitched.hitCount > 0 ? { w: stitched.w, h: stitched.h, rgba: stitched.rgba, complete: stitched.hitCount === decoded.length } : null;
 }
 
 function decodeTerrariumJs(rgba: Uint8Array, w: number, h: number, x: number, y: number): number {
@@ -619,7 +690,8 @@ function writeRegionalMeshDiskCache(cacheKey: string, data: RegionalTerrainMeshD
  */
 export async function loadRegionalTerrainMesh(
   block: RegionalBlockSpec,
-  opts: { gridW?: number; gridH?: number; vertExag?: number; demRgbaOverride?: { w: number; h: number; rgba: Uint8Array } | null } = {},
+  opts: { gridW?: number; gridH?: number; vertExag?: number; demRgbaOverride?: { w: number; h: number; rgba: Uint8Array } | null; hiFill?: Map<string, DecodedDemTile>;
+    /** 'lo' = 미리 받기(지금 볼 블록에 자리를 내줌) */ prio?: 'hi' | 'lo'; /** 거짓이면 받은 뒤 계산을 건너뛰고 실패로 끝낸다 */ isWanted?: () => boolean } = {},
 ): Promise<RegionalTerrainMeshData> {
   const gridW = opts.gridW ?? REGIONAL_GRID_W;
   const gridH = opts.gridH ?? REGIONAL_GRID_H;
@@ -637,7 +709,7 @@ export async function loadRegionalTerrainMesh(
     }
   }
 
-  const dem = opts.demRgbaOverride !== undefined ? opts.demRgbaOverride : await fetchStitchedDemRgba(block);
+  const dem: { w: number; h: number; rgba: Uint8Array; complete?: boolean } | null = opts.demRgbaOverride !== undefined ? opts.demRgbaOverride : await fetchStitchedDemRgba(block, opts.prio, opts.isWanted);
   const nativeOut = await nativeBuildRegionalTerrainMeshAsync({
     gridW,
     gridH,
@@ -667,10 +739,11 @@ export async function loadRegionalTerrainMesh(
     block,
     hasDem: !!dem,
     source: nativeOut ? 'native' : 'js',
-    hiHeight: dem ? assembleHiHeight(block) : undefined,
+    hiHeight: dem ? assembleHiHeight(block, undefined, opts.hiFill) : undefined,
   };
 
-  if (dem && opts.demRgbaOverride === undefined) {
+  // 빠진 타일이 있는 메시를 저장하면 구멍이 그대로 남으므로 다 모였을 때만 저장한다.
+  if (dem && dem.complete && opts.demRgbaOverride === undefined) {
     putMeshRamCache(cacheKey, result);
     writeRegionalMeshDiskCache(cacheKey, result);
   }

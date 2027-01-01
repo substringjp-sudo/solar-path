@@ -13,6 +13,7 @@ import {
   REGIONAL_BLOCK_SIDE,
   REGIONAL_GRID_H,
   REGIONAL_GRID_W,
+  blockTileJobs,
   buildRegionalBlockSpecAtZoom,
   getRegularGridIndices,
   type RegionalBlockSpec,
@@ -74,37 +75,8 @@ function activeNightLights(): NightLights | null {
   return hasNightLightData(nl) ? nl : null;
 }
 
-/** 720×360 전역 육지/바다 SDF(R) + 도시 밀도(G) 텍스처 생성 (외곽 곡면 지구 지평선 스커트용). */
-export function createGlobalMaskTexture(): { tex: THREE.DataTexture; valid: boolean } {
-  const buf = new Uint8Array(GLOBAL_MASK_W * GLOBAL_MASK_H * 4);
-  const sdf = getLandSdfMap();
-  const nl = activeNightLights();
-  for (let y = 0; y < GLOBAL_MASK_H; y++) {
-    const lat = 90 - ((y + 0.5) / GLOBAL_MASK_H) * 180;
-    for (let x = 0; x < GLOBAL_MASK_W; x++) {
-      const lon = -180 + ((x + 0.5) / GLOBAL_MASK_W) * 360;
-      const i = (y * GLOBAL_MASK_W + x) * 4;
-      buf[i] = sdf ? Math.round(sampleGrayBilinear(sdf, lat, lon)) : 128;
-      buf[i + 1] = nl ? Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255)) : 0;
-      buf[i + 2] = 0;
-      buf[i + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(buf, GLOBAL_MASK_W, GLOBAL_MASK_H, THREE.RGBAFormat);
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.flipY = false;
-  tex.needsUpdate = true;
-  return { tex, valid: Boolean(sdf) };
-}
-
-/** 비동기 로드된 NightLights 도시 밀도를 외곽 지구 마스크 텍스처의 G 채널에 갱신. */
-export function updateGlobalMaskUrbanChannel(tex: THREE.DataTexture): boolean {
-  const nl = activeNightLights();
-  if (!nl) return false;
-  const buf = tex.image.data as Uint8Array;
+let globalMask: { buf: Uint8Array; valid: boolean; urban: boolean } | null = null;
+function writeMaskUrban(buf: Uint8Array, nl: NightLights): void {
   for (let y = 0; y < GLOBAL_MASK_H; y++) {
     const lat = 90 - ((y + 0.5) / GLOBAL_MASK_H) * 180;
     for (let x = 0; x < GLOBAL_MASK_W; x++) {
@@ -112,6 +84,44 @@ export function updateGlobalMaskUrbanChannel(tex: THREE.DataTexture): boolean {
       buf[(y * GLOBAL_MASK_W + x) * 4 + 1] = Math.min(255, Math.round(Math.sqrt(lightAt(nl, lat, lon)) * 255));
     }
   }
+}
+/** 전역 마스크는 장소와 무관하므로 한 번만 만들어 계속 쓴다. 오르기 전에 미리 불러 두면 상승 중에 멈추지 않는다. */
+export function prepareGlobalMask(): { buf: Uint8Array; valid: boolean; urban: boolean } {
+  if (!globalMask) {
+    const buf = new Uint8Array(GLOBAL_MASK_W * GLOBAL_MASK_H * 4);
+    const sdf = getLandSdfMap();
+    for (let y = 0; y < GLOBAL_MASK_H; y++) {
+      const lat = 90 - ((y + 0.5) / GLOBAL_MASK_H) * 180;
+      for (let x = 0; x < GLOBAL_MASK_W; x++) {
+        const lon = -180 + ((x + 0.5) / GLOBAL_MASK_W) * 360;
+        const i = (y * GLOBAL_MASK_W + x) * 4;
+        buf[i] = sdf ? Math.round(sampleGrayBilinear(sdf, lat, lon)) : 128;
+        buf[i + 3] = 255;
+      }
+    }
+    globalMask = { buf, valid: Boolean(sdf), urban: false };
+  }
+  const nl = globalMask.urban ? null : activeNightLights();
+  if (nl) { writeMaskUrban(globalMask.buf, nl); globalMask.urban = true; }
+  return globalMask;
+}
+
+/** 720×360 전역 육지/바다 SDF(R) + 도시 밀도(G) 텍스처 생성 (외곽 곡면 지구 지평선 스커트용). */
+export function createGlobalMaskTexture(): { tex: THREE.DataTexture; valid: boolean } {
+  const { buf, valid } = prepareGlobalMask();
+  const tex = new THREE.DataTexture(buf, GLOBAL_MASK_W, GLOBAL_MASK_H, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return { tex, valid };
+}
+
+/** 비동기 로드된 NightLights 도시 밀도를 외곽 지구 마스크 텍스처의 G 채널에 갱신. */
+export function updateGlobalMaskUrbanChannel(tex: THREE.DataTexture): boolean {
+  if (!prepareGlobalMask().urban) return false;
   tex.needsUpdate = true;
   return true;
 }
@@ -521,15 +531,7 @@ export class SatelliteTileStitcher {
     backdrop?: TerrainSlot,
     opts?: { waitMs?: number; onLateTile?: () => void },
   ): Promise<boolean> {
-    const n = Math.pow(2, block.zoom);
-    const jobs: Array<{ dx: number; dy: number; tx: number; ty: number }> = [];
-    for (let dy = 0; dy < REGIONAL_BLOCK_SIDE; dy++) {
-      const ty = Math.max(0, Math.min(n - 1, block.originTileY + dy));
-      for (let dx = 0; dx < REGIONAL_BLOCK_SIDE; dx++) {
-        const tx = ((block.originTileX + dx) % n + n) % n;
-        jobs.push({ dx, dy, tx, ty });
-      }
-    }
+    const jobs = blockTileJobs(block);
     const seq = (this.stitchSeq.get(slot) ?? 0) + 1;
     this.stitchSeq.set(slot, seq);
     const stillMine = () => !this.disposed && this.stitchSeq.get(slot) === seq;
@@ -568,7 +570,7 @@ export class SatelliteTileStitcher {
       }
     }
 
-    // 2) 타일: 이동 교체 시에는 대기 시간을 넉넉히(opts.waitMs) 줘 타일이 다 모인 뒤 한 번에 깔끔하게 바꾼다.
+    // 2) 타일: 가운데부터 받고, waitMs 안에 못 온 것은 바탕(기반 블록 영상) 위에 도착하는 대로 덧그린다.
     const waitMs = opts?.waitMs ?? WAIT_FIRST_MS;
     const pending = jobs.map((j) => this.getOrLoad(block.zoom, j.tx, j.ty).then((tex) => ({ ...j, tex })));
     const early: Array<{ dx: number; dy: number; tex: THREE.Texture }> = [];
