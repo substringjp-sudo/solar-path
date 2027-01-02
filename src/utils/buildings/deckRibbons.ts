@@ -25,15 +25,15 @@ const FINE_M = 3;
 const COARSE_M = 12;
 /** 폭이 다른 도로가 이어질 때 바뀌는 길이 */
 const TAPER_M = 18;
-/** 같은 높이의 도로로 보는 높이 차 */
-const LEVEL_M = 2.5;
+/** 같은 노면으로 보는 높이 차. 이보다 크면 나란히 지나는 다른 고가 · 옹벽 위 램프이므로 제 높이와 난간을 지킴 */
+const LEVEL_M = 1;
 /** 겹친 램프가 본선 높이로 다가가는 옆 거리 · 본선 밑으로 숨는 깊이 */
 const CONFORM_M = 6;
 const TUCK_M = 0.05;
 /** 높이 맞춤이 길을 따라 풀리는 기울기 — 맞출 상대가 나타나고 사라지는 자리에 턱이 지지 않게 */
 const EASE_GRADE = 0.08;
-/** 땅 도로와 "같은 노면"으로 보는 높이 차 — 옹벽 위 램프가 밑의 길에 끌려 내려가지 않게 상판끼리보다 좁게 */
-const GROUND_LEVEL_M = 1;
+/** 높이 맞춤으로 생기는 가로 기울기의 한도 — 모자란 만큼은 단면 전체가 함께 오르내림 */
+const CROSS_GRADE = 0.05;
 /** 두 차도 사이를 메우는 가장 넓은 틈 */
 const GORE_M = 2.5;
 /** 메우지 않은 틈이라도 이웃 차도가 이 거리 안이면 갇힌 구멍인지 살핌(deckGores.ts) */
@@ -326,7 +326,7 @@ function resolveOverlaps(ribbons: (DeckRibbon | null)[], decks: readonly BridgeD
       if (inside < reach || inside <= depth) continue;
       const bank = o.banksRad ? mix(o.banksRad[k - 1], o.banksRad[k], u) : 0;
       const h = mix(height(o, k - 1), height(o, k), u) + cross * Math.sin(bank);
-      if (Math.abs(h - y) > (o.ground ? GROUND_LEVEL_M : LEVEL_M)) continue;
+      if (Math.abs(h - y) > LEVEL_M) continue;
       depth = inside; top = h;
     }
     return { depth, top };
@@ -360,7 +360,7 @@ function resolveOverlaps(ribbons: (DeckRibbon | null)[], decks: readonly BridgeD
         let w = w0;
         for (let i = 0; i < 3; i++) {   // 비스듬한 틈은 옆으로 재면 더 넓음 — 닿을 때까지
           const p = at(k, sg * w), hit = over(p.x, p.z, p.y, di, mates, true, -GORE_M);
-          if (hit.depth <= -GORE_M || hit.depth >= 0 || Math.abs(hit.top - p.y) > GROUND_LEVEL_M) break;
+          if (hit.depth <= -GORE_M || hit.depth >= 0 || Math.abs(hit.top - p.y) > LEVEL_M) break;
           const o = at(k, sg * (w + 0.2));
           if (over(o.x, o.z, o.y, di, mates, true, -GORE_M).depth <= hit.depth) break;   // 틈이 바깥이 아니라 안쪽에 있음
           w += 0.1 - hit.depth;
@@ -426,12 +426,20 @@ function resolveOverlaps(ribbons: (DeckRibbon | null)[], decks: readonly BridgeD
 }
 
 /**
- * 높이 맞춤(fix)을 길을 따라 EASE_GRADE 보다 가파르지 않게 폄. 짝지은 끝은 두 상판이 같은 값을 나눠 가져 이어진 길로 퍼집니다.
+ * 높이 맞춤(fix)을 가로로는 CROSS_GRADE, 길을 따라서는 EASE_GRADE 보다 가파르지 않게 폄. 짝지은 끝은 두 상판이 같은 값을 나눠 가져 이어진 길로 퍼집니다.
  * 이기는 쪽 차도 밑에 든 자리는 그 노면 위로 올라오지 않게 원래 값을 넘지 않습니다.
  */
 function ease(ribbons: readonly (DeckRibbon | null)[], ends: (End | undefined)[][], under: readonly (Uint8Array | null)[]): void {
   // [올림, 내림]을 따로 — 서로 지우지 않게
   const parts = ribbons.map((r) => r && [1, -1].map((sg) => r.fix.map((v) => Math.max(0, sg * v))));
+  const across = (r: DeckRibbon, v: Float32Array) => {
+    for (let k = 0; k < r.n; k++) {
+      const a = k * 3, l = r.half[0].w[k] * CROSS_GRADE, h = r.half[1].w[k] * CROSS_GRADE;
+      v[a + 1] = Math.max(v[a + 1], v[a] - l, v[a + 2] - h);
+      v[a] = Math.max(v[a], v[a + 1] - l);
+      v[a + 2] = Math.max(v[a + 2], v[a + 1] - h);
+    }
+  };
   const spread = (r: DeckRibbon, v: Float32Array, q: number) => {
     for (let k = 1; k < r.n; k++) v[k * 3 + q] = Math.max(v[k * 3 + q], v[(k - 1) * 3 + q] - EASE_GRADE * (r.along[k] - r.along[k - 1]));
     for (let k = r.n - 2; k >= 0; k--) v[k * 3 + q] = Math.max(v[k * 3 + q], v[(k + 1) * 3 + q] - EASE_GRADE * (r.along[k + 1] - r.along[k]));
@@ -439,7 +447,7 @@ function ease(ribbons: readonly (DeckRibbon | null)[], ends: (End | undefined)[]
   let todo = new Set(ribbons.flatMap((r, i) => (r && r.fix.some((v) => v !== 0) ? [i] : [])));
   while (todo.size) {
     const next = new Set<number>();
-    for (const di of todo) for (const v of parts[di]!) for (let q = 0; q < 3; q++) spread(ribbons[di]!, v, q);
+    for (const di of todo) for (const v of parts[di]!) { across(ribbons[di]!, v); for (let q = 0; q < 3; q++) spread(ribbons[di]!, v, q); }
     for (const di of todo) for (const e of ends[di]) {
       const m = e?.mate, o = m && ribbons[m.deck];
       if (!e || !m || !o) continue;

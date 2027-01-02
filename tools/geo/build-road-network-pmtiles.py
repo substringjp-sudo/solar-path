@@ -358,40 +358,90 @@ def _resample_pts_ll(
     return out
 
 
+BANK_WINDOW_M = 20.0     # 휘었는지는 앞뒤 이만큼의 방향 차이로 봄(점 사이 잔 꺾임 · 차로가 옆으로 비켜나는 자리를 굽은 길로 잘못 보지 않게)
+BANK_MIN_KAPPA = 1 / 600  # 이보다 완만하면 곧은 길
+
+
 def _compute_banks_deg(
     pts: Sequence[Tuple[float, float, Optional[float]]],
     lifts: Sequence[float],
     m_lat: float,
     m_lon: float,
+    before: Sequence[Tuple[float, float]] = (),
+    after: Sequence[Tuple[float, float]] = (),
 ) -> List[float]:
+    """곡률에 비례한 편경사(최대 ±5.5°): 반경 60m → ~3°, 반경 35m → ~5.2°. before · after 는 양 끝 너머로 이어지는 길의 점들."""
     n = len(pts)
-    if n < 3:
+    if n < 2:
         return [0.0] * n
-    raw = [0.0] * n
-    for k in range(1, n - 1):
-        ax = (pts[k][1] - pts[k - 1][1]) * m_lon
-        az = -(pts[k][0] - pts[k - 1][0]) * m_lat
-        bx = (pts[k + 1][1] - pts[k][1]) * m_lon
-        bz = -(pts[k + 1][0] - pts[k][0]) * m_lat
-        la = math.hypot(ax, az)
-        lb = math.hypot(bx, bz)
-        if la < 1.0 or lb < 1.0:
-            continue
-        cross = (ax * bz - az * bx) / (la * lb)
-        dot = max(-1.0, min(1.0, (ax * bx + az * bz) / (la * lb)))
-        ang = math.atan2(cross, dot)  # signed turn angle (rad)
-        kappa = ang / (0.5 * (la + lb))  # 1/m
-        # 곡률에 비례한 편경사(최대 ±5.5°): 반경 60m → ~3°, 반경 35m → ~5.2°
-        raw[k] = max(-MAX_BANK_DEG, min(MAX_BANK_DEG, kappa * 180.0))
-    # 3점 이동 평균으로 부드럽게 하고, 지면 접속부(lift < 1.5m)에서는 0°로 자연 감쇠
+    line = [(p[1] * m_lon, -p[0] * m_lat) for p in (*before, *pts, *after)]
+    cum = [0.0]
+    for a, b in zip(line, line[1:]):
+        cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    w = min(BANK_WINDOW_M, cum[-1] * 0.5)
+    if w < BANK_WINDOW_M * 0.5:
+        return [0.0] * n
+
+    def at(s: float) -> Tuple[float, float]:
+        k = max(1, min(len(cum) - 1, bisect.bisect_left(cum, s)))
+        f = (s - cum[k - 1]) / max(1e-6, cum[k] - cum[k - 1])
+        return line[k - 1][0] + (line[k][0] - line[k - 1][0]) * f, line[k - 1][1] + (line[k][1] - line[k - 1][1]) * f
+
     out = [0.0] * n
     for k in range(n):
-        lo = max(0, k - 1)
-        hi = min(n - 1, k + 1)
-        avg = sum(raw[lo : hi + 1]) / (hi - lo + 1)
+        s = max(w, min(cum[-1] - w, cum[len(before) + k]))
+        p, q, r = at(s - w), at(s), at(s + w)
+        ax, az, bx, bz = q[0] - p[0], q[1] - p[1], r[0] - q[0], r[1] - q[1]
+        kappa = math.atan2(ax * bz - az * bx, ax * bx + az * bz) / w      # 1/m, 부호 = 도는 쪽
+        kappa = math.copysign(max(0.0, abs(kappa) - BANK_MIN_KAPPA), kappa)
+        # 지면 접속부(lift < 1.5m)에서는 0°로 자연 감쇠
         taper = max(0.0, min(1.0, lifts[k] / 1.5)) if k < len(lifts) else 0.0
-        out[k] = avg * taper
+        out[k] = max(-MAX_BANK_DEG, min(MAX_BANK_DEG, kappa * 180.0)) * taper
     return out
+
+
+def _bank_decks(edges: Sequence[RoadEdge], m_lat: float, m_lon: float) -> None:
+    """상판 편경사. 선분 끝에서는 곧게 이어지는 다음 선분까지 이어서 재므로 이음매 양쪽이 같은 기울기가 됩니다."""
+    arms: Dict[int, List[Tuple[int, bool]]] = defaultdict(list)
+    for ei, e in enumerate(edges):
+        if not e.flags & FLAG_TUNNEL and len(e.pts) >= 2:
+            arms[e.u_node].append((ei, True))
+            arms[e.v_node].append((ei, False))
+
+    def beyond(ei: int, at_start: bool) -> List[Tuple[float, float]]:
+        out: List[Tuple[float, float]] = []
+        run, seen = 0.0, {ei}
+        while run < BANK_WINDOW_M:
+            e = edges[ei]
+            end = e.pts[0] if at_start else e.pts[-1]
+            d = _unit_dir_end(e.pts, at_start, m_lat, m_lon)      # 선분이 놓인 방향(끝에서 안쪽이든 바깥쪽이든 부호는 아래에서 맞춤)
+            d = d if at_start else (-d[0], -d[1])                 # 끝에서 제 선분 안쪽
+            best, pick = -0.85, None
+            for x, st in arms[e.u_node if at_start else e.v_node]:
+                o = edges[x]
+                p = o.pts[0] if st else o.pts[-1]
+                if x in seen or (o.cls_id in RAIL_CLASS_IDS) != (e.cls_id in RAIL_CLASS_IDS) or math.hypot((p[0] - end[0]) * m_lat, (p[1] - end[1]) * m_lon) > 0.5:
+                    continue
+                v = _unit_dir_end(o.pts, st, m_lat, m_lon)
+                v = v if st else (-v[0], -v[1])
+                if v[0] * d[0] + v[1] * d[1] < best:
+                    best, pick = v[0] * d[0] + v[1] * d[1], (x, st)
+            if pick is None:
+                break
+            ei, st = pick
+            seen.add(ei)
+            q = edges[ei].pts if st else edges[ei].pts[::-1]
+            for a, b in zip(q, q[1:]):
+                out.append((b[0], b[1]))
+                run += math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
+                if run >= BANK_WINDOW_M:
+                    break
+            at_start = not st
+        return out
+
+    for ei, e in enumerate(edges):
+        if e.flags & FLAG_BAKED_DECK and e.layer >= 0 and e.lifts and not e.flags & FLAG_TUNNEL:
+            e.banks_deg = _compute_banks_deg(e.pts, e.lifts, m_lat, m_lon, beyond(ei, True)[::-1], beyond(ei, False))
 
 
 def _clamp_u8_2dm(v: float) -> int:
@@ -748,6 +798,21 @@ def _is_core_elevated_deck(width_m: float, cls_id: int, flags: int, layer: int) 
         width_m >= MIN_RAMP_WIDTH_M if is_ramp else width_m >= MIN_VIADUCT_WIDTH_M
     )
     return is_bridge or fits_width
+
+
+def _z_along(pts: Sequence[Tuple[float, float, Optional[float]]], from_start: bool, dist_m: float, default: float) -> float:
+    """끝에서 dist_m 만큼 들어간 자리의 높이."""
+    q = pts if from_start else pts[::-1]
+    c = 111320.0 * math.cos(math.radians(q[0][0]))
+    run = 0.0
+    for a, b in zip(q, q[1:]):
+        seg = math.hypot((b[0] - a[0]) * 111320.0, (b[1] - a[1]) * c)
+        if a[2] is None or b[2] is None:
+            return default
+        if run + seg >= dist_m:
+            return a[2] + (b[2] - a[2]) * (dist_m - run) / max(1e-6, seg)
+        run += seg
+    return default if q[-1][2] is None else q[-1][2]
 
 
 def _unit_dir_end(
@@ -1308,10 +1373,9 @@ def _solve_network_pass(
         e.pts = [(lat, lon, z_vals[k]) for k, (lat, lon, _old) in enumerate(e.pts)]
         if baked_deck[ei]:
             e.lifts = [max(0.0, min(25.5, z_vals[k] - gz_samples[k])) for k in range(len(e.pts))]
-            e.banks_deg = _compute_banks_deg(e.pts, e.lifts, m_lat, m_lon)
         else:
             e.lifts = [0.0] * len(e.pts)
-            e.banks_deg = [0.0] * len(e.pts)
+        e.banks_deg = [0.0] * len(e.pts)
     del node_z, edge_z, edge_gz, cross_info, base_ground
     gc.collect()
 
@@ -1338,6 +1402,7 @@ def _solve_network_pass(
     UNDERPASS_RAMP_LEN_M = 90.0   # 가장 가파른 곳이 8 % (= 1.5 · 깊이 / 길이). 갈림길까지가 더 짧으면 거기까지
     RAIL_RAMP_LEN_M = 180.0       # 철도는 가장 가파른 곳이 4 %
     UNDERPASS_MIN_LEN_M = 14.0
+    UNDERPASS_MAX_GRADE = 0.16    # 가장 가파른 곳. 이보다 가팔라야만 들어가는 자리는 함께 풀기로 넘김
     RAIL_SHORT_M = 120.0          # 철도에서 같은 길이(가장 가파른 곳 6 %)
     UNDERPASS_SHORT_M = 60.0      # 땅 위에 자리가 모자라면 입구를 터널 쪽으로 옮겨서라도 확보하는 길이(가장 가파른 곳 12 %)
     UNDERPASS_RESAMPLE_M = 6.0
@@ -1684,7 +1749,9 @@ def _solve_network_pass(
                     break
             else:
                 free.append((-room, hi))
-            spot = next((f for need in ((45.0,) if t_is_rail else (45.0, 24.0, UNDERPASS_MIN_LEN_M)) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
+            full, low = _full_depth(t_e)
+            tight = max(UNDERPASS_MIN_LEN_M, 1.5 * low / UNDERPASS_MAX_GRADE)
+            spot = next((f for need in ((45.0,) if t_is_rail else (max(45.0, tight), tight)) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
             if spot is None:
                 none_n += 1
                 if t_e.cls_id not in RAIL_CLASS_IDS:
@@ -1695,7 +1762,6 @@ def _solve_network_pass(
             if inner < 2.0:
                 inner = 0.0
             ramp = min(full_len, spot[1] + inner)
-            full, low = _full_depth(t_e)
             deep_m = max(low, min(full, ramp * UNDERPASS_GRADE / 1.5))
             started.update(todo)
             # 입구에서 이어지는 도로 높이. 터널 안쪽은 위에 덮인 땅이 아니라 여기서 이어짐(땅이 완만히 오르내리면 2 % 까지만 따라감)
@@ -1730,16 +1796,22 @@ def _solve_network_pass(
                     u_node=tn_nid if t_at_start else nid, v_node=nid if t_at_start else tn_nid, width_m=t_e.width_m, cls_id=t_e.cls_id,
                     flags=t_e.flags & ~FLAG_TUNNEL, lanes=t_e.lanes, layer=0, pts=near if t_at_start else near[::-1], bridge_struct=0,
                 ))
-                sink[len(edges) - 1].append((not t_at_start, 0.0, ramp, deep_m))
+                sink[len(edges) - 1].append((not t_at_start, 0.0, ramp, deep_m, None))
                 inner_n += 1
             else:
                 juncs[tn_nid].elev_m = z_mouth - deep_m
                 for g_ei, g_at_start in todo:
                     juncs[edges[g_ei].u_node if g_at_start else edges[g_ei].v_node].elev_m = z_mouth - deep_m
+            out_m = ramp - inner
             for ch in chains:
+                # 비탈의 기준: 입구와 땅으로 나오는 자리를 잇는 고른 비탈. 그 사이 땅의 굴곡(이미 파인 자리 · 입구 위로 솟은 둑)을 노면이 따라가지 않음
+                z_out = z_mouth
                 for ei, st, d0 in ch:
-                    if d0 + inner < ramp - 1.0:
-                        sink[ei].append((st, d0 + inner, ramp, deep_m))
+                    if d0 <= out_m:
+                        z_out = _z_along(edges[ei].pts, st, out_m - d0, z_mouth)
+                for ei, st, d0 in ch:
+                    if d0 < out_m - 1.0:
+                        sink[ei].append((st, d0 + inner, ramp, deep_m, (z_mouth, z_out, inner)))
 
     print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}, 산악 터널 입구 {gates_n:,}")
     print(f"[deck] 천장이 윗길을 뚫는 터널 입구 {poke_n:,}")
@@ -1750,10 +1822,10 @@ def _solve_network_pass(
         e = edges[ei]
         L = _edge_length_m(e.pts, m_lat, m_lon)
         # 내려가는 구간(시작점부터 잰 거리)과 그대로 땅 위인 구간으로 나눔
-        spans = sorted((0.0, min(L, r - d0)) if st else (max(0.0, L - (r - d0)), L) for st, d0, r, _ in src)
+        spans = sorted((0.0, min(L, r - d0)) if st else (max(0.0, L - (r - d0)), L) for st, d0, r, _, _ in src)
         cuts, low = [], []
         for a, b in spans:
-            if b - a < 2.0:
+            if b - a < min(2.0, L * 0.9):      # 통째로 내려가는 짧은 조각은 빼면 앞뒤 사이에 턱이 남음
                 continue
             if low and a <= low[-1][1] + 6.0:
                 low[-1][1] = max(low[-1][1], b)
@@ -1774,11 +1846,16 @@ def _solve_network_pass(
         if at < L:
             cuts.append((at, L, False))
 
-        def depth_at(s_m: float) -> float:
-            best = 0.0
-            for st, d0, r, dm in src:
-                t = max(0.0, min(1.0, 1.0 - (d0 + (s_m if st else L - s_m)) / r))
-                best = max(best, dm * t * t * (3.0 - 2.0 * t))
+        def sink_z(s_m: float, ground: float) -> float:
+            """s_m 에서 내려간 노면 높이(땅보다 높지 않게)."""
+            best = ground
+            for st, d0, r, dm, ref in src:
+                at_r = d0 + (s_m if st else L - s_m)
+                t = max(0.0, min(1.0, 1.0 - at_r / r))
+                if t <= 0.0:
+                    continue
+                base = ground if ref is None else ref[0] + (ref[1] - ref[0]) * max(0.0, min(1.0, (at_r - ref[2]) / max(1.0, r - ref[2])))
+                best = min(best, base - dm * t * t * (3.0 - 2.0 * t))
             return best
 
         cum = [0.0]
@@ -1800,10 +1877,11 @@ def _solve_network_pass(
             deep = [0.0] * len(pts)
             if sunk:
                 pts = _resample_pts_ll(pts, UNDERPASS_RESAMPLE_M, m_lat, m_lon)
-                run, deep = a, [depth_at(a)]
+                run, deep = a, [road_z(a) - sink_z(a, road_z(a))]
                 for p, q in zip(pts, pts[1:]):
                     run += math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon)
-                    deep.append(depth_at(min(b, run)))
+                    g_z = road_z(min(b, run))
+                    deep.append(g_z - sink_z(min(b, run), g_z))
             out_pts = []
             at_m = a
             for q, ((la, lo, _z), d) in enumerate(zip(pts, deep)):
@@ -2636,6 +2714,7 @@ def _extract_from_pbf(
     raw_edges.clear()
     gc.collect()
     road_lanes.align(edges, ref_lat, juncs)
+    _bank_decks(edges, 111320.0, 111320.0 * math.cos(math.radians(ref_lat)))     # 차로를 옆으로 옮긴 뒤의 모양으로 잼
     _thin_ground(edges, ref_lat)
     baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0)
     ramp_baked_cnt = sum(1 for e in edges if (e.flags & FLAG_BAKED_DECK) != 0 and (e.flags & FLAG_RAMP) != 0)
@@ -2684,6 +2763,7 @@ def run_self_test() -> int:
     assert edges[1].pts[0][2] is not None and edges[1].pts[0][2] > 24.0, f"ramp top too low: {edges[1].pts[0]}"
     assert edges[1].pts[-1][2] is not None and abs(edges[1].pts[-1][2] - 20.0) < 0.5, f"ramp bot not ground: {edges[1].pts[-1]}"
     assert edges[1].lifts is not None and edges[1].lifts[0] > 4.0 and edges[1].lifts[-1] < 0.5
+    _bank_decks(edges, 111320.0, 111320.0 * math.cos(math.radians(37.52)))
     assert edges[1].banks_deg is not None and any(abs(b) > 0.2 for b in edges[1].banks_deg), f"expected curve bank: {edges[1].banks_deg}"
 
     raw_plines = [
