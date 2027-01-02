@@ -26,8 +26,8 @@ export const ROAD_CODE = {
   TOP: 1, WALK: 2, JUNCTION: 4, LANES: 8, ONEWAY: 64, YELLOW: 128,
   APPROACH_POS: 256, APPROACH_NEG: 512, CROSS: 1024, STOP: 2048, OPEN_POS: 4096, OPEN_NEG: 8192, FAR: 16384, RAIL: 32768,
 } as const;
-/** 도로 밑 땅을 노면보다 낮추는 깊이(m) — 땅 메시가 노면을 뚫지 않을 만큼 */
-const CUT_M = 0.2;
+/** 도로 밑 땅을 노면보다 낮추는 깊이(m) — 낮은 시점에서 지형 쌍선형 보간이 노면을 뚫지 않을 만큼 */
+const CUT_M = 0.45;
 /** 노면 높이를 푸는 거리(m). 고도가 촘촘한 자료만으로 정해지는 안쪽이라야 땅과 맞습니다. */
 const SOLVE_REACH_M = 1100;
 /** 가까운 고리의 바깥 끝 */
@@ -42,7 +42,7 @@ const FINE_M = 6, STEP_M = 10;
 /** 옹벽 깊이(m) */
 const WALL_M = 12;
 /** 땅에 붙이는 노면의 띄움(m) */
-const DRAPE_LIFT_M = 0.1;
+const DRAPE_LIFT_M = 0.18;
 /** 안쪽으로 들어갈 수 있는 교차로 반경의 한도(m) */
 const MAX_TRIM_M = 32;
 

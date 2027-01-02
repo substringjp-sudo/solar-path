@@ -23,7 +23,7 @@ static inline double len2(XZ a, XZ b) { return hyp(b.x - a.x, b.z - a.z); }
 
 static constexpr int FLOATS = 8;
 static constexpr double LAYER = 1024, DRAPE_T = -5000, DRAPE_BASE = -10000, NEAR_M = 1060;
-static constexpr double RAISE_M = 0.12, RAISE_IN_M = 280, RAISE_OUT_M = 400, FINE_M = 6, STEP_M = 10, WALL_M = 12, MAX_TRIM_M = 32, DRAPE_LIFT_M = 0.1;
+static constexpr double RAISE_M = 0.12, RAISE_IN_M = 280, RAISE_OUT_M = 400, FINE_M = 6, STEP_M = 10, WALL_M = 12, MAX_TRIM_M = 32, DRAPE_LIFT_M = 0.18;
 enum { C_TOP = 1, C_WALK = 2, C_JUNCTION = 4, C_LANES = 8, C_ONEWAY = 64, C_YELLOW = 128, C_APP_POS = 256, C_APP_NEG = 512, C_CROSS = 1024, C_STOP = 2048, C_OPEN_POS = 4096, C_OPEN_NEG = 8192, C_FAR = 16384, C_RAIL = 32768 };
 
 struct Edge {

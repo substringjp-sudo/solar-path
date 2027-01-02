@@ -64,7 +64,7 @@ export const roadVertMain = (eyeM: string): string => /* glsl */ `
     r = clamp(${f(RADIUS_NEAR)} + rk * log(max(d, ${RADIUS_REF_NEAR_M.toFixed(2)}) / ${RADIUS_REF_NEAR_M.toFixed(2)}), ${f(RADIUS_NEAR)}, ${f(RADIUS_FAR)});
     float rl = floor(rdRoad.y / ${f(ROAD_LAYER)});   // 겹치는 도로끼리의 층
     float rs = (rdRoad.y - rl * ${f(ROAD_LAYER)}) / d;
-    r -= min(0.25 * r, 0.045 + 0.025 * rl + rk * 0.04 * rs * rs * (1.0 + 0.25 * rl));
+    r -= min(0.25 * r, 0.14 + 0.025 * rl + rk * 0.04 * rs * rs * (1.0 + 0.25 * rl));
   }
   float h = rdRoad.y > 0.0 ? (rdRoad.x < ${f(ROAD_DRAPE_T)} ? rd_seat(fieldElev(g), rdRoad.x - (${f(ROAD_DRAPE_BASE)})) : rdRoad.x) : fieldElev(g);
   // 물 위의 다리: 옅게 섞을 땅색이 없으므로 화소를 그대로 채우고, 먼 쪽 가장자리를 세워 옆면 두께를 줌
