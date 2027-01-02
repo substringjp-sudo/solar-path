@@ -239,6 +239,8 @@ def why_due(u: str, k: str, layers: dict, a, changed: set) -> str | None:
         now = [file_of(layers[i]) for i in needs if i in layers]
         return None if b.get("from", []) == now else "바탕이 바뀜"
     # 이 기록이 생기기 전에 구운 층
+    if RECIPE[k] > 1:                                # 1 판도 이 기록과 함께 시작했으니, 그 뒤 올린 방식은 아직 안 들어 있음
+        return "방식이 바뀜"
     if k in ("lite", "pack"):
         src = layers.get(needs[0])
         return None if src and me.get("source") == file_of(src) else "바탕이 바뀜"
