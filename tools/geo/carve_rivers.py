@@ -555,6 +555,8 @@ def carve(g: Grid, bbox, pbf: Path, graded=None, keep=None, report=None, debug=N
     surf = np.full((H, W), np.nan, np.float32)
     d_idx = ndimage.distance_transform_edt(~wseed, return_distances=False, return_indices=True)
     for _ in range(3 if trust is not None else 0):
+        if not wseed.any():                          # 물 위를 지나는 줄기가 하나도 없음(권역 끝 · 섬의 덩이)
+            break
         # 맡은 물 칸들이 잰 높이보다 1 m 넘게 높은 줄기는 이 물의 수위가 아님(강어귀 가장자리에서 끝나는 옆 개울이 어귀 전체로 번지던 것)
         cell = np.flatnonzero(water & trust)
         own = (d_idx[0] * W + d_idx[1]).ravel()[cell]

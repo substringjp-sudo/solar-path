@@ -1,6 +1,6 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { fetchCustomDemTile } from '../geo/geoTileRouter';
+import { demTileTag, fetchCustomDemTile } from '../geo/geoTileRouter';
 import { RIVER_CACHE_TAG } from './riverTrial';
 /** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
 export const demTileUrl = (z: number, x: number, y: number): string =>
@@ -77,14 +77,14 @@ const TILE_DOWNLOAD_TIMEOUT_MS = 12_000;
 const DEM_CACHE_PREFIX = 'geo6_';
 const inFlightDownloads = new Map<string, Promise<string>>();
 
-function demTileLocalUri(z: number, x: number, y: number): string | null {
+async function demTileLocalUri(z: number, x: number, y: number): Promise<string | null> {
   if (Platform.OS === 'web' || !CACHE_DIR) return null;
-  return `${CACHE_DIR}${DEM_CACHE_PREFIX}${RIVER_CACHE_TAG}${z}_${x}_${y}.png`;
+  return `${CACHE_DIR}${DEM_CACHE_PREFIX}${RIVER_CACHE_TAG}${await demTileTag(z, x, y)}${z}_${x}_${y}.png`;
 }
 
 /** 손상된 로컬 DEM 타일 캐시를 제거해 다음 요청에서 정상 재다운로드되도록 합니다. */
 export async function invalidateDemTileCache(z: number, x: number, y: number): Promise<void> {
-  const localUri = demTileLocalUri(z, x, y);
+  const localUri = await demTileLocalUri(z, x, y);
   if (localUri) {
     try { await FileSystem.deleteAsync(localUri, { idempotent: true }); } catch { /* ignore */ }
   }
@@ -131,7 +131,7 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
   const remoteUrl = demTileUrl(z, x, y);
 
   // 웹(Web) 환경은 브라우저 캐시에 위임
-  const localUri = demTileLocalUri(z, x, y);
+  const localUri = await demTileLocalUri(z, x, y);
   if (!localUri) {
     return remoteUrl;
   }

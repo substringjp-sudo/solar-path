@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -112,7 +113,8 @@ def run(cmd: list, workers: int) -> None:
     tmp = WORK / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PATH": ENV_PATH, "TMPDIR": str(tmp), "TIPPECANOE_MAX_THREADS": str(workers),
-           "OMP_NUM_THREADS": str(workers), "OPENBLAS_NUM_THREADS": str(workers), "PYTHONUNBUFFERED": "1"}
+           "OMP_NUM_THREADS": str(workers), "OPENBLAS_NUM_THREADS": str(workers), "PYTHONUNBUFFERED": "1",
+           "npm_config_yes": "true"}                 # npx 가 esbuild 를 설치할지 묻고 멈추지 않게
     proc = subprocess.Popen(["nice", "-n", "10", *map(str, cmd)], cwd=ROOT, env=env, start_new_session=True)
     low = 0
     try:
@@ -328,12 +330,16 @@ def adopt(stage: Path, dist: Path, live: dict, bake: dict) -> None:
     if not built:
         raise RuntimeError("구운 결과가 목록에 없음")
     # R2 에 남아 있는 옛 파일 이름까지 봐야 같은 이름을 다시 쓰지 않음(1년 캐시)
-    names = {p.name for p in dist.iterdir()} | {file_of(l) for l in [*m["layers"], *live.values()]} | set(remote_sizes())
+    remote = remote_sizes()
+    names = {p.name for p in dist.iterdir()} | {file_of(l) for l in [*m["layers"], *live.values()]} | set(remote)
     for layer in built:
         name = file_of(layer)
         stem, ext = re.match(r"(.+?)(?:_v\d+)?(\.\w+)$", name).groups()
         pat = re.compile(re.escape(stem) + r"_v(\d+)" + re.escape(ext) + "$")
-        new = f"{stem}_v{1 + max([int(x.group(1)) for n in names if (x := pat.match(n))], default=0)}{ext}"
+        ver = 1 + max([int(x.group(1)) for n in names if (x := pat.match(n))], default=0)
+        while not remote and on_cdn(f"{stem}_v{ver}{ext}"):     # 저장소 목록을 못 읽으면 공개 주소로 확인
+            ver += 1
+        new = f"{stem}_v{ver}{ext}"
         shutil.move(stage / name, dist / new)
         layer.update(url=f"./{new}", bake=bake)
         at = next((i for i, l in enumerate(m["layers"]) if l["id"] == layer["id"]), None)
@@ -418,6 +424,17 @@ def remote_sizes() -> dict:
         return {o["Name"]: o["Size"] for o in json.loads(out)}
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return {}
+
+
+def on_cdn(name: str) -> bool:
+    try:
+        req = urllib.request.Request(f"{LIVE_URL.rsplit('/', 1)[0]}/{name}", method="HEAD", headers={"User-Agent": "geo-update"})
+        with urllib.request.urlopen(req, timeout=30):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
 
 
 def on_server(dist: Path, keep: set) -> list:
