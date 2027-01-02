@@ -2473,6 +2473,7 @@ def _extract_from_pbf(
     works: List[tuple] = []          # 방파제 · 부두
     waters: List[tuple] = []         # 물가 선
     walls: List[tuple] = []          # 축대
+    naturals: List[tuple] = []       # 절벽 · 바위 · 모래밭 · 숲(벽을 안 세울 자리)
     raw_edges: List[Tuple] = []
     spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
@@ -2510,6 +2511,8 @@ def _extract_from_pbf(
             "wr/waterway=riverbank",
             "w/waterway=river,canal,stream",
             "w/natural=coastline",
+            "wr/natural=" + ",".join(bank_walls.BARE + bank_walls.GREEN),
+            "wr/landuse=forest",
             "nw/bridge:support",
             "wr/tower:type=*ridge*",
             "-o", str(filtered),
@@ -2578,6 +2581,15 @@ def _extract_from_pbf(
                                 waters += [("hole" if k else "area", wkind, ll(ring)) for k, ring in enumerate(poly) if len(ring) >= 4]
                     elif gtype == "LineString" and wway in bank_walls.LINE_HALF_M and not _is_underground(tags, int(_parse_float(tags.get("layer")) or 0)) and tn not in ("culvert", "covered", "flooded"):
                         waters.append(("line", wway, ll(g)))
+                    continue
+
+                wild = nat if nat in bank_walls.BARE + bank_walls.GREEN else "wood" if str(tags.get("landuse") or "") == "forest" else ""
+                if wild and hw not in HW_CLASS_MAP and not tags.get("railway") and not tags.get("barrier"):
+                    g = geom.get("coordinates") or []
+                    for poly in [g] if gtype == "Polygon" else g if gtype == "MultiPolygon" else []:
+                        naturals.append((wild, True, [(float(c[1]), float(c[0])) for c in poly[0]]))
+                    if gtype == "LineString" and wild == "cliff":
+                        naturals.append((wild, False, [(float(c[1]), float(c[0])) for c in g]))
                     continue
 
                 # 1) 점형 도로 구조물 (요금소 · 톨 갠트리)
@@ -2804,7 +2816,7 @@ def _extract_from_pbf(
         baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for t, q in bars]
         print(f"[rdn1] 방파제 · 부두 {len(works):,}개 → 막대 {len(bars):,}")
     if dem_sampler is not None and (waters or walls):
-        bars, size = bank_walls.build(waters, walls, dem_sampler.sample, on_bars, ref_lat)
+        bars, size = bank_walls.build(waters, walls, dem_sampler.sample, on_bars, ref_lat, naturals)
         baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q, near_only=True) for t, q in bars]
         print(f"[rdn1] 콘크리트 물가 {size['물가'] / 1000:.1f} km · 축대 {size['축대'] / 1000:.1f} km → 막대 {len(bars):,}")
     raw_prop_lines.clear()
