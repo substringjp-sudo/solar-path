@@ -75,7 +75,7 @@ function gap(a, b) {
   check(back.propLines[0].kind === 'noise_barrier' && back.propLines[0].pts[1][2] === null && back.propPoints[0].kind === 'gantry' && Math.abs(back.propPoints[0].yawDeg - 123.45) < 1e-6 && Math.abs(back.propPoints[0].widthM - 14.2) < 1e-6, '방음벽 · 갠트리도 그대로');
 
   // 먼 도로는 타일 그대로(C++ 가 풂) ↔ JS 로 푼 줄
-  const far = { z11: [{ pts: [{ x: 2500, z: 0 }, { x: 5000, z: 300 }, { x: 9000, z: -200 }], widthM: 14, cls: 'secondary' }], z9: [], tiles: [{ z: 11, bytes: encodeRoadPack(tileOf(ground, 11, 5)) }, { z: 9, bytes: encodeRoadPack(tileOf(ground, 9, 14)) }] };
+  const far = { z11: [{ pts: [{ x: 2500, z: 0 }, { x: 5000, z: 300 }, { x: 9000, z: -200 }], widthM: 14, cls: 'secondary' }, { pts: [{ x: 0, z: 2600 }, { x: 700, z: 6100 }, { x: 900, z: 11000 }], widthM: 12, cls: 'motorway', lifts: [7, 7, 7], elevM: [-9993, -9993, -9993] }], z9: [], tiles: [{ z: 11, bytes: encodeRoadPack(tileOf(ground, 11, 5)) }, { z: 9, bytes: encodeRoadPack(tileOf(ground, 9, 14)) }] };
   const decks = [{ pts: ground[5].pts.map((p) => ({ x: p.x + 9, z: p.z })), widthM: 9, lifts: [0.2, 1, 3] }];
   const rows = ground.flatMap((e) => e.pts.map((p, k) => [p.x, p.z, 20 + 4 * Math.sin(p.x / 90) + 3 * Math.cos(p.z / 70), ((k === e.pts.length - 1 ? -1 : 1) * e.widthM) / 2]));
   const footprints = Array.from({ length: 300 }, (_, i) => { const a = i * 2.4, r = 30 + i * 3, x = Math.cos(a) * r, z = Math.sin(a) * r; return Float32Array.from([x, z, x + 14 + (i % 9), z + 2, x + 12, z + 11 + (i % 5), x - 2, z + 9]); });

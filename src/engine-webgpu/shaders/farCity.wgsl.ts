@@ -73,7 +73,8 @@ fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
     }
   }
 
-  let baseElevM = sampleDemElevM(g);
+  // 꼭대기는 앉는 높이(바다 바닥이 아니라 수면)에서 재고, 밑동은 땅에 둬 틈이 안 생김
+  let baseElevM = select(sampleDemElevM(g), sampleBldBaseElevM(g), in.position.y > 0.5);
   let curv = earthCurvatureDrop(g);
   let sideSign = select(1.0, -1.0, in.side < 0.0);
   // 정수부 = 반폭 × 10, 소수부 = 건물 방향(farBuildingsLoad.ts packSilSide)

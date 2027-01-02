@@ -5,6 +5,7 @@ import { FAR_CITY_ALB_GLSL, SIL_FACE_GLSL, SIL_SIDE_VERT_GLSL } from './farCityG
 import { LIT2_ENCODE_GLSL, TERRAIN_LOOK } from './terrainLook';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
 import { BF_DETAIL_OCC_VERT_GLSL, BUILDING_SEED_GLSL, BUILDING_VERT, DECK_PULL, deckElev, GRAIN_JITTER_GLSL, LIGHT_TINT_GLSL, TERRAIN_DIST_OCCLUDE_GLSL } from './BuildingFieldShaders';
+import { SEA_SEAT_M } from '../../utils/buildings/bridgeDecks';
 import { PIPELINE_THRESHOLDS } from '../volumetric/pipelineThresholds';
 
 const LOD = PIPELINE_THRESHOLDS.lod;
@@ -32,7 +33,8 @@ void main() {
   }
   // 지형(bf_ringRadius)보다 앞(-0.24), 원거리 도로·가로등(-0.12)보다 앞, 자기 불빛 점(-0.38)보다는 뒤에 배치합니다.
   float r = bf_ringRadius(d) - 0.24;
-  float h = bf_groundElev(g) + position.y;
+  // 꼭대기는 앉는 높이(바다 바닥이 아니라 수면)에서 재고, 밑동은 땅에 둬 틈이 안 생김
+  float h = position.y > 0.5 ? bf_seatElev(g, ${SEA_SEAT_M.toFixed(1)}) + position.y : bf_groundElev(g) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   float sideSign = aSide < 0.0 ? -1.0 : 1.0;
@@ -509,7 +511,7 @@ void main() {
     float rise = gElev - ring;
     mtn = (1.0 - smoothstep(0.12, 0.3, slope)) * (1.0 - smoothstep(25.0, 80.0, rise));
   }
-  float h = position.y + gElev;
+  float h = position.y + (aMid > 0.5 ? bf_seatElev(g, 0.0) : 0.0);
   float dHor = sqrt(2.0 * GP_R_EARTH * max(eyeElevM, 0.0)) + sqrt(2.0 * GP_R_EARTH * max(h, 0.0));
   float vis = (1.0 - smoothstep(0.96 * dHor, 1.02 * dHor, d)) * seaCut * mtn;
   float nearIn = mix(smoothstep(48000.0, 56000.0, d),

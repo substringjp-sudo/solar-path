@@ -98,6 +98,16 @@ check('가벼운 지도 타일의 점지도(길이 세 바이트) 뒤 층을 빠
   assert(d.water && d.transportation, `읽은 층: ${Object.keys(d).join() || '없음'}`);
   for (const f of ['src/utils/buildings/mvtTiles.ts', 'src/utils/geo/geoTileRouter.ts']) assert(!/st\.p \+= readVarint/.test(read(f)), `${f}: 길이를 읽기 전 자리에 더함`);
 });
+check('먼 다리 · 건물도 수면에서 잼(두 엔진 같은 식)', () => {
+  const gl = read('src/engine/scene/roadSurfaceGlsl.ts'), wg = read('src/engine-webgpu/shaders/roads.wgsl.ts');
+  const body = (t, head) => t.slice(t.indexOf(head) + head.length, t.indexOf('\n}', t.indexOf(head))).replace(/[{}]/g, '').replace(/\s+/g, '');
+  const a = body(gl, 'float rd_seat(float hGround, float lift) {'), b = body(wg, 'fn roadSeat(hGround: f32, lift: f32) -> f32 {');
+  assert(a.length > 100 && a === b, `식이 다름\n${a}\n${b}`);
+  assert(/fieldElev\(g\), rdRoad/.test(gl) && /roadSeat\(sampleDemElevM\(g\)/.test(wg), '도로가 안 씀');
+  assert(/brunnel \?\? ''\) === 'bridge' \? ROAD_SPAN_M/.test(read('src/utils/buildings/farRoads.ts')), '먼 길이 다리 표시를 잃음');
+  assert(/bf_seatElev\(g, [^)]*\)\}\) \+ position\.y : bf_groundElev/.test(read('src/engine/scene/BuildingFieldShadersFar.ts')), 'WebGL 먼 건물');
+  assert(/sampleBldBaseElevM\(g\), in\.position\.y/.test(read('src/engine-webgpu/shaders/farCity.wgsl.ts')), 'WebGPU 먼 건물');
+});
 // 망이 한 번 끊겼다 돌아온 상황: 머리말 · 목차 · 타일 어디서 끊겨도 다음에는 다시 받아야 함
 (async () => {
   const head = Buffer.alloc(16384), root = Buffer.from([1, 0, 0, 5, 1]), leaf = Buffer.from([1, 0, 1, 4, 1]);   // 목차 → 아래 목차(300) → 타일(400, 길이 4)

@@ -8,13 +8,25 @@
  * vIsRoad = 이 화소에서 도로가 차지하는 몫(0 = 땅, 1 = 가까운 도로, 사이 = 화소보다 가는 먼 도로).
  */
 import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
-import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
+import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER, ROAD_SPAN_T } from '../../utils/buildings/roadSurfaceMesh';
 import { ROAD_UNPACK_GLSL } from '../../utils/buildings/meshVerts';
 import { RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 
 const f = (v: number) => v.toFixed(1);
 
-export const ROAD_VERT_HEAD = /* glsl */ `${ROAD_UNPACK_GLSL}uniform vec2 uUrbanEyeOffset;
+/** 먼 지형 자료에 없는 인공섬 · 매립지는 깊은 바다 바닥으로 읽힘 → 길 · 건물이 이만큼 아래면 수면에 놓음(m). 바다보다 낮은 간척지(-7 m 까지)는 그대로 */
+export const SEABED_M = [-8, -12] as const;
+/** 길이 놓이는 높이. hGround = 땅, lift = 땅에서 띄움(m). 다리(ROAD_SPAN_T 초과)는 물 위에서만 수면부터 띄우고 땅에서는 땅에 붙음. WGSL 짝: roads.wgsl.ts */
+/** 물 위 먼 다리의 최소 옆면 두께: 화면 높이의 1/450. 얇은 판이라 비스듬히 보면 한 화소가 안 돼 점선으로 끊김 */
+export const SPAN_SIDE_TAN = 0.0044;
+const ROAD_SEAT_GLSL = /* glsl */ `
+float rd_seat(float hGround, float lift) {
+  if (lift > ${f(ROAD_SPAN_T)}) return max(hGround, 0.0) + mix(lift, 0.6, smoothstep(0.0, 4.0, hGround));
+  return mix(hGround, 0.0, smoothstep(${f(-SEABED_M[0])}, ${f(-SEABED_M[1])}, -hGround)) + lift;
+}
+`;
+
+export const ROAD_VERT_HEAD = /* glsl */ `${ROAD_UNPACK_GLSL}${ROAD_SEAT_GLSL}uniform vec2 uUrbanEyeOffset;
 varying float vIsRoad;
 varying vec4 vRoadAttr;
 invariant gl_Position;
@@ -24,6 +36,7 @@ invariant gl_Position;
 export const roadVertMain = (eyeM: string): string => /* glsl */ `
   vIsRoad = 0.0;
   vRoadAttr = vec4(0.0);
+  float rdFull = 0.0, rdSide = 0.0;
   if (rdRoad.y > 0.0) {
     vRoadAttr = rdAttr;
     vIsRoad = 1.0;
@@ -37,8 +50,10 @@ export const roadVertMain = (eyeM: string): string => /* glsl */ `
       float dc = max(length(g), 1.0), rad = dot(side, g / dc), up = clamp(${eyeM} / dc, 0.004, 1.0);
       float seen = sqrt(max(0.0, 1.0 - rad * rad) + rad * rad * up * up);
       float widen = clamp(0.0014 * dc / (projectionMatrix[1][1] * max(1.0, abs(rdAttr.x)) * seen), 1.0, 16.0);
+      rdSide = max(0.0, rad * sign(rdAttr.x)) * ${SPAN_SIDE_TAN} * dc / projectionMatrix[1][1];
       g += side * rdAttr.x * widen;
-      vIsRoad = clamp(fade / 63.0, 0.0, 1.0) / widen;
+      rdFull = clamp(fade / 63.0, 0.0, 1.0);
+      vIsRoad = rdFull / widen;
       vRoadAttr.w = rBaseCode - 64.0 * fade + rRailBit;
     }
   }
@@ -51,7 +66,9 @@ export const roadVertMain = (eyeM: string): string => /* glsl */ `
     float rs = (rdRoad.y - rl * ${f(ROAD_LAYER)}) / d;
     r -= min(0.25 * r, 0.045 + 0.025 * rl + rk * 0.04 * rs * rs * (1.0 + 0.25 * rl));
   }
-  float h = rdRoad.y > 0.0 ? (rdRoad.x < ${f(ROAD_DRAPE_T)} ? fieldElev(g) + rdRoad.x - (${f(ROAD_DRAPE_BASE)}) : rdRoad.x) : fieldElev(g);
+  float h = rdRoad.y > 0.0 ? (rdRoad.x < ${f(ROAD_DRAPE_T)} ? rd_seat(fieldElev(g), rdRoad.x - (${f(ROAD_DRAPE_BASE)})) : rdRoad.x) : fieldElev(g);
+  // 물 위의 다리: 옅게 섞을 땅색이 없으므로 화소를 그대로 채우고, 먼 쪽 가장자리를 세워 옆면 두께를 줌
+  if (rdRoad.y > 0.0 && rdRoad.x < ${f(ROAD_DRAPE_T)} && rdRoad.x - (${f(ROAD_DRAPE_BASE)}) > ${f(ROAD_SPAN_T)} && h - (rdRoad.x - (${f(ROAD_DRAPE_BASE)})) < 0.01) { vIsRoad = rdFull; h += rdSide; }
 `;
 
 /** 큰 삼각형에서도 자리(vGround)가 원근대로 이어지게 w 를 실제 거리로 — 화면 자리와 깊이는 그대로입니다. */

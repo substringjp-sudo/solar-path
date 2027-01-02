@@ -5,8 +5,9 @@ import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
 import { OPTICS_RATIOS } from '../../engine/volumetric/opticsRatios';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_UNPACK_WGSL } from '../../utils/buildings/meshVerts';
-import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER } from '../../utils/buildings/roadSurfaceMesh';
+import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_LAYER, ROAD_SPAN_T } from '../../utils/buildings/roadSurfaceMesh';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
+import { SEABED_M, SPAN_SIDE_TAN } from '../../engine/scene/roadSurfaceGlsl';
 import { TERRAIN_SHARED_WGSL } from './terrainSea.wgsl';
 
 const SUN_UP = PIPELINE_THRESHOLDS.sun.sunUpGate;
@@ -29,6 +30,12 @@ struct RoadVsOut {
   @location(5) cover: f32,
 };
 
+// 길이 놓이는 높이(WebGL rd_seat 와 같은 식): 다리는 물 위에서만 수면부터 띄우고, 깊은 바다 바닥으로 읽힌 땅의 길은 수면에.
+fn roadSeat(hGround: f32, lift: f32) -> f32 {
+  if (lift > ${f(ROAD_SPAN_T)}) { return max(hGround, 0.0) + mix(lift, 0.6, smoothstep(0.0, 4.0, hGround)); }
+  return mix(hGround, 0.0, smoothstep(${f(-SEABED_M[0])}, ${f(-SEABED_M[1])}, -hGround)) + lift;
+}
+
 // v = [동, 남, 높이, 조각 크기 + 층], a = [가로, 진행 방향 거리 또는 옆 방향 각, 차도 반폭, 코드]
 @vertex
 fn vsRoad(@location(0) q: vec4<i32>, @location(1) b: vec4<i32>) -> RoadVsOut {
@@ -36,6 +43,8 @@ fn vsRoad(@location(0) q: vec4<i32>, @location(1) b: vec4<i32>) -> RoadVsOut {
   let a = rdAttr(b);
   var g = v.xy;
   var cover = 1.0;
+  var full = 1.0;
+  var sideM = 0.0;
   var code = a.w;
   let railBit = select(0.0, ${f(ROAD_CODE.RAIL)}, code >= ${f(ROAD_CODE.RAIL)});
   let baseCode = code - railBit;
@@ -48,12 +57,19 @@ fn vsRoad(@location(0) q: vec4<i32>, @location(1) b: vec4<i32>) -> RoadVsOut {
     let up = clamp((world.eye.y - sampleDemElevM(g)) / dc, 0.004, 1.0);
     let seen = sqrt(max(0.0, 1.0 - rad * rad) + rad * rad * up * up);
     let widen = clamp(0.0014 * dc * world.camUp.w / (max(1.0, abs(a.x)) * seen), 1.0, 16.0);
+    sideM = max(0.0, rad * sign(a.x)) * ${SPAN_SIDE_TAN} * dc * world.camUp.w;
     g += side * a.x * widen;
-    cover = clamp(fade / 63.0, 0.0, 1.0) / widen;
+    full = clamp(fade / 63.0, 0.0, 1.0);
+    cover = full / widen;
     code = baseCode - 64.0 * fade + railBit;
   }
   var elev = v.z;
-  if (v.z < ${f(ROAD_DRAPE_T)}) { elev = sampleDemElevM(g) + v.z - (${f(ROAD_DRAPE_BASE)}); }
+  if (v.z < ${f(ROAD_DRAPE_T)}) { 
+    let lift = v.z - (${f(ROAD_DRAPE_BASE)});
+    elev = roadSeat(sampleDemElevM(g), lift);
+    // 물 위의 다리: 옅게 섞을 땅색이 없으므로 화소를 그대로 채우고, 먼 쪽 가장자리를 세워 옆면 두께를 줌
+    if (lift > ${f(ROAD_SPAN_T)} && elev - lift < 0.01) { cover = full; elev += sideM; }
+  }
   let worldPos = vec3<f32>(g.x, elev - earthCurvatureDrop(g), g.y);
   let clip = projectWorld(worldPos);
   // 땅 격자가 성겨 노면을 뚫지 않도록 깊이만 미세하게 당김 (과도한 당김으로 건물 벽을 뚫는 현상 방지)

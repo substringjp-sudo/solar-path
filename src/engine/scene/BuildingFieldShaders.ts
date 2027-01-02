@@ -44,7 +44,7 @@ bool bf_isBehindTerrain(float slantM, bool isBldLight) {
 }
 `;
 import { BAKED_STYLE, BAKED_TILE_SLOTS, BAKED_U, BAKED_XZ, BAKED_Y } from '../../utils/buildings/bakedTileCodec';
-import { DECK_ABS_T_THRESHOLD, DECK_ELEV_GLSL } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_THRESHOLD, DECK_ELEV_GLSL, SEA_SEAT_M } from '../../utils/buildings/bridgeDecks';
 /** 상판 정점의 깊이만 앞으로(셰이더의 `d` 를 씁니다). */
 export const DECK_PULL = ' - bf_deckPull(d)';
 /** 건물마다의 난수 씨앗(색 · 창문 · 외장). 자리를 2 m 칸으로 끊어, 몇 cm 의 반올림 차이로 같은 건물의 모습이 바뀌지 않게 합니다(WebGPU 의 bSeed 와 같은 칸). */
@@ -388,7 +388,7 @@ void main() {
     return;
   }
   float r = bf_ringRadius(d) - 0.38;
-  float h = bf_groundElev(g) + position.y;
+  float h = bf_seatElev(g, ${SEA_SEAT_M.toFixed(1)}) + position.y;
   float eyeElevM = bf_groundAtEye() + uEyeHeightM;
   vec3 p = gp_project(g, h, eyeElevM, r);
   vDistM = d; vTone = aLightSeed.y;
