@@ -9,7 +9,6 @@
  *  - 대기 표(25MB)는 기기 GPU 에서 PrecomputedTexturesGenerator 로 만듭니다 — float 렌더 타깃이 되는지가
  *    그 자체로 시험입니다.
  *  - 구름 모양·잔모양·난류는 legacy 의 절차 텍스처로, 지역 날씨는 여기서 잡음으로 만듭니다.
- *  - 시공간 청색 잡음(STBN, 1MB)은 백색 잡음으로 대신합니다(조금 더 거칩니다).
  *
  * 하네스(웹)와 앱이 같은 이 파일을 씁니다.
  */
@@ -20,7 +19,7 @@ import { ToneMappingEffect } from 'postprocessing';
 import { type NightLights } from '../../utils/buildings/cityLightMap';
 import type { NativeCloudState } from '../atmosphere';
 import { readWaveDiskCache, readWeatherDiskCache, sharedWaveCpuCache, sharedWaveInflight, sharedWeatherCpuCache, sharedWeatherInflight, textureToWeatherCpuEntry, touchWaveCpuCache, touchWeatherCpuCache, waveFieldToCpuEntry, writeWaveDiskCache, writeWeatherDiskCache, type MacroBand, type WaveCpuEntry, type WeatherCpuEntry } from './volumetricCache';
-export { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from './volumetricCache';
+export { setNoiseDiskCacheAdapter } from './volumetricCache';
 import { flowCoverIn, genusCoverIn, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
 import { hdrAutoExposure } from './exposureMeter';

@@ -1,5 +1,5 @@
 // wave_bake.h — 3D 구름 파동장 원시 볼륨(packed float32) 및 프로파일 모드 전체 후처리(mix3d·skew·문턱·3D흐림·구멍메우기·half16·colMean) C++ 멀티스레드 생성.
-// skyWorklet.ts / cloudWave.ts 와 수학적으로 동일.
+// cloudWave.ts 와 수학적으로 동일.
 #pragma once
 #include <algorithm>
 #include <cmath>
