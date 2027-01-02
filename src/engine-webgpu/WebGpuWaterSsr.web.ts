@@ -202,6 +202,20 @@ fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
     tLo = tMid;
   }
 
+  // 이진 탐색 후 정밀 두께 검증: 얇은 원거리 다리 철골·아치 뒤 허공을 통과한 오탐(정방향 잔상) 차단
+  let pHit = pWater + ssrDir * hitT;
+  let projHit = projectRel(pHit);
+  let sPixH = clamp(vec2<i32>(hitUv * dimsF), vec2<i32>(0), maxPix);
+  let scDepthH = textureLoad(depthTex, sPixH, 0);
+  if (scDepthH <= 1e-7) {
+    return vec4<f32>(base.rgb, 1.0);
+  }
+  let scFwdH = nearZ / scDepthH;
+  let finalDiff = projHit.z - scFwdH;
+  if (finalDiff <= 0.0 || finalDiff > max(18.0, (tHi - tLo) * 1.5 + hitT * 0.05)) {
+    return vec4<f32>(base.rgb, 1.0);
+  }
+
   // 물결 세로 번짐 3-tap 샘플 (하늘/수면 색 번짐 차단)
   let spreadV = clamp(0.0012 + (hitT / max(hitT + distWater, 1.0)) * 0.0055, 0.0012, 0.0068);
   var hitCol = textureSampleLevel(hdrTex, linearSamp, hitUv, 0.0).rgb;
