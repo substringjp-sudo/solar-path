@@ -31,9 +31,6 @@ import {
 
 export const CLOUD_SHAPE_TEXTURE_SIZE = 144;
 export const CLOUD_SHAPE_DETAIL_TEXTURE_SIZE = 32;
-export const STBN_TEXTURE_WIDTH = 128;
-export const STBN_TEXTURE_HEIGHT = 128;
-export const STBN_TEXTURE_DEPTH = 64;
 
 export interface CloudDensityProfile {
   expTerm: number;
@@ -401,7 +398,6 @@ export class NativeCloudState {
   shapeTexture: NativeCloudShape | Data3DTexture | Texture | null = null;
   shapeDetailTexture: Data3DTexture | Texture | null = null;
   turbulenceTexture: DataTexture | Texture | null = null;
-  stbnTexture: Data3DTexture | Texture | null = null;
   readonly layerUniforms = { shadowTopHeight: new Uniform(0), shadowBottomHeight: new Uniform(0) };
   readonly events = { addEventListener(_type: string, _cb: () => void): void {} };
   resolutionScale = 0.5;

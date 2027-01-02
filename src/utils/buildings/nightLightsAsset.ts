@@ -18,7 +18,7 @@ import {
 import { setMvtDiskCacheAdapter } from '../cache/binaryCache';
 import { fromBase64 } from '../base64';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
-import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
+import { setNoiseDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';
 import { readWebBinaryCache, writeWebBinaryCache } from '../cache/webBinaryCache';
 import { MAP_CACHE_MAX, folderLru } from '../cache/nativeDiskLru';
@@ -121,47 +121,6 @@ const LEGACY_DOC_ROOT = IS_NATIVE
   && typeof FileSystem?.documentDirectory === 'string' && FileSystem.documentDirectory.length > 0
   ? FileSystem.documentDirectory
   : null;
-
-const STBN_BIN_FILE = DISK_CACHE_ROOT ? `${DISK_CACHE_ROOT}stbn_3d_v1.bin` : null;
-const STBN_LEGACY_BIN_FILE = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}stbn_3d_v1.bin` : null;
-const STBN_LEGACY_B64_FILE = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}stbn_3d_v1.b64` : null;
-
-if (STBN_BIN_FILE) {
-  setStbnDiskCacheAdapter({
-    read: async () => {
-      try {
-        const hit = await readBinaryFileAsync(STBN_BIN_FILE);
-        if (hit && hit.byteLength > 0) return hit;
-        if (STBN_LEGACY_BIN_FILE) {
-          const legacyHit = await readBinaryFileAsync(STBN_LEGACY_BIN_FILE);
-          if (legacyHit && legacyHit.byteLength > 0) return legacyHit;
-        }
-        if (STBN_LEGACY_B64_FILE) {
-          const info = await FileSystem.getInfoAsync(STBN_LEGACY_B64_FILE);
-          if (info.exists && info.size) {
-            const b64 = await FileSystem.readAsStringAsync(STBN_LEGACY_B64_FILE);
-            if (b64) {
-              const decoded = fromBase64(b64);
-              enqueueChunkedBinaryWrite(STBN_BIN_FILE, decoded);
-              return decoded;
-            }
-          }
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    },
-    write: (bytes: Uint8Array) => {
-      enqueueChunkedBinaryWrite(STBN_BIN_FILE, bytes);
-    },
-  });
-} else if (PLATFORM_OS === 'web') {
-  setStbnDiskCacheAdapter({
-    read: () => readWebGpuBakeCache('stbn_3d_v1.bin'),
-    write: (bytes: Uint8Array) => writeWebGpuBakeCache('stbn_3d_v1.bin', bytes),
-  });
-}
 
 // 구름 3D 노이즈(약 3MB) · 대기 표(수십 MB) 굽기 결과 — 첫 실행에 GPU 에서 읽어 저장, 다음 실행부터 그대로 올림(volumetricScene.ts).
 // 크기가 커서 base64 대신 바이트 그대로 읽고 씁니다.

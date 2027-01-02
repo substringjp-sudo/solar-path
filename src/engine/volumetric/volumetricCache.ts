@@ -1,6 +1,6 @@
 /**
- * volumetricCache.ts — 볼륨 구름·대기 씬의 CPU/디스크 캐시 및 절차적 STBN(시공간 블루 노이즈) 생성기.
- * volumetricScene.ts 에서 STBN · 대기 LUT · 3D 구름 노이즈 · 날씨/파동장 캐시 계층을 분리했습니다.
+ * volumetricCache.ts — 볼륨 구름·대기 씬의 CPU/디스크 캐시.
+ * volumetricScene.ts 에서 대기 LUT · 3D 구름 노이즈 · 날씨/파동장 캐시 계층을 분리했습니다.
  */
 import {
   ClampToEdgeWrapping,
@@ -21,124 +21,11 @@ import {
   WebGLRenderer,
 } from 'three';
 import {
-  STBN_TEXTURE_DEPTH,
-  STBN_TEXTURE_HEIGHT,
-  STBN_TEXTURE_WIDTH,
   type NativeAtmosphereLutGenerator,
   type NativeAtmosphereLutTextures,
   type NativeCloudShape,
 } from '../atmosphere';
 import type { WaveField } from './cloudWave';
-
-/**
- * 1MB 외부 자산 없이 절차적으로 생성하는 시공간 블루 노이즈(STBN, Spatiotemporal Blue Noise).
- * 공간(x, y): Interleaved Gradient Noise + 3×3 주기적 고주파 반발(void-and-cluster 근사) + 순위 정규화로 균일 분포 보장.
- * 시간/깊이(z): 황금비(Golden Ratio φ⁻¹ ≈ 0.6180339887) 저불일치 수열 + 공간 순환 이동으로 프레임 간 수렴 속도를 극대화.
- */
-export type StbnDiskCacheAdapter = {
-  read(): Promise<Uint8Array | null>;
-  write(bytes: Uint8Array): void;
-};
-let stbnDiskCacheAdapter: StbnDiskCacheAdapter | null = null;
-export function setStbnDiskCacheAdapter(adapter: StbnDiskCacheAdapter | null): void {
-  stbnDiskCacheAdapter = adapter;
-}
-
-let cachedStbnBytes: Uint8Array | null = null;
-export async function makeWhiteNoise3DAsync(): Promise<Data3DTexture> {
-  const W = STBN_TEXTURE_WIDTH, H = STBN_TEXTURE_HEIGHT, D = STBN_TEXTURE_DEPTH;
-  const expectedLen = W * H * D;
-  if (!cachedStbnBytes && stbnDiskCacheAdapter) {
-    try {
-      const loaded = await stbnDiskCacheAdapter.read();
-      if (loaded && loaded.length === expectedLen) {
-        cachedStbnBytes = loaded;
-      }
-    } catch { /* ignore cache read error */ }
-  }
-  const hadCached = Boolean(cachedStbnBytes);
-  const tex = makeWhiteNoise3D();
-  if (!hadCached && cachedStbnBytes && stbnDiskCacheAdapter) {
-    stbnDiskCacheAdapter.write(cachedStbnBytes);
-  }
-  return tex;
-}
-
-export function makeWhiteNoise3D(): Data3DTexture {
-  const W = STBN_TEXTURE_WIDTH, H = STBN_TEXTURE_HEIGHT, D = STBN_TEXTURE_DEPTH;
-  if (!cachedStbnBytes) {
-    const n2d = W * H;
-    const base = new Float32Array(n2d);
-    const refined = new Float32Array(n2d);
-    let s = 12345;
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        s = (s * 1664525 + 1013904223) >>> 0;
-        const ign = (52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1)) % 1;
-        base[y * W + x] = (ign + (s >>> 8) / 16777216 * 0.35) % 1;
-      }
-    }
-    const wMask = W - 1, hMask = H - 1;
-    for (let pass = 0; pass < 2; pass++) {
-      const src = pass === 0 ? base : refined;
-      const dst = pass === 0 ? refined : base;
-      for (let y = 0; y < H; y++) {
-        const ym = ((y - 1) & hMask) * W, y0 = y * W, yp = ((y + 1) & hMask) * W;
-        for (let x = 0; x < W; x++) {
-          const xm = (x - 1) & wMask, xp = (x + 1) & wMask;
-          const c = src[y0 + x];
-          let push = 0;
-          const nb = [
-            src[ym + xm], src[ym + x], src[ym + xp],
-            src[y0 + xm], src[y0 + xp],
-            src[yp + xm], src[yp + x], src[yp + xp],
-          ];
-          for (let k = 0; k < 8; k++) {
-            let d = c - nb[k];
-            if (d > 0.5) d -= 1;
-            else if (d < -0.5) d += 1;
-            const wt = (k & 1) === 1 ? 0.14 : 0.07;
-            push += (d >= 0 ? 0.5 - d : -0.5 - d) * wt;
-          }
-          let v = (c + push * 0.45) % 1;
-          if (v < 0) v += 1;
-          dst[y0 + x] = v;
-        }
-      }
-    }
-    const order = new Uint32Array(n2d);
-    for (let i = 0; i < n2d; i++) order[i] = i;
-    order.sort((a, b) => base[a] - base[b]);
-    const rank2d = new Float32Array(n2d);
-    const invN = 1 / n2d;
-    for (let r = 0; r < n2d; r++) rank2d[order[r]] = (r + 0.5) * invN;
-
-    const data = new Uint8Array(n2d * D);
-    const PHI = 0.6180339887498949;
-    for (let z = 0; z < D; z++) {
-      const zOff = z * n2d;
-      const zShift = (z * PHI) % 1;
-      const sx = (z * 17) & wMask, sy = (z * 29) & hMask;
-      for (let y = 0; y < H; y++) {
-        const syRow = ((y + sy) & hMask) * W;
-        const dstRow = zOff + y * W;
-        for (let x = 0; x < W; x++) {
-          const u0 = rank2d[syRow + ((x + sx) & wMask)];
-          const u = (u0 + zShift) % 1;
-          data[dstRow + x] = Math.min(255, (u * 256) | 0);
-        }
-      }
-    }
-    cachedStbnBytes = data;
-  }
-  const t = new Data3DTexture(cachedStbnBytes, W, H, D);
-  t.format = RedFormat; t.type = UnsignedByteType;
-  t.minFilter = NearestFilter; t.magFilter = NearestFilter;
-  t.wrapS = t.wrapT = t.wrapR = RepeatWrapping;
-  t.colorSpace = NoColorSpace;
-  t.needsUpdate = true;
-  return t;
-}
 
 /**
  * 렌더러(WebGL 컨텍스트)별 15파장 대기 산란 LUT(Transmittance / Scattering / Irradiance) 캐시.
@@ -195,7 +82,7 @@ export function restoreLutTextures(bytes: Uint8Array): NativeAtmosphereLutTextur
 
 export const cloudNoiseCache = new WeakMap<
   WebGLRenderer,
-  { shape: NativeCloudShape | Data3DTexture; shapeDetail?: Data3DTexture; turbulence?: DataTexture; stbn?: Data3DTexture }
+  { shape: NativeCloudShape | Data3DTexture; shapeDetail?: Data3DTexture; turbulence?: DataTexture }
 >();
 
 /**

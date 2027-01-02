@@ -1,4 +1,4 @@
-// C++ wave_bake.h (waveRaw) 가 cloudWave.ts/skyWorklet.ts JS 원시 파동 합성과 0 칸 차이인지 맥북에서 비교.
+// C++ wave_bake.h (waveRaw) 가 cloudWave.ts JS 원시 파동 합성과 0 칸 차이인지 맥북에서 비교.
 // 사용: node tools/precompute/verify-wave.js
 const fs = require('fs'), path = require('path'), Module = require('module'), cp = require('child_process'), os = require('os');
 const ts = require(path.join(__dirname, '../../node_modules/typescript'));
