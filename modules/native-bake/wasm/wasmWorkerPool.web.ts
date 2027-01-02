@@ -22,6 +22,7 @@ export type WasmWorkerOp =
   | 'buildRoads'
   | 'buildNearBuildings'
   | 'buildFarLights'
+  | 'selectFarBuildings'
   | 'packBuildingMesh'
   | 'packBuildingVerts'
   | 'refineNearWalls'
@@ -164,6 +165,11 @@ function runOp(op, a) {
     case 'buildFarLights': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_build_far_lights(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'selectFarBuildings': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_select_far_buildings(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'packBuildingMesh': {
@@ -410,6 +416,9 @@ interface WorkerSlot {
   current: PendingJob | null;
 }
 
+/** 큰 버퍼의 한 토막을 그대로 보내면 브라우저가 버퍼 전체를 복사함(시부야 건물 높이 지도 약 250 ms) — 토막만 떼어 보냄 */
+const ownBytes = (a: unknown): unknown => (a instanceof Uint8Array && a.byteLength < a.buffer.byteLength ? a.slice() : a);
+
 export class WasmWorkerPool {
   readonly maxWorkers: number;
   private readonly wasmUrl: string;
@@ -551,7 +560,7 @@ export class WasmWorkerPool {
         const job = this.queue.shift()!;
         slot.busy = true;
         slot.current = job;
-        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args }, job.give ?? []);
+        slot.worker.postMessage({ type: 'call', id: job.id, op: job.op, args: job.args.map(ownBytes) }, job.give ?? []);
       }
     }
 

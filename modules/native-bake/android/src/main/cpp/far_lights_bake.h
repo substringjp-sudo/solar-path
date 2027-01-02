@@ -131,7 +131,7 @@ static inline std::vector<uint32_t> stageFar(std::vector<double>& rec, std::vect
 /**
  * 먼 건물 불빛 · 윤곽 · 도로 가로등 → FRL3(farBuildingsLoad.ts unpackFarLightBundle 이 읽음).
  * JS 와 1:1: farBuildingsLoad.ts buildFarBuildingLights · buildFarRoadLamps. 한쪽을 고치면 다른 쪽도 고치고 `far-lights` 비교(npm run verify)를 돌립니다.
- * 입력(farLightsNative.ts packFarLights, 전부 f64 · 가로등만 f32):
+ * 입력(farLightsNative.ts packFarLights · farPickPack.ts packPicks, 전부 f64 · 가로등만 f32):
  *   머리 18칸 [판, lat0, lon0, 가로등 안 · 밖 거리, 가로등 한도, 건물 수, 가로등 실수 수, 뭉치 링 수, 링마다 한도(최대 4)…, 13: 낱채 · 묶음 · 높은 건물 한도 · 가까운 입체 건물 수 · 그 가장 먼 거리]
  *   건물마다 14칸 [lat, lon, 높이, 바닥 높이, 보이는 각, 반폭, 장축 반경, 축 동, 축 남, 점유율, 면적, 지붕 높이, 표시, 뭉치 열쇠] — 없는 값은 NaN
  *   가로등 [lat, lon]…

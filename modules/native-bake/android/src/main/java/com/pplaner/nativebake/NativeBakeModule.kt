@@ -57,6 +57,7 @@ class NativeBakeModule : Module() {
   private external fun nativeCanvasRgbaToLuma(ints: IntArray, rgbaBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeCanvasPackOpticalMasks(ints: IntArray, horizonBytes: ByteArray, gridsBytes: ByteArray, gen: Long): ByteArray?
   private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
+  private external fun nativeSelectFarBuildings(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingVerts(inputBytes: ByteArray): ByteArray?
   private external fun nativeRefineNearWalls(inputBytes: ByteArray): ByteArray?
@@ -347,7 +348,11 @@ class NativeBakeModule : Module() {
     AsyncFunction("buildingHeightTexAsync") { count: Int, size: Int, halfM: Double, topHBytes: ByteArray, ringStartBytes: ByteArray, ringBytes: ByteArray ->
       nativeBuildingHeightTex(count, size, halfM, topHBytes, ringStartBytes, ringBytes)
     }
+    AsyncFunction("horizonProfileAsync") { ints: List<Int>, scalars: List<Double>, fineRgba: ByteArray, farRgba: ByteArray ->
+      nativeHorizonProfile(ints.toIntArray(), scalars.toDoubleArray(), fineRgba, farRgba)
+    }
     AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
+    AsyncFunction("selectFarBuildings") { inputBytes: ByteArray -> nativeSelectFarBuildings(inputBytes) }
     AsyncFunction("packBuildingMesh") { inputBytes: ByteArray -> nativePackBuildingMesh(inputBytes) }
     AsyncFunction("packBuildingVerts") { inputBytes: ByteArray -> nativePackBuildingVerts(inputBytes) }
     AsyncFunction("refineNearWalls") { inputBytes: ByteArray -> nativeRefineNearWalls(inputBytes) }

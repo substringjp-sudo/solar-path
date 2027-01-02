@@ -24,6 +24,7 @@
 #include "../android/src/main/cpp/deck_mesh_bake.h"
 #include "../android/src/main/cpp/baked_buildings.h"
 #include "../android/src/main/cpp/far_lights_bake.h"
+#include "../android/src/main/cpp/far_select_bake.h"
 #include "../android/src/main/cpp/building_pack_bake.h"
 #include "../android/src/main/cpp/building_verts_bake.h"
 #include "../android/src/main/cpp/near_walls_bake.h"
@@ -188,6 +189,11 @@ WASM_EXPORT uint32_t wasm_build_roads(const uint8_t* inBytes, uint32_t inLen) {
 
 WASM_EXPORT uint32_t wasm_build_far_lights(const uint8_t* inBytes, uint32_t inLen) {
   g_out = bake::buildFarLights(inBytes, inLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_select_far_buildings(const uint8_t* inBytes, uint32_t inLen) {
+  g_out = bake::selectFarBuildings(inBytes, inLen);
   return (uint32_t)g_out.size();
 }
 

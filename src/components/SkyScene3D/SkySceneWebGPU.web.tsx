@@ -74,6 +74,7 @@ import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 import {
   azElToScreenPoint,
   buildHorizonProfileAsync,
+  demNativeRef,
   fovForTelephoto,
   makeToLatLon,
   pickWebGpuTarget,
@@ -1036,8 +1037,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           } catch { /* fallback to network */ }
         }
 
-        const sample: HeightSampler = (eastM, southM) =>
-          sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
+        const sample: HeightSampler = Object.assign(
+          (eastM: number, southM: number) => sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM),
+          { __demNative: { fine: demNativeRef(near), far: demNativeRef(far) } },   // 먼 건물 고르기를 별도 스레드(WASM)에서
+        );
         const ground0 = groundElevRef.current;
         const eyeM = farPlanEyeM(ground0, true);   // PC 는 처음부터 높은 눈으로 고름(눈을 올려도 다시 안 고름)
         const [profile, lightMap] = await Promise.all([

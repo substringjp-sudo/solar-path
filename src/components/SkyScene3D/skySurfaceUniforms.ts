@@ -544,7 +544,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
           if (ctl.signal.aborted) return;
           // 새로 받을 타일이 있을 때만 불립니다 — 전부 읽어 둔 것이면 '준비 중'을 띄우지 않습니다.
           showedStatus = true;
-          setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
+          setVolumetricStatus({ farLightsLoading: true, farLightsProgress: { done: p.tilesReceived ?? p.tilesDone, total: p.tilesTotal } });
           if (!buildingFieldRef.current) return;
           if (useCelestialStore.getState().isGestureBlocked) return;
           // 가까운 타일부터 오므로 12타일이 오면 한 번만 먼저 보이고(1~3 km 공백 방지), 나머지는 다 온 뒤 한 번에 만듭니다.
@@ -571,7 +571,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
             forceRefresh: true,
             onProgress: (p) => {
               if (ctl.signal.aborted) return;
-              setVolumetricStatus({ farLightsProgress: { done: p.tilesDone, total: p.tilesTotal } });
+              setVolumetricStatus({ farLightsProgress: { done: p.tilesReceived ?? p.tilesDone, total: p.tilesTotal } });
             },
           });
           loadRes = {

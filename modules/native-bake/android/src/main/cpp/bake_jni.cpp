@@ -92,6 +92,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "city_raster_bake.h"
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
+#include "far_select_bake.h"
 #include "building_pack_bake.h"
 #include "building_verts_bake.h"
 #include "near_walls_bake.h"
@@ -919,6 +920,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBuildFarLights(JNIEnv* env, j
   env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
   const auto packed = bake::buildFarLights(in.data(), in.size());
   if (packed.empty() || packed.size() > (size_t)96 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 먼 건물 타일 풀기 + 보이는 것 고르기 (far_select_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeSelectFarBuildings(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::selectFarBuildings(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)192 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;
   env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));

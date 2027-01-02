@@ -1,48 +1,19 @@
 /**
  * farLightsNative.ts — 먼 건물 불빛 · 윤곽 · 도로 가로등을 C++ 별도 스레드(far_lights_bake.h)에서 만듭니다. 핵이 없으면 JS(farBuildingsLoad.ts).
- * 화면 스레드가 하는 일은 새로 온 타일을 숫자로 옮겨 적는 것뿐이고, 한 번 적은 타일은 다시 씁니다(자료가 오는 동안 여러 번 만듦).
+ * 화면 스레드가 하는 일은 건물 표(farPickPack.ts)를 이어 붙이는 것뿐입니다.
  */
 import { nativeBuildFarLights } from '../../../modules/native-bake';
 import { FAR_CLUSTER_RINGS, FAR_INNER_M, FAR_OUTER_M, type FarPick } from './farBuildings';
 import {
-  buildFarBuildingLights, buildFarRoadLamps, FAR_LAMPS_MAX, farRoofKind, unpackFarLightBundle,
+  buildFarBuildingLights, buildFarRoadLamps, FAR_LAMPS_MAX, unpackFarLightBundle,
   type FarBuildingCandidate, type FarBuildingLightData, type FarTileData,
 } from './farBuildingsLoad';
 import { FAR_STAGE, type FarStageLimit } from './farStage';
+import { packPicks, packTile, pickCount, PICK_REC } from './farPickPack';
 import { buildSyntheticFarCityBlocksAsync, type SyntheticFarCityOpts } from './farCitySynth';
 
 type Pick = FarPick<FarBuildingCandidate>;
-const HEAD = 18, REC = 14;
-
-/** 글자 열쇠 → 53비트 수. 같은 칸의 뭉치를 찾는 데만 씀 */
-function keyNumber(s: string): number {
-  let a = 0x811c9dc5, b = 0x9e3779b9;
-  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995); b ^= b >>> 15; }
-  return (a >>> 0) * 0x200000 + (b >>> 11);
-}
-
-/** 건물마다 14칸(far_lights_bake.h buildFarLights 의 차례). 없는 값은 NaN */
-function packPicks(picks: readonly Pick[], synth: boolean): Float64Array {
-  const out = new Float64Array(picks.length * REC);
-  let o = 0;
-  for (const p of picks) {
-    const b = p.item, ring = b.clusterRing ?? 0, roofH = b.roofHeight ? parseFloat(b.roofHeight) : NaN;
-    out[o] = b.lat; out[o + 1] = b.lon; out[o + 2] = b.heightM; out[o + 3] = b.minHeightM; out[o + 4] = p.visibleDeg;
-    out[o + 5] = b.halfWidthM ?? NaN; out[o + 6] = b.majorHalfM ?? NaN; out[o + 7] = b.axisE ?? 1; out[o + 8] = b.axisS ?? 0;
-    out[o + 9] = b.clusterCover ?? NaN; out[o + 10] = b.areaM2 ?? 0; out[o + 11] = roofH;
-    out[o + 12] = (b.isCluster ? 1 : 0) | (b.ring.length >= 3 ? 2 : 0) | (synth ? 4 : 0) | (farRoofKind(b.roofShape) << 3) | ((ring >= 0 && ring < 99 ? ring : 99) << 5);
-    if (b.isCluster && !synth) out[o + 13] = keyNumber(b.clusterKey ?? `${ring}:${b.lat.toFixed(5)}:${b.lon.toFixed(5)}`);
-    o += REC;
-  }
-  return out;
-}
-
-const packedTiles = new WeakMap<readonly Pick[], Float64Array>();
-function packTile(t: FarTileData): Float64Array {
-  let r = packedTiles.get(t.picks);
-  if (!r || r.length !== t.picks.length * REC) packedTiles.set(t.picks, r = packPicks(t.picks, false));
-  return r;
-}
+const HEAD = 18, REC = PICK_REC;
 
 export function packFarLights(tiles: readonly FarTileData[], lat0: number, lon0: number, synth: readonly Pick[] = [], stage: FarStageLimit = FAR_STAGE): Uint8Array {
   const recs = tiles.map(packTile);
@@ -64,7 +35,7 @@ export async function buildFarLightsAndLampsAsync(
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }> {
   const list = Array.from(tiles);
   const synth = opts.synthetic ? await buildSyntheticFarCityBlocksAsync(opts.syntheticSourceTiles ?? list, lat0, lon0, opts.synthetic) : [];
-  if (!synth.length && !list.some((t) => t.picks.length > 0 || (t.roadLamps?.length ?? 0) >= 2)) return { lights: null, lamps: null };
+  if (!synth.length && !list.some((t) => pickCount(t) > 0 || (t.roadLamps?.length ?? 0) >= 2)) return { lights: null, lamps: null };
   const raw = await nativeBuildFarLights(() => packFarLights(list, lat0, lon0, synth));
   const made = raw && unpackFarLightBundle(raw);
   if (raw && made) return { ...made, raw };

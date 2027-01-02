@@ -2,14 +2,17 @@
  * farLodLoad.ts — 거리별 3단계 먼 건물(FAR2) 받기 · 고르기.
  *
  * z12 한 장을 바탕으로, 낮은 건물이 낱채로 뽑힐 수 있는 거리 안에서만 z13 · z14 를 더 받습니다. 더 받은 자리는 바탕의 묶음 칸을 쓰지 않습니다.
+ * 풀기와 고르기는 C++ 별도 스레드(far_select_bake.h)가 하고, 아래 `selectFar2` 는 핵이 없을 때의 JS 짝입니다.
  * 고르는 규칙(보이는 각 · 부피 · 묶음 칸)은 farBuildings.ts 의 것을 그대로 씁니다. 묶음 칸의 격자만 관측자 기준이 아니라 지도 타일 기준입니다
  * — 구워 둔 칸과 낱채에서 탈락한 건물이 같은 칸에 합쳐지게.
  */
 import type { HeightSampler } from '../terrain/demPick';
+import type { HeightSamplerWithNative } from '../terrain/demSampler';
+import { effectiveRadiusM } from '../earth';
 import { normAz, type HorizonProfile } from '../terrain/horizon';
-import type { TileCoord } from './mvtTiles';
+import { MAX_RENDER_HEIGHT_M, type TileCoord } from './mvtTiles';
 import {
-  FAR_CLUSTER_RINGS, FAR_INNER_M, FAR_MAX_TILES, FAR_OUTER_M,
+  FAR_CLUSTER_RINGS, FAR_INNER_M, FAR_LANDMARK_VOLUME_M3, FAR_MIN_VOLUME_HEIGHT_M, FAR_MAX_TILES, FAR_OUTER_M,
   farPickScore, finalizeClusterCells, lonLatToEastSouth, planFarTiles, visibleAngleDeg,
   type ClusterCellAccum, type FarPick, type FarTilePlan,
 } from './farBuildings';
@@ -17,7 +20,8 @@ import type { FarBuildingCandidate, FarLoadArgs, FarLoadResult, FarTileData } fr
 import { decodeFar2Tile, FAR2_FLAG_COMPLEX, type Far2Tile } from './far2TileCodec';
 import { fetchCustomFarLodTile } from '../geo/geoTileRouter';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
-import { nativeGunzipAsync } from '../../../modules/native-bake';
+import { packPicks, PICK_REC } from './farPickPack';
+import { nativeGunzipAsync, nativeSelectFarBuildings } from '../../../modules/native-bake';
 import { perfBegin, perfEnd } from '../perf/appPerf';
 
 const RAD = Math.PI / 180;
@@ -27,7 +31,9 @@ const CUT_M = { 12: 11, 13: 6 } as const;
 /** 거리 구간(FAR_CLUSTER_RINGS)마다의 묶음 칸: 지도 z 와 한 변의 칸 수(굽기 CELLS). 위도 35°에서 41 · 83 · 142 m */
 const RING_GRID = [{ z: 14, n: 48 }, { z: 13, n: 48 }, { z: 12, n: 56 }] as const;
 const FETCH_CONCURRENCY = 8;
-/** 풀어 둔 타일을 붙드는 한도(바이트). 자리를 조금 옮기면 다시 받지 않고 고르기만 새로 */
+/** 이만큼 모이면 먼저 고름 — 부르는 쪽이 12장에서 한 번 먼저 그림 */
+const FIRST_BATCH = 12;
+/** 받은 타일을 붙드는 한도(바이트, 압축 그대로). 자리를 조금 옮기면 다시 받지 않고 고르기만 새로 */
 const HELD_MAX_BYTES = 24e6;
 
 const keyOf = (z: number, x: number, y: number) => `${z}/${x}/${y}`;
@@ -172,7 +178,56 @@ export function planFar2(profile: HorizonProfile, sample: HeightSampler, lat: nu
   return { base, detail };
 }
 
-type Held = { tile: Far2Tile | null; bytes: number; size: number; seq: number };
+const HEAD = 48;
+/** far_select_bake.h selectFarBuildings 의 입력. 묶음마다 [z12 바탕, 그 안의 자세한 타일…]의 받은 바이트 */
+export function packFar2Select(profile: HorizonProfile, dem: NonNullable<HeightSamplerWithNative['__demNative']>, lat0: number, lon0: number, fams: ReadonlyArray<readonly Uint8Array[]>, opts: Far2SelectOpts): Uint8Array {
+  const patches = [dem.fine, dem.far].map((p) => (p && p.rgba.byteLength >= p.n * p.n * 4 ? p : null)), cum = profile.cum;
+  let size = HEAD * 8 + cum.byteLength + patches.reduce((n, p) => n + (p ? p.n * p.n * 4 : 0), 0);
+  for (const f of fams) { size += 4; for (const t of f) size += 4 + ((t.byteLength + 3) & ~3); }
+  const out = new Uint8Array(size), h = new Float64Array(out.buffer, 0, HEAD), dv = new DataView(out.buffer);
+  h.set([1, lat0, lon0, opts.innerM ?? FAR_INNER_M, opts.outerM, opts.minVisibleDeg, profile.eyeM, profile.nAz, profile.azStepDeg, profile.nDist, profile.distStepM, effectiveRadiusM()]);
+  patches.forEach((p, i) => h.set(p ? [p.n, p.spanM, p.obsU, p.obsV] : [0, 1, 0, 0], 12 + i * 4));
+  h.set([fams.length, MAX_RENDER_HEIGHT_M, FAR_MIN_VOLUME_HEIGHT_M, FAR_LANDMARK_VOLUME_M3, CUT_M[13], CUT_M[12]], 20);
+  FAR_CLUSTER_RINGS.forEach((r, i) => { h.set([r.maxDistM, r.cellSizeM, r.minAreaM2, r.minCount, r.cap], 26 + i * 5); h.set([RING_GRID[i].z, RING_GRID[i].n], 41 + i * 2); });
+  let o = HEAD * 8;
+  const put = (b: Uint8Array) => { out.set(b, o); o += (b.byteLength + 3) & ~3; };
+  put(new Uint8Array(cum.buffer, cum.byteOffset, cum.byteLength));
+  for (const p of patches) if (p) put(p.rgba.subarray(0, p.n * p.n * 4));
+  for (const f of fams) {
+    dv.setUint32(o, f.length, true); o += 4;
+    for (const t of f) { dv.setUint32(o, t.byteLength, true); o += 4; put(t); }
+  }
+  return out;
+}
+
+export interface Far2Selected { ok: boolean; bad: number; packed: Float64Array; roadLamps?: Float32Array }
+export function unpackFar2Select(raw: Uint8Array, nFam: number): Far2Selected[] | null {
+  const b = raw.byteOffset % 8 ? raw.slice() : raw;
+  if (b.byteLength < 8 + nFam * 16) return null;
+  const u = new Uint32Array(b.buffer, b.byteOffset, 2 + nFam * 4);
+  if (u[0] !== 0x314c5346 || u[1] !== nFam) return null;
+  const out: Far2Selected[] = [];
+  let o = 8 + nFam * 16;
+  for (let i = 0; i < nFam; i++) {
+    const [ok, bad, n, nl] = u.subarray(2 + i * 4, 6 + i * 4);
+    if (o + n * PICK_REC * 8 + nl * 4 > b.byteLength) return null;
+    const packed = new Float64Array(b.buffer, b.byteOffset + o, n * PICK_REC); o += packed.byteLength;
+    const lamps = new Float32Array(b.buffer, b.byteOffset + o, nl); o += lamps.byteLength;
+    out.push({ ok: ok === 1, bad, packed, roadLamps: nl ? lamps : undefined });
+  }
+  return out;
+}
+
+/** C++ 핵이 없을 때: 한 묶음씩 화면 스레드에서 */
+async function selectInJs(profile: HorizonProfile, sample: HeightSampler, lat: number, lon: number, fam: readonly Uint8Array[], opts: Far2SelectOpts): Promise<Far2Selected> {
+  const tiles = await Promise.all(fam.map(async (raw) => decodeFar2Tile(raw[0] === 0x1f && raw[1] === 0x8b ? ((await nativeGunzipAsync(raw)) ?? raw) : raw)));
+  const [base, ...detail] = tiles, bad = tiles.filter((t) => !t).length;
+  if (!base) return { ok: false, bad, packed: new Float64Array(0) };
+  return { ok: true, bad, packed: packPicks(selectFar2(profile, sample, lat, lon, { base, detail: detail.filter((d): d is Far2Tile => d !== null) }, opts)), roadLamps: lampLatLon(base) };
+}
+
+/** 받은 타일(압축 그대로). `raw` null = 그 자리에 없음 */
+type Held = { raw: Uint8Array | null; size: number; seq: number };
 const held = new Map<string, Held>();
 let heldBytes = 0, loadSeq = 0;
 function hold(key: string, h: Held): void {
@@ -198,7 +253,7 @@ export async function loadFarLod(
   const resKey = (t: TileCoord) => `far2:${keyOf(t.z, t.x, t.y)}`;
   const todo = plan.base.tiles.filter((t) => !tiles.has(resKey(t)));
   const span = perfBegin('원거리:FAR2전체', { total: plan.base.tiles.length, todo: todo.length, hidden: plan.base.hidden });
-  let bytes = 0, fetched = 0, failed = 0, done = 0, gotTiles = 0, selectMs = 0, decodeMs = 0;
+  let bytes = 0, fetched = 0, failed = 0, gotTiles = 0, selectMs = 0;
 
   // 동시에 받는 수 제한(타일 묶음과 무관하게)
   let running = 0;
@@ -209,9 +264,9 @@ export async function loadFarLod(
   };
 
   /** tile null = 그 자리에 없음. 못 받으면 던짐 */
-  const read = async (t: TileCoord): Promise<Far2Tile | null> => {
+  const read = async (t: TileCoord): Promise<Uint8Array | null> => {
     const key = `${version}/${keyOf(t.z, t.x, t.y)}`, hit = args.forceRefresh ? undefined : held.get(key);
-    if (hit) { hit.seq = seq; return hit.tile; }
+    if (hit) { hit.seq = seq; return hit.raw; }
     const disk = `far2_${version}_${t.z}_${t.x}_${t.y}`;
     let raw = args.forceRefresh ? null : await readAuxBinaryCache(disk);
     if (!raw?.byteLength) {
@@ -219,46 +274,50 @@ export async function loadFarLod(
       raw = await slot(() => hooks.withTimeout((sig) => fetchCustomFarLodTile(t.z, t.x, t.y, sig, miss), 10000));
       if (!raw?.byteLength) {
         if (miss.failed || signal?.aborted) throw new Error('far2 tile failed');
-        hold(key, { tile: null, bytes: 0, size: 64, seq });
+        hold(key, { raw: null, size: 64, seq });
         return null;
       }
       writeAuxBinaryCache(disk, raw);
       bytes += raw.byteLength;
     }
-    const plain = raw[0] === 0x1f && raw[1] === 0x8b ? ((await nativeGunzipAsync(raw)) ?? raw) : raw;
-    const t0 = Date.now(), tile = decodeFar2Tile(plain);
-    decodeMs += Date.now() - t0;
-    if (!tile) throw new Error('far2 tile unreadable');
     gotTiles++;
-    // 푼 뒤 크기: 낱채 33 B · 가로등 8 B · 칸 33 B
-    hold(key, { tile, bytes: raw.byteLength, size: tile.count * 33 + tile.lamps.count * 8 + tile.cells.count * 33 + 256, seq });
-    return tile;
+    hold(key, { raw, size: raw.byteLength + 64, seq });
+    return raw;
   };
 
   if (todo.length) args.onProgress?.({ tilesDone: 0, tilesTotal: todo.length, bytes: 0 });
-  // 받기는 모두 미리 걸어 두고(slot 이 순서대로 내보냄), 고르기는 가까운 묶음부터 하나씩
-  const jobs = todo.map((t) => ({
-    t,
-    base: read(t).catch(() => { failed++; return null; }),
+  // 받기는 모두 미리 걸어 두고(slot 이 순서대로 내보냄), 고르기는 가까운 12묶음 → 나머지 두 번에. 별도 스레드라 화면을 막지 않음
+  const batches = [todo.slice(0, FIRST_BATCH), todo.slice(FIRST_BATCH)].filter((b) => b.length);
+  const jobs = batches.map((batch) => batch.map((t) => Promise.all([
+    read(t).catch(() => { failed++; return null; }),
     // 자세한 타일을 못 받으면 바탕의 묶음 칸이 그 자리를 채움
-    detail: Promise.all((plan.detail.get(keyOf(t.z, t.x, t.y)) ?? []).map((d) => read(d).catch(() => { failed++; return null; }))),
-  }));
-  for (const job of jobs) {
-    const [base, detail] = await Promise.all([job.base, job.detail]);
-    await hooks.waitIfPaused();
+    ...(plan.detail.get(keyOf(t.z, t.x, t.y)) ?? []).map((d) => read(d).catch(() => { failed++; return null; })),
+  ])));
+  const dem = (sample as HeightSamplerWithNative).__demNative, opts = { outerM, minVisibleDeg };
+  let start = 0;
+  for (let b = 0; b < batches.length; b++) {
+    const batch = batches[b], end = start + batch.length;
+    let got = 0;
+    // tilesDone = 골라서 `tiles` 에 넣은 수, tilesReceived = 받은 수(진행 막대)
+    for (const j of jobs[b]) void j.then(() => { got++; if (!signal?.aborted && got < batch.length) args.onProgress?.({ tilesDone: start, tilesTotal: todo.length, bytes, tilesReceived: start + got }); });
+    const fams = (await Promise.all(jobs[b])).map(([base, ...detail], i) => ({ t: batch[i], raw: base ? [base, ...detail.filter((d): d is Uint8Array => d !== null)] : null }));
     if (signal?.aborted) break;
-    if (base) {
-      const t0 = Date.now(), key = resKey(job.t);
-      const picks = selectFar2(profile, sample, lat, lon, { base, detail: detail.filter((d): d is Far2Tile => d !== null) }, { outerM, minVisibleDeg });
-      selectMs += Date.now() - t0;
-      tiles.set(key, { key, picks, roadLamps: lampLatLon(base), bytes: held.get(`${version}/${keyOf(job.t.z, job.t.x, job.t.y)}`)?.bytes ?? 1 });
+    const have = fams.filter((f): f is { t: TileCoord; raw: Uint8Array[] } => f.raw !== null);
+    const t0 = Date.now(), raw = have.length && dem && (dem.fine || dem.far) ? await nativeSelectFarBuildings(() => packFar2Select(profile, dem, lat, lon, have.map((f) => f.raw), opts)) : null;
+    const made = raw && unpackFar2Select(raw, have.length);
+    for (let i = 0; i < have.length && !signal?.aborted; i++) {
+      if (!made) { await hooks.waitIfPaused(); await new Promise((r) => setTimeout(r, 0)); }
+      const { t, raw: src } = have[i], r = made ? made[i] : await selectInJs(profile, sample, lat, lon, src, opts), key = resKey(t);
+      failed += r.bad;
+      if (!r.ok) continue;
+      tiles.set(key, { key, picks: [], packed: r.packed, roadLamps: r.roadLamps, bytes: src[0].byteLength });
       fetched++;
     }
-    done++;
-    args.onProgress?.({ tilesDone: done, tilesTotal: todo.length, bytes });
-    await new Promise((r) => setTimeout(r, 0));
+    selectMs += Date.now() - t0;
+    if (signal?.aborted) break;
+    args.onProgress?.({ tilesDone: start = end, tilesTotal: todo.length, bytes });
   }
-  perfEnd(span, { fetched, failed, bytes, got: gotTiles, decodeMs, selectMs });
+  perfEnd(span, { fetched, failed, bytes, got: gotTiles, selectMs });
   // 몇 장만 다시 받다 실패한 것이면 이미 있는 것으로 그림(FAR1 을 통째로 겹쳐 받지 않게)
   if (!fetched && (todo.length === plan.base.tiles.length || !plan.base.tiles.length)) return null;
   return { tiles, plan: plan.base, bytes, fetched, failed, truncated: false };

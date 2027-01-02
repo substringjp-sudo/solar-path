@@ -63,6 +63,7 @@ export interface NativeBakeNative {
   canvasRgbaToLuma?(ints: number[], rgbaBytes: Uint8Array, gen?: number): Promise<unknown>;
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
+  selectFarBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
@@ -1666,6 +1667,14 @@ export async function nativeBuildFarLights(pack: () => Uint8Array): Promise<Uint
   const b = await getBackendAsync();
   if (typeof b?.buildFarLights !== 'function') return null;
   const res = await bytesFrom((v) => b.buildFarLights!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 먼 건물 타일(FAR2) 풀기 + 보이는 것 고르기(far_select_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeSelectFarBuildings(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.selectFarBuildings !== 'function') return null;
+  const res = await bytesFrom((v) => b.selectFarBuildings!(v), pack());
   return res?.byteLength ? res : null;
 }
 

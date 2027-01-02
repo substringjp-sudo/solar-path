@@ -167,6 +167,10 @@ export function pickWebGpuTarget(args: {
  * 웹 메인 스레드 멈춤 없이 지평선 프로필(360°×30 km)을 청크 분할 계산합니다.
  * 방위 24°씩 계산 후 이벤트 루프에 양보해 카메라 드래그·클릭이 끊기지 않습니다.
  */
+/** C++ 에 넘기는 땅 높이 꼴 */
+export const demNativeRef = (p?: WebGpuDemPatchData | null) =>
+  p ? { rgba: p.rgba, n: p.size, spanM: p.tileSpanM, obsU: p.observerU, obsV: p.observerV } : null;
+
 export async function buildHorizonProfileAsync(
   sample: HeightSampler,
   eyeM: number,
@@ -183,11 +187,9 @@ export async function buildHorizonProfileAsync(
 
   // Web Worker C++ WASM 가속 경로 우선 시도 (메인 스레드 멈춤 0 ms)
   if (dem && (dem.near || dem.far)) {
-    const toRef = (p?: WebGpuDemPatchData | null) =>
-      p ? { rgba: p.rgba, n: p.size, spanM: p.tileSpanM, obsU: p.observerU, obsV: p.observerV } : null;
     const wasmCum = await nativeHorizonProfileAsync({
-      fine: toRef(dem.near),
-      far: toRef(dem.far),
+      fine: demNativeRef(dem.near),
+      far: demNativeRef(dem.far),
       eyeM,
       nAz,
       azStepDeg,

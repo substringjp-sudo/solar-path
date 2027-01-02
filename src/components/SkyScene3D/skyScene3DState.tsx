@@ -173,7 +173,7 @@ export function useSky3D0(c: C0) {
       if (sample && (nightLights || cityField)) {
         const ground0 = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
         const eyeM = farPlanEyeM(ground0, farLightPlanIsHigh());
-        synthetic = { sample, eyeM, ground0, profile: null, nightLights, cityField };
+        synthetic = { sample, eyeM, ground0, profile: null, nightLights, cityField, shouldPause: () => useCelestialStore.getState().isGestureBlocked };
       }
     }
     const p = perfBegin('원거리불빛:건물·가로등빌드');

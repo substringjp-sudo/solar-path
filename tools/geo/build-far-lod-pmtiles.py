@@ -13,7 +13,7 @@ FAR1 은 14 km 안의 모든 건물을 낱채로 담아 도쿄에서 27 MB(272�
 11 m 는 부피로 뽑는 규칙(FAR_MIN_VOLUME_HEIGHT_M)이 시작되는 높이라, 그 아래는 보이는 각 하나로만 정해집니다.
 복잡한 형태(각 기준이 더 낮음)는 높이와 무관하게 z12 에 둡니다.
 
-FAR2 타일(little-endian, gzip): 읽는 쪽은 src/utils/buildings/far2TileCodec.ts
+FAR2 타일(little-endian, gzip): 읽는 쪽은 src/utils/buildings/far2TileCodec.ts · far_select_bake.h(C++)
   머리 40 B <4sBBHIIIIIfHHI>: "FAR2" · 판 1 · z · flags(1=낱채에 바닥높이 있음) · x · y · 낱채 수 · 가로등 수 · 칸 수 · 자름 높이(m)
                               · 칸 격자 n · 자리 비트 · 0
   낱채(성분별로 이어 씀): 묶음 칸 수 u16[4^(비트-7)] · x 아래 7비트 u8 · y 아래 7비트 u8 · 높이 dm(하위, 상위) · 반폭 0.25 m(하위, 상위)
