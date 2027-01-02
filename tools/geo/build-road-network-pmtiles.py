@@ -2463,6 +2463,7 @@ def _extract_from_pbf(
     zoom: int,
     bbox: Optional[Tuple[float, float, float, float]],
     dem_sampler: Optional[DemPmtilesSampler] = None,
+    shore: Optional[List[tuple]] = None,
 ) -> Tuple[Dict[Tuple[int, int, int], bytes], Tuple[float, float, float, float], int, int, int]:
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
     osmium = shutil.which("osmium")
@@ -2810,13 +2811,13 @@ def _extract_from_pbf(
     frames, kinds = bridge_frames.build(edges, outlines, supports, (lambda la, lo: dem_sampler.sample(la, lo) or 0.0) if dem_sampler is not None else (lambda _la, _lo: None), ref_lat, FLAG_TUNNEL, FLAG_BRIDGE)
     baked_plines += [PropLine(kind={bridge_frames.TOWER: PROP_LINE_BRIDGE_TOWER, bridge_frames.SPAN: PROP_LINE_BRIDGE_SPAN}.get(k, PROP_LINE_BRIDGE_MEMBER), height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for k, t, q in frames]
     print(f"[rdn1] 다리 상부 구조: 아치={kinds.get(1, 0)}, 트러스={kinds.get(2, 0)}, 사장교={kinds.get(3, 0)}, 현수교={kinds.get(4, 0)} (윤곽={len(outlines):,}, 받침={len(supports):,}, 부재={len(frames):,})")
-    on_bars = bank_walls.roads_of(edges, FLAG_TUNNEL, ref_lat) if works or waters or walls else None
+    on_bars = bank_walls.roads_of(edges, FLAG_TUNNEL, ref_lat) if works or waters or walls or shore else None
     if dem_sampler is not None and works:
         bars = sea_works.build(works, dem_sampler.sample, ref_lat, on_bars.under)
         baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for t, q in bars]
         print(f"[rdn1] 방파제 · 부두 {len(works):,}개 → 막대 {len(bars):,}")
-    if dem_sampler is not None and (waters or walls):
-        bars, size = bank_walls.build(waters, walls, dem_sampler.sample, on_bars, ref_lat, naturals)
+    if dem_sampler is not None and (waters or walls or shore):
+        bars, size = bank_walls.build(waters, walls, dem_sampler.sample, on_bars, ref_lat, naturals, shore)
         baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q, near_only=True) for t, q in bars]
         print(f"[rdn1] 콘크리트 물가 {size['물가'] / 1000:.1f} km · 축대 {size['축대'] / 1000:.1f} km → 막대 {len(bars):,}")
     raw_prop_lines.clear()
@@ -3031,6 +3032,7 @@ def main() -> int:
     ap.add_argument("--pbf", type=Path, help="입력 OSM PBF 파일 (osmium 필요)")
     ap.add_argument("--mvt", type=Path, help="입력 MVT PMTiles 파일 (순수 Python 폴백)")
     ap.add_argument("--dem", type=Path, nargs="+", help="선택: Terrarium RGB PMTiles, 여럿이면 앞의 것이 먼저 (있으면 zDm/liftDm/bankQ 사전 계산)")
+    ap.add_argument("--shore", type=Path, help="선택: 공식 물가 선(gsi_shore.py 결과). 있으면 콘크리트 물가를 여기서만 정함")
     ap.add_argument("--dem-zoom", type=int, help="DEM 샘플링 줌 레벨 (생략 시 maxZoom 사용)")
     ap.add_argument("--bbox", type=str, help="PBF 자르기 bbox: minLon,minLat,maxLon,maxLat")
     ap.add_argument("--out", type=Path, default=Path("dist/r2-geo"))
@@ -3058,7 +3060,8 @@ def main() -> int:
                 dem_sampler.add(DemPmtilesSampler(p, zoom=dem_sampler.zoom))
             print(f"[rdn1] DEM 로드: {' '.join(map(str, args.dem))} (z{dem_sampler.zoom}, {len(dem_sampler._index):,}타일)")
         if args.pbf:
-            tiles, bbox, src_t, n_edges, n_juncs = _extract_from_pbf(args.pbf, args.zoom, bbox_arg, dem_sampler)  # type: ignore[arg-type]
+            shore = json.loads(gzip.decompress(args.shore.read_bytes()))["lines"] if args.shore else None
+            tiles, bbox, src_t, n_edges, n_juncs = _extract_from_pbf(args.pbf, args.zoom, bbox_arg, dem_sampler, shore)  # type: ignore[arg-type]
         else:
             tiles, bbox, src_t, n_edges, n_juncs = _extract_from_mvt(args.mvt, args.zoom, dem_sampler)  # type: ignore[arg-type]
     finally:
