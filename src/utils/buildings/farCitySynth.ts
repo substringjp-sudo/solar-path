@@ -5,6 +5,7 @@
  * 어디가 얼마나 빽빽한지는 밤 불빛 지도가 압니다. 그래서:
  *  1. 받은 타일(7~14 km)에서 "불빛 밝기 → 한 칸에 낮은 뭉치 · 높은 건물이 설 확률"과 그 밝기의 실제 것들(높이 · 폭 · 방향)을 모으고,
  *  2. 타일이 없는 칸마다 같은 밝기의 실제 것을 골라 세웁니다. 도심과 주택가의 차이는 대부분 높은 건물이 섞인 비율에서 납니다.
+ * C++ `far_synth_bake.h` 와 1:1(한쪽을 고치면 다른 쪽도). 앱과 웹은 그쪽을 쓰고, 여기는 핵이 없을 때와 비교용입니다.
  * 그리는 길은 실제 먼 건물과 같아서(윤곽 · 그림자 · 창문) 경계에서 모양이 바뀌지 않습니다. 자리와 모양은 추정이고, 실제 건물이 아닙니다.
  */
 import type { HeightSampler } from '../terrain/demPick';
@@ -39,10 +40,10 @@ type Block = FarPick<FarBuildingCandidate>;
 /** 본보기 건물: 표 r 의 o 번째 칸부터(객체는 실제로 쓸 때만 만듦), 또는 기본 모양 */
 type Sample = { r: Float64Array; o: number } | FarBuildingCandidate;
 const RAD = Math.PI / 180;
-const INNER_M = 3000;
-const OUTER_M = 30000;
+export const INNER_M = 3000;
+export const OUTER_M = 30000;
 /** 정점 수 안전선 */
-const MAX_BLOCKS = 16000;
+export const MAX_BLOCKS = 16000;
 /** 실제 뭉치의 칸(7~14 km 링)과 같은 크기에서 시작해, 화면에서 한 칸이 비슷한 크기가 되도록 멀수록 키웁니다. */
 const BASE_CELL_M = FAR_CLUSTER_RINGS[FAR_CLUSTER_RINGS.length - 1].cellSizeM;
 const CELL_BANDS = [{ toM: 16000, scale: 1 }, { toM: 22000, scale: 1.4 }, { toM: OUTER_M, scale: 2 }] as const;
@@ -70,14 +71,20 @@ interface TileCoverage {
 }
 
 /** '14/x/y', 'far1:z/x/y', 'far2:z/x/y' — 앞글자와 지도 줌 */
-const KEY_RE = /^(14|far\d+:(\d+))\//;
+const KEY_RE = /^(14|far\d+:(\d+))\/(\d+)\/(\d+)/;
+export function tileKeyOf(key: string): { prefix: string; z: number; x: number; y: number } | null {
+  const m = KEY_RE.exec(key);
+  return m && { prefix: m[1], z: Number(m[2] ?? 14), x: Number(m[3]), y: Number(m[4]) };
+}
+/** 이보다 높은 땅에는 채우지 않음(m) */
+export const maxBuildableM = (o: SyntheticFarCityOpts) => Math.max(320, (o.ground0 ?? o.sample(0, 0) ?? 0) + 220);
 function buildTileCoverage(keyIter: Iterable<string>): TileCoverage {
   const keys = new Set<string>(), prefixes = new Map<string, number>();
   for (const key of keyIter) {
-    const m = KEY_RE.exec(key);
-    if (!m) continue;
+    const k = tileKeyOf(key);
+    if (!k) continue;
     keys.add(key);
-    prefixes.set(m[1], Number(m[2] ?? 14));
+    prefixes.set(k.prefix, k.z);
   }
   return { keys, prefixes: Array.from(prefixes) };
 }
@@ -211,7 +218,7 @@ function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon
   if (!cf && !nl) return [];
   const innerM = opts.innerM ?? INNER_M, outerM = opts.outerM ?? OUTER_M, maxBlocks = opts.maxBlocks ?? MAX_BLOCKS;
   const { sample } = opts;
-  const maxElevM = Math.max(320, (opts.ground0 ?? sample(0, 0) ?? 0) + 220);
+  const maxElevM = maxBuildableM(opts);
   const lightOf = (lat: number, lon: number, e: number, s: number) => (cf ? sampleCityLightPatch(cf, e, s) * shareAt((cf as NightPatch).detail, e, s) : lightAt(nl!, lat, lon) / CITY_REF_LOCAL);
   const land = (e: number, s: number) => buildableElevM(sample, e, s, maxElevM);
   const tiles = Array.isArray(existingTiles) ? (existingTiles as FarTileData[]) : Array.from(existingTiles);
@@ -234,7 +241,8 @@ function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon
     for (let iy = iy0; iy <= iy1; iy++) { yield; for (let ix = ix0; ix <= ix1; ix++) {
       // 해시 씨앗은 작은 정수로(위경도 칸 번호가 커서 sin 해시가 뭉개짐)
       const hx = ((ix % 4099) + 4099) % 4099, hy = ((iy % 4093) + 4093) % 4093;
-      const lat = (iy + 0.25 + 0.5 * hash01(hx, hy, 11.3)) * stepLat, lon = (ix + 0.25 + 0.5 * hash01(hx, hy, 29.7)) * stepLon;
+      // 1 cm 로 맞춤: 창문 난수의 씨앗이라 끝자리만 달라도(기기마다 sin 이 다름) 불빛 무늬가 바뀜
+      const lat = Math.round((iy + 0.25 + 0.5 * hash01(hx, hy, 11.3)) * stepLat * 1e7) / 1e7, lon = Math.round((ix + 0.25 + 0.5 * hash01(hx, hy, 29.7)) * stepLon * 1e7) / 1e7;
       const [e, s] = lonLatToEastSouth(lat0, lon0, lat, lon);
       const distM = Math.hypot(e, s);
       if (distM < fromM || distM >= toM) continue;

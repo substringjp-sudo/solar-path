@@ -39,15 +39,27 @@ struct Mesh {
                          (float)w.v[0], (float)w.v[1], (float)w.v[2], (float)w.v[3], (float)ax, (float)az, (float)bx, (float)bz, (float)t, (float)e0, (float)e1, (float)e2};
     v.insert(v.end(), a, a + 20);
   }
-  /** 그리는 정점(mesh_verts_bake.h): 머리 16 B ['DKM2', 정점 수, 0, 0] + i16 × 16 전부 + i8 × 4 전부 */
+  static constexpr size_t CHUNK = 3000;
+  /** 그리는 정점(mesh_verts_bake.h): 머리 16 B ['DKM2', 정점 수, 칸 수, 0] + i16 × 16 전부 + i8 × 4 전부 + 칸(정점 CHUNK 개)마다 범위 f32 × 4(viewCells.ts chunkCells) */
   std::vector<uint8_t> packInts() const {
-    const size_t n = v.size() / 20;
-    std::vector<uint8_t> out(16 + n * 36);
-    const uint32_t head[4] = {0x324d4b44U, (uint32_t)n, 0, 0};
+    const size_t n = v.size() / 20, nc = (n + CHUNK - 1) / CHUNK;
+    std::vector<uint8_t> out(16 + n * 36 + nc * 16);
+    const uint32_t head[4] = {0x324d4b44U, (uint32_t)n, (uint32_t)nc, 0};
     std::memcpy(out.data(), head, 16);
     int16_t* o = reinterpret_cast<int16_t*>(out.data() + 16);
     int8_t* b = reinterpret_cast<int8_t*>(o + n * mverts::DECK_INTS);
     for (size_t i = 0; i < n; i++) mverts::packDeck(&v[i * 20], o + i * mverts::DECK_INTS, b + i * 4);
+    float* box = reinterpret_cast<float*>(b + n * 4);
+    for (size_t c = 0; c < nc; c++, box += 4) {
+      double x0 = INF, x1 = -INF, z0 = INF, z1 = -INF;
+      for (size_t i = c * CHUNK; i < std::min(n, (c + 1) * CHUNK); i++) {
+        const int16_t* q = o + i * mverts::DECK_INTS;
+        const double s = (double)(1 << (2 * ((q[7] >> 1) & 3))) / mverts::XZ, x = q[0] * s, z = q[2] * s;
+        x0 = std::min(x0, x); x1 = std::max(x1, x); z0 = std::min(z0, z); z1 = std::max(z1, z);
+      }
+      const float f[4] = {(float)x0, (float)z0, (float)x1, (float)z1};
+      std::copy(f, f + 4, box);
+    }
     return out;
   }
   std::vector<uint8_t> pack() const {

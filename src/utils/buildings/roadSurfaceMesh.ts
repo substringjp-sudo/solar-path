@@ -47,6 +47,14 @@ const DRAPE_LIFT_M = 0.1;
 /** 안쪽으로 들어갈 수 있는 교차로 반경의 한도(m) */
 const MAX_TRIM_M = 32;
 
+export interface BuildingApronInput {
+  footprints: readonly Float32Array[];
+  water?: Uint8Array;
+  waterSize?: number;
+  waterHalfM?: number;
+  waterHi?: { data: Uint8Array; size: number; halfM: number };
+}
+
 /** 정점은 meshVerts.ts 의 정수 짜임 */
 export interface RoadMesh { vertices: Int16Array; /** 땅 칸 순서 */ indices: Uint32Array; cells: ViewCells }
 export interface RoadBlocker { pts: readonly RoadXZ[]; halfM: number; lifts?: readonly number[] }

@@ -28,7 +28,7 @@ emcc "$DIR/bake_wasm.cpp" \
     "_wasm_alloc","_wasm_free","_wasm_out_ptr","_wasm_out_len",
     "_wasm_info","_wasm_stratiform","_wasm_cirrus","_wasm_bake_weather",
     "_wasm_wave","_wasm_wave_bake_profile","_wasm_barnes_macro","_wasm_far_sun_map",
-    "_wasm_build_buildings","_wasm_build_deck_mesh","_wasm_build_baked_buildings","_wasm_build_roads","_wasm_build_near_buildings","_wasm_build_far_lights","_wasm_select_far_buildings","_wasm_select_landmarks","_wasm_pack_building_mesh","_wasm_pack_building_verts","_wasm_refine_near_walls","_wasm_decode_far_dem","_wasm_building_height_tex","_wasm_flatten_dem_patch",
+    "_wasm_build_buildings","_wasm_build_deck_mesh","_wasm_build_baked_buildings","_wasm_build_roads","_wasm_build_pontoons","_wasm_build_near_buildings","_wasm_build_far_lights","_wasm_select_far_buildings","_wasm_select_landmarks","_wasm_pack_building_mesh","_wasm_pack_building_verts","_wasm_refine_near_walls","_wasm_decode_far_dem","_wasm_building_height_tex","_wasm_flatten_dem_patch",
     "_wasm_horizon_profile","_wasm_rasterize_urban_mask","_wasm_build_night_texture",
     "_wasm_build_earth_terrain_mesh","_wasm_bake_global_cloud_grid",
     "_wasm_build_regional_terrain_mesh","_wasm_build_global_wind_atlas",

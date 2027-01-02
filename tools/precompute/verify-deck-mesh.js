@@ -8,10 +8,10 @@ const fs = require('fs'), os = require('os'), path = require('path'), zlib = req
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs');
-fs.writeFileSync(f('e.ts'), `export { buildRoadGraphDeckMesh } from '${ROOT}/src/utils/buildings/roadGraphMesh';\nexport { packDeckInput, unpackDeckMesh } from '${ROOT}/src/utils/buildings/deckMeshNative';\nexport { packDeckVerts } from '${ROOT}/src/utils/buildings/meshVerts';\nexport { buildDeckRibbons, thinRibbon } from '${ROOT}/src/utils/buildings/deckRibbons';`);
+fs.writeFileSync(f('e.ts'), `export { buildRoadGraphDeckMesh } from '${ROOT}/src/utils/buildings/roadGraphMesh';\nexport { packDeckInput, unpackDeckMesh } from '${ROOT}/src/utils/buildings/deckMeshNative';\nexport { packDeckVerts, joinDeckVerts, deckStep } from '${ROOT}/src/utils/buildings/meshVerts';\nexport { chunkCells } from '${ROOT}/src/utils/terrain/viewCells';\nexport { buildDeckRibbons, thinRibbon } from '${ROOT}/src/utils/buildings/deckRibbons';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', ...['expo', 'react-native', 'expo-modules-core'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit' });
 execFileSync('clang++', ['-std=c++17', '-O2', '-ffp-contract=off', '-pthread', path.join(ROOT, 'modules/native-bake/test/deck_mesh_main.cpp'), '-o', f('bin')], { stdio: 'inherit' });
-const { buildRoadGraphDeckMesh, packDeckInput, unpackDeckMesh, packDeckVerts, buildDeckRibbons, thinRibbon } = require(f('m.cjs'));
+const { buildRoadGraphDeckMesh, packDeckInput, unpackDeckMesh, packDeckVerts, joinDeckVerts, deckStep, chunkCells, buildDeckRibbons, thinRibbon } = require(f('m.cjs'));
 
 /** 점검용 실수 메시('DKM1') */
 function floatsOf(raw) {
@@ -104,6 +104,10 @@ const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'
     }
     const q = packDeckVerts(js), c = unpackDeckMesh(viaWasm(packDeckInput(s.decks, s.portals, s))), g = packedGap(js, q);
     check(c.vertexCount === q.vertexCount && Buffer.from(q.ints.buffer).equals(Buffer.from(c.ints.buffer, c.ints.byteOffset, c.ints.byteLength)) && Buffer.from(q.bytes.buffer).equals(Buffer.from(c.bytes.buffer, c.bytes.byteOffset, c.bytes.byteLength)), `${name} — 그리는 정수 정점(36 B)이 JS · C++ 바이트까지 같음`);
+    const cellsOf = (d) => chunkCells((k, axis) => d.ints[k * 16 + axis] * deckStep(d.ints, k), 0, d.vertexCount), same = (a, b) => a.n === b.n && ['start', 'count', 'box'].every((k) => a[k].length === b[k].length && a[k].every((v, i) => v === b[k][i]));
+    check(c.cells.n > 1 && same(c.cells, cellsOf(c)), `${name} — 시야 밖을 건너뛸 칸 ${c.cells.n}개가 JS 로 잰 것과 같음`);
+    const two = joinDeckVerts(c, c), one = two.cells;
+    check(one.n === 2 * c.cells.n && one.start[c.cells.n] === c.vertexCount && one.count.reduce((s, v) => s + v, 0) === two.vertexCount, `${name} — 두 메시를 이으면 칸도 이어짐`);
     check(g.xz <= 0.501 && g.y <= 0.0051 && g.elev <= 0.006 && g.wall <= 0.0079 && g.end <= 0.0026 && g.code <= 0.0157, `${name} — 정수로 줄인 차이: 가로 ${g.xz.toFixed(2)} 칸 · y ${(g.y * 100).toFixed(2)} cm · 높이 ${(g.elev * 100).toFixed(2)} cm · 겉칠 ${(g.wall * 100).toFixed(2)} cm`);
   }
   // 뺀 단면은 남은 두 단면을 이은 선에서 1 cm 안

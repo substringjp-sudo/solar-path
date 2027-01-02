@@ -7,6 +7,7 @@
  * 다리 36 B  int16 × 16: 동 · y · 남 · 높이 │ 중심 동 · 남 · 끝 비중 · 깃발 │ 겉칠 좌표 4 │ 끝 2 · 다른 쪽 둑 2, int8 × 4: 법선 · 외장
  *   깃발 = 1 + 2·단 + 8·종류(DECK_KIND) + 32·높이 윗자리 + 256·겉칠 세로 윗자리
  */
+import type { ViewCells } from '../terrain/viewCells';
 import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_DRAPE_T, ROAD_FLOATS, ROAD_LAYER } from './roadSurfaceMesh';
 
 export const ROAD_INTS = 8;
@@ -65,7 +66,7 @@ export interface DeckFloats {
   positions: Float32Array; normals: Float32Array; groundPos: Float32Array; wallCoords: Float32Array;
   deckAB?: Float32Array; deckT?: Float32Array; deckEnd?: Float32Array; vertexCount: number;
 }
-export interface DeckVerts { ints: Int16Array; bytes: Int8Array; vertexCount: number }
+export interface DeckVerts { ints: Int16Array; bytes: Int8Array; vertexCount: number; /** 시야 밖을 건너뛸 칸. C++ 가 만든 것은 함께 오고, 없으면 그릴 때 잼 */ cells?: ViewCells }
 
 export function packDeckVerts(d: DeckFloats): DeckVerts {
   const n = d.vertexCount, ints = new Int16Array(n * DECK_INTS), bytes = new Int8Array(n * 4);
@@ -95,7 +96,9 @@ export function joinDeckVerts(a: DeckVerts | null, b: DeckVerts | null): DeckVer
   if (!a || !b) return a ?? b;
   const ints = new Int16Array(a.ints.length + b.ints.length), bytes = new Int8Array(a.bytes.length + b.bytes.length);
   ints.set(a.ints); ints.set(b.ints, a.ints.length); bytes.set(a.bytes); bytes.set(b.bytes, a.bytes.length);
-  return { ints, bytes, vertexCount: a.vertexCount + b.vertexCount };
+  const p = a.cells, q = b.cells, tie = (x: Uint32Array, y: Uint32Array) => { const o = new Uint32Array(x.length + y.length); o.set(x); o.set(y, x.length); return o; };
+  const cells = p && q && { n: p.n + q.n, start: tie(p.start, q.start.map((v) => v + a.vertexCount)), count: tie(p.count, q.count), box: Float32Array.of(...p.box, ...q.box) };
+  return { ints, bytes, vertexCount: a.vertexCount + b.vertexCount, cells: cells || undefined };
 }
 
 const f = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));

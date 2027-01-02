@@ -65,6 +65,7 @@ export interface NativeBakeNative {
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
   selectFarBuildings?(inputBytes: Uint8Array): Promise<unknown>;
   selectLandmarks?(inputBytes: Uint8Array): Promise<unknown>;
+  buildPontoons?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
@@ -1676,6 +1677,14 @@ export async function nativeSelectFarBuildings(pack: () => Uint8Array): Promise<
   const b = await getBackendAsync();
   if (typeof b?.selectFarBuildings !== 'function') return null;
   const res = await bytesFrom((v) => b.selectFarBuildings!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 물 위 건물을 받치는 판(water_pontoon_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeBuildPontoons(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.buildPontoons !== 'function') return null;
+  const res = await bytesFrom((v) => b.buildPontoons!(v), pack());
   return res?.byteLength ? res : null;
 }
 

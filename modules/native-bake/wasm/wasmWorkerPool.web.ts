@@ -24,6 +24,7 @@ export type WasmWorkerOp =
   | 'buildFarLights'
   | 'selectFarBuildings'
   | 'selectLandmarks'
+  | 'buildPontoons'
   | 'packBuildingMesh'
   | 'packBuildingVerts'
   | 'refineNearWalls'
@@ -176,6 +177,11 @@ function runOp(op, a) {
     case 'selectLandmarks': {
       const p = allocU8(a[0]);
       try { return readOut(mod._wasm_select_landmarks(p, a[0].byteLength)); }
+      finally { freeAll(p); }
+    }
+    case 'buildPontoons': {
+      const p = allocU8(a[0]);
+      try { return readOut(mod._wasm_build_pontoons(p, a[0].byteLength)); }
       finally { freeAll(p); }
     }
     case 'packBuildingMesh': {

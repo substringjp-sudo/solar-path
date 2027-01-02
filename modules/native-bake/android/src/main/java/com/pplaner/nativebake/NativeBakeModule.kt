@@ -59,6 +59,7 @@ class NativeBakeModule : Module() {
   private external fun nativeBuildFarLights(inputBytes: ByteArray): ByteArray?
   private external fun nativeSelectFarBuildings(inputBytes: ByteArray): ByteArray?
   private external fun nativeSelectLandmarks(inputBytes: ByteArray): ByteArray?
+  private external fun nativeBuildPontoons(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingMesh(inputBytes: ByteArray): ByteArray?
   private external fun nativePackBuildingVerts(inputBytes: ByteArray): ByteArray?
   private external fun nativeRefineNearWalls(inputBytes: ByteArray): ByteArray?
@@ -355,6 +356,7 @@ class NativeBakeModule : Module() {
     AsyncFunction("buildFarLights") { inputBytes: ByteArray -> nativeBuildFarLights(inputBytes) }
     AsyncFunction("selectFarBuildings") { inputBytes: ByteArray -> nativeSelectFarBuildings(inputBytes) }
     AsyncFunction("selectLandmarks") { inputBytes: ByteArray -> nativeSelectLandmarks(inputBytes) }
+    AsyncFunction("buildPontoons") { inputBytes: ByteArray -> nativeBuildPontoons(inputBytes) }
     AsyncFunction("packBuildingMesh") { inputBytes: ByteArray -> nativePackBuildingMesh(inputBytes) }
     AsyncFunction("packBuildingVerts") { inputBytes: ByteArray -> nativePackBuildingVerts(inputBytes) }
     AsyncFunction("refineNearWalls") { inputBytes: ByteArray -> nativeRefineNearWalls(inputBytes) }

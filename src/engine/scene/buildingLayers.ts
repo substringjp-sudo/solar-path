@@ -9,8 +9,7 @@
 import * as THREE from 'three';
 import { unpackBakedCells, type PackedBuildings } from '../../utils/buildings/bakedBuildings';
 import { BAKED_BYTES, BAKED_INTS } from '../../utils/buildings/bakedTileCodec';
-import type { DeckMesh } from '../../utils/buildings/bridgeDecks';
-import { DECK_INTS, deckStep, joinDeckVerts, packDeckVerts, type DeckVerts } from '../../utils/buildings/meshVerts';
+import { DECK_INTS, deckStep, joinDeckVerts, type DeckVerts } from '../../utils/buildings/meshVerts';
 import { createBuildingThreeGeometry, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import { farVertsOf, readyWallsOf } from '../../utils/buildings/farVerts';
 import { joinWalls, NEAR_REACH_M, REBUILD_MOVE_M, refineWalls, type RefinedWalls, type WallRun } from '../../utils/buildings/nearWalls';
@@ -77,7 +76,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   /** 지금 올려 둔 먼 쪽 정수 정점 · 가까운 벽. 같은 것이면 다시 올리지 않음 */
   let farInts: Int16Array | null = null, nearOf: RefinedWalls | null = null;
   let running = false, queued = false, disposed = false;
-  let deckParts: [DeckVerts | null, DeckMesh | null] = [null, null];
+  let deckParts: [DeckVerts | null, DeckVerts | null] = [null, null];
 
   const setNear = (geo: THREE.BufferGeometry, c: ViewCells | null) => {
     const old = parents[0].geometry;
@@ -163,12 +162,13 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
       wantE = eye.x; wantS = eye.y;
       if (refineWalls.isAsync()) kick(); else start();
     },
-    setDecks: (a: DeckVerts | null, b: DeckMesh | null) => {
+    setDecks: (a: DeckVerts | null, b: DeckVerts | null) => {
       if (deckParts[0] === a && deckParts[1] === b) return;
       deckParts = [a, b];
-      const all = joinDeckVerts(a, b && packDeckVerts(b));
+      const all = joinDeckVerts(a, b);
       decks.upload(all && all.vertexCount > 0 ? createDeckGeometry(all) : null);
-      decks.draw(all ? chunkCells((k, axis) => all.ints[k * DECK_INTS + axis] * deckStep(all.ints, k), 0, all.vertexCount) : null);
+      if (all && !all.cells) all.cells = chunkCells((k, axis) => all.ints[k * DECK_INTS + axis] * deckStep(all.ints, k), 0, all.vertexCount);
+      decks.draw(all?.cells ?? null);
     },
     dispose: () => {
       disposed = true; data = shown = null;

@@ -16,7 +16,7 @@ import {
   type Rdn1PropLineKind,
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
-import { decodeRoadTile } from '../terrain/roadTilePack';
+import { localRoadTile } from './roadTileLocal';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { seatPlatforms } from './platformSeat';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
@@ -864,13 +864,12 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   // 1단계: 모든 z13 타일에서 RDN1 우선, 없으면 MVT로 폴백해 단일 UnifiedGraphEdge 리스트로 수집합니다.
   await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
     const rdnRaw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const rdn = rdnRaw ? decodeRoadTile(rdnRaw) : null;
+    const rdn = rdnRaw ? await localRoadTile(rdnRaw, lat, lon) : null;
     if (rdn && rdn.globalBaked && rdn.hasZ) {
       for (const e of rdn.edges) {
-        if (e.pts.length < 2) continue;
-        const pts: XZ[] = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
-        const hasAllZ = e.pts.every((pt) => pt[2] !== null);
-        const absElevM = hasAllZ ? e.pts.map((pt) => pt[2] as number) : undefined;
+        const { pts, hasAllZ } = e;
+        if (pts.length < 2) continue;
+        const absElevM = hasAllZ ? e.elevM as number[] : undefined;
         graphEdges.push({
           source: 'rdn1',
           pts,
@@ -888,49 +887,13 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           absElevM,
           ownZ: rdn.roadZ && hasAllZ,
           lifts: e.lifts ?? undefined,
-          banksRad: e.banksDeg?.map((deg) => (deg * Math.PI) / 180),
+          banksRad: e.banksRad,
           bridgeStruct: e.bridgeStruct,
           plainEnds: e.plainEnds,
         });
       }
-      if (rdn.propLines) {
-        for (const pl of rdn.propLines) {
-          if (pl.kind === 'none' || pl.pts.length < 2) continue;
-          const pts: XZ[] = pl.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
-          let inReach = false;
-          for (let k = 0; k < pts.length; k++) {
-            if (Math.hypot(pts[k].x, pts[k].z) < REACH_M) { inReach = true; break; }
-          }
-          if (inReach) {
-            propLines.push({
-              kind: pl.kind,
-              heightM: pl.heightM,
-              onDeck: pl.onDeck,
-              pts,
-              absElevM: pl.pts.map((pt) => pt[2]),
-            });
-          }
-        }
-      }
-      if (rdn.propPoints) {
-        for (const pp of rdn.propPoints) {
-          if (pp.kind === 'none') continue;
-          const px = (pp.lon - lon) * mLon;
-          const pz = -(pp.lat - lat) * mLat;
-          if (Math.hypot(px, pz) < REACH_M) {
-            propPoints.push({
-              x: px,
-              z: pz,
-              absElevM: pp.zM,
-              kind: pp.kind,
-              heightM: pp.heightM,
-              widthM: pp.widthM,
-              yawRad: (pp.yawDeg * Math.PI) / 180,
-              onDeck: pp.onDeck,
-            });
-          }
-        }
-      }
+      for (const { kind, ...l } of rdn.propLines) if (kind !== 'none' && l.pts.length >= 2 && l.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M)) propLines.push({ ...l, kind });
+      for (const { kind, ...p } of rdn.propPoints) if (kind !== 'none' && Math.hypot(p.x, p.z) < REACH_M) propPoints.push({ ...p, kind });
       return;
     }
     const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
@@ -953,15 +916,15 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
     const tileKey = `${tc.z}/${tc.x}/${tc.y}`;
     if (rdn) {
       for (const e of rdn.edges) {
-        if (e.pts.length < 2) continue;
-        const pts: XZ[] = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
+        const { pts } = e;
+        if (pts.length < 2) continue;
         const isRailEdge = isRailClass(e.cls);
         const isElevated = e.bridge || e.layer >= 1;
         const fitsViaductWidth = isRailEdge
           ? e.widthM >= MIN_RAIL_WIDTH_M
           : (e.ramp || VIADUCT_CLASSES.has(e.cls)) && (e.ramp ? e.widthM >= MIN_RAMP_WIDTH_M : e.widthM >= MIN_VIADUCT_WIDTH_M);
         const promote = !e.tunnel && (e.bridge ? (includeWater || fitsViaductWidth) : (isElevated && fitsViaductWidth));
-        const absElevM = rdn.hasZ && e.pts.every((pt) => pt[2] !== null) ? e.pts.map((pt) => pt[2] as number) : undefined;
+        const absElevM = rdn.hasZ && e.hasAllZ ? e.elevM as number[] : undefined;
         graphEdges.push({
           source: 'rdn1',
           pts,

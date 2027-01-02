@@ -28,6 +28,7 @@ export interface WasmBakeNativeLike {
   buildFarLights(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   selectFarBuildings(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   selectLandmarks(inputBytes: Uint8Array): Promise<Uint8Array | null>;
+  buildPontoons(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   packBuildingMesh(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   packBuildingVerts(inputBytes: Uint8Array): Promise<Uint8Array | null>;
   refineNearWalls(inputBytes: Uint8Array): Promise<Uint8Array | null>;
@@ -105,6 +106,7 @@ interface EmscriptenBakeModule {
   _wasm_build_far_lights(inPtr: number, inLen: number): number;
   _wasm_select_far_buildings(inPtr: number, inLen: number): number;
   _wasm_select_landmarks(inPtr: number, inLen: number): number;
+  _wasm_build_pontoons(inPtr: number, inLen: number): number;
   _wasm_pack_building_mesh(inPtr: number, inLen: number): number;
   _wasm_pack_building_verts(inPtr: number, inLen: number): number;
   _wasm_refine_near_walls(inPtr: number, inLen: number): number;
@@ -278,6 +280,11 @@ function createAdapter(mod: EmscriptenBakeModule): WasmBakeNativeLike {
     selectLandmarks: async (inputBytes) => {
       const p = allocU8(inputBytes);
       try { return readOut(mod._wasm_select_landmarks(p, inputBytes.byteLength)); }
+      finally { freeAll(p); }
+    },
+    buildPontoons: async (inputBytes) => {
+      const p = allocU8(inputBytes);
+      try { return readOut(mod._wasm_build_pontoons(p, inputBytes.byteLength)); }
       finally { freeAll(p); }
     },
     buildBuildings: async (elemCount, scalars, metaBytes, coordBytes) => {
@@ -513,6 +520,7 @@ function createPoolBackedAdapter(
     buildNearBuildings: (inputBytes) => pool.call('buildNearBuildings', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     buildFarLights: (inputBytes) => pool.call('buildFarLights', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     selectFarBuildings: (inputBytes) => pool.call('selectFarBuildings', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
+    buildPontoons: (inputBytes) => pool.call('buildPontoons', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     selectLandmarks: (inputBytes) => pool.call('selectLandmarks', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     packBuildingMesh: (inputBytes) => pool.call('packBuildingMesh', [inputBytes], [inputBytes.buffer as ArrayBuffer]),
     packBuildingVerts: (inputBytes) => pool.call('packBuildingVerts', [inputBytes], [inputBytes.buffer as ArrayBuffer]),

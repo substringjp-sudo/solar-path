@@ -34,6 +34,7 @@
 #include "../android/src/main/cpp/far_horizon_bake.h"
 #include "../android/src/main/cpp/photo_cv_bake.h"
 #include "../android/src/main/cpp/road_mesh_bake.h"
+#include "../android/src/main/cpp/water_pontoon_bake.h"
 #include "../android/src/main/cpp/near_buildings_bake.h"
 #include "../android/src/main/cpp/terrain_bake.h"
 #include "../android/src/main/cpp/urban_bake.h"
@@ -195,6 +196,11 @@ WASM_EXPORT uint32_t wasm_build_far_lights(const uint8_t* inBytes, uint32_t inLe
 
 WASM_EXPORT uint32_t wasm_select_far_buildings(const uint8_t* inBytes, uint32_t inLen) {
   g_out = bake::selectFarBuildings(inBytes, inLen);
+  return (uint32_t)g_out.size();
+}
+
+WASM_EXPORT uint32_t wasm_build_pontoons(const uint8_t* inBytes, uint32_t inLen) {
+  g_out = bake::buildPontoons(inBytes, inLen);
   return (uint32_t)g_out.size();
 }
 

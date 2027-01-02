@@ -149,9 +149,17 @@ export function splitCells(c: ViewCells, eastM: number, southM: number, reachM: 
   return { near, far: { n: keep.length, start: Uint32Array.from(keep, (i) => c.start[i]), count: Uint32Array.from(keep, (i) => c.count[i]), box: Float32Array.from(keep.flatMap((i) => [...b.subarray(i * 4, i * 4 + 4)])) } };
 }
 
+/** 다리 상판 · 물 위 받침을 끊는 정점 수(C++ deck_mesh_bake.h 의 CHUNK 와 같아야 함) */
+export const DECK_CHUNK = 3000;
+/** 같은 수로 끊은 칸. box = 이미 잰 범위 */
+export function evenCells(first: number, vertexCount: number, box: Float32Array): ViewCells {
+  const n = box.length / 4;
+  return { n, start: Uint32Array.from({ length: n }, (_, c) => first + c * DECK_CHUNK), count: Uint32Array.from({ length: n }, (_, c) => Math.min(DECK_CHUNK, vertexCount - c * DECK_CHUNK)), box };
+}
+
 /** 이어진 삼각형 묶음(다리 상판처럼 작은 메시)을 순서 그대로 두고 조각마다 범위를 잽니다. */
-export function chunkCells(at: (vertex: number, axis: 0 | 2) => number, first: number, vertexCount: number, chunk = 3000): ViewCells {
-  const n = Math.ceil(vertexCount / chunk), start = new Uint32Array(n), count = new Uint32Array(n), box = new Float32Array(n * 4);
+export function chunkCells(at: (vertex: number, axis: 0 | 2) => number, first: number, vertexCount: number): ViewCells {
+  const chunk = DECK_CHUNK, n = Math.ceil(vertexCount / chunk), box = new Float32Array(n * 4);
   for (let c = 0; c < n; c++) {
     const a = c * chunk, b = Math.min(vertexCount, a + chunk);
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -162,10 +170,9 @@ export function chunkCells(at: (vertex: number, axis: 0 | 2) => number, first: n
       if (z < z0) z0 = z;
       if (z > z1) z1 = z;
     }
-    start[c] = first + a; count[c] = b - a;
     box.set([x0, z0, x1, z1], c * 4);
   }
-  return { n, start, count, box };
+  return evenCells(first, vertexCount, box);
 }
 
 /** 삼각형 색인을 칸 순서로 다시 놓습니다(칸 안의 차례는 그대로). 오래 걸려 조각내 돕니다. */
