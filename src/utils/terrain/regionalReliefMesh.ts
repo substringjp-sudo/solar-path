@@ -16,6 +16,7 @@ import {
 } from '../../../modules/native-bake';
 import { gzipSync, gunzipSync } from 'fflate';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { demTileTag } from '../geo/geoTileRouter';
 import { decodePngRgbaAsync } from '../image/decodePngRgba';
 import { getDemTileUri } from './demTileCache';
 import { D2R } from '../math';
@@ -663,9 +664,12 @@ export function unpackRegionalMeshData(raw: Uint8Array, block: RegionalBlockSpec
   };
 }
 
+/** 서버의 땅을 새로 구우면 바뀌는 글자(블록 가운데 타일) */
+const blockTag = (b: RegionalBlockSpec) => demTileTag(b.zoom, b.originTileX + 1, b.originTileY + 1);
+
 async function readRegionalMeshDiskCache(cacheKey: string, block: RegionalBlockSpec): Promise<RegionalTerrainMeshData | null> {
   try {
-    const gz = await readAuxBinaryCache(`regmesh_v3_${cacheKey}`);
+    const gz = await readAuxBinaryCache(`regmesh_v3_${await blockTag(block)}${cacheKey}`);
     if (!gz || gz.byteLength < 12) return null;
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
     return raw ? unpackRegionalMeshData(raw, block) : null;
@@ -679,7 +683,7 @@ function writeRegionalMeshDiskCache(cacheKey: string, data: RegionalTerrainMeshD
     try {
       const raw = packRegionalMeshData(data);
       const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw, { level: 1 });
-      writeAuxBinaryCache(`regmesh_v3_${cacheKey}`, gz);
+      writeAuxBinaryCache(`regmesh_v3_${await blockTag(data.block)}${cacheKey}`, gz);
     } catch { /* ignore */ }
   })();
 }

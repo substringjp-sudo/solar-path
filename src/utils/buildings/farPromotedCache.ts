@@ -9,6 +9,7 @@
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { geoDataStamp } from '../geo/geoTileRouter';
 import { localOffsetM } from '../terrain/geoMove';
 import { packBuildingMeshDataAsync, unpackBuildingMeshData, type BuildingMeshData } from './buildingTiles';
 
@@ -43,12 +44,12 @@ export async function writeFarPromotedCache(lat: number, lon: number, high: bool
     for (let i = 0; i < keyStr.length; i++) k16[i] = keyStr.charCodeAt(i);
     new Uint8Array(buf, 24 + keyWords * 4).set(mesh);
     const raw = new Uint8Array(buf);
-    writeAuxBinaryCache(cacheKey(lat, lon, high), (await nativeGzipAsync(raw)) ?? gzipSync(raw));
+    writeAuxBinaryCache(`${await geoDataStamp(lat, lon)}${cacheKey(lat, lon, high)}`, (await nativeGzipAsync(raw)) ?? gzipSync(raw));
   } catch { /* 캐시 쓰기 실패는 무시 */ }
 }
 
 export async function readFarPromotedCache(lat: number, lon: number, high: boolean): Promise<FarPromoted | null> {
-  const gz = await readAuxBinaryCache(cacheKey(lat, lon, high));
+  const gz = await readAuxBinaryCache(`${await geoDataStamp(lat, lon)}${cacheKey(lat, lon, high)}`);
   if (!gz || gz.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);

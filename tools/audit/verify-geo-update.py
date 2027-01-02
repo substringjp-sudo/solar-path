@@ -61,7 +61,7 @@ say(plan(["jp-kanto"], done) == [("jp-kanto", "mesh")], "방식의 판을 올리
 U.RECIPE["mesh"] -= 1
 kr = dict([entry("kr-seoul", "mvt", 4), entry("kr", "dem", 3), entry("kr-seoul", "roads", 10), entry("kr-seoul", "terrain", 2), entry("kr-seoul", "far1"), entry("kr-seoul", "far2"), entry("kr-seoul", "signals"),
            entry("kr-seoul", "lite", 4, source="kr_seoul_mvt_v4.pmtiles"), entry("kr-seoul", "pack", 9, source="옛것.pmtiles")])
-say(plan(["kr-seoul"], kr) == [("kr-seoul", "mesh"), ("kr-seoul", "landmarks"), ("kr-seoul", "pack")], "기록이 없는 옛 층: 바탕 이름과 판 번호로 판단", plan(["kr-seoul"], kr))
+say(plan(["kr-seoul"], kr) == [("kr-seoul", "mesh"), ("kr-seoul", "landmarks"), ("kr-seoul", "roads"), ("kr-seoul", "pack")], "기록이 없는 옛 층: 바탕 이름과 판 번호로 판단, 방식의 판이 오른 도로는 다시", plan(["kr-seoul"], kr))
 
 # ── 올릴 것 고르기
 live = {**dict([entry("jp-kanto", "dem", 2), entry("jp-kanto", "mvt", 2)]), **{f"{c}-terrain": {"id": f"{c}-terrain", "kind": "dem-rivers", "url": "./t_v1.pmtiles", "bbox": U.box_of(c)} for c in U.children_of("jp-kanto")},

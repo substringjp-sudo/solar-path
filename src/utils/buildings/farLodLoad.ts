@@ -259,6 +259,7 @@ export async function loadFarLod(
     await new Promise((r) => setTimeout(r, 0));
   }
   perfEnd(span, { fetched, failed, bytes, got: gotTiles, decodeMs, selectMs });
-  if (!fetched && (todo.length || !plan.base.tiles.length)) return null;
+  // 몇 장만 다시 받다 실패한 것이면 이미 있는 것으로 그림(FAR1 을 통째로 겹쳐 받지 않게)
+  if (!fetched && (todo.length === plan.base.tiles.length || !plan.base.tiles.length)) return null;
   return { tiles, plan: plan.base, bytes, fetched, failed, truncated: false };
 }

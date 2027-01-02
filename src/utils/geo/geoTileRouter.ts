@@ -6,12 +6,13 @@
  * - 요청 타일 `(z, x, y)`이 등록된 권역 bbox·줌 범위에 걸리면 PMTiles HTTP Range 요청으로 먼저 읽고,
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
-import { Compression, EtagMismatch, PMTiles, SharedPromiseCache, type Header, type RangeResponse, type Source } from 'pmtiles';
+import { Compression, EtagMismatch, FetchSource, PMTiles, SharedPromiseCache, type Header, type RangeResponse, type Source } from 'pmtiles';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { createInFlightShare } from './inFlightShare';
+import { CachedRangeSource, preferServer } from './cachedRangeSource';
 
 function isReactNativeRuntime(): boolean {
   return typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
@@ -230,8 +231,11 @@ let cachedManifest: GeoTileManifest | null = null;
 let cachedManifestUrl: string | null = null;
 let manifestInFlight: Promise<GeoTileManifest | null> | null = null;
 let manifestFailedAt = 0;
+/** 지난번에 받아 둔 서버 목록. 망이 느리거나 끊겼을 때 이것으로 저장해 둔 자료를 찾음 */
+const MANIFEST_KEY = 'geo_manifest_v1', MANIFEST_WAIT_MS = 1500;
+let savedManifest: Promise<GeoTileManifest | null> | null = null;
 
-const archiveCache = new Map<string, PMTiles>();
+const archiveCache = new Map<string, { tiles: PMTiles; source: CachedRangeSource }>();
 
 /** 테스트·디버그용으로 런타임에 manifest URL을 덮어쓸 수 있습니다. */
 export function setGeoManifestUrl(url: string | null): void {
@@ -240,6 +244,7 @@ export function setGeoManifestUrl(url: string | null): void {
   cachedManifestUrl = null;
   manifestInFlight = null;
   manifestFailedAt = 0;
+  savedManifest = null;
   demLayers = null;
 }
 
@@ -289,9 +294,20 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
   const url = getConfiguredManifestUrl();
   if (!url) return null;
   if (cachedManifest && cachedManifestUrl === url) return cachedManifest;
-  if (manifestFailedAt > 0 && Date.now() - manifestFailedAt < MANIFEST_RETRY_MS) return null;
-  if (manifestInFlight) return manifestInFlight;
+  const saved = savedManifest ??= readJsonDiskCache<{ url: string; manifest: GeoTileManifest }>(MANIFEST_KEY)
+    .then((s) => (s?.url === url && Array.isArray(s.manifest?.layers) ? s.manifest : null));
+  if (manifestFailedAt > 0 && Date.now() - manifestFailedAt < MANIFEST_RETRY_MS) return saved;
+  const fresh = fetchManifest(url);
+  // 망이 느리면 지난번 목록으로 시작하고, 새 목록이 오면 그 뒤부터 씀
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), MANIFEST_WAIT_MS); });
+  const first = await Promise.race([fresh, late]);
+  clearTimeout(timer);
+  return first ?? (await saved) ?? fresh;
+}
 
+function fetchManifest(url: string): Promise<GeoTileManifest | null> {
+  if (manifestInFlight) return manifestInFlight;
   manifestInFlight = (async () => {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), MANIFEST_TIMEOUT_MS);
@@ -323,6 +339,7 @@ async function loadManifest(): Promise<GeoTileManifest | null> {
       cachedManifest = normalized;
       cachedManifestUrl = url;
       manifestFailedAt = 0;
+      writeJsonDiskCache(MANIFEST_KEY, { url, manifest: normalized }, 365 * 86400_000);
       return normalized;
     } catch {
       manifestFailedAt = Date.now();
@@ -363,13 +380,18 @@ export function openArchive(source: Source | string, unzip?: typeof unzipOffThre
   return new PMTiles(source, new ForgetFailuresCache(undefined, undefined, unzip), tileUnzip);
 }
 
-function getArchive(url: string, kind: GeoTileKind): PMTiles {
+/** 타일까지 여기서 저장하는 종류. 나머지(지도 · 땅 · 미리 만든 건물 · 먼 건물)는 받는 쪽이 저장함. 위성은 앱만 따로 저장함 */
+const KEPT_KINDS = new Set<GeoTileKind>(['bldg3d-lod2', 'bldg3d-lod3', 'roads', 'roads-pack', 'signals', 'landcover']);
+/** 다음 잠깐은 저장해 둔 조각보다 서버를 먼저 읽음(새로고침) */
+export const refreshGeoTiles = () => preferServer(30_000);
+
+function getArchive(url: string, kind: GeoTileKind): { tiles: PMTiles; source: CachedRangeSource } {
   let archive = archiveCache.get(url);
   if (!archive) {
     const keep = kind === 'bldg3d-lod2' || kind === 'bldg3d-lod3' ? keepZipped : undefined;
-    archive = isReactNativeRuntime()
-      ? openArchive(new ReactNativeXhrSource(url), unzipOffThread, keep ?? unzipOffThread)
-      : openArchive(url, undefined, keep);
+    const rn = isReactNativeRuntime();
+    const source = new CachedRangeSource(rn ? new ReactNativeXhrSource(url) : new FetchSource(url), url, KEPT_KINDS.has(kind) || (kind === 'satellite' && !rn));
+    archive = { source, tiles: rn ? openArchive(source, unzipOffThread, keep ?? unzipOffThread) : openArchive(source, undefined, keep) };
     archiveCache.set(url, archive);
   }
   return archive;
@@ -470,9 +492,13 @@ async function fetchFromArchive(
   const checkTransport = kind === 'mvt' && candidates.length > 1;
   for (const entry of candidates) {
     try {
-      const read = () => getArchive(entry.url, kind).getZxy(z, x, y, safeSignal);
+      const archive = getArchive(entry.url, kind), read = () => archive.tiles.getZxy(z, x, y, safeSignal);
       // 여러 곳이 같은 타일을 같은 순간에 부르면 한쪽 응답이 깨지기도 함 → 아래 층으로 넘어가기 전에 한 번 더
-      const res = await read().catch((err) => { if (signal?.aborted) throw err; return read(); });
+      const res = await read().catch((err) => {
+        if (signal?.aborted) throw err;
+        if (!archive.source.isNetError(err)) preferServer(10_000);   // 저장해 둔 조각이 깨졌을 수 있음
+        return read();
+      });
       if (res?.data && res.data.byteLength > 0) {
         const bytes = new Uint8Array(res.data);
         if (!checkTransport) return bytes;
@@ -663,6 +689,29 @@ export async function hasCustomFarCityAt(
 /** 현재 좌표에 거리별 3단계 먼 건물(FAR2) 층이 있는지. version 은 디스크 캐시 이름에 씁니다. */
 export async function hasCustomFarLodAt(lat: number, lon: number): Promise<{ version: string } | null> {
   return versionOf(await layerNear('far-lod', lat, lon));
+}
+
+const fileName = (l: GeoTileLayerEntry) => l.url.split('/').pop()!;
+/** 이름 여럿 → 짧은 글자. 없으면 빈 글자 */
+function shortHash(names: string[]): string {
+  if (!names.length) return '';
+  let a = 0x811c9dc5, b = 5381;
+  for (const c of names.join('|')) { const k = c.charCodeAt(0); a = Math.imul(a ^ k, 0x01000193); b = (Math.imul(b, 33) + k) | 0; }
+  return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}_`;
+}
+
+/** 이 타일을 내주는 서버 파일들의 표. 저장 이름에 붙여, 서버를 새로 구우면 옛 타일을 읽지 않게 함. 서버에 없는 자리는 빈 글자 */
+export async function geoTileTag(kind: GeoTileKind, z: number, x: number, y: number): Promise<string> {
+  const layers = (await loadManifest())?.layers ?? [];
+  return shortHash(layers.filter((l) => l.kind === kind && z >= l.minZoom && z <= l.maxZoom && tileIntersectsBbox(z, x, y, l.bbox)).map(fileName));
+}
+
+/** 이 자리 둘레(약 30 km)의 서버 자료 전체의 표. 여러 자료를 섞어 미리 계산해 둔 것(건물 기하 · 도시 지도 · 먼 불빛)의 저장 이름에 붙임 */
+export async function geoDataStamp(lat: number, lon: number): Promise<string> {
+  const near = 0.3, wide = near / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const layers = (await loadManifest())?.layers ?? [];
+  return shortHash(layers.filter((l) => l.kind !== 'satellite'
+    && lon + wide >= l.bbox[0] && lon - wide <= l.bbox[2] && lat + near >= l.bbox[1] && lat - near <= l.bbox[3]).map(fileName).sort());
 }
 
 /** 새로 구우면 파일 이름의 판 번호가 오름 */

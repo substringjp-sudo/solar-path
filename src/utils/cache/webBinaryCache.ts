@@ -1,42 +1,36 @@
 /**
  * webBinaryCache.ts — 웹 환경에서 MVT 타일·도시 마스크·건물 메시·평탄화 DEM(TBK1)·DEM PNG·JSON 보조 캐시를
- * IndexedDB에 영구 보관(LRU 상한 적용)해 재방문·재로딩 시 네트워크 다운로드와 CPU 재계산을 건너뛰게 합니다.
+ * IndexedDB에 보관해 재방문·재로딩 시 네트워크 다운로드와 CPU 재계산을 건너뛰게 합니다.
+ * 용량으로 묶고, 넘치면 오래 안 쓴 것부터 지웁니다(`diskLru.ts`).
  */
+import { DiskLru, fitLimit, type LruEntry } from './diskLru';
 
-const DB_NAME = 'beforeglow_web_binary_cache';
-const STORE_NAME = 'entries';
-const DB_VERSION = 1;
-const MAX_ENTRIES = 500;
-const PRUNE_EVERY_WRITES = 40;
-
-interface CacheRecord {
-  key: string;
-  ts: number;
-  bytes: Uint8Array;
-}
+const OLD_DB_NAME = 'beforeglow_web_binary_cache';
+const DB_NAME = 'beforeglow_web_cache_v2';
+const DATA = 'data', META = 'meta';
+const MB = 1024 * 1024;
+/** 브라우저가 허락한 양의 절반까지, 많아도 이만큼 */
+const WEB_CACHE_MAX = 1024 * MB, QUOTA_SHARE = 0.5, WEB_CACHE_MIN = 50 * MB;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
-let writesSincePrune = 0;
-let pruneRunning = false;
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
+        req.result.createObjectStore(DATA);
+        req.result.createObjectStore(META, { keyPath: 'name' });
+        try { indexedDB.deleteDatabase(OLD_DB_NAME); } catch { /* ignore */ }   // 500칸짜리 옛 캐시(판 번호가 없어 쓸 수 없음)
+      };
+      req.onsuccess = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: 'key' });
-          store.createIndex('ts', 'ts', { unique: false });
-        }
+        db.onversionchange = () => { db.close(); dbPromise = null; };
+        resolve(db);
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => {
-        dbPromise = null;
-        resolve(null);
-      };
+      req.onerror = () => { dbPromise = null; resolve(null); };
       req.onblocked = () => resolve(null);
     } catch {
       dbPromise = null;
@@ -46,65 +40,54 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function pruneOldEntriesIfNeeded(db: IDBDatabase): Promise<void> {
-  if (pruneRunning) return;
-  pruneRunning = true;
-  try {
-    const count = await new Promise<number>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).count();
-        req.onsuccess = () => resolve(typeof req.result === 'number' ? req.result : 0);
-        req.onerror = () => resolve(0);
-      } catch {
-        resolve(0);
-      }
+const finished = (tx: IDBTransaction) => new Promise<void>((resolve, reject) => {
+  tx.oncomplete = () => resolve();
+  tx.onerror = tx.onabort = () => reject(tx.error);
+});
+
+const lru = new DiskLru({
+  async load() {
+    const db = await openDb();
+    if (!db) return [];
+    return new Promise<LruEntry[]>((resolve) => {
+      const req = db.transaction(META, 'readonly').objectStore(META).getAll();
+      req.onsuccess = () => resolve(req.result as LruEntry[]);
+      req.onerror = () => resolve([]);
     });
-    if (count <= MAX_ENTRIES) return;
-    const toRemove = count - Math.floor(MAX_ENTRIES * 0.85);
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const idx = tx.objectStore(STORE_NAME).index('ts');
-        let removed = 0;
-        const curReq = idx.openCursor();
-        curReq.onsuccess = () => {
-          const cursor = curReq.result;
-          if (!cursor || removed >= toRemove) {
-            resolve();
-            return;
-          }
-          cursor.delete();
-          removed++;
-          cursor.continue();
-        };
-        curReq.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
-  } finally {
-    pruneRunning = false;
-  }
-}
+  },
+  async save(all, dirty) {
+    const db = dirty.size ? await openDb() : null;
+    if (!db) return;
+    const tx = db.transaction(META, 'readwrite'), store = tx.objectStore(META);
+    for (const name of dirty) { const e = all.get(name); if (e) store.put(e); }
+    await finished(tx);
+  },
+  async remove(names) {
+    const db = names.length ? await openDb() : null;
+    if (!db) return;
+    for (let i = 0; i < names.length; i += 200) {
+      const tx = db.transaction([DATA, META], 'readwrite');
+      for (const n of names.slice(i, i + 200)) { tx.objectStore(DATA).delete(n); tx.objectStore(META).delete(n); }
+      await finished(tx).catch(() => {});
+    }
+  },
+  async limit(held) {
+    const est = await navigator.storage?.estimate?.().catch(() => null);
+    return fitLimit(WEB_CACHE_MAX, est?.quota ? est.quota - (est.usage ?? 0) + held : 400 * MB, QUOTA_SHARE, WEB_CACHE_MIN);
+  },
+});
 
 export async function readWebBinaryCache(key: string): Promise<Uint8Array | null> {
   const db = await openDb();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(key);
+      const req = db.transaction(DATA, 'readonly').objectStore(DATA).get(key);
       req.onsuccess = () => {
-        const rec = req.result as Partial<CacheRecord> | undefined;
-        const val = rec?.bytes;
-        if (val instanceof Uint8Array && val.byteLength > 0) {
-          resolve(val);
-        } else if (val && (val as unknown) instanceof ArrayBuffer && (val as unknown as ArrayBuffer).byteLength > 0) {
-          resolve(new Uint8Array(val as unknown as ArrayBuffer));
-        } else {
-          resolve(null);
-        }
+        const val = req.result as Uint8Array | undefined;
+        if (!(val instanceof Uint8Array) || val.byteLength === 0) { resolve(null); return; }
+        lru.touch(key);
+        resolve(val);
       };
       req.onerror = () => resolve(null);
     } catch {
@@ -115,19 +98,39 @@ export async function readWebBinaryCache(key: string): Promise<Uint8Array | null
 
 export function writeWebBinaryCache(key: string, bytes: Uint8Array): void {
   if (!bytes || bytes.byteLength === 0) return;
-  void openDb().then((db) => {
+  void openDb().then(async (db) => {
     if (!db) return;
     try {
       // put 이 그 자리에서 복사하므로 따로 복사하지 않음. 큰 버퍼의 일부만 가리키면 버퍼 전체가 저장되니 그때만 잘라 냄
-      const whole = bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put({ key, ts: Date.now(), bytes: whole } as CacheRecord);
-      if (++writesSincePrune >= PRUNE_EVERY_WRITES) {
-        writesSincePrune = 0;
-        void pruneOldEntriesIfNeeded(db);
-      }
-    } catch {
-      // 시크릿 모드·용량 초과 등 저장 실패 무시
+      const whole = bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice(), size = whole.byteLength;
+      const tx = db.transaction([DATA, META], 'readwrite');
+      tx.objectStore(DATA).put(whole, key);
+      tx.objectStore(META).put({ name: key, size, used: Math.floor(Date.now() / 3_600_000) } satisfies LruEntry);
+      await finished(tx);
+      lru.wrote(key, size);
+    } catch (err) {
+      // 브라우저가 공간을 더 주지 않음 → 절반을 비워 다음 것부터 저장. 그 밖의 실패(시크릿 모드 등)는 무시
+      if ((err as DOMException | null)?.name === 'QuotaExceededError') void lru.open().then(() => lru.prune(lru.bytes / 2));
     }
+  });
+}
+
+/** 웹 설정의 캐시 비우기 */
+export async function clearWebBinaryCache(): Promise<void> {
+  lru.reset();
+  const db = await openDb();
+  if (!db) return;
+  const tx = db.transaction([DATA, META], 'readwrite');
+  tx.objectStore(DATA).clear();
+  tx.objectStore(META).clear();
+  await finished(tx).catch(() => {});
+}
+export async function webBinaryCacheBytes(): Promise<{ bytes: number; files: number }> {
+  const db = await openDb();
+  if (!db) return { bytes: 0, files: 0 };
+  return new Promise((resolve) => {
+    const req = db.transaction(META, 'readonly').objectStore(META).getAll();
+    req.onsuccess = () => { const all = req.result as LruEntry[]; resolve({ bytes: all.reduce((s, e) => s + e.size, 0), files: all.length }); };
+    req.onerror = () => resolve({ bytes: 0, files: 0 });
   });
 }

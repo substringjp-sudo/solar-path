@@ -17,6 +17,7 @@ import {
 } from './cityLightMap';
 import { getCachedNightLights, loadNightLights } from './nightLightsAsset';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { geoDataStamp } from '../geo/geoTileRouter';
 import { loadCityDetail, shareAt, type CityDetail } from './cityStructure';
 
 const Z = 8;
@@ -104,7 +105,7 @@ export function buildNightPatchFromGlobal(nl: NightLights, lat: number, lon: num
 /** 디스크에 이미 저장된 도시 구조(`cityStructure`)가 있으면 즉시 읽고, 없으면 백그라운드에서 보강합니다. */
 async function readCachedCityDetail(lat: number, lon: number, halfKm: number): Promise<CityDetail | null> {
   const key = `citydetail_v1_${lat.toFixed(3)}_${lon.toFixed(3)}`;
-  const saved = await readAuxBinaryCache(key);
+  const saved = await readAuxBinaryCache(`${await geoDataStamp(lat, lon)}${key}`);
   if (saved && saved.byteLength > 0) {
     try {
       const raw = gunzipSync(saved), n = Math.sqrt(raw.length / 2);
@@ -129,7 +130,7 @@ function warmCityDetailBackground(p: NightPatch, lat: number, lon: number): void
         const raw = new Uint8Array(d.n * d.n * 2);
         raw.set(d.share);
         raw.set(d.road, d.n * d.n);
-        writeAuxBinaryCache(key, gzipSync(raw));
+        writeAuxBinaryCache(`${await geoDataStamp(lat, lon)}${key}`, gzipSync(raw));
       }
     } finally {
       detailPending.delete(key);

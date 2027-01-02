@@ -25,7 +25,7 @@ import {
 } from './mvtTiles';
 import { decodeFar1Tile } from './far1TileCodec';
 import { loadFarLod } from './farLodLoad';
-import { fetchCustomFarCityTile, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
+import { fetchCustomFarCityTile, geoDataStamp, geoTileTag, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
 import type { HeightSampler } from '../terrain/demPick';
 import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
@@ -453,7 +453,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           if (idx >= farTodo.length) return;
           const tc = farTodo[idx];
           try {
-            const diskKey = farDiskKeyOf(tc);
+            const diskKey = `${await geoTileTag('far-city', tc.z, tc.x, tc.y)}${farDiskKeyOf(tc)}`;
             let raw: Uint8Array | null = !args.forceRefresh ? await readAuxBinaryCache(diskKey) : null;
             const fromDisk = Boolean(raw && raw.byteLength > 0);
             if (!fromDisk) {
@@ -1094,7 +1094,7 @@ export async function readFarLightDiskCache(
   lon: number,
   high: boolean,
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
-  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon, high));
+  const compressed = await readAuxBinaryCache(`${await geoDataStamp(lat, lon)}${farLightDiskCacheKey(lat, lon, high)}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1116,7 +1116,7 @@ export async function writeFarLightDiskCache(
   try {
     const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon, high), gz);
+    writeAuxBinaryCache(`${await geoDataStamp(lat, lon)}${farLightDiskCacheKey(lat, lon, high)}`, gz);
   } catch {
     // ignore cache write errors
   }

@@ -75,6 +75,7 @@ const STEPS = [
   { name: 'building-pack(C++↔JS)', ...node('tools/precompute/verify-building-pack.js') },
   { name: 'far-verts(건물 24 B 정점)', ...node('tools/precompute/verify-far-verts.js') },
   { name: 'lite-mvt', ...node('tools/precompute/verify-lite-mvt.js') },
+  { name: 'disk-cache', ...node('tools/precompute/verify-disk-cache.js') },
   { name: 'cancel', ...node('tools/precompute/verify-cancel.js') },
   { name: 'shader-stagger', ...node('tools/precompute/verify-shader-stagger.js') },
   { name: 'wasm', ...node('modules/native-bake/wasm/verify-wasm.mjs') },
