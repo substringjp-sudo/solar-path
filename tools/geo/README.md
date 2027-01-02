@@ -99,21 +99,27 @@ uv run --with numpy --with scipy --with pillow python tools/geo/shape_terrain.py
 - 한 번에 도시권 하나(서울권 1.0°×0.6° 의 두 배 남짓까지). 결과는 `.cache/geo-trial/`, R2 업로드는 따로.
 - `--steps buildings,roads,rivers` 로 단계를 고릅니다.
 
-## 3-2. 한국 · 일본 한 번에 갱신 (`update-all.py`)
+## 3-2. 모든 지역 한 번에 (`update-all.py`)
 
-건물 · 도로 · 수계 · 지형 · 철도 · 교량을 있는 도구를 차례로 불러 갱신합니다. 한 번에 한 단계씩 돌고, 단계마다 메모리와 디스크를 먼저 봅니다.
+일본 전역(9개 권역 + 주요 도시 26곳), 한국(전국 + 12개 도시), 싱가포르, 홍콩, 대만(전국 + 4개 도시)을 지금 방식으로 맞춥니다. 아래의 도구를 차례로 부르므로 보통은 이것만 씁니다.
 
 ```bash
-python3 tools/geo/update-all.py --dry-run               # 계획과 단계별 필요 디스크(어림값)
-python3 tools/geo/update-all.py --only kr-seoul         # 한 곳만
-python3 tools/geo/update-all.py                         # 전부. 멈추면 같은 명령으로 이어서
-python3 tools/geo/update-all.py --upload                # 굽고 publish-r2.py 로 올림
+python3 tools/geo/update-all.py --status                  # 무엇이 모자라고 왜, 얼마나 걸리는지
+python3 tools/geo/update-all.py --upload                  # 모자란 것을 굽고 한 곳이 끝날 때마다 올림. 멈추면 같은 명령으로 이어서
+python3 tools/geo/update-all.py --only sg,hk,tw --upload  # 몇 곳만. 묶음: kr · kr-cities · jp · jp-major · jp-cities
+python3 tools/geo/update-all.py --only kr --refresh 30 --upload   # 한 달 넘은 지도 · 도로를 새 OSM 자료로
 ```
 
-- 한국 건물은 `~/Downloads/download` 의 `AL_D010` 압축 파일이 있어야 합니다(`--kr-buildings`).
-- 새 결과는 판 번호를 올려 `dist/r2-geo` 에 둡니다. 끝낸 단계는 7일 동안 건너뜁니다(`--max-age 0` 이면 다시).
-- 디스크가 모자라면 `.cache` 의 중간 · 내려받은 자료, R2 에 이미 있는 옛 판을 지웁니다.
-- 기록은 `.cache/update/update.log`. 위성사진 · 토지피복은 다루지 않습니다.
+- **할 일은 서버 목록이 정함**: 없는 층, 옛 방식, 범위가 바뀐 층, 바탕이 바뀐 층만 굽습니다. 구운 층에는 무엇으로 언제 구웠는지(`bake`)를 목록에 적습니다. 굽는 방식을 바꾸면 스크립트 위쪽 `RECIPE` 의 숫자를 올립니다.
+- **메모리**: 한 번에 한 단계. 일꾼 수는 코어와 메모리로 정하고(16 GB = 4), 메모리가 바닥나면 그 단계를 멈추고 일꾼 1개로 한 번 더 합니다.
+- **디스크**: 단계 앞에서 빈자리를 보고, 모자라면 중간 타일 → 서버에 같은 크기로 있는 결과물 → 받아 둔 원본 순으로 지웁니다. 서버에 없는 결과물은 지우지 않습니다.
+- **올리기**: 지도 쪽은 한 곳이 끝날 때마다. 땅 높이와 그 권역 도시의 도로는 모두 끝난 뒤 함께(따로 바뀌면 도로가 뜨거나 묻힘). 올리기에 실패한 것은 다음에 같은 명령을 돌리면 올라갑니다.
+- **땅을 올리기 전에 앱 · 웹부터 배포**: 옛 앱은 이미 본 곳의 옛 땅을 저장해 두고 그 위에 새 도로를 얹습니다(2027-01-02 뒤 앱은 땅의 판을 보고 다시 받음).
+- 로컬 목록보다 서버 목록이 기준입니다. 이 스크립트가 굽지 않은 로컬 전용 층은 목록에서 빠집니다(파일과 옛 목록 `.cache/manifest-backup` 은 남음).
+- 일본 권역은 네모가 아니라 OSM 원본을 자른 선(`.poly`, `region_cells.py`)대로 굽습니다. 오가사와라 · 다이토 제도는 빠집니다.
+- 도로 타일은 `regions.json` 의 `cities` 와 한국 도시 · 홍콩 · 싱가포르만. 나머지는 앱이 벡터 지도로 도로를 만듭니다. 도시를 더하려면 `cities` 에 한 줄.
+- 한국 건물을 새로 구울 때만 `~/Downloads/download` 의 `AL_D010` 압축 파일이 있어야 합니다(`--kr-buildings`).
+- 기록은 `.cache/update/update.log`. 점검은 `python3 tools/audit/verify-geo-update.py`.
 
 ## 4. Firebase로 테스트하기
 

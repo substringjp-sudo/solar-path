@@ -10,6 +10,7 @@ import { Compression, EtagMismatch, PMTiles, SharedPromiseCache, type RangeRespo
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
+import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { createInFlightShare } from './inFlightShare';
 
 function isReactNativeRuntime(): boolean {
@@ -206,6 +207,10 @@ export interface GeoTileLayerEntry {
   bare?: boolean;
   /** `bare` 층에서 맨땅 자료로 덮이지 않은 줌 13 타일 [x, y] */
   notBare?: Array<[number, number]>;
+  /** 굽기 기록(`tools/geo/update-all.py`). 있으면 새 방식으로 구운 층 */
+  bake?: unknown;
+  /** `dem` 층만: 실제로 구운 칸(줌 z 의 x, y 부터 가로 w 칸, 행 우선, 글자 하나에 네 칸). 권역의 네모 범위는 이웃 권역과 겹치므로, 이 안에 없는 타일은 이 층의 것이 아님 */
+  cells?: { z: number; x: number; y: number; w: number; bits: string };
 }
 
 export interface GeoTileManifest {
@@ -235,6 +240,7 @@ export function setGeoManifestUrl(url: string | null): void {
   cachedManifestUrl = null;
   manifestInFlight = null;
   manifestFailedAt = 0;
+  demLayers = null;
 }
 
 const DEFAULT_GEO_MANIFEST_URL = 'https://geo.pplaner.com/geo/manifest.json';
@@ -518,16 +524,50 @@ export async function fetchCustomDemTile(
   return { bytes, sure: false };
 }
 
+function hasCell(c: GeoTileLayerEntry['cells'], z: number, x: number, y: number): boolean {
+  if (!c || z < c.z) return true;
+  const d = 2 ** (z - c.z), i = Math.floor(x / d) - c.x, k = (Math.floor(y / d) - c.y) * c.w + i;
+  return i >= 0 && i < c.w && k >= 0 && ((parseInt(c.bits[k >> 2] ?? '0', 16) >> (3 - (k & 3))) & 1) === 1;
+}
+
 /** 이 타일의 땅이 맨땅 자료인가(그 자리에서 가장 앞선 `dem` 층의 표시). 층 범위의 경계에 닿기만 한 이웃 타일이 걸리지 않게 타일 가운데로 봅니다. */
 export async function isBareDemTile(z: number, x: number, y: number): Promise<boolean> {
   const [w, s, e, n] = tileBoundsWgs84(z, x, y), lon = (w + e) / 2, lat = (s + n) / 2;
-  const at = (l: GeoTileLayerEntry) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3];
+  const at = (l: GeoTileLayerEntry) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3] && hasCell(l.cells, z, x, y);
   const layers = (await loadManifest())?.layers ?? [];
   if (riversOn() && layers.some((l) => l.kind === 'dem-rivers' && at(l))) return false;
   const top = layers.find((l) => l.kind === 'dem' && at(l));
   if (!top?.bare) return false;
   const d = 2 ** (z - 13);
   return !top.notBare?.some(([tx, ty]) => tx === Math.floor(x / d) && ty === Math.floor(y / d));
+}
+
+type DemTagLayer = Pick<GeoTileLayerEntry, 'kind' | 'bbox' | 'minZoom' | 'maxZoom' | 'cells'> & { tag: string };
+const DEM_LAYERS_KEY = 'dem_layers_v1', DEM_TAG_WAIT_MS = 1500;
+let demLayers: Promise<DemTagLayer[]> | null = null;
+
+/** 땅 높이 층 목록. 서버 목록이 늦거나 오프라인이면 지난번 것. 한 번 정하면 켜 있는 동안 그대로(같은 타일을 두 이름으로 저장하지 않게) */
+async function readDemLayers(): Promise<DemTagLayer[]> {
+  const fresh = loadManifest().then((m) => {
+    if (!m) return null;
+    const list = m.layers.filter((l) => l.kind === 'dem' || l.kind === 'dem-rivers')
+      .map((l) => ({ kind: l.kind, bbox: l.bbox, minZoom: l.minZoom, maxZoom: l.maxZoom, cells: l.cells, tag: l.bake ? `${versionOf(l)!.version}_` : '' }));
+    writeJsonDiskCache(DEM_LAYERS_KEY, list, 365 * 86400_000);
+    return list;
+  });
+  const saved = readJsonDiskCache<DemTagLayer[]>(DEM_LAYERS_KEY);
+  return (await Promise.race([fresh, new Promise<null>((r) => setTimeout(() => r(null), DEM_TAG_WAIT_MS))])) ?? (await saved) ?? [];
+}
+
+/**
+ * 저장해 둔 땅 높이 타일의 이름에 붙일 판. 서버의 땅을 새로 구우면 바뀌어, 옛 땅 위에 새 도로가 얹히지 않습니다.
+ * 굽기 기록이 없는 옛 층은 빈 글자(이미 받은 타일을 그대로 씀).
+ */
+export async function demTileTag(z: number, x: number, y: number): Promise<string> {
+  const list = await (demLayers ??= readDemLayers());
+  const [w, s, e, n] = tileBoundsWgs84(z, x, y), lon = (w + e) / 2, lat = (s + n) / 2;
+  const at = (l: DemTagLayer) => z >= l.minZoom && z <= l.maxZoom && lon > l.bbox[0] && lon < l.bbox[2] && lat > l.bbox[1] && lat < l.bbox[3] && hasCell(l.cells, z, x, y);
+  return ((riversOn() && list.find((l) => l.kind === 'dem-rivers' && at(l))) || list.find((l) => l.kind === 'dem' && at(l)))?.tag ?? '';
 }
 
 /** 먼 땅 고도(`dem-far`, 줌 7~9) 층의 판 이름. 그 자리에 층이 없으면 null */

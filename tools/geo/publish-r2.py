@@ -11,7 +11,7 @@ publish-r2.py — dist/r2-geo 의 지도 자료를 R2 에 안전하게 올립니
   - 굽기가 아직 도는 중(목록이 계속 바뀜)
   - 목록에 있는 파일이 맥에도 R2 에도 없음 / 파일이 잘렸거나 pmtiles 가 아님
   - 같은 이름인데 R2 와 내용이 다름: 브라우저가 1년 동안 옛 파일을 쓰므로 판 번호를 올려야 함
-  - 서버 목록에 있던 층이 사라졌거나 판 번호가 내려감(--allow-remove / --allow-downgrade 로만 통과)
+  - 서버 목록에 있던 층이 (--drop 으로 이름을 대지 않았는데) 사라졌거나 판 번호가 내려감(--allow-remove / --allow-downgrade 로만 통과)
 """
 from __future__ import annotations
 
@@ -97,6 +97,13 @@ def matches_only(layer_id: str, prefixes: List[str]) -> bool:
     return any(layer_id == p or layer_id.startswith(p + "-") for p in prefixes)
 
 
+def merge_exact(base_layers: List[Dict[str, Any]], selected: List[Dict[str, Any]], drop: set) -> List[Dict[str, Any]]:
+    """--ids: 고른 층만 바꾸거나 더하고 drop 만 뺍니다. 나머지는 서버 것 그대로(순서도)."""
+    sel = {l["id"]: l for l in selected}
+    out = [sel.pop(l["id"], l) for l in base_layers if l["id"] not in drop]
+    return out + list(sel.values())
+
+
 def merge_only_layers(base_layers: List[Dict[str, Any]], selected: List[Dict[str, Any]], prefixes: List[str]) -> List[Dict[str, Any]]:
     sel_by_id = {l["id"]: l for l in selected}
     seen: set = set()
@@ -119,6 +126,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="지도 자료를 R2 에 안전하게 올림(기본은 점검만)")
     ap.add_argument("--upload", action="store_true", help="실제로 올림")
     ap.add_argument("--only", help="지정한 접두어에 해당하는 층만 업로드 (쉼표 구분, 예: kr 또는 kr-seoul,kr-busan)")
+    ap.add_argument("--ids", help="이 이름의 층만 정확히(쉼표 구분). 나머지는 서버 목록 그대로")
+    ap.add_argument("--drop", default="", help="--ids 와 함께: 새 층이 대신하게 되어 서버 목록에서 뺄 층(쉼표 구분). 파일은 남습니다")
     ap.add_argument("--use", action="append", default=[], metavar="층=파일", help="그 층이 가리키는 파일을 바꿈")
     ap.add_argument("--src", type=Path, default=REPO_ROOT / "dist" / "r2-geo")
     ap.add_argument("--remote", default=f"{os.environ.get('RCLONE_REMOTE', 'r2')}:forescape-geo/geo")
@@ -185,8 +194,20 @@ def main() -> int:
         manifest = {**live_manifest, "layers": layers}
         ids = [l["id"] for l in layers]
 
+    exact = {t.strip() for t in (a.ids or "").split(",") if t.strip()}
+    drop = {t.strip() for t in a.drop.split(",") if t.strip()}
+    if drop and not exact or exact and only_prefixes:
+        bad.append("--drop 은 --ids 와 함께만, --ids 와 --only 는 하나만")
+    if exact:
+        selected_layers = [l for l in layers if l["id"] in exact]
+        if miss_ids := sorted(exact - {l["id"] for l in selected_layers}):
+            bad.append("--ids: 로컬 목록에 없는 층 " + ", ".join(miss_ids))
+        layers = merge_exact(live_manifest["layers"], selected_layers, drop)
+        manifest = {**live_manifest, "layers": layers}
+        ids = [l["id"] for l in layers]
+
     # 서버 목록과 비교
-    gone = sorted(set(live) - set(ids))
+    gone = sorted(set(live) - set(ids) - drop)
     if gone and not a.allow_remove:
         bad.append(f"서버에 있던 층 {len(gone)}개가 새 목록에 없음: {', '.join(gone)}")
     added, changed = [], []
@@ -202,7 +223,7 @@ def main() -> int:
             bad.append(f"{l['id']}: 판 번호가 내려감 v{v0} → v{v1}")
 
     # 파일 비교 (--only 지정 시 선택된 층의 파일만 검사·업로드)
-    check_layers = selected_layers if only_prefixes else layers
+    check_layers = selected_layers if only_prefixes or exact else layers
     todo: List[Tuple[Path, str]] = []
     for name in sorted({f for l in check_layers if (f := file_of(l))}):
         path = where.get(name, a.src / name)
@@ -230,6 +251,8 @@ def main() -> int:
         print(f"   + {t}")
     for t in changed:
         print(f"   ~ {t}")
+    for t in sorted(drop & set(live)):
+        print(f"   - {t}")
     print(f"[파일] 올릴 것 {len(todo)}개, {size / 1e6:,.1f} MB")
     for p, _ in todo:
         print(f"   ↑ {p.name}  {p.stat().st_size / 1e6:,.1f} MB")
@@ -242,7 +265,7 @@ def main() -> int:
     if not a.upload:
         print("\n[점검 통과] 올리려면 같은 명령에 --upload 를 붙이세요.")
         return 0
-    if not (todo or added or changed or gone):
+    if not (todo or added or changed or gone or drop & set(live)):
         print("\n[끝] 서버가 이미 최신입니다.")
         return 0
 
@@ -266,10 +289,11 @@ def main() -> int:
         return 1
 
     # --only 사용 시 업로드 도중 다른 작업이 갱신한 서버 목록을 다시 읽어 선택 층만 머지
-    if only_prefixes and "manifest.json" in after:
+    if (only_prefixes or exact) and "manifest.json" in after:
         live_raw = rclone("cat", f"{a.remote}/manifest.json")
         fresh_live = json.loads(live_raw)
-        manifest = {**fresh_live, "layers": merge_only_layers(fresh_live["layers"], selected_layers, only_prefixes)}
+        manifest = {**fresh_live, "layers": merge_exact(fresh_live["layers"], selected_layers, drop) if exact
+                    else merge_only_layers(fresh_live["layers"], selected_layers, only_prefixes)}
 
     if live_raw:
         a.backup_dir.mkdir(parents=True, exist_ok=True)

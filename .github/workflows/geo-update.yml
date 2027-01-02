@@ -4,28 +4,23 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Regions to update (e.g. jp-tokyo,jp-osaka or jp or jp-cities)"
+        description: "Regions (sg, hk, tw, kr, kr-cities, jp, jp-major, jp-cities, jp-tokyo ...)"
         required: true
         default: "jp-tokyo"
       steps:
-        description: "Comma-separated steps (mvt,dem,far1,far2,signals,roads,terrain)"
+        description: "Comma-separated steps (empty = everything that is missing or outdated)"
         required: false
-        default: "roads,terrain"
+        default: ""
       workers:
         description: "Worker count"
         required: false
         default: "2"
-      max_age:
-        description: "Skip steps finished within N days (0 = rebuild)"
+      refresh:
+        description: "Also rebuild maps and roads older than N days (empty = no)"
         required: false
-        default: "0"
-      plateau:
-        description: "Also run sync-plateau-regions.py --tier major"
-        type: boolean
-        required: false
-        default: false
+        default: ""
       upload_r2:
-        description: "Upload each step immediately to R2 and prune local .pmtiles"
+        description: "Upload to R2 as each region finishes"
         type: boolean
         required: false
         default: true
@@ -67,12 +62,17 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Restore OSM & update state cache
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install node packages used by the tile packers
+        run: npx -y pnpm@9 install --frozen-lockfile --ignore-scripts
+
+      - name: Restore OSM cache
         uses: actions/cache@v4
         with:
-          path: |
-            .cache/osm-extract
-            .cache/update/state.json
+          path: .cache/osm-extract
           key: geo-cache-${{ inputs.only }}-${{ github.run_id }}
           restore-keys: |
             geo-cache-${{ inputs.only }}-
@@ -88,20 +88,21 @@ jobs:
           RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
         run: |
           EXTRA_ARGS=""
-          if [ "${{ inputs.plateau }}" = "true" ]; then
-            EXTRA_ARGS="$EXTRA_ARGS --plateau"
+          if [ -n "${{ inputs.steps }}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --steps ${{ inputs.steps }}"
+          fi
+          if [ -n "${{ inputs.refresh }}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --refresh ${{ inputs.refresh }}"
           fi
           if [ "${{ inputs.upload_r2 }}" = "true" ]; then
             if [ -z "$RCLONE_CONFIG_R2_ACCESS_KEY_ID" ] || [ -z "$RCLONE_CONFIG_R2_SECRET_ACCESS_KEY" ] || [ -z "$RCLONE_CONFIG_R2_ENDPOINT" ]; then
               echo "::error::R2 secrets (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ENDPOINT) are required when upload_r2=true."
               exit 1
             fi
-            EXTRA_ARGS="$EXTRA_ARGS --upload-each --prune-uploaded"
+            EXTRA_ARGS="$EXTRA_ARGS --upload"
           fi
           python3 tools/geo/update-all.py \
             --only "${{ inputs.only }}" \
-            --steps "${{ inputs.steps }}" \
             --workers "${{ inputs.workers }}" \
-            --max-age "${{ inputs.max_age }}" \
             --reserve 3 \
             $EXTRA_ARGS

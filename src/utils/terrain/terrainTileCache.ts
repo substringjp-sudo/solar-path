@@ -12,6 +12,7 @@
  *   - 에베레스트·마리아나 해구 등 극단 기복에서도 클리핑 없이 자동 스케일
  * - gzip 압축 시 타일당 ~25–45 KB
  */
+import { demTileTag } from '../geo/geoTileRouter';
 import { RIVER_CACHE_TAG } from './riverTrial';
 import { gunzipSync, gzipSync } from 'fflate';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
@@ -29,8 +30,8 @@ const TBK1_MIN_STEP_M = 0.1;
 const TBK1_MEM_MAX = 32;
 const tbkMemCache = new Map<string, Uint8Array>();
 
-export function makeTbk1CacheKey(z: number, tx: number, ty: number): string {
-  return `tbk1_v11_${RIVER_CACHE_TAG}${z}_${tx}_${ty}`;
+export async function makeTbk1CacheKey(z: number, tx: number, ty: number): Promise<string> {
+  return `tbk1_v11_${RIVER_CACHE_TAG}${await demTileTag(z, tx, ty)}${z}_${tx}_${ty}`;
 }
 
 function putMem(key: string, bytes: Uint8Array): void {
@@ -207,7 +208,7 @@ export function selectCoveredBlockTiles(args: {
 
 /** 메모리 LRU 또는 디스크 gzip 캐시에서 `TBK1` 타일을 읽어 옵니다. 없으면 `null`. */
 export async function readBakedTerrainTile(z: number, tx: number, ty: number): Promise<Uint8Array | null> {
-  const key = makeTbk1CacheKey(z, tx, ty);
+  const key = await makeTbk1CacheKey(z, tx, ty);
   const mem = tbkMemCache.get(key);
   if (mem) {
     putMem(key, mem);
@@ -237,7 +238,7 @@ export async function writeBakedTerrainTile(
   tbkBytes: Uint8Array,
 ): Promise<void> {
   if (tbkBytes.byteLength !== TBK1_RAW_BYTES) return;
-  const key = makeTbk1CacheKey(z, tx, ty);
+  const key = await makeTbk1CacheKey(z, tx, ty);
   putMem(key, tbkBytes);
   try {
     const gz = (await nativeGzipAsync(tbkBytes)) ?? gzipSync(tbkBytes, { level: 6 });

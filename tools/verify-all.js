@@ -47,6 +47,7 @@ const STEPS = [
   { name: 'shader-decl', ...node('tools/audit/verify-shader-decl.js') },
   { name: 'dem-ring', ...node('tools/audit/verify-dem-ring.js') },
   { name: 'bare-terrain', ...node('tools/audit/verify-bare-terrain.js') },
+  { name: 'geo-update', cmd: 'python3', args: ['tools/audit/verify-geo-update.py'] },
   { name: 'pontoon', ...node('tools/audit/verify-pontoon.js') },
   { name: 'view-cells', ...node('tools/audit/verify-view-cells.js') },
   { name: 'standard-lens', ...node('tools/audit/verify-standard-lens.js') },

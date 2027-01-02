@@ -172,9 +172,11 @@ def build_landmark_index(
     min_volume_m3: float = DEFAULT_MIN_VOLUME_M3,
     priority: int = 100,
     update_manifest: bool = True,
+    base: Optional[Path] = None,
 ) -> Dict[str, object]:
     """여러 MVT PMTiles 파일을 스캔해 z=14 타일당 1건으로 중복 제거된 LMI1 인덱스를 생성합니다."""
     by_tile: Dict[Tuple[int, int, int], Tuple[float, float, float, int]] = {}
+    old = {(src_zoom, *demb.lonlat_to_tile_xy(r[1], r[0], src_zoom)): r for r in decode_lmi1(base.read_bytes())} if base else {}
     scanned_tiles = 0
     file_stats: List[Tuple[str, int, int]] = []
 
@@ -183,6 +185,7 @@ def build_landmark_index(
         f_hits = 0
         for z, tx, ty, raw in far1.iter_pmtiles_tiles(mvt_path, src_zoom):
             f_tiles += 1
+            old.pop((z, tx, ty), None)
             rec = extract_landmarks_from_mvt_tile(
                 z, tx, ty, raw,
                 min_height_m=min_height_m,
@@ -198,6 +201,7 @@ def build_landmark_index(
         scanned_tiles += f_tiles
         file_stats.append((mvt_path.name, f_tiles, f_hits))
 
+    by_tile.update(old)      # 이번에 훑지 않은 자리는 옛 목록 그대로
     records = sorted(by_tile.values(), key=lambda r: (-r[2], r[0], r[1]))
     raw_bytes = encode_lmi1(records)
 
@@ -269,6 +273,7 @@ def main() -> int:
     ap.add_argument("--out-name", type=str, default="landmarks_v1.bin", help="출력 파일명")
     ap.add_argument("--min-height-m", type=float, default=DEFAULT_MIN_HEIGHT_M)
     ap.add_argument("--min-volume-m3", type=float, default=DEFAULT_MIN_VOLUME_M3)
+    ap.add_argument("--base", type=Path, help="옛 목록(.bin). --mvt 로 훑은 자리만 바꾸고 나머지는 그대로 둠")
     ap.add_argument("--no-manifest", action="store_true", help="manifest.json 갱신 생략")
     args = ap.parse_args()
 
@@ -290,6 +295,7 @@ def main() -> int:
         min_height_m=args.min_height_m,
         min_volume_m3=args.min_volume_m3,
         update_manifest=not args.no_manifest,
+        base=args.base,
     )
     for name, ft, fh in res["file_stats"]:
         print(f"  - {name}: z14 {ft:,}타일 → 랜드마크 {fh:,}타일")
