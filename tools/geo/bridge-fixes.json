@@ -1,0 +1,35 @@
+{
+  "_": "OpenStreetMap 에 다리 형식(bridge:structure)이 틀리거나 주경간을 알 수 없는 곳. lat · lon 은 주경간 가운데, mainSpanM 은 주탑 사이, towerM 은 수면에서 주탑 꼭대기. 원본이 고쳐지면 지웁니다.",
+  "bridges": [
+    {
+      "name": "レインボーブリッジ",
+      "lat": 35.6365,
+      "lon": 139.7638,
+      "structure": "suspension",
+      "osm": "cable-stayed"
+    },
+    {
+      "name": "中央大橋(隅田川)",
+      "lat": 35.6718,
+      "lon": 139.7844,
+      "structure": "cable-stayed",
+      "osm": "suspension"
+    },
+    {
+      "name": "横浜ベイブリッジ",
+      "lat": 35.4544,
+      "lon": 139.67385,
+      "structure": "cable-stayed",
+      "mainSpanM": 460,
+      "towerM": 172
+    },
+    {
+      "name": "鶴見つばさ橋",
+      "lat": 35.472,
+      "lon": 139.699,
+      "structure": "cable-stayed",
+      "mainSpanM": 510,
+      "towerM": 183
+    }
+  ]
+}

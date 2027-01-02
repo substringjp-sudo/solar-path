@@ -72,6 +72,7 @@ sys.modules["far1"] = far1
 _far1_spec.loader.exec_module(far1)
 
 sys.path.insert(0, str(HERE))
+import bridge_frames  # noqa: E402
 import road_lanes  # noqa: E402
 
 RDN1_MAGIC = b"RDN1"
@@ -208,6 +209,9 @@ PROP_LINE_RETAINING_WALL = 3
 PROP_LINE_GUARD_RAIL = 4
 PROP_LINE_JERSEY_BARRIER = 5
 PROP_LINE_PLATFORM = 6
+PROP_LINE_BRIDGE_MEMBER = 7      # 다리 상부 구조: 강재 부재(height = 굵기, zM = 부재 가운데의 절대 고도)
+PROP_LINE_BRIDGE_TOWER = 8       # 다리 상부 구조: 주탑
+PROP_LINE_BRIDGE_SPAN = 9        # 그리지 않음: 케이블 · 트러스 · 아치가 받쳐 앱이 교각을 세우지 않을 구간(height = 반폭, zM = 노면)
 
 PROP_PT_TOLL_BOOTH = 1
 PROP_PT_GANTRY = 2
@@ -2188,6 +2192,8 @@ def _extract_from_pbf(
     spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
     raw_prop_points: List[PropPoint] = []
+    outlines: List[Tuple[int, List[Tuple[float, float]], Optional[float]]] = []       # 다리 윤곽에 적힌 형식(일본은 대부분 여기)
+    supports: List[Tuple[str, float, float, Optional[float]]] = []
     lat_sum = 0.0
     lat_cnt = 0
 
@@ -2213,6 +2219,8 @@ def _extract_from_pbf(
             "w/highway=toll_gantry",
             "n/man_made=gantry",
             "w/man_made=gantry",
+            "wr/man_made=bridge",
+            "nw/bridge:support",
             "-o", str(filtered),
         ], check=True)
         seq = tmp / "roads.geojsonseq"
@@ -2236,6 +2244,20 @@ def _extract_from_pbf(
                 nb_tag = str(tags.get("noise_barrier") or "").strip().lower()
                 tn = str(tags.get("tunnel") or "").strip().lower()
                 mm = str(tags.get("man_made") or "").strip().lower()
+
+                # 0) 다리 윤곽 · 받침
+                sup = str(tags.get("bridge:support") or "").strip().lower()
+                if (mm == "bridge" or sup) and hw not in HW_CLASS_MAP and not tags.get("railway"):
+                    g = geom.get("coordinates") or []
+                    rings = [[g]] if gtype == "Point" else g[:1] if gtype == "Polygon" else [q[0] for q in g if q] if gtype == "MultiPolygon" else []
+                    for ring in rings:
+                        if mm == "bridge":
+                            bk = bridge_frames.parse_kind(tags.get("bridge:structure"))
+                            if bk and len(ring) >= 4 and ring[0] == ring[-1]:
+                                outlines.append((bk, [(float(c[1]), float(c[0])) for c in ring], _parse_float(tags.get("height"))))
+                        else:
+                            supports.append((sup if sup in ("pylon", "abutment") else "abutment" if sup == "anchorage" else "pier", sum(float(c[1]) for c in ring) / len(ring), sum(float(c[0]) for c in ring) / len(ring), _parse_float(tags.get("height"))))
+                    continue
 
                 # 1) 점형 도로 구조물 (요금소 · 톨 갠트리)
                 pt_kind = 0
@@ -2420,6 +2442,9 @@ def _extract_from_pbf(
     rail_baked_cnt = sum(1 for e in edges if e.cls_id in RAIL_CLASS_IDS and (e.flags & FLAG_BAKED_DECK) != 0)
     print(f"[rdn1] 글로벌 풀이 완료: 교차점={len(juncs):,}, 3D 상판={baked_cnt:,} (램프={ramp_baked_cnt:,}, 지하차도 진입부={depressed_cnt:,}, 특수교량={bstruct_cnt:,}) | 철도={rail_cnt:,} (3D 철도상판={rail_baked_cnt:,})")
     baked_plines, baked_ppts = _bake_road_props(edges, raw_prop_lines, raw_prop_points, dem_sampler, ref_lat)
+    frames, kinds = bridge_frames.build(edges, outlines, supports, (lambda la, lo: dem_sampler.sample(la, lo) or 0.0) if dem_sampler is not None else (lambda _la, _lo: None), ref_lat, FLAG_TUNNEL, FLAG_BRIDGE)
+    baked_plines += [PropLine(kind={bridge_frames.TOWER: PROP_LINE_BRIDGE_TOWER, bridge_frames.SPAN: PROP_LINE_BRIDGE_SPAN}.get(k, PROP_LINE_BRIDGE_MEMBER), height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for k, t, q in frames]
+    print(f"[rdn1] 다리 상부 구조: 아치={kinds.get(1, 0)}, 트러스={kinds.get(2, 0)}, 사장교={kinds.get(3, 0)}, 현수교={kinds.get(4, 0)} (윤곽={len(outlines):,}, 받침={len(supports):,}, 부재={len(frames):,})")
     raw_prop_lines.clear()
     raw_prop_points.clear()
     if dem_sampler is not None:
@@ -2571,6 +2596,30 @@ def run_self_test() -> int:
     x_dep = [e for e in x_edges if e.layer < 0 and e.flags & FLAG_BAKED_DECK]
     x_lon = [p[1] for e in x_dep for p in e.pts]
     assert x_dep and (min(x_lon) - 126.9700) * 88300 > 8.0, f"ramp must clear the crossing road: {x_lon[:3]}"
+
+    # 다리 상부 구조: 윤곽에만 적힌 형식(일본), 여러 조각으로 나뉜 쌍둥이 길, 아래를 가로지르는 길
+    def _way(y_m: float, x0: float, x1: float, z: float, struct_id: int = 0, flags: int = FLAG_BRIDGE) -> RoadEdge:
+        q = [(37.5 + y_m / 110574.0, 127.0 + x / 88300.0, z) for x in (x0, (x0 + x1) / 2, x1)]
+        return RoadEdge(u_node=0, v_node=0, width_m=10.0, cls_id=0, flags=flags, lanes=2, layer=1, pts=q, bridge_struct=struct_id)
+    ring = [(37.5 + y / 110574.0, 127.0 + x / 88300.0) for x, y in ((0, -15), (800, -15), (800, 15), (0, 15), (0, -15))]
+    pylons = [("pylon", 37.5 + y / 110574.0, 127.0 + x / 88300.0, 120.0) for x in (150, 650) for y in (-10, 10)]
+    water = lambda _la, _lo: 0.0                                                       # noqa: E731
+    twin = [_way(y, x, x + 200, 30.0) for y in (-6, 6) for x in (0, 200, 400, 600)]
+    under = RoadEdge(u_node=0, v_node=0, width_m=8.0, cls_id=2, flags=FLAG_BRIDGE, lanes=2, layer=1, pts=[(37.499, 127.0045, 4.0), (37.501, 127.0045, 4.0)])
+    for kind in (3, 4):
+        fr, n = bridge_frames.build([*twin, under], [(kind, ring, None)], pylons, water, 37.5, FLAG_TUNNEL, FLAG_BRIDGE)
+        legs = [q for k, _, q in fr if k == bridge_frames.TOWER and len(q) == 3]
+        assert n == {kind: 1} and len(legs) == 4, f"one bridge, two towers: {n} {len(legs)}"
+        assert all(abs(q[-1][2] - 120.0) < 0.1 for q in legs), "mapped tower height"
+        assert {round((q[0][1] - 127.0) * 88300.0 / 10) * 10 for q in legs} == {150, 650}, "mapped tower place"
+        assert min(p[2] for k, _, q in fr if k == bridge_frames.MEMBER for p in q) > 29.0, "cables stay above the deck"
+        free = [round((p[1] - 127.0) * 88300.0) for k, _, q in fr if k == bridge_frames.SPAN for p in q]
+        assert min(free) < 160 and max(free) > 640, "no piers between the towers"
+    tagged = [_way(y, x, x + 200, 30.0, 3) for y in (-6, 6) for x in (0, 200, 400, 600)]
+    fr, n = bridge_frames.build(tagged, [], pylons, water, 37.5, FLAG_TUNNEL, FLAG_BRIDGE)
+    assert n == {3: 1} and not any(e.bridge_struct for e in tagged), "tagged pieces make one bridge"
+    short = bridge_frames.build([_way(0, 0, 40, 3.0)], [(1, [(37.5 + y / 110574.0, 127.0 + x / 88300.0) for x, y in ((0, -8), (40, -8), (40, 8), (0, 8), (0, -8))], None)], [], water, 37.5, FLAG_TUNNEL, FLAG_BRIDGE)
+    assert not short[0], "a short low stone arch must not grow a steel arch on top"
 
     print("[self-test] ALL CHECKS PASSED")
     return 0

@@ -105,6 +105,19 @@ export function buildRoadGraphDeckMesh(
   const aabbs = decks.map(computeDeckAABB);
   const plain = [-1, -1, 0, 0];
   const darkOpening = [-1, -1, -2, 0];
+  // 케이블 · 트러스 · 아치가 받치는 구간(굽기가 적음)에는 교각을 세우지 않음. 그 아래를 지나는 다른 고가(15 m 넘게 낮음)는 그대로
+  const freeSpans = (attachedProps?.propLines ?? []).filter((l) => l.kind === 'bridge_span');
+  const spanned = (x: number, z: number, deckZ: number | undefined): boolean => {
+    for (const l of freeSpans) for (let k = 1; k < l.pts.length; k++) {
+      const a = l.pts[k - 1], b = l.pts[k], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) continue;
+      const f = ((x - a.x) * dx + (z - a.z) * dz) / l2;
+      if (f < 0 || f > 1) continue;
+      const ex = x - a.x - dx * f, ez = z - a.z - dz * f, za = l.absElevM[k - 1];
+      if (ex * ex + ez * ez <= l.heightM * l.heightM && (deckZ === undefined || za === null || deckZ > za - 15)) return true;
+    }
+    return false;
+  };
 
   // ── 1) 고가 · 다리 · 램프의 이어진 단면(deckRibbons.ts) ───────────────────────
   const ribbons = buildDeckRibbons(decks, (d) => !d.depressed && (d.layer ?? 0) >= 0, (di, p, m, y) => sideGap(decks, aabbs, decks[di], p, m, y), attachedProps?.ground);
@@ -590,6 +603,7 @@ export function buildRoadGraphDeckMesh(
       if (isViaduct && (pierLift ?? 0) < 5.5) continue;
       const pierAbs = absElevM ? absElevM[k - 1] + (absElevM[k] - absElevM[k - 1]) * f : undefined;
       const cx = p0.x + (p1.x - p0.x) * f, cz = p0.z + (p1.z - p0.z) * f;
+      if (freeSpans.length && spanned(cx, cz, pierAbs)) continue;
       const tVal = tArr[k - 1] + (tArr[k] - tArr[k - 1]) * f;
       const pierCenter: XZ = { x: cx, z: cz };
       const m = side[k], ax = { x: m.z, z: -m.x }, hw = h * 0.7, ht = PIER_THICK_M * 0.5;
@@ -671,6 +685,33 @@ export function buildRoadGraphDeckMesh(
       ab.push(cx, cz, cx, cz);
       tt.push(zM !== null ? DECK_ABS_T_BASE + zM : 3.0);
       en.push(0, 0, 0);
+    };
+    /** 두 점(절대 고도) 사이의 네모 부재 */
+    const addMember = (p0: XZ, p1: XZ, z0: number, z1: number, rad: number, w4: number[]) => {
+      const ex = p1.x - p0.x, ey = z1 - z0, ez = p1.z - p0.z, el = Math.hypot(ex, ey, ez);
+      if (el < 0.2) return;
+      const ux = ex / el, uy = ey / el, uz = ez / el;
+      let vx = -uz, vz = ux, vl = Math.hypot(vx, vz);
+      if (vl < 0.05) { vx = 1; vz = 0; vl = 1; }
+      vx /= vl; vz /= vl;
+      const wx = uy * vz, wy = uz * vx - ux * vz, wz = -uy * vx;
+      const offs = [[-rad, -rad], [rad, -rad], [rad, rad], [-rad, rad]];
+      const norm = [[-wx, -wy, -wz], [vx, 0, vz], [wx, wy, wz], [-vx, 0, -vz]];
+      for (let i = 0; i < 4; i++) {
+        const o = [offs[i], offs[(i + 1) % 4]], nn = norm[i];
+        const at = (q: number): [number, number, number] => {
+          const [o1, o2] = o[q === 0 || q === 3 ? 0 : 1], p = q < 2 ? p0 : p1;
+          return [p.x + vx * o1 + wx * o2, wy * o2, p.z + vz * o1 + wz * o2];
+        };
+        const c = [at(0), at(1), at(2), at(3)], dy = [0, 0, ey, ey];
+        const e1x = c[1][0] - c[0][0], e1y = c[1][1] - c[0][1], e1z = c[1][2] - c[0][2];
+        const e2x = c[2][0] - c[0][0], e2y = c[2][1] + dy[2] - c[0][1], e2z = c[2][2] - c[0][2];
+        const dotN = (e1y * e2z - e1z * e2y) * nn[0] + (e1z * e2x - e1x * e2z) * nn[1] + (e1x * e2y - e1y * e2x) * nn[2];
+        for (const q of dotN >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+          const p = q < 2 ? p0 : p1;
+          putProp(c[q][0], c[q][1], c[q][2], nn[0], nn[1], nn[2], w4, p.x, p.z, q < 2 ? z0 : z1);
+        }
+      }
     };
     const addWallBand = (
       p0: XZ, p1: XZ, z0: number | null, z1: number | null,
@@ -901,6 +942,14 @@ export function buildRoadGraphDeckMesh(
             }
             emitCanopy(slices);
           }
+        }
+        continue;
+      }
+      if (pl.kind === 'bridge_span') continue;
+      if (pl.kind === 'bridge_member' || pl.kind === 'bridge_tower') {
+        for (let k = 1; k < nPts; k++) {
+          const z0 = pl.absElevM[k - 1], z1 = pl.absElevM[k];
+          if (z0 !== null && z1 !== null) addMember(pl.pts[k - 1], pl.pts[k], z0, z1, h * 0.5, pl.kind === 'bridge_tower' ? plain : steelMat);
         }
         continue;
       }

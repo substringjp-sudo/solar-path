@@ -52,11 +52,11 @@ function synthetic() {
   add((p, t) => ({ kind: 'viaduct', lifts: t.map(() => 6) }), 1000);
   for (const ownZ of [false, true]) add((p, t) => ({ depressed: true, layer: -1, ownZ, absElevM: ownZ ? t.map((v) => 20 - 5 * v) : undefined, depthsM: t.map((v) => 5.4 * v) }), 1100 + (ownZ ? 40 : 0));
   const box = [{ x: 0, z: 1300 }, { x: 90, z: 1304 }, { x: 88, z: 1312 }, { x: 40, z: 1309 }, { x: 1, z: 1309 }, { x: 0, z: 1300 }];
-  const kinds = ['platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier'];
+  const kinds = ['platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier', 'bridge_member', 'bridge_tower'];
   return {
     decks, ground: [{ pts: line(420, 20, 14), elevM: line(0, 20, 14).map(() => 30), widthM: 8 }],
     portals: [{ x: 5, z: 1200, dx: 0.6, dz: 0.8, widthM: 9, absElevM: 12 }, { x: 50, z: 1200, dx: 1, dz: 0, widthM: 7 }],
-    propLines: [...kinds.map((kind, i) => ({ kind, heightM: 1 + i, onDeck: false, pts: line(1400 + i * 30, 6, 12), absElevM: Array.from({ length: 6 }, (_, k) => (k % 3 ? 10 + k : null)) })), { kind: 'platform', heightM: 1.1, onDeck: false, pts: box, absElevM: box.map(() => 9) }, { kind: 'platform', heightM: 1.1, onDeck: false, pts: [...box].reverse(), absElevM: box.map(() => null) }],
+    propLines: [{ kind: 'bridge_span', heightM: 12, onDeck: true, pts: [{ x: -60, z: 700 }, { x: 20, z: 700 }, { x: 90, z: 700 }], absElevM: [38, 39, 38] }, ...kinds.map((kind, i) => ({ kind, heightM: 1 + i, onDeck: false, pts: line(1400 + i * 30, 6, 12), absElevM: Array.from({ length: 6 }, (_, k) => (k % 3 ? 10 + k : null)) })), { kind: 'bridge_tower', heightM: 5.7, onDeck: true, pts: [{ x: 40, z: 1800 }, { x: 40, z: 1800 }, { x: 40, z: 1800 }], absElevM: [-4, 31, 126] }, { kind: 'bridge_member', heightM: 0.6, onDeck: true, pts: [{ x: 40, z: 1800 }, { x: 260, z: 1830 }, { x: 260, z: 1830 }, { x: 260, z: 1806 }], absElevM: [126, 34, 62, 62] }, { kind: 'platform', heightM: 1.1, onDeck: false, pts: box, absElevM: box.map(() => 9) }, { kind: 'platform', heightM: 1.1, onDeck: false, pts: [...box].reverse(), absElevM: box.map(() => null) }],
     propPoints: [{ kind: 'gantry', x: 0, z: 1700, absElevM: 3, heightM: 6, widthM: 14, yawRad: 0.7, onDeck: false }, { kind: 'toll_booth', x: 60, z: 1700, absElevM: null, heightM: 5, widthM: 20, yawRad: 2.1, onDeck: false }],
   };
 }
@@ -119,6 +119,9 @@ const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'
       for (const fn of [(o, g) => edge(o, g, 'x', -1), (o, g) => edge(o, g, 'z', 1), (o, g) => (o.absElevM ? o.absElevM[g] : 0) + o.fix[g * 3 + 1]]) worst = Math.max(worst, Math.abs(fn(r, k) - at(fn)));
     }
   });
+  const syn = synthetic(), count = (q) => buildRoadGraphDeckMesh(q.decks, q.portals, q).vertexCount;
+  const piers = (count({ ...syn, propLines: syn.propLines.filter((l) => l.kind !== 'bridge_span') }) - count(syn)) / 24;
+  check(piers > 0, `케이블 · 트러스가 받치는 구간에는 교각을 세우지 않음(합성 도로에서 ${piers}개 빠짐)`);
   check(after < before && worst < 0.021, `단면 ${before} → ${after}, 가장 어긋난 곳 ${(worst * 100).toFixed(2)} cm`);
   const junk = Float64Array.from([1, 5, 0, 0, 0, 0, 1e9]);
   check(viaWasm(junk).length === 0, '깨진 입력은 빈 결과');

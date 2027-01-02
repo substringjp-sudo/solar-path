@@ -207,7 +207,24 @@ static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t
   }
 }
 
-static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb) {
+// 케이블 · 트러스 · 아치가 받치는 구간(굽기가 적음)에는 교각을 세우지 않음. 그 아래를 지나는 다른 고가(15 m 넘게 낮음)는 그대로
+static inline bool spanned(const std::vector<PropLine>& lines, XZ p, bool hasAbs, double deckZ) {
+  for (const PropLine& l : lines) {
+    if (l.kind != LK_SPAN) continue;
+    for (size_t k = 1; k < l.pts.size(); k++) {
+      const XZ a = l.pts[k - 1], b = l.pts[k];
+      const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) continue;
+      const double f = ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2;
+      if (f < 0 || f > 1) continue;
+      const double ex = p.x - a.x - dx * f, ez = p.z - a.z - dz * f, za = l.abs[k - 1];
+      if (ex * ex + ez * ez <= l.heightM * l.heightM && (!hasAbs || std::isnan(za) || deckZ > za - 15)) return true;
+    }
+  }
+  return false;
+}
+
+static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb, const std::vector<PropLine>& lines) {
   const int n = rb.n;
   const auto &pts = rb.pts, &side = rb.side;
   const Vec &along = rb.along, &tArr = rb.t;
@@ -476,6 +493,7 @@ static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb) {
     if (isViaduct && lift < 5.5) continue;
     const double absZ = hasAbs ? L(rb.abs) : 0, t = L(tArr);
     const XZ p0 = pts[k - 1], p1 = pts[k], c{p0.x + (p1.x - p0.x) * f, p0.z + (p1.z - p0.z) * f}, m = side[k], ax{m.z, -m.x};
+    if (spanned(lines, c, hasAbs, absZ)) continue;
     const double hw = h * 0.7, ht = PIER_THICK_M * 0.5;
     const double uv[4][2] = {{-hw, -ht}, {hw, -ht}, {hw, ht}, {-hw, ht}};
     XZ corner[4];
@@ -690,9 +708,38 @@ static inline void emitPlatform(Mesh& M, const PropLine& pl) {
   emitCanopy(M, slices, h);
 }
 
+/** 두 점(절대 고도) 사이의 네모 부재(roadGraphMesh.ts addMember) */
+static inline void emitMember(Mesh& M, XZ p0, XZ p1, double z0, double z1, double rad, const W4& w) {
+  const double ex = p1.x - p0.x, ey = z1 - z0, ez = p1.z - p0.z, el = hyp(ex, ey, ez);
+  if (el < 0.2) return;
+  const double ux = ex / el, uy = ey / el, uz = ez / el;
+  double vx = -uz, vz = ux, vl = hyp(vx, vz);
+  if (vl < 0.05) { vx = 1; vz = 0; vl = 1; }
+  vx /= vl; vz /= vl;
+  const double wx = uy * vz, wy = uz * vx - ux * vz, wz = -uy * vx;
+  const double offs[4][2] = {{-rad, -rad}, {rad, -rad}, {rad, rad}, {-rad, rad}};
+  const V3 norm[4] = {{-wx, -wy, -wz}, {vx, 0, vz}, {wx, wy, wz}, {-vx, 0, -vz}};
+  for (int i = 0; i < 4; i++) {
+    const double* o[2] = {offs[i], offs[(i + 1) % 4]};
+    V3 c[4];
+    for (int q = 0; q < 4; q++) {
+      const double o1 = o[q == 0 || q == 3 ? 0 : 1][0], o2 = o[q == 0 || q == 3 ? 0 : 1][1];
+      const XZ p = q < 2 ? p0 : p1;
+      c[q] = {p.x + vx * o1 + wx * o2, wy * o2, p.z + vz * o1 + wz * o2};
+    }
+    const int* ord = facing(c[0], c[1], {c[2].x, c[2].y + ey, c[2].z}, norm[i]);
+    for (int k = 0; k < 6; k++) { const int q = ord[k]; const XZ p = q < 2 ? p0 : p1; putProp(M, c[q], norm[i], w, p.x, p.z, q < 2 ? z0 : z1); }
+  }
+}
+
 static inline void emitPropLine(Mesh& M, const PropLine& pl) {
   const size_t nPts = pl.pts.size();
-  if (nPts < 2) return;
+  if (nPts < 2 || pl.kind == LK_SPAN) return;
+  if (pl.kind == LK_MEMBER || pl.kind == LK_TOWER) {
+    for (size_t k = 1; k < nPts; k++)
+      if (!std::isnan(pl.abs[k - 1]) && !std::isnan(pl.abs[k])) emitMember(M, pl.pts[k - 1], pl.pts[k], pl.abs[k - 1], pl.abs[k], pl.heightM * 0.5, pl.kind == LK_TOWER ? PLAIN : STEEL);
+    return;
+  }
   if (pl.kind == LK_PLATFORM) { emitPlatform(M, pl); return; }
   const double h = pl.heightM;
   for (size_t k = 1; k < nPts; k++) {
@@ -780,7 +827,7 @@ static inline std::vector<uint8_t> buildDeckMeshPacked(const double* data, size_
     if (!usable(d)) { emitUnderpass(M, in.decks, di); continue; }
     if (!ribbons[di]) continue;
     thinRibbon(*ribbons[di], d, DECK_LAND_M);
-    emitDeck(M, d, *ribbons[di]);
+    emitDeck(M, d, *ribbons[di], in.lines);
     ribbons[di].reset();
   }
   for (const Portal& p : in.portals) emitPortal(M, p);

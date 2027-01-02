@@ -9,7 +9,7 @@ import { DECK_INTS, type DeckVerts } from './meshVerts';
 
 const MAGIC = 0x324d4b44;   // 'DKM2'
 const BRIDGE = ['', 'arch', 'truss', 'cable-stayed', 'suspension'];
-const LINE = ['', 'platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier'];
+const LINE = ['', 'platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier', 'bridge_member', 'bridge_tower', 'bridge_span'];
 const POINT = ['', 'gantry', 'toll_booth'];
 const kindOf = (names: readonly string[], v: string | undefined) => Math.max(0, names.indexOf(v ?? ''));
 

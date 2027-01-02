@@ -89,6 +89,9 @@ export const RDN1_PROP_LINE_KINDS = [
   'guard_rail',
   'jersey_barrier',
   'platform',
+  'bridge_member',   // 다리 상부 구조의 강재 부재. heightM = 굵기, 점의 높이 = 부재 가운데의 절대 고도(tools/geo/bridge_frames.py)
+  'bridge_tower',    // 주탑 · 가로보
+  'bridge_span',     // 그리지 않음: 케이블 · 트러스 · 아치가 받쳐 교각을 세우지 않는 구간. heightM = 반폭, 점의 높이 = 노면
 ] as const;
 export type Rdn1PropLineKind = (typeof RDN1_PROP_LINE_KINDS)[number];
 
