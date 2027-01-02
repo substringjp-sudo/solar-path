@@ -9,7 +9,7 @@
  * 안의 내용(`simBody` · `sandbox.*`)은 부르는 쪽이 넣습니다: 기존 조작부를 그대로 재사용합니다.
  */
 import React from 'react';
-import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Bookmark, Camera, LocateFixed } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { BottomDock, type BottomDockChip } from '../glass/BottomDock';
@@ -21,12 +21,11 @@ import { TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { useGlassInk } from '../glass/useGlassTone';
 import { MiniNorthCompass } from '../glass/MiniNorthCompass';
 import { useAppActive } from '../../hooks/useAppActive';
-import { SHELL_BORDER, RING } from '../../theme/glassTokens';
+import { RING } from '../../theme/glassTokens';
 import type { DockStage } from '../../utils/ui/dockStages';
 import { modeList, nonCameraModes, switchMode, type AppMode, type ChipId, type ModeSwitch } from '../../utils/ui/modeStrip';
 import { L3 } from '../../utils/ui/i18n';
-import { fmtAz, fmtEl, fmtEye, fmtZoom, viewDiffers, type ViewAzEl } from '../../utils/scene/sandboxDials';
-import { equivalentFocalMm } from '../../utils/photo/lensInfo';
+import { fmtAz, fmtEl, viewDiffers, type ViewAzEl } from '../../utils/scene/sandboxDials';
 
 type Lang = 'ko' | 'en' | 'ja';
 export type SlideKind = 'time' | 'date';
@@ -337,12 +336,6 @@ interface LiveReadoutProps {
   eyeHeightM?: number;
   intervalMs?: number;
 }
-
-const readoutShadow = {
-  textShadowColor: 'rgba(0,0,0,0.85)',
-  textShadowOffset: { width: 0, height: 1 },
-  textShadowRadius: 4,
-} as const;
 
 /** 지금 시선의 방위 · 앙각을 투명 글자 한 줄로. 읽을 만큼 바뀔 때만 이 줄만 다시 그립니다(`SandboxDials.ViewReadout` 과 같은 읽기). */
 export const LiveReadout: React.FC<LiveReadoutProps> = React.memo(({ getView, intervalMs = 120 }) => {

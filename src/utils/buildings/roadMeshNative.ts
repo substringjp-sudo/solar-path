@@ -7,9 +7,9 @@ import { isRailClass } from '../terrain/rdn1TileCodec';
 import type { FarRoadLine, FarRoadSet } from './farRoads';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge } from './roadGraph';
 import { ROAD_INTS } from './meshVerts';
-import type { RoadBlocker, RoadMesh } from './roadSurfaceMesh';
+import type { BuildingApronInput, RoadBlocker, RoadMesh } from './roadSurfaceMesh';
 
-const MESH = 1, MASK = 2;
+const MASK = 2, MESH = 3; // 4 = 타일 풀기(roadTileLocal.ts)
 
 /** 도로 한 벌을 숫자 줄로. 같은 목록을 높이 · 마당이 바뀔 때마다 다시 쓰므로 기억해 둡니다. 차례는 buildRoads 와 같아야 함 */
 const packed = new WeakMap<readonly GroundRoadEdge[], Float64Array>();
@@ -31,14 +31,22 @@ function packEdges(edges: readonly GroundRoadEdge[]): Float64Array {
   return out;
 }
 
+const NO_F = new Float32Array(0), NO_B = new Uint8Array(0);
 const bytesOf = (a: Float32Array | Float64Array | Uint32Array | Uint8Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
-function pack(nums: readonly (Float64Array | readonly number[])[], heights: Float32Array, vertices: Float32Array, indices: Uint32Array, tiles: FarRoadSet['tiles']): Uint8Array {
+const joinF32 = (list: readonly Float32Array[]) => { const o = new Float32Array(list.reduce((s, a) => s + (a.length & ~1), 0)); let at = 0; for (const a of list) { o.set(a.subarray(0, a.length & ~1), at); at += a.length & ~1; } return o; };
+const joinU8 = (list: readonly Uint8Array[], n: number) => { const o = new Uint8Array(n); let at = 0; for (const a of list) { o.set(a, at); at += a.length; } return o; };
+/** 물 지도: [넓은 것, 촘촘한 것]. 없으면 크기 0 */
+const waterOf = (y: BuildingApronInput | null | undefined) => [{ data: y?.water, size: y?.waterSize ?? 0, halfM: y?.waterHalfM ?? 0 }, y?.waterHi]
+  .map((w) => (w?.data && w.size > 0 && w.halfM > 0 ? { data: w.data.subarray(0, w.size ** 2), size: w.size, halfM: w.halfM } : { data: NO_B, size: 0, halfM: 0 }));
+
+function pack(nums: readonly (Float64Array | readonly number[])[], heights: Float32Array, yards: BuildingApronInput | null | undefined, tiles: FarRoadSet['tiles']): Uint8Array {
+  const fps = yards?.footprints ?? [], water = waterOf(yards), waterB = water.reduce((s, w) => s + w.size ** 2, 0);
   const n = nums.reduce((s, a) => s + a.length, 0), head = 24 + tiles.length * 8, all = new Float64Array(n);
   nums.reduce((o, a) => { all.set(a, o); return o + a.length; }, 0);
-  const parts = [bytesOf(all), bytesOf(heights), bytesOf(vertices), bytesOf(indices), ...tiles.map((t) => t.bytes)];
+  const parts = [bytesOf(all), bytesOf(heights), bytesOf(joinF32(fps)), bytesOf(Uint32Array.from(fps, (f) => f.length >> 1)), joinU8(water.map((w) => w.data), waterB), ...tiles.map((t) => t.bytes)];
   const out = new Uint8Array(parts.reduce((s, p) => s + ((p.byteLength + 3) & ~3), head));
-  new Uint32Array(out.buffer, 0, head / 4).set([n, heights.length, vertices.length, indices.length, tiles.length, 0, ...tiles.flatMap((t) => [t.bytes.byteLength, t.z])]);
+  new Uint32Array(out.buffer, 0, head / 4).set([n, heights.length, fps.reduce((s, f) => s + (f.length & ~1), 0), fps.length, tiles.length, waterB, ...tiles.flatMap((t) => [t.bytes.byteLength, t.z])]);
   let at = head;
   for (const p of parts) { out.set(p, at); at += (p.byteLength + 3) & ~3; }
   return out;
@@ -53,11 +61,10 @@ export interface NativeRoadInput {
   decks: readonly RoadBlocker[];
   far: FarRoadSet | null;
   heights?: Float32Array | null;
-  /** 먼저 만들어 둔 건물 마당(같은 정점 모양) */
-  aprons?: { vertices: Float32Array; indices: Uint32Array } | null;
+  /** 마당을 깔 건물 발자국과 물 지도 */
+  aprons?: BuildingApronInput | null;
 }
 
-const NO_F = new Float32Array(0), NO_U = new Uint32Array(0);
 
 export function packRoadMeshInput(s: NativeRoadInput): Uint8Array {
   const lines = ([[s.far?.z11, 0], [s.far?.z9, 1]] as const).flatMap(([l, ring]) => (l ?? []).map((e) => [e, ring] as [FarRoadLine, number]));
@@ -70,7 +77,7 @@ export function packRoadMeshInput(s: NativeRoadInput): Uint8Array {
     if (deck) { for (const v of l.lifts!) rest.push(v); for (const v of l.elevM!) rest.push(v); }
   }
   const head = [MESH, s.lat, s.lon, s.yellow ? 1 : 0, s.leftDrive ? 1 : 0, s.edges.length, s.decks.length, lines.length, 0];
-  return pack([head, packEdges(s.edges), rest], s.heights ?? NO_F, s.aprons?.vertices ?? NO_F, s.aprons?.indices ?? NO_U, s.far?.tiles ?? []);
+  return pack([head, packEdges(s.edges), rest, waterOf(s.aprons).flatMap((w) => [w.size, w.halfM])], s.heights ?? NO_F, s.aprons, s.far?.tiles ?? []);
 }
 
 /** 결과가 틀린 모양이면 undefined, 그릴 것이 없으면 null */
@@ -98,7 +105,7 @@ export async function buildRoadMeshNative(s: NativeRoadInput): Promise<RoadMesh 
 export interface RoadMaskSpec { size: number; halfM: number; sdfHalfPx: number }
 
 export function packRoadMaskInput(edges: readonly GroundRoadEdge[], specs: readonly RoadMaskSpec[]): Uint8Array {
-  return pack([[MASK, 0, 0, 0, 0, edges.length, 0, 0, specs.length], packEdges(edges), specs.flatMap((s) => [s.size, s.halfM, s.sdfHalfPx])], NO_F, NO_F, NO_U, []);
+  return pack([[MASK, 0, 0, 0, 0, edges.length, 0, 0, specs.length], packEdges(edges), specs.flatMap((s) => [s.size, s.halfM, s.sdfHalfPx])], NO_F, null, []);
 }
 
 /** 도로 지도 여러 장(크기 · 범위마다)을 한 번에. 핵을 쓸 수 없으면 null */

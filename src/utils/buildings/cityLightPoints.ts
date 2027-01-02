@@ -6,6 +6,7 @@
  * 고도는 모릅니다(세계 거친 DEM 이 칸보다 거칠다) — 도시는 대개 낮은 곳이라 해수면 위 수십 m 로 두고,
  * 눈에 닿는지는 정점 셰이더가 지구 곡률(수평선 거리)로 가릅니다.
  */
+import { pickCount, PICK_REC } from './farPickPack';
 import { lonLatToEastSouth } from './farBuildings';
 import { lightAt, sampleNightByte, type NightLights } from './cityLightMap';
 import { nativeBuildCityLightPointsAsync } from '../../../modules/native-bake';
@@ -192,16 +193,22 @@ export async function buildCityLightPointsAsync(
 export function collectCityLightOccPoints(
   lat: number,
   lng: number,
-  tileMaps: ReadonlyArray<Map<string, { picks: ReadonlyArray<{ item: { lat: number; lon: number } }> }>>,
+  tileMaps: ReadonlyArray<Map<string, { picks: ReadonlyArray<{ item: { lat: number; lon: number } }>; packed?: Float64Array }>>,
   cachedSil?: { silPositions: Float32Array; silCount: number } | null,
 ): Float32Array | null {
   let nPicks = 0;
-  for (const m of tileMaps) for (const t of m.values()) nPicks += t.picks.length;
+  for (const m of tileMaps) for (const t of m.values()) nPicks += pickCount(t);
   if (nPicks > 0) {
     const out = new Float32Array(nPicks * 2);
     let idx = 0;
     for (const m of tileMaps) {
       for (const t of m.values()) {
+        const r = t.packed;
+        if (r) for (let o = 0; o < r.length; o += PICK_REC) {
+          const [e, s2] = lonLatToEastSouth(lat, lng, r[o], r[o + 1]);
+          out[idx++] = e;
+          out[idx++] = s2;
+        }
         for (const p of t.picks) {
           const [e, s2] = lonLatToEastSouth(lat, lng, p.item.lat, p.item.lon);
           out[idx++] = e;

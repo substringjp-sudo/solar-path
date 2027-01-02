@@ -112,7 +112,6 @@ let sessionIdCounter = 0;
 let frameSeq = 0;
 
 let activeSamples: CameraFrameSample[] = [];
-let activeStartMs = 0;
 let lastMotionMs = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -416,7 +415,6 @@ export function recordCameraFrame(input: {
   if (activeSamples.length === 0) {
     sessionIdCounter++;
     frameSeq = 0;
-    activeStartMs = now;
     resetActiveCounts();
     pushLogLine(
       `[CamPerf][START #${sessionIdCounter}] az=${input.az.toFixed(1)}° el=${input.el.toFixed(1)}° fov=${input.fov.toFixed(1)}° alt=${input.altM.toFixed(1)}m res=${input.resScale.toFixed(2)}`,
@@ -490,10 +488,6 @@ export function recordCameraFrame(input: {
   idleTimer = setTimeout(() => {
     flushCameraSession('settled');
   }, SESSION_IDLE_TIMEOUT_MS);
-}
-
-export function isCameraPerfEnabled(): boolean {
-  return enabled;
 }
 
 export function setCameraPerfEnabled(on: boolean): void {

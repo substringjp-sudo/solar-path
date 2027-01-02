@@ -13,7 +13,7 @@ import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { GenericSlider } from '../GenericSlider';
 import { OverlayButton } from '../ui';
-import { color as DARK, mono, radius, tint } from '../../theme/tokens';
+import { color as DARK, mono, tint } from '../../theme/tokens';
 import { ForceScheme } from '../../theme/useTheme';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';

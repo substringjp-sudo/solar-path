@@ -10,7 +10,6 @@
  *   cityArtCdOf      도시 하늘 휘도(cd/m²)
  */
 import { beamUnder, cloudColumnOf, cloudDiffuseOf } from './cloudBeam';
-import { GENUS } from './cloudGenusParams';
 import { hdrAutoExposure } from './exposureMeter';
 import { OPTICS_RATIOS, PHYSICAL_CONSTS } from './opticsRatios';
 import { horizontalIlluminance, NOON_SCENE_LUM, type VolumetricSceneInput } from './volumetricSceneCore';

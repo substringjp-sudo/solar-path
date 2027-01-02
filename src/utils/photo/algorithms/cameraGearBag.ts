@@ -187,7 +187,7 @@ export function filmBackShortLabel(mode: FilmBackMode, lang: Language): string {
   }
 }
 
-/** ExposureCells의 '렌즈' 칸 하단에 표시할 확장 광학 요약 문자열. */
+/** 렌즈 칸에 덧붙이는 확장 광학 요약 */
 export function summarizeGearForCell(s: CameraGearBagState, lang: Language): string {
   const parts: string[] = [];
   if (s.lensMount !== 'standard') parts.push(lensMountShortLabel(s.lensMount, lang));

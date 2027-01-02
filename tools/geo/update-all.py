@@ -55,7 +55,7 @@ BIG = {"kr", *JP_AREAS} - {"jp-okinawa", "jp-shikoku"}
 
 # 굽는 방식의 판. 올리면 그 단계는 모든 지역에서 다시 할 일이 됩니다.
 RECIPE = {"mvt": 1, "dem": 1, "far1": 1, "far2": 1, "signals": 1, "lite": 1, "mesh": 1, "landmarks": 1,
-          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 1, "pack": 1, "terrain": 1}
+          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 2, "pack": 2, "terrain": 1}
 MAP = ["mvt", "far1", "far2", "signals", "lite", "mesh", "landmarks"]
 GROUND = ["dem", "roads", "pack", "terrain"]          # 함께 바뀌어야 하는 것
 LAND = ["fardem", "landcover", "sat"]
@@ -239,6 +239,8 @@ def why_due(u: str, k: str, layers: dict, a, changed: set) -> str | None:
         now = [file_of(layers[i]) for i in needs if i in layers]
         return None if b.get("from", []) == now else "바탕이 바뀜"
     # 이 기록이 생기기 전에 구운 층
+    if RECIPE[k] > 1:                                # 1 판도 이 기록과 함께 시작했으니, 그 뒤 올린 방식은 아직 안 들어 있음
+        return "방식이 바뀜"
     if k in ("lite", "pack"):
         src = layers.get(needs[0])
         return None if src and me.get("source") == file_of(src) else "바탕이 바뀜"

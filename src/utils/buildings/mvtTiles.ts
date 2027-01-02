@@ -4,7 +4,7 @@
  * - 외부 라이브러리(pbf 등) 없이 순수 TypeScript + 기존 `fflate` 만으로 MVT protobuf 를 해석합니다.
  * - `wantedLayers` 로 관심 레이어(`building`, `landuse`, `landcover`, `park`)만 선별 파싱해 모바일에서도 빠르게 동작합니다.
  */
-import { isBrowserRuntime, isReactNativeRuntime } from '../browserRuntime';
+import { isReactNativeRuntime } from '../browserRuntime';
 import { gunzipSync, gzipSync } from 'fflate';
 import { BAKED_FROM_M } from './bakedTileCodec';
 import { perfStart, perfEnd } from '../perf/perfTrace';
@@ -16,7 +16,7 @@ import {
 } from '../cache/binaryCache';
 import { nativeGzipAsync, nativeGunzipAsync, nativeRasterizeUrbanMask, nativeRasterizeUrbanMaskFromPbf } from '../../../modules/native-bake';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
-import { fetchCustomMvtLiteTile, fetchCustomMvtTile } from '../geo/geoTileRouter';
+import { fetchCustomMvtLiteTile, fetchCustomMvtTile, geoDataStamp, geoTileTag } from '../geo/geoTileRouter';
 import { createInFlightShare } from '../geo/inFlightShare';
 import { loadBridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { applyRoadGraph, type RoadMask } from './roadMask';
@@ -105,7 +105,7 @@ function zigzagDecode(n: number): number {
 function skipField(b: Uint8Array, st: { p: number }, wt: number): void {
   if (wt === 0) readVarint(b, st);
   else if (wt === 1) st.p += 8;
-  else if (wt === 2) st.p += readVarint(b, st);
+  else if (wt === 2) { const n = readVarint(b, st); st.p += n; }   // 한 줄로 쓰면 st.p 를 먼저 읽어 길이 바이트만큼 덜 나아감
   else if (wt === 5) st.p += 4;
 }
 
@@ -468,12 +468,13 @@ async function fetchLiteTile(tile: TileCoord, signal?: AbortSignal, forceRefresh
   const have = forceRefresh ? undefined : rawTileCache.get(name) ?? rawTileCache.get(key);
   if (have) return have;
   return shareInFlight(name, signal, async (sig) => {
-    const disk = getMvtDiskCacheAdapter(), saved = forceRefresh ? null : await disk?.read(name).catch(() => null);
+    const disk = getMvtDiskCacheAdapter(), diskName = `lite1/${await geoTileTag('mvt-lite', tile.z, tile.x, tile.y)}${key}`;
+    const saved = forceRefresh ? null : await disk?.read(diskName).catch(() => null);
     const got = saved?.length ? saved : await fetchCustomMvtLiteTile(tile.z, tile.x, tile.y, sig);
     if (!got) return new Uint8Array(0);
     const bytes = got[0] === 0x1f && got[1] === 0x8b ? (await nativeGunzipAsync(got)) ?? gunzipSync(got) : got;
     rememberRawTile(name, bytes);
-    if (got !== saved) try { disk?.write(name, got); } catch { /* 저장 실패는 다음에 다시 받음 */ }
+    if (got !== saved) try { disk?.write(diskName, got); } catch { /* 저장 실패는 다음에 다시 받음 */ }
     return bytes;
   }).then((b) => (b.length ? b : null)).catch((err) => { if (signal?.aborted) throw err; return null; });
 }
@@ -485,7 +486,6 @@ async function loadMvtTileRaw(
   opts: { signal?: AbortSignal; cache?: boolean; forceRefresh?: boolean },
 ): Promise<Uint8Array> {
   const key = `${tile.z}/${tile.x}/${tile.y}`;
-  const diskKey = `sea4/${key}`;   // 권역 경계 겹침에서 도로(transportation)가 빠진 이전 캐시 타일을 읽지 않게
   if (!opts.forceRefresh) {
     const hit = rawTileCache.get(key);
     if (hit) {
@@ -500,6 +500,8 @@ async function loadMvtTileRaw(
       ? ((await nativeGunzipAsync(b)) ?? gunzipSync(b))
       : b;
 
+  // 서버 파일 이름이 들어가 새로 구우면 다시 받음. sea4 = 권역 경계 겹침에서 도로(transportation)가 빠진 옛 타일을 읽지 않게
+  const diskKey = `sea4/${await geoTileTag('mvt', tile.z, tile.x, tile.y)}${key}`;
   const diskCache = getMvtDiskCacheAdapter();
   if (!opts.forceRefresh && diskCache) {
     try {
@@ -563,11 +565,6 @@ async function loadMvtTileRaw(
 }
 
 
-const URBAN_LANDUSE = new Set([
-  'residential', 'commercial', 'industrial', 'retail', 'railway',
-  'construction', 'education', 'hospital', 'university', 'school',
-  'military', 'harbour', 'port', 'garages', 'brownfield',
-]);
 const UNPAVED_SURFACES = new Set([
   'unpaved', 'gravel', 'dirt', 'earth', 'ground', 'sand', 'mud', 'compacted', 'fine_gravel',
 ]);
@@ -648,8 +645,6 @@ export interface UrbanMaskResult {
 export const ROAD_WIDTH_M: Record<string, number> = {
   motorway: 24, trunk: 20, primary: 16, secondary: 12, tertiary: 8.5, minor: 5.5, service: 4,
 };
-/** 건물 둘레 시멘트 마당 폭(m) — 도로 인도 바깥으로 둥근 혹처럼 튀어나오지 않도록 건물 바로 둘레(3.5m)로 제한 */
-export const PAVE_BUILDING_APRON_M = 3.5;
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 export const PAVE_HALF_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 export const PAVE_SIZE = 1024;
@@ -799,7 +794,7 @@ async function buildUrbanMask(
     if (urbanDiskCache) {
       const tCache = perfStart('MVT', `readUrbanMaskCache(${lat.toFixed(3)},${lon.toFixed(3)})`);
       try {
-        const cachedBytes = await urbanDiskCache.read(maskCacheKey);
+        const cachedBytes = await urbanDiskCache.read(`${await geoDataStamp(lat, lon)}${maskCacheKey}`);
         if (opts.signal?.aborted) return null;
         if (cachedBytes && cachedBytes.length > 0) {
           const unpacked = await unpackUrbanMaskAsync(cachedBytes);
@@ -820,6 +815,7 @@ async function buildUrbanMask(
       }
     }
   }
+  const stamp = await geoDataStamp(lat, lon);   // 받기 전에 — 받는 사이 서버 목록이 바뀌면 다음에 다시 만듦
   const tiles = tileListForRadius(lat, lon, halfM, z);
   const mPerDegLat = 111320;
   const mPerDegLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
@@ -1016,7 +1012,7 @@ async function buildUrbanMask(
         void (async () => {
           try {
             const gz = (await nativeGzipAsync(packedRaw)) ?? gzipSync(packedRaw, { level: 1 });
-            getMvtDiskCacheAdapter()?.write(maskCacheKey, gz);
+            getMvtDiskCacheAdapter()?.write(`${stamp}${maskCacheKey}`, gz);
           } catch { /* ignore cache pack error */ }
         })();
       }, 60);

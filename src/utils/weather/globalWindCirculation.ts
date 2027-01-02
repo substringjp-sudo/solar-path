@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
-import { nativeBuildGlobalWindAtlasSync, nativeBuildGlobalWindAtlasAsync } from '../../../modules/native-bake';
+import { nativeBuildGlobalWindAtlasAsync } from '../../../modules/native-bake';
 
 const ATLAS_CELL_W = 360;
 const ATLAS_CELL_H = 180;
@@ -446,28 +446,6 @@ function windAtlasTextureOf(rgba: Uint8Array, decadeKey: number): THREE.DataText
   cachedWindTex = tex;
   cachedDecadeKey = decadeKey;
   return tex;
-}
-
-/**
- * 12개월 전지구 대기 순환 아틀라스 DataTexture (1440×540 RGBA)를 생성·캐싱합니다.
- * 연도(온난화 추세)가 5년 이상 바뀌면 재계산합니다.
- * 동기 계산(폰 Hermes 에서 약 3.4 s)이라 앱에서는 `loadGlobalWindAtlasTexture` 를 쓰고, 이것은 하네스 · 시험용입니다.
- */
-export function getGlobalWindAtlasTexture(year = 2026): THREE.DataTexture {
-  const decadeKey = Math.round(year / 5);
-  if (cachedWindTex && cachedDecadeKey === decadeKey) {
-    return cachedWindTex;
-  }
-
-  const nativeRgba = nativeBuildGlobalWindAtlasSync(year);
-  if (nativeRgba && nativeRgba.length === ATLAS_W * ATLAS_H * 4) {
-    return windAtlasTextureOf(nativeRgba, decadeKey);
-  }
-
-  const rgba = new Uint8Array(ATLAS_W * ATLAS_H * 4);
-  const warming = computeWarmingCirculationParams(year);
-  for (let m = 0; m < 12; m++) fillWindAtlasRows(rgba, m, warming, 0, ATLAS_CELL_H);
-  return windAtlasTextureOf(rgba, decadeKey);
 }
 
 /** 이미 만들어 둔 아틀라스(없으면 null). 렌더 루프에서 부르는 용. */

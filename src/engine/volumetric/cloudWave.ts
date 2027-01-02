@@ -813,9 +813,6 @@ type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { va
 
 const DUMMY = (() => { const t = new Data3DTexture(new Uint16Array([0]), 1, 1, 1); t.format = RedFormat; t.type = HalfFloatType; t.needsUpdate = true; return t; })();
 
-const WEATHER_ANCHOR = '  return weather;\n}\n\nvec4 getLayerDensity';
-const MEDIA_ANCHOR = '  // Apply the density profiles.';
-
 
 /** 파동 구름(waveOn)의 바람 이동 오프셋(m)을 갱신합니다. */
 export function setWaveDrift(mat: PatchableMaterial, windUKmh: number, windVKmh: number, seconds: number, baseKm?: [number, number] | null): void {

@@ -3,7 +3,7 @@ import type { GenusKey } from './cloudGenusKey';
 import type { Skeleton } from './cloudSkeleton';
 import type { MorphParams } from './cloudMorph';
 import { mulberry32 as rng, smoothstep } from '../../utils/math';
-import { GENUS, GenusParams, fp, genusCoverIn, param } from './cloudGenusParams';
+import { GENUS, GenusParams, genusCoverIn, param } from './cloudGenusParams';
 import { F2, Field, FieldPx, cells, fbm, fbm2, wrapD } from './cloudGenusNoise';
 
 // ───── §139 뼈대 생성기(RULER-shape §1) ─────

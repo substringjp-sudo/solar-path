@@ -4,7 +4,7 @@
 import { DECK_LIFT_M, underpassDepths, type BridgeSet, type BridgeMvtLoader } from './bridgeDecks';
 import { PIT_MARGIN_M, PIT_MAX, PIT_VEC4S, type PitList } from './roadPits';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
-import { decodeRoadTile } from '../terrain/roadTilePack';
+import { localRoadTile } from './roadTileLocal';
 import { rasterRoadMasksNative } from './roadMeshNative';
 
 /** 차도까지의 거리 지도(칸마다 1 바이트): 128 = 차도 가장자리, 255 쪽 = 안쪽. */
@@ -84,16 +84,14 @@ function straighten(p: (readonly number[])[], tol: number): (readonly number[])[
  * 지도에는 "가까이 있음"만 적고 정확한 모양은 선분 목록으로 넘깁니다(셰이더는 표시가 있는 곳에서만 목록을 봄).
  */
 async function cutUnderpasses(pave: PaveMap, lat: number, lon: number, mvt: BridgeMvtLoader): Promise<PitList> {
-  const mLat = 111320, mLon = 111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const { size, halfM } = pave, cell = (2 * halfM) / size;
   const segs: { a: readonly number[]; b: readonly number[]; half: number; ends: number; d: number }[] = [];
   await Promise.all(mvt.tileListForRadius(lat, lon, halfM + 100, 13).map(async (tc) => {
-    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? decodeRoadTile(raw) : null;
+    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? await localRoadTile(raw, lat, lon, true) : null;
     for (const e of rdn?.edges ?? []) {
-      if (e.tunnel || !e.bakedDeck || e.layer >= 0 || e.pts.length < 2) continue;
-      const p = e.pts.map((q) => [(q[1] - lon) * mLon, -(q[0] - lat) * mLat] as const), along = [0], half = e.widthM * 0.5;
+      const p = e.pts.map((q) => [q.x, q.z] as const), along = [0], half = e.widthM * 0.5;
       for (let k = 1; k < p.length; k++) along.push(along[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]));
-      const depth = underpassDepths(e.lifts ?? [], along, e.pts.map((q) => q[2]));
+      const depth = underpassDepths(e.lifts ?? [], along, e.elevM);
       const sunk = (k: number) => k < p.length && Math.max(depth[k - 1], depth[k]) >= DECK_LIFT_M;   // 이보다 얕으면 바닥이 아직 땅 위에 있음
       for (let k = 1; k < p.length; k++) {
         if (!sunk(k)) continue;

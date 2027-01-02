@@ -10,7 +10,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle, Platform } from 'react-native';
 import { Info, type LucideIcon } from '../ui/icons';
-import { radius, tint } from '../../theme/tokens';
+import { radius } from '../../theme/tokens';
 import { RING } from '../../theme/glassTokens';
 import { PressScale } from '../ui';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';

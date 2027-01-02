@@ -37,7 +37,7 @@ import { GlassSurface } from '../glass/GlassSurface';
 import { ChamferBorder } from '../glass/ChamferBorder';
 import { DotIcon } from '../glass/pixelIcons';
 import { PressScale, DotSpinner } from '../ui';
-import { color, radius, space } from '../../theme/tokens';
+import { color, space } from '../../theme/tokens';
 import { TEXT } from '../../theme/glassTokens';
 
 const TEXT_MUTED = color.textDim;

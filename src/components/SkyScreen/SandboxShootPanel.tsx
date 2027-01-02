@@ -4,7 +4,7 @@
  * 실제 카메라 진입은 하단 메인 셔터가 담당하므로 패널 안 중복 버튼은 두지 않습니다.
  */
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Moon, Sun, Timer } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassChip } from '../glass/GlassChip';
@@ -14,7 +14,7 @@ import { AstroSettingsPanel } from '../AstroCamera/AstroSettingsPanel';
 import { AstroForecastBanner } from '../AstroCamera/AstroForecastBanner';
 import { TimelapsePanel } from '../AstroCamera/TimelapsePanel';
 import { MiniFilterRingIcon } from '../AstroCamera/CameraLensZoomSection';
-import { mono, space, tint, type } from '../../theme/tokens';
+import { mono, space, type } from '../../theme/tokens';
 import { L3, type Language } from '../../utils/ui/i18n';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import type { AstroCameraCapabilities } from '../../../modules/astro-camera';
@@ -36,7 +36,6 @@ import {
   type MonochromeOpticalFilter,
   type OpticalLensMount,
 } from '../../utils/photo/algorithms';
-import { RING } from '../../theme/glassTokens';
 import { DEFAULT_STANDARD_LENS, isStandardLensActive } from '../../utils/photo/standardLens';
 import type { StandardLensControls } from './standardLensRows';
 import { StandardLensCard } from './StandardLensCard';

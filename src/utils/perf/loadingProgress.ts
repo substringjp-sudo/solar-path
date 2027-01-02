@@ -194,10 +194,12 @@ export function backgroundWorkInfo(
     };
   }
   if (vol.farLightsLoading) {
+    const far = vol.farLightsProgress;
+    const frac = far && far.total > 0 ? Math.max(0, Math.min(1, far.done / far.total)) : null;
     return {
-      label: L3(language, '야간 불빛 캐시 준비 중…', 'Loading night lights…', '夜景ライトを読み込み中…'),
-      progress: null,
-      detail: null,
+      label: L3(language, '먼 건물 불러오는 중…', 'Loading distant buildings…', '遠くの建物を読み込み中…'),
+      progress: frac,
+      detail: frac != null ? `${Math.round(frac * 100)}%` : null,
     };
   }
   if (vol.globePrewarming) {
@@ -208,12 +210,6 @@ export function backgroundWorkInfo(
     };
   }
   return null;
-}
-
-export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boolean, language: Language): string | null {
-  const info = backgroundWorkInfo(vol, weatherLoading, language);
-  if (!info) return null;
-  return info.detail ? `${info.label} ${info.detail}` : info.label;
 }
 
 /**

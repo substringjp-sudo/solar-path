@@ -60,13 +60,6 @@ export function reportEngineFrameLoad(cpuTotalMs: number, dtMs: number): void {
   scheduleDecay(HOLD_MS + 20);
 }
 
-/** 명시적 백그라운드 연산(로딩·굽기 등) 등록/해제용. */
-export function setEngineTaskBusy(tag: string, busy: boolean): void {
-  if (busy) busyTags.add(tag);
-  else busyTags.delete(tag);
-  emitIfChanged(Date.now(), true);
-}
-
 export function getEngineActivityLevel(): EngineLoadLevel {
   return computeLevel(Date.now());
 }

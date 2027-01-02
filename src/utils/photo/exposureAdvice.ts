@@ -136,8 +136,3 @@ export function computeManualEvOffset(
   );
 }
 
-export function shutterLevelFor(shutterS: number): ExposureLevel {
-  if (shutterS > TRIPOD_OK_S) return 'astro';
-  if (shutterS > HANDHELD_MAX_S) return 'tripod';
-  return 'ok';
-}

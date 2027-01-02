@@ -16,7 +16,7 @@ import {
   type Rdn1PropLineKind,
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
-import { decodeRoadTile } from '../terrain/roadTilePack';
+import { localRoadTile } from './roadTileLocal';
 import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { seatPlatforms } from './platformSeat';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
@@ -46,13 +46,13 @@ const MIN_STRAIGHT = 0.9;
 /** 섬 · 모래톱을 사이에 둔 물은 한 다리로 봅니다. */
 const ISLAND_GAP_M = 400;
 const STEP_M = 5;
-/** 상판 끝에서 이만큼은 땅 위 도로 칠을 지우지 않습니다. */
-const END_KEEP_M = 25;
 const MESH_STEP_M = 10;
 /** 상판이 땅과 겹쳐 깜박이지 않게 띄우는 높이. */
 /** 띄움이 이보다 작은 상판은 구운 고도에서 실제 땅으로 서서히 옮겨 감(m). */
 export const DECK_LAND_M = 4;
 export const DECK_LIFT_M = 0.15;
+/** 바다 칸에 선 건물 바닥의 최저 높이(m). 다리 상판은 수면(0 m)부터 잼 */
+export const SEA_SEAT_M = 0.6;
 /** 지하차도 바닥의 깊이(m). 깊이를 싣지 않은 옛 타일에서 씁니다. */
 const UNDERPASS_DEPTH_M = 4.8;
 /** 지하차도 진입로의 깊이(m). 새 타일은 lifts 에 싣고, 옛 타일은 한쪽 끝에서 다른 끝까지 내려가는 것으로 봅니다. */
@@ -72,8 +72,6 @@ const PIER_STEP_M = 40;
 const PIER_THICK_M = 2;
 /** 끝에서 이만큼은 옆면을 땅속까지 내려 상판과 비탈 사이가 비지 않게(물 위 다리 교대). */
 const ABUT_M = 30;
-/** 땅속 · 물속으로 내리는 깊이. */
-const FOOT_M = 30;
 /** 도심 고가도로 최소 길이(연결/단독) · 기본 띄움 높이 · 층당 추가 높이 · 지상 고속화도로 성토 높이 · 진입/진출 램프 길이 · 최대 경사. */
 const MIN_VIADUCT_LEN_M = 6;
 const MIN_ISOLATED_VIADUCT_LEN_M = 12;
@@ -85,16 +83,8 @@ const VIADUCT_LAYER_STEP_M = 4.5;
 const EMBANKMENT_LIFT_M = 0.75;
 const VIADUCT_RAMP_M = 45;
 const VIADUCT_MAX_SLOPE = 0.14;
-/** 지상 성토 상판 옆면이 경사지에 뜨지 않도록 땅속으로 내리는 깊이(m). */
-const EMBANKMENT_SKIRT_M = 3.5;
-/** 상판 바깥쪽 콘크리트 난간(파라펫) 높이와 두께. */
-const PARAPET_H_M = 0.95;
-const PARAPET_W_M = 0.35;
-/** 터널/지하차도 입구 포탈 치수(m). */
-const PORTAL_OPEN_H_M = 5.4;
-const PORTAL_HEAD_EXTRA_H_M = 1.6;
+/** 터널 · 지하차도 입구 옆벽 폭(m). */
 const PORTAL_WING_W_M = 1.4;
-const PORTAL_DEPTH_M = 3.2;
 /** 도심 고가도로로 올릴 도로 등급(골목길·진입로 소교량 제외). */
 const VIADUCT_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 
@@ -658,11 +648,15 @@ export function decksFromChains(
       const allowClimb = elevated || isRamp;
       const startSnap = connectedDeckLift(allDecks, allAABBs, deck, deck.pts[0], dir0, wet, allowClimb);
       const endSnap = connectedDeckLift(allDecks, allAABBs, deck, deck.pts[deck.pts.length - 1], dir1, wet, allowClimb);
-      const startConn = startSnap !== null;
-      const endConn = endSnap !== null;
+      // 물 위에서 끝나는 상판은 거기서 내려앉는 것이 아니라 받은 지도가 끝난 것 → 높이를 그대로 둠
+      const p0 = deck.pts[0], p1 = deck.pts[deck.pts.length - 1];
+      const startCut = startSnap === null && elevated && wet(p0.x, p0.z);
+      const endCut = endSnap === null && elevated && wet(p1.x, p1.z);
+      const startConn = startSnap !== null || startCut;
+      const endConn = endSnap !== null || endCut;
       v.connected = startConn || endConn;
-      const targetStart = startSnap ?? 0;
-      const targetEnd = endSnap ?? 0;
+      const targetStart = startSnap ?? (startCut ? baseLift : 0);
+      const targetEnd = endSnap ?? (endCut ? baseLift : 0);
       const rampM = elevated ? Math.min(VIADUCT_RAMP_M, len * 0.48) : Math.min(28, len * 0.48);
       const slopeCap = !elevated
         ? baseLift
@@ -858,13 +852,12 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   // 1단계: 모든 z13 타일에서 RDN1 우선, 없으면 MVT로 폴백해 단일 UnifiedGraphEdge 리스트로 수집합니다.
   await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
     const rdnRaw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const rdn = rdnRaw ? decodeRoadTile(rdnRaw) : null;
+    const rdn = rdnRaw ? await localRoadTile(rdnRaw, lat, lon) : null;
     if (rdn && rdn.globalBaked && rdn.hasZ) {
       for (const e of rdn.edges) {
-        if (e.pts.length < 2) continue;
-        const pts: XZ[] = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
-        const hasAllZ = e.pts.every((pt) => pt[2] !== null);
-        const absElevM = hasAllZ ? e.pts.map((pt) => pt[2] as number) : undefined;
+        const { pts, hasAllZ } = e;
+        if (pts.length < 2) continue;
+        const absElevM = hasAllZ ? e.elevM as number[] : undefined;
         graphEdges.push({
           source: 'rdn1',
           pts,
@@ -882,49 +875,13 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           absElevM,
           ownZ: rdn.roadZ && hasAllZ,
           lifts: e.lifts ?? undefined,
-          banksRad: e.banksDeg?.map((deg) => (deg * Math.PI) / 180),
+          banksRad: e.banksRad,
           bridgeStruct: e.bridgeStruct,
           plainEnds: e.plainEnds,
         });
       }
-      if (rdn.propLines) {
-        for (const pl of rdn.propLines) {
-          if (pl.kind === 'none' || pl.pts.length < 2) continue;
-          const pts: XZ[] = pl.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
-          let inReach = false;
-          for (let k = 0; k < pts.length; k++) {
-            if (Math.hypot(pts[k].x, pts[k].z) < REACH_M) { inReach = true; break; }
-          }
-          if (inReach) {
-            propLines.push({
-              kind: pl.kind,
-              heightM: pl.heightM,
-              onDeck: pl.onDeck,
-              pts,
-              absElevM: pl.pts.map((pt) => pt[2]),
-            });
-          }
-        }
-      }
-      if (rdn.propPoints) {
-        for (const pp of rdn.propPoints) {
-          if (pp.kind === 'none') continue;
-          const px = (pp.lon - lon) * mLon;
-          const pz = -(pp.lat - lat) * mLat;
-          if (Math.hypot(px, pz) < REACH_M) {
-            propPoints.push({
-              x: px,
-              z: pz,
-              absElevM: pp.zM,
-              kind: pp.kind,
-              heightM: pp.heightM,
-              widthM: pp.widthM,
-              yawRad: (pp.yawDeg * Math.PI) / 180,
-              onDeck: pp.onDeck,
-            });
-          }
-        }
-      }
+      for (const { kind, ...l } of rdn.propLines) if (kind !== 'none' && l.pts.length >= 2 && l.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M)) propLines.push({ ...l, kind });
+      for (const { kind, ...p } of rdn.propPoints) if (kind !== 'none' && Math.hypot(p.x, p.z) < REACH_M) propPoints.push({ ...p, kind });
       return;
     }
     const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
@@ -947,15 +904,15 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
     const tileKey = `${tc.z}/${tc.x}/${tc.y}`;
     if (rdn) {
       for (const e of rdn.edges) {
-        if (e.pts.length < 2) continue;
-        const pts: XZ[] = e.pts.map((pt) => ({ x: (pt[1] - lon) * mLon, z: -(pt[0] - lat) * mLat }));
+        const { pts } = e;
+        if (pts.length < 2) continue;
         const isRailEdge = isRailClass(e.cls);
         const isElevated = e.bridge || e.layer >= 1;
         const fitsViaductWidth = isRailEdge
           ? e.widthM >= MIN_RAIL_WIDTH_M
           : (e.ramp || VIADUCT_CLASSES.has(e.cls)) && (e.ramp ? e.widthM >= MIN_RAMP_WIDTH_M : e.widthM >= MIN_VIADUCT_WIDTH_M);
         const promote = !e.tunnel && (e.bridge ? (includeWater || fitsViaductWidth) : (isElevated && fitsViaductWidth));
-        const absElevM = rdn.hasZ && e.pts.every((pt) => pt[2] !== null) ? e.pts.map((pt) => pt[2] as number) : undefined;
+        const absElevM = rdn.hasZ && e.hasAllZ ? e.elevM as number[] : undefined;
         graphEdges.push({
           source: 'rdn1',
           pts,
@@ -1357,25 +1314,25 @@ export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly
 export const DECK_ELEV_GLSL = /* glsl */ `${DECK_UNPACK_GLSL}// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
 float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckEnd.y < 0.5) { dkAB = aDeckAB; dkT = aDeckT; dkEnd = vec3(0.0); }   // 가로등: 실수 속성 그대로
-  if (dkT < 0.5) return bf_groundElev(g);
+  if (dkT < 0.5) return bf_seatElev(g, ${SEA_SEAT_M.toFixed(1)});
   if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     float h = (dkT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
-    if (dkEnd.z < -0.5) return bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
+    if (dkEnd.z < -0.5) return bf_seatElev(dkAB.xy - eyeOffset, 0.0) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
     if (dkEnd.z > 0.2 && dkEnd.z < 0.4) return h - dkEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, dkEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
     if (dkEnd.z > 0.5) {
-      h = mix(bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
+      h = mix(bf_seatElev(dkAB.xy - eyeOffset, 0.0) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);
     }
     return h;
   }
   if (dkT >= 2.5) {
     // 상판 가장자리(gOwn)의 노이즈 DEM 둔덕에 상판이 계단처럼 밀려 올라가지 않도록 중심선 고도 + 띄움을 그대로 씁니다.
-    float h = bf_groundElev(dkAB.xy - eyeOffset) + (dkT - 3.0);
+    float h = bf_seatElev(dkAB.xy - eyeOffset, 0.0) + (dkT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  float h = mix(bf_groundElev(dkAB.xy - eyeOffset), bf_groundElev(dkAB.zw - eyeOffset), dkT - 1.0);
-  if (dkEnd.z > 0.0) h = mix(h, bf_groundElev(dkEnd.xy - eyeOffset), dkEnd.z);
+  float h = mix(bf_seatElev(dkAB.xy - eyeOffset, 0.0), bf_seatElev(dkAB.zw - eyeOffset, 0.0), dkT - 1.0);
+  if (dkEnd.z > 0.0) h = mix(h, bf_seatElev(dkEnd.xy - eyeOffset, 0.0), dkEnd.z);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 // 그림자 지도(rasterizeDeck…)와 같은 기준의 띄움(m). 지금 땅과의 차이로 재면 구운 땅과 어긋난 만큼 상판이 제 그림자를 받습니다.

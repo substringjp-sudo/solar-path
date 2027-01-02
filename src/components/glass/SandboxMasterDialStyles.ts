@@ -1,7 +1,7 @@
 /** SandboxMasterDial 스타일 — 코드 그대로, 파일만 나눔. */
 import { StyleSheet } from 'react-native';
 import { color as DARK, mono } from '../../theme/tokens';
-import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, GLASS, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
+import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
 import { TRACK_H } from './SandboxMasterDialBase';
 
 export const styles = StyleSheet.create({

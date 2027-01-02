@@ -1,17 +1,12 @@
 /**
  * TerrainFieldShaders.ts — 지형 높이장(정점 · 프래그먼트 · 산 능선 · 그림자 사전 굽기) GLSL 셰이더 모듈.
  */
-import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
-import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
-import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
+import { demGlsl } from '../../utils/terrain/demTiles';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';
-import { LIT2_ENCODE_GLSL } from './terrainLook';
 import {
   EARTH_RADIUS_EFFECTIVE_M_GLSL, GROUND_PROJECT_GLSL, TERRAIN_NOISE_GLSL,
 } from './groundProjection';
 import { ROAD_VERT_HEAD, ROAD_VERT_PERSP, roadVertMain } from './roadSurfaceGlsl';
-import { LIGHT_HAZE_FRAG_GLSL } from './lightHazeGlsl';
-import { GROUND_AERIAL_LUT_GLSL } from '../atmosphere/brunetonAerialGlsl';
 import { SUN_SHADOW_RANGE_M, TERRAIN_HORIZON_GLSL, WATER_HI_CUT_GLSL } from './TerrainFieldFragCommon';
 import { FIELD_FRAG_1 } from './TerrainFieldFrag1';
 import { AMB_TILE_GLSL } from './terrainAmbient';
@@ -791,91 +786,6 @@ void main() {
   float rainWet = clamp(uRainWetness * slopePool * (1.0 - terrainSnow), 0.0, 1.0);
   float driftEnc = clamp((driftBase - 0.72) / 0.43, 0.0, 1.0);
   gl_FragColor = vec4(terrainSnow, rainWet, driftEnc, roofSnow);
-}
-`;
-
-// 384×384 정적 지형 속성맵 사전 굽기 (DEM 변경 시 1회):
-//   R: 해안선 근접도(Coastline SDF, 0=내륙 >240m, 1=해안선 인접)
-//   G: 모래사장 적합도(해안선 인접 + 저고도 + 완경사)
-//   B: 해안 절벽 / 급경사 암반 노출도
-//   A: 광역 계곡 습윤도(240m 스케일: >0.5 계곡/습윤, <0.5 능선/건조)
-// uTerrainAttrTex 는 선언하지 않아 WebGL 되먹임을 피합니다.
-export const TERRAIN_ATTR_MAP_SIZE = 384;
-export const TERRAIN_ATTR_BAKE_FRAG = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-${demGlsl('dem', { despike: false, shore: false, extended: false })}
-${demGlsl('demFar', { bicubic: false, despike: false, shore: false, extended: false })}
-uniform sampler2D uAmbTex;
-uniform float uAmbValid;${AMB_TILE_GLSL}
-
-bool isSeaPoint(vec2 g) {
-  float sFar = demFar_seaAt(g);
-  float sNear = dem_seaAt(g);
-  bool seaZone = (uDemFarSeaValid > 0.5 ? sFar : (uDemSeaValid > 0.5 ? sNear : 0.0)) > 0.5;
-  if (!seaZone) return false;
-  float h = 10.0;
-  if (dem_inside(g) > 0.5) h = dem_elevationAt(g);
-  else if (uDemFarValid > 0.5) h = demFar_elevationAt(g);
-  return h <= 0.55;
-}
-
-void main() {
-  if (uDemValid < 0.5) {
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 0.5);
-    return;
-  }
-  vec2 g0 = (vUv * uDemBlock - uDemObs) * uDemSpanM;
-  float h0 = dem_elevationAt(g0);
-
-  vec2 grad = vec2(0.0);
-  float convex = 0.5;
-  if (uAmbValid > 0.5) {
-    vec4 ambSample = texture2D(uAmbTex, ambTileUv(vUv, 0.0));
-    vec2 encG = ambSample.ba * 2.0 - 1.0;
-    grad = sign(encG) * encG * encG * 4.0;
-    convex = ambSample.g;
-  } else {
-    grad = dem_gradientBicubic(g0);
-  }
-  float slope = length(grad);
-
-  // 1) 8방위 × 5거리(14~240m) 해안선 근접도(Coastline SDF)
-  float minSeaD = 260.0;
-  if (isSeaPoint(g0)) {
-    minSeaD = 0.0;
-  } else if (h0 < 85.0 && (uDemSeaValid > 0.5 || uDemFarSeaValid > 0.5)) {
-    for (int i = 0; i < 8; i++) {
-      float a = (float(i) + 0.25) * 0.7853982;
-      vec2 dir = vec2(cos(a), sin(a));
-      for (int s = 0; s < 5; s++) {
-        float d = s == 0 ? 14.0 : (s == 1 ? 34.0 : (s == 2 ? 72.0 : (s == 3 ? 135.0 : 240.0)));
-        if (d >= minSeaD) break;
-        if (isSeaPoint(g0 + dir * d)) {
-          minSeaD = d;
-          break;
-        }
-      }
-    }
-  }
-  float coastProx = 1.0 - smoothstep(0.0, 240.0, minSeaD);
-
-  // 2) 모래사장 적합도: 해안선 가까이 + 저고도(0~13m) + 완만한 경사(<0.22)
-  float beachSuit = coastProx * smoothstep(14.0, 1.5, h0) * smoothstep(-0.5, 0.3, h0) * (1.0 - smoothstep(0.07, 0.22, slope));
-
-  // 3) 해안 절벽 + 내륙 급경사 암반 노출도 (완만한 구릉은 숲/초원으로 유지하고 실제 급경사만 절벽 처리)
-  float coastCliff = coastProx * smoothstep(0.46, 0.88, slope);
-  float ridgeCliff = smoothstep(0.60, 0.78, convex) * smoothstep(0.52, 0.92, slope) * 0.55;
-  float cliffSuit = clamp(max(coastCliff, max(smoothstep(0.68, 1.32, slope), ridgeCliff)), 0.0, 1.0);
-
-  // 4) 광역 계곡 습윤도 (240m 둘레 평균과의 차)
-  float mMacro = 0.25 * (
-    dem_elevationAt(g0 + vec2(240.0, 0.0)) + dem_elevationAt(g0 - vec2(240.0, 0.0)) +
-    dem_elevationAt(g0 + vec2(0.0, 240.0)) + dem_elevationAt(g0 - vec2(0.0, 240.0))
-  );
-  float valleyMoisture = clamp(0.5 + 0.5 * (mMacro - h0) / 18.0, 0.0, 1.0);
-
-  gl_FragColor = vec4(coastProx, beachSuit, cliffSuit, valleyMoisture);
 }
 `;
 

@@ -8,6 +8,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { resetSatCacheDirFlag } from '../terrain/satTileCache';
 import { resetDemCacheDirFlag } from '../terrain/demTileCache';
 import { resetMvtCacheDirFlag } from '../buildings/nightLightsAsset';
+import { lruIndexFiles } from './nativeDiskLru';
+import { clearWebBinaryCache, webBinaryCacheBytes } from './webBinaryCache';
 import { clearRegionalMeshCache } from '../terrain/regionalReliefMesh';
 
 export interface StorageCacheStats {
@@ -76,18 +78,7 @@ async function measureEntry(uri: string): Promise<{ bytes: number; files: number
     }
     const dirUri = uri.endsWith('/') ? uri : `${uri}/`;
     const names = await FileSystem.readDirectoryAsync(dirUri);
-    let bytes = 0;
-    let files = 0;
-    // 디렉터리 내 파일 크기를 순차/소배치로 합산(파일 수천 개 시 메모리 폭주 방지)
-    for (let i = 0; i < names.length; i += 24) {
-      const batch = names.slice(i, i + 24);
-      const res = await Promise.all(batch.map((name) => measureEntry(`${dirUri}${name}`)));
-      for (const r of res) {
-        bytes += r.bytes;
-        files += r.files;
-      }
-    }
-    return { bytes, files };
+    return { bytes: info.size ?? 0, files: names.length };   // 폴더 크기는 네이티브가 안쪽까지 합쳐 줌(파일 수만 개를 하나씩 묻지 않게)
   } catch {
     return { bytes: 0, files: 0 };
   }
@@ -105,6 +96,10 @@ async function listTempCacheFiles(cacheDir: string | null): Promise<string[]> {
 
 /** 현재 앱이 디스크에 보관 중인 캐시 용량(바이트)을 측정합니다. */
 export async function measureCachedStorage(): Promise<StorageCacheStats> {
+  if (Platform.OS === 'web') {
+    const { bytes, files } = await webBinaryCacheBytes();
+    return { totalBytes: bytes, mapTerrainBytes: bytes, renderWeatherBytes: 0, fileCount: files };
+  }
   const { mapDirs, renderDirs, renderFiles, cacheDir } = getCacheTargets();
   const tempFiles = await listTempCacheFiles(cacheDir);
 
@@ -142,12 +137,13 @@ export async function measureCachedStorage(): Promise<StorageCacheStats> {
 /** 지정한 범위(`map` = 위성·지형·건물, `all` = 전체 캐시)의 디스크 캐시를 비우고 남은 용량을 반환합니다. */
 export async function clearCachedStorage(scope: ClearCacheScope): Promise<StorageCacheStats> {
   const { mapDirs, renderDirs, renderFiles, cacheDir } = getCacheTargets();
-  const targets = [...mapDirs];
+  const targets = [...mapDirs, ...lruIndexFiles(mapDirs)];
 
   clearRegionalMeshCache();
   resetSatCacheDirFlag();
   resetDemCacheDirFlag();
   resetMvtCacheDirFlag();
+  if (Platform.OS === 'web') await clearWebBinaryCache();
 
   if (scope === 'all') {
     const tempFiles = await listTempCacheFiles(cacheDir);

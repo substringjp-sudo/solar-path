@@ -6,12 +6,12 @@
  * - C++ 멀티스레드 커널(`loadRegionalTerrainMesh`) + DEM 타일 캐시·프리패치로 빠른 이동에도 즉시 3D를 유지합니다.
  */
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Animated, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Compass, Layers, RotateCw } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { GlassSurface } from '../glass/GlassSurface';
-import { EYE_PITCH_LOCK_M, HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_HANDOFF, P_SATELLITE_ENTRY, P_SATELLITE_MAX, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
+import { EYE_PITCH_LOCK_M, HANDOFF_TILT_DEG, P_FADE_START, P_GLOBE_FADE_START, P_SATELLITE_ENTRY, P_SATELLITE_MAX, bridgeStraightenFactor, bridgeTargetTiltForLonDelta, lonDeltaForProgress, easeOutCubic, globeOpacityForProgress, wrap180 } from '../../utils/navigation/zoomContinuum';
 import { globeRadiusForDelta } from '../../utils/terrain/mapProjection';
 import { tiltedLonDelta } from '../../utils/terrain/regionalReliefMesh';
 import { prewarmRegionalBridge } from '../../utils/terrain/satTileCache';

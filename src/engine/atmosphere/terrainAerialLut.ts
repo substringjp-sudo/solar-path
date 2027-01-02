@@ -3,10 +3,7 @@
  * 하늘·구름과 같은 Bruneton LUT 에서 구우므로 지면 · 하늘 · 구름이 같은 대기 표를 읽습니다(brunetonAerialGlsl.ts 참고).
  * 해 고도(sin)와 눈 해발고도가 바뀔 때만 다시 굽습니다(수십 µs 급 — 48·2 × 24 × 16 화소).
  */
-import {
-  ClampToEdgeWrapping, GLSL3, HalfFloatType, LinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RGBAFormat,
-  BufferGeometry, BufferAttribute, FloatType, NearestFilter, RawShaderMaterial, Scene, Sphere, Uniform, Vector3, WebGLRenderTarget, WebGL3DRenderTarget,
-} from 'three';
+import { ClampToEdgeWrapping, GLSL3, LinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RGBAFormat, BufferGeometry, BufferAttribute, FloatType, NearestFilter, RawShaderMaterial, Scene, Sphere, Uniform, Vector3, WebGLRenderTarget, WebGL3DRenderTarget } from 'three';
 import type { Texture, WebGLRenderer } from 'three';
 import { TA_NMU, TA_NNU, TA_WIDTH, terrainAerialBakeFrag } from './brunetonAerialGlsl';
 import { brunetonLutGlsl } from './brunetonLutGlsl';

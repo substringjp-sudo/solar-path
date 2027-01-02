@@ -1,5 +1,5 @@
 /**
- * **장면 저장 줄과 저장한 장면 시트를 웹 하네스(`scenes:1`)에서 손가락(마우스)으로 확인합니다**(docs/SANDBOX_MODE_PLAN.md 12.3, 목업 2번 · 20번).
+ * **저장한 장면 시트를 웹 하네스(`scenes:1`)에서 손가락(마우스)으로 확인합니다**(docs/SANDBOX_MODE_PLAN.md 12.3, 목업 2번 · 20번).
  * 저장소 대신 하네스의 상태에 목록을 두고, 화면이 부른 일은 `window.__scenes` 에 남습니다: {list, opened: [id …], saves: [이름 …], results: […]}. 계산(요약 글 · 이름 · 목록 규칙)은
  * `tools/shader-preview/verify-saved-scenes.js` 가 잽니다. 여기서는 **화면이 그 계산을 제대로 보여 주고 누른 대로 움직이는지**를 봅니다.
  *
@@ -9,18 +9,17 @@
  * 처음 저장해 둔 셋은 시안과 같다: 잠실한강공원 남단(오늘 18:12 · 눈 1.6 m · 방위 128° · 5× · 건물 555 m), 탄천 둔치(12.04 18:47 · 눈 1.6 m · 방위 131° · 5×),
  * 남산 전망대(오늘 17:04 · 눈 245 m · 방위 245° · 1× · "일몰 · 남서쪽 하늘").
  *
- *  1. 줄: 3 개일 때 "장면 저장" 단추, "저장한 장면" 글, 최근 둘의 칩(잠실한강공원 남단 · 탄천 둔치), "모두 3". 비면 "저장한 장면이 없어요"만(칩 · "모두" 없음). 50 개면 "모두 50"에 칩은 둘.
- *  2. 시트 열기("모두 3"): 제목 "저장한 장면", 설명("… 이 기기에만 있어요."), "지금 장면" 카드(이름 칸의 안내 글 = 기본 이름 "11.24 18:30 장면", 요약 한 줄 "오늘 18:30 · 눈 31 m · 방위 128° · 20×" 과 그 아래 "건물 · 555 m" 한 줄),
+ *  2. 시트 열기: 제목 "저장한 장면", 설명("… 이 기기에만 있어요."), "지금 장면" 카드(이름 칸의 안내 글 = 기본 이름 "11.24 18:30 장면", 요약 한 줄 "오늘 18:30 · 눈 31 m · 방위 128° · 20×" 과 그 아래 "건물 · 555 m" 한 줄),
  *     목록 3 개가 잠실 → 탄천 → 남산 순서로 위의 요약과 대상 · 하늘 글과 함께 보인다.
- *  3. 저장: 이름 "내 새 장면" 을 적고 "저장" → 맨 앞에 "내 새 장면", 상태 "저장했어요", 이름 칸이 비고, 하네스가 저장 이름 ["내 새 장면"] 을 받고, 줄이 "모두 4" 에 칩 맨 앞이 "내 새 장면".
+ *  3. 저장: 이름 "내 새 장면" 을 적고 "저장" → 맨 앞에 "내 새 장면", 상태 "저장했어요", 이름 칸이 비고, 하네스가 저장 이름 ["내 새 장면"] 을 받고.
  *     이름을 비우고 저장하면 기본 이름 "11.24 18:30 장면" 으로 들어간다.
  *  4. 가득(50 개): 저장하면 "장면이 가득 찼어요(50개)…" 가 뜨고 목록은 50 개 그대로, 하네스는 저장을 받지 않는다.
  *  5. 지금 장면을 못 읽을 때(`noDraft`): 요약 자리에 "장면을 읽는 중…", 저장하면 "지금 장면을 읽지 못했어요".
- *  6. 열기: 목록 줄의 "열기"를 누르면 하네스가 그 장면의 id 를 받고 시트가 닫힌다. 줄의 칩을 누르면 시트 없이 바로 그 id 를 받는다.
+ *  6. 열기: 목록 줄의 "열기"를 누르면 하네스가 그 장면의 id 를 받고 시트가 닫힌다.
  *  7. 이름 바꾸기: ⋯ → "이름 바꾸기" → 새 이름 → 확인 → 목록의 이름이 바뀐다. 이름을 비우고 확인하면 안 바뀐다.
- *  8. 삭제: ⋯ → "삭제" → "지울까요?" → "취소" 면 그대로, 다시 "삭제" → "지우기" 면 목록에서 사라지고 "모두 2". 삭제는 한 번 더 묻기 전에는 지워지지 않는다.
+ *  8. 삭제: ⋯ → "삭제" → "지울까요?" → "취소" 면 그대로, 다시 "삭제" → "지우기" 면 목록에서 사라진다. 삭제는 한 번 더 묻기 전에는 지워지지 않는다.
  *  9. 닫기: 시트의 닫기를 누르면 시트가 닫힌다(제목이 안 보임). 다시 열면 상태 글은 비어 있다.
- * 10. 영어 · 일본어: 제목 "Saved scenes" · "保存したシーン", 줄 "Save scene" · "シーン保存", 요약에 "Eye" · "目".
+ * 10. 영어 · 일본어: 제목 "Saved scenes" · "保存したシーン", 요약에 "Eye" · "目".
  *
  * 사용: sh tools/web-repro/build.sh && node tools/web-repro/verify-scene-sheet.js .harness/web-repro [그림 저장 폴더]
  * 필요: Playwright.
@@ -43,7 +42,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     p.on('pageerror', e => console.log('PAGEERROR', String(e).slice(0, 200)));
     const hash = JSON.stringify({ scenes: 1, w: vp.width, h: vp.height, ...flags });
     await p.goto(`http://localhost:${server.address().port}/repro.html#${encodeURIComponent(hash)}`);
-    await p.getByRole('button', { name: /장면 저장|Save scene|シーンを保存/ }).first().waitFor({ timeout: 60000 });
+    await p.getByRole('button', { name: '시트 열기' }).first().waitFor({ timeout: 60000 });
     return { ctx, p };
   };
   const body = (p) => p.locator('body').innerText();
@@ -51,30 +50,11 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
   const shot = async (p, name) => { if (shots) await p.screenshot({ path: path.join(shots, name + '.png') }); };
   const btn = (p, name, exact = true) => p.getByRole('button', { name, exact }).first();
 
-  // ── 1 줄
-  console.log('\n[1] 줄');
-  {
-    const { ctx, p } = await open({});
-    let t = await body(p);
-    ok(['장면 저장', '저장한 장면', '잠실한강공원 남단', '탄천 둔치', '모두 3'].every(w => t.includes(w)) && !t.includes('남산 전망대'), '3 개: "장면 저장" · "저장한 장면" · 최근 둘의 칩 · "모두 3"(셋째는 칩에 없다)');
-    await shot(p, '1-bar-3');
-    await ctx.close();
-    const e = await open({ n: 0 });
-    t = await body(e.p);
-    ok(t.includes('저장한 장면이 없어요') && !t.includes('모두') && !t.includes('잠실'), '비면 "저장한 장면이 없어요"만');
-    await shot(e.p, '1-bar-0');
-    await e.ctx.close();
-    const f = await open({ n: 50 });
-    t = await body(f.p);
-    ok(t.includes('모두 50') && t.includes('잠실한강공원 남단') && t.includes('탄천 둔치') && !t.includes('장면 4'), '50 개면 "모두 50" 에 칩은 둘');
-    await f.ctx.close();
-  }
-
   // ── 2 시트 열기
   console.log('\n[2] 시트 열기');
   {
     const { ctx, p } = await open({});
-    await btn(p, /^저장한 장면 모두 보기 3$/).click();
+    await btn(p, '시트 열기').click();
     await p.getByText('저장한 장면', { exact: true }).first().waitFor({ timeout: 10000 });
     const t = await body(p);
     ok(t.includes('이 기기에만 있어요') && t.includes('지금 장면'), '제목 · 설명 · "지금 장면"');
@@ -113,11 +93,6 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     st = await state(p);
     ok(st.opened.includes('s1'), '"열기"를 누르면 그 장면의 id 를 받는다');
     ok(!(await body(p)).includes('이 기기에만 있어요'), '시트가 닫힌다');
-    const before = st.opened.length;
-    await btn(p, /^장면 열기: 내 새 장면$|^장면 열기: 11\.24 18:30 장면$/).click();
-    await p.waitForTimeout(300);
-    st = await state(p);
-    ok(st.opened.length === before + 1 && !(await body(p)).includes('이 기기에만 있어요'), '줄의 칩을 누르면 시트 없이 바로 열린다');
     await ctx.close();
   }
   {
@@ -155,7 +130,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
     console.log('\n[9] 닫기');
     await btn(p, '닫기').last().click();
     await p.waitForTimeout(300);
-    ok(!(await body(p)).includes('이 기기에만 있어요') && (await body(p)).includes('모두 2'), '닫으면 시트가 사라지고 줄에 "모두 2"');
+    ok(!(await body(p)).includes('이 기기에만 있어요'), '닫으면 시트가 사라진다');
     await ctx.close();
   }
 
@@ -182,10 +157,10 @@ const ok = (c, l) => { if (c) { pass++; console.log('  PASS: ' + l); } else { fa
 
   // ── 10 영어 · 일본어
   console.log('\n[10] 영어 · 일본어');
-  for (const [lang, title, bar, eye] of [['en', 'Saved scenes', 'Save scene', 'Eye 31 m'], ['ja', '保存したシーン', 'シーン保存', '目 31 m']]) {
+  for (const [lang, title, eye] of [['en', 'Saved scenes', 'Eye 31 m'], ['ja', '保存したシーン', '目 31 m']]) {
     const { ctx, p } = await open({ lang, open: 1 });
     const t = await body(p);
-    ok(t.includes(title) && t.includes(bar) && t.includes(eye), `${lang}: "${title}" · "${bar}" · "${eye}"`);
+    ok(t.includes(title) && t.includes(eye), `${lang}: "${title}" · "${eye}"`);
     await shot(p, `10-${lang}`);
     await ctx.close();
   }

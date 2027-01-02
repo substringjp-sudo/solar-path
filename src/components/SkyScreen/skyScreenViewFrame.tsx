@@ -8,7 +8,6 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { useLayoutMode } from '../../hooks/useLayoutMode';
 import { L3 } from '../../utils/ui/i18n';
 import { getLocalTimeAtLocation } from '../../utils/timezone';
-import { distanceM } from '../../utils/terrain/geoMove';
 import { SkyFrame } from './SkyFrame';
 import { DesktopSkyHud } from './DesktopSkyHud';
 import { GlassChip } from '../glass/GlassChip';

@@ -1,5 +1,6 @@
 import { Platform, Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { DEM_CACHE_MAX, folderLru } from '../cache/nativeDiskLru';
 import { demTileTag, fetchCustomDemTile } from '../geo/geoTileRouter';
 import { RIVER_CACHE_TAG } from './riverTrial';
 /** 타일 한 장의 원격 URL(캐시가 내려받는 주소라 여기에 둠 — demTiles 가 다시 내보냄). */
@@ -19,15 +20,12 @@ const LEGACY_CACHE_DIR = Platform.OS !== 'web'
   ? `${FileSystem.documentDirectory}dem_tiles/`
   : null;
 
-const MAX_DEM_DISK_TILES = 800;
-const PRUNE_EVERY_SAVES = 30;
-
 let dirEnsured = false;
-let savesSincePrune = 0;
-let pruneRunning = false;
+const lru = CACHE_DIR ? folderLru(CACHE_DIR, DEM_CACHE_MAX) : null;
+const nameOf = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
 export function resetDemCacheDirFlag(): void {
   dirEnsured = false;
-  savesSincePrune = 0;
+  lru?.reset();
 }
 async function ensureCacheDir(): Promise<void> {
   if (!CACHE_DIR || dirEnsured) return;
@@ -40,33 +38,6 @@ async function ensureCacheDir(): Promise<void> {
   } catch (err) {
     if (__DEV__) console.warn('[DemCache] Failed to create cache directory:', err);
   }
-}
-
-async function pruneDemDiskCacheIfNeeded(): Promise<void> {
-  if (!CACHE_DIR || pruneRunning) return;
-  pruneRunning = true;
-  try {
-    const names = await FileSystem.readDirectoryAsync(CACHE_DIR);
-    if (names.length <= MAX_DEM_DISK_TILES) return;
-    const entries: Array<{ uri: string; mtime: number }> = [];
-    for (let i = 0; i < names.length; i++) {
-      const uri = `${CACHE_DIR}${names[i]}`;
-      try {
-        const info = await FileSystem.getInfoAsync(uri);
-        if (info.exists && !info.isDirectory) {
-          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
-        }
-      } catch { /* ignore */ }
-    }
-    if (entries.length <= MAX_DEM_DISK_TILES) return;
-    entries.sort((a, b) => a.mtime - b.mtime);
-    const keepCount = Math.floor(MAX_DEM_DISK_TILES * 0.85);
-    const removeCount = entries.length - keepCount;
-    for (let i = 0; i < removeCount; i++) {
-      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
-    }
-  } catch { /* ignore */ }
-  finally { pruneRunning = false; }
 }
 
 /** 앱에 내장된 전 지구 베이스 타일 (줌 0, 약 103KB) */
@@ -142,6 +113,7 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
   try {
     const info = await FileSystem.getInfoAsync(localUri);
     if (info.exists && info.size && info.size >= 100) {
+      lru?.touch(nameOf(localUri));
       return localUri;
     }
     if (info.exists) {
@@ -166,10 +138,7 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
         });
         await FileSystem.deleteAsync(saveUri, { idempotent: true }).catch(() => {});
         await FileSystem.moveAsync({ from: tmpUri, to: saveUri });
-        if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
-          savesSincePrune = 0;
-          void pruneDemDiskCacheIfNeeded();
-        }
+        lru?.wrote(nameOf(saveUri), customBytes.byteLength);
         return saveUri;
       }
 
@@ -185,10 +154,7 @@ export async function getDemTileUri(z: number, x: number, y: number): Promise<st
         if (tmpInfo.exists && tmpInfo.size && tmpInfo.size >= 100) {
           await FileSystem.deleteAsync(saveUri, { idempotent: true }).catch(() => {});
           await FileSystem.moveAsync({ from: tmpUri, to: saveUri });
-          if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
-            savesSincePrune = 0;
-            void pruneDemDiskCacheIfNeeded();
-          }
+          lru?.wrote(nameOf(saveUri), tmpInfo.size);
           return saveUri;
         }
       }

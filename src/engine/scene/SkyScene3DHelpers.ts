@@ -147,15 +147,16 @@ export function sceneHeightSampler(renderer: THREE.WebGLRenderer, patch: DemPatc
   return fn;
 }
 
-/** 원거리 불빛 타일 중 랜드마크(farTiles)가 안 읽은 타일의 복잡한 건물을 3D 로 올린 메시(+쓴 타일 키)를 C++ 별도 스레드에서. 캐시 경로에서는 farPromotedCache 가 이걸 되살립니다.
+/** 원거리 불빛 타일의 복잡한 건물 가운데 랜드마크(farTiles)가 이미 세우는 것을 뺀 나머지를 3D 로 올린 메시를 C++ 별도 스레드에서. 캐시 경로에서는 farPromotedCache 가 이걸 되살립니다.
  *  가까운 건물과 겹치는 것은 합칠 때(`mergeBuildingsAsync`) 빼므로, 저장해 두고 다른 때 써도 됩니다. `near` 는 미리 덜 만들려는 것일 뿐입니다. */
 export async function promotedFarMeshAsync(
   farTiles: Map<string, FarTileData>, extra: Map<string, FarTileData>, lat: number, lng: number, near: BuildingMeshData | null,
 ): Promise<FarPromoted | null> {
-  const keys: string[] = [], tiles: FarTileData[] = [];
-  for (const [k, t] of extra) if (!farTiles.has(k)) { keys.push(k); tiles.push(t); }
+  const at = (b: { lat: number; lon: number }) => `${b.lat.toFixed(6)},${b.lon.toFixed(6)}`, have = new Set<string>();
+  for (const t of farTiles.values()) for (const p of t.picks) have.add(at(p.item));
+  const tiles = [...extra.values()].filter((t) => t.picks.length).map((t) => ({ ...t, picks: t.picks.filter((p) => p.item.ring.length >= 3 && !have.has(at(p.item))) }));
   const mesh = tiles.length ? await farMesh(picksToElements(tiles, 900), nearCoverOf(near), lat, lng) : null;
-  return mesh && mesh.vertexCount > 0 ? { mesh, keys } : null;
+  return mesh && mesh.vertexCount > 0 ? { mesh } : null;
 }
 
 async function farMesh(raw: OsmBuildingElement[], cover: NearCover | null, lat: number, lng: number): Promise<BuildingMeshData | null> {
@@ -163,15 +164,14 @@ async function farMesh(raw: OsmBuildingElement[], cover: NearCover | null, lat: 
   return els.length ? (await buildMergedBuildingGeometryNative(els, lat, lng, FAR_OUTER_M)) ?? buildMergedBuildingGeometry(els, lat, lng, FAR_OUTER_M) : null;
 }
 
-/** 가까운 건물 + 랜드마크(farTiles) + 승격 건물. 불빛 타일이 비었으면(디스크 캐시 경로) `cached` 승격 메시를 쓰고, 그 타일의 랜드마크는 빼서 두 번 그리지 않습니다.
+/** 가까운 건물 + 랜드마크(farTiles) + 승격 건물. 불빛 타일이 비었으면(디스크 캐시 경로) `cached` 승격 메시를 씁니다(랜드마크와 겹치지 않게 만들어 둔 것).
  *  먼 건물 가운데 가까운 건물과 겹치는 것은 어디서 왔든 여기서 뺍니다(`farOverlap.ts`). */
 export async function mergeBuildingsAsync(
   near: BuildingMeshData | null, farTiles: Map<string, FarTileData>, lat: number, lng: number, extraFarLightTiles?: Map<string, FarTileData>, cached?: FarPromoted | null,
 ): Promise<BuildingMeshData | null> {
   const fresh = !!extraFarLightTiles?.size;
   const promoted = fresh ? await promotedFarMeshAsync(farTiles, extraFarLightTiles!, lat, lng, near) : (cached ?? null);
-  const skip = new Set(fresh ? [] : promoted?.keys), cover = nearCoverOf(near);
-  const far = await farMesh(picksToElements([...farTiles].filter(([k]) => !skip.has(k)).map(([, t]) => t), FAR_MAX_BUILDINGS_SHOWN), cover, lat, lng);
+  const cover = nearCoverOf(near), far = await farMesh(picksToElements(farTiles.values(), FAR_MAX_BUILDINGS_SHOWN), cover, lat, lng);
   return concatBuildingMeshData(concatBuildingMeshData(near, far), fresh ? promoted?.mesh ?? null : dropCoveredMesh(promoted?.mesh ?? null, cover));
 }
 

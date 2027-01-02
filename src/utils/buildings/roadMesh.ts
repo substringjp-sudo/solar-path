@@ -80,11 +80,8 @@ export async function buildRoadMeshAsync(
   stale: () => boolean,
   sliceMs = 6,
 ): Promise<RoadMesh | null> {
-  const w = new RoadMeshWriter();
-  if (aprons && aprons.footprints.length > 0) await inSlices(buildBuildingApronMesh(aprons, w), stale, sliceMs);
-  if (stale()) return null;
   const mesh = await buildRoadMeshNative({
-    lat: s.lat, lon: s.lon, yellow: isYellowCentre(s.lat, s.lon), leftDrive: isLeftDrive(s.lat, s.lon), edges: s.ground, decks: nearDecks(s), far: s.far, heights, aprons: w.mesh(),
+    lat: s.lat, lon: s.lon, yellow: isYellowCentre(s.lat, s.lon), leftDrive: isLeftDrive(s.lat, s.lon), edges: s.ground, decks: nearDecks(s), far: s.far, heights, aprons,
   });
   if (stale()) return null;
   return mesh !== undefined ? mesh : (await inSlices(build(s, heights, aprons, new RoadMeshWriter()), stale, sliceMs)) ?? null;

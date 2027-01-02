@@ -26,7 +26,7 @@ import { BAKED_FROM_M } from './bakedTileCodec';
 import { MOBILE_MAX_BUILDINGS } from './farStage';
 import { prepareFarVerts } from './farVerts';
 import { dropBuriedElements } from './buriedBuildings';
-import { hasCustomBldMeshAt } from '../geo/geoTileRouter';
+import { geoDataStamp, hasCustomBldMeshAt, refreshGeoTiles } from '../geo/geoTileRouter';
 import { applyLowRiseHeightInference, isUntaggedLowHeight } from './buildingHeightInfer';
 import { nativeBuildBuildings, nativeBuildingHeightTexAsync, nativeBuildingHeightTexSync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
@@ -1532,19 +1532,20 @@ export function createBuildingThreeGeometry(data: Pick<BuildingMeshData, 'positi
 import { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData } from './buildingMeshCodec';
 export { packBuildingMeshData, packBuildingMeshDataAsync, unpackBuildingMeshData };
 
-async function readBuildingMeshDiskCache(key: string): Promise<BuildingMeshData | null> {
-  const compressed = await readAuxBinaryCache(`bldmesh_v18_${key}`);
+/** stamp = 이 자리 서버 자료의 표(`geoDataStamp`). 자료가 바뀌면 다시 만듦 */
+async function readBuildingMeshDiskCache(stamp: string, key: string): Promise<BuildingMeshData | null> {
+  const compressed = await readAuxBinaryCache(`${stamp}bldmesh_v18_${key}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
     return unpackBuildingMeshData(raw);
   } catch { return null; }
 }
-async function writeBuildingMeshDiskCache(key: string, data: BuildingMeshData): Promise<void> {
+async function writeBuildingMeshDiskCache(stamp: string, key: string, data: BuildingMeshData): Promise<void> {
   try {
     const raw = await packBuildingMeshDataAsync(data);
     const gz = (await nativeGzipAsync(raw, true)) ?? (raw.byteLength ? gzipSync(raw) : null);   // 비었으면 워커가 가져간 뒤 실패한 것
-    if (gz) writeAuxBinaryCache(`bldmesh_v18_${key}`, gz);
+    if (gz) writeAuxBinaryCache(`${stamp}bldmesh_v18_${key}`, gz);
   } catch { /* ignore */ }
 }
 
@@ -1935,6 +1936,7 @@ export async function fetchNearbyBuildings(
     onBridgesReady?: (b: { bridges: BridgeDeck[]; tunnelPortals?: TunnelPortal[] }) => void;
   } = {},
 ): Promise<BuildingMeshData | null> {
+  if (opts.forceRefresh) refreshGeoTiles();
   const bridgePromise = loadBridgeSet(lat, lon, mvtBridgeLoader).then(async (b) => {
     if (!opts.signal?.aborted) await prebuildDeckMesh(b.decks, b.portals);
     return b;
@@ -2074,9 +2076,10 @@ async function fetchBuildingMesh(
     }
   }
 
+  const stamp = await geoDataStamp(lat, lon);
   if (!forceRefresh) {
     const pDisk = perfBegin('건물:디스크캐시조회', { key });
-    const diskHit = await readBuildingMeshDiskCache(key);
+    const diskHit = await readBuildingMeshDiskCache(stamp, key);
     perfEnd(pDisk, { hit: Boolean(diskHit), blds: diskHit?.buildingCount ?? 0 });
     if (diskHit) {
       if (opts.fineM) diskHit.fineM = opts.fineM;   // 정밀 건물이 빠진 것은 저장하지 않으므로
@@ -2154,7 +2157,7 @@ async function fetchBuildingMesh(
       buildingCache.set(key, data);
       if (data && data.vertexCount > 0 && (!opts.fineM || data.fineM)) {   // 정밀 건물을 못 받은 것은 저장하지 않음
         // 싸기 · 압축은 별도 스레드지만 자료를 넘기는 복사가 있어, 로딩이 몰린 때를 피해 뒤로 미룸
-        setTimeout(() => { void writeBuildingMeshDiskCache(key, data); }, 4500);
+        setTimeout(() => { void writeBuildingMeshDiskCache(stamp, key, data); }, 4500);
       }
     } else {
       if (data && data.vertexCount > 0) data.partial = true;

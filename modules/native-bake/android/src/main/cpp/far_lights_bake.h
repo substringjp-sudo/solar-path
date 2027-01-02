@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 #include "deck_ribbon_bake.h"
+#include "far_synth_bake.h"
 #include "parallel.h"
 
 namespace bake {
@@ -129,12 +130,44 @@ static inline std::vector<uint32_t> stageFar(std::vector<double>& rec, std::vect
 }
 
 /**
+ * 입체로 세우는 건물(표시 PROMOTED)과 같은 건물을 낱채에서 뺍니다 — JS 와 1:1: farSame.ts dropSameBuildings(뜻은 그쪽).
+ */
+static inline void dropSameFar(const std::vector<double>& rec, std::vector<uint32_t>& singles, double lat0, double lon0) {
+  constexpr int REC = 14;
+  constexpr double SAME_M = 4;
+  struct Body { double e, s, area, h; };
+  const double mLat = 111320.0, mLon = 111320.0 * std::cos((lat0 * FL_PI) / 180);
+  std::unordered_map<double, std::vector<Body>> at;
+  const auto key = [](double ix, double iy) { return (iy + 2097152) * 4194304 + ix + 2097152; };
+  for (uint32_t i : singles) {
+    const double* b = &rec[(size_t)i * REC];
+    if (!((int)b[12] & 2)) continue;
+    const double e = (b[1] - lon0) * mLon, s = -(b[0] - lat0) * mLat;
+    at[key(std::floor(e / SAME_M), std::floor(s / SAME_M))].push_back({ e, s, b[10], b[2] });
+  }
+  if (at.empty()) return;
+  const auto same = [&](uint32_t i) {
+    const double* b = &rec[(size_t)i * REC];
+    if ((int)b[12] & 2) return false;
+    const double e = (b[1] - lon0) * mLon, s = -(b[0] - lat0) * mLat, ix = std::floor(e / SAME_M), iy = std::floor(s / SAME_M);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+      const auto it = at.find(key(ix + dx, iy + dy));
+      if (it == at.end()) continue;
+      for (const Body& k : it->second)
+        if ((e - k.e) * (e - k.e) + (s - k.s) * (s - k.s) <= SAME_M * SAME_M && b[10] >= k.area * 0.7 && b[10] <= k.area * 1.4 && std::abs(b[2] - k.h) <= k.h * 0.1 + 2) return true;
+    }
+    return false;
+  };
+  singles.erase(std::remove_if(singles.begin(), singles.end(), same), singles.end());
+}
+
+/**
  * 먼 건물 불빛 · 윤곽 · 도로 가로등 → FRL3(farBuildingsLoad.ts unpackFarLightBundle 이 읽음).
  * JS 와 1:1: farBuildingsLoad.ts buildFarBuildingLights · buildFarRoadLamps. 한쪽을 고치면 다른 쪽도 고치고 `far-lights` 비교(npm run verify)를 돌립니다.
- * 입력(farLightsNative.ts packFarLights, 전부 f64 · 가로등만 f32):
+ * 입력(farLightsNative.ts packFarLights · farPickPack.ts packPicks, 전부 f64 · 가로등만 f32):
  *   머리 18칸 [판, lat0, lon0, 가로등 안 · 밖 거리, 가로등 한도, 건물 수, 가로등 실수 수, 뭉치 링 수, 링마다 한도(최대 4)…, 13: 낱채 · 묶음 · 높은 건물 한도 · 가까운 입체 건물 수 · 그 가장 먼 거리]
  *   건물마다 14칸 [lat, lon, 높이, 바닥 높이, 보이는 각, 반폭, 장축 반경, 축 동, 축 남, 점유율, 면적, 지붕 높이, 표시, 뭉치 열쇠] — 없는 값은 NaN
- *   가로등 [lat, lon]…
+ *   가로등 [lat, lon]…(실수 수는 짝수), 그 뒤에 더 있으면 타일이 없는 먼 도시를 채울 재료(far_synth_bake.h)
  */
 static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len) {
   constexpr int HEAD = 18, REC = 14;
@@ -144,12 +177,21 @@ static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len)
   double h[HEAD];
   std::memcpy(h, in, sizeof h);
   const double nB = h[6], nL = h[7];
-  if (h[0] != 3 || !(nB >= 0 && nB <= 4e6) || !(nL >= 0 && nL <= 4e7) || !(h[8] >= 0 && h[8] <= 4)) return {};
-  const size_t n = (size_t)nB, lampFloatsIn = (size_t)nL, rings = (size_t)h[8];
-  if (len != HEAD * 8 + n * REC * 8 + lampFloatsIn * 4) return {};
+  if (h[0] != 4 || !(nB >= 0 && nB <= 4e6) || !(nL >= 0 && nL <= 4e7) || !(h[8] >= 0 && h[8] <= 4)) return {};
+  size_t n = (size_t)nB;
+  const size_t lampFloatsIn = (size_t)nL, rings = (size_t)h[8];
+  const size_t tail = HEAD * 8 + n * REC * 8 + lampFloatsIn * 4;
+  if (len < tail || (lampFloatsIn & 1)) return {};
   std::vector<double> rec(n * REC);
   if (n) std::memcpy(rec.data(), in + HEAD * 8, n * REC * 8);
   const uint8_t* lampIn = in + HEAD * 8 + n * REC * 8;
+  if (len > tail) {
+    synth::In city;
+    for (size_t i = 0; i < n; i++) if (!(std::abs(rec[i * REC + 12]) < 1e6)) return {};
+    if (!synth::read(in + tail, len - tail, h[1], h[2], n, city)) return {};
+    synth::fill(city, rec);
+    n = rec.size() / REC;
+  }
   const double lat0 = h[1], lon0 = h[2], mLat = 111320.0, mLon = 111320.0 * std::cos((lat0 * FL_PI) / 180);
   const auto clampD = [](double v, double lo, double hi) { return std::max(lo, std::min(hi, v)); };
   const auto orElse = [](double v, double d) { return std::isnan(v) ? d : v; };
@@ -169,6 +211,7 @@ static inline std::vector<uint8_t> buildFarLights(const uint8_t* in, size_t len)
     } else order.push_back(i);
   }
   const auto byDesc = [&](int f) { return [&rec, f](uint32_t a, uint32_t b) { return rec[(size_t)a * REC + f] > rec[(size_t)b * REC + f]; }; };
+  dropSameFar(rec, order, lat0, lon0);
   const std::vector<uint32_t> merged = stageFar(rec, order, clusters, lat0, lon0, h[13], h[14], h[15], h[16], h[17]);
   std::stable_sort(order.begin(), order.end(), byDesc(4));
   for (size_t r = 0; r < rings; r++) {

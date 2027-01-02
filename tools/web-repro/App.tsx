@@ -9,7 +9,7 @@
  * 빌드: tools/web-repro/build.sh
  */
 import React from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { SkyScene3D } from '../../src/components/SkyScene3D/SkyScene3D';
 import { SkySceneWebGPU } from '../../src/components/SkyScene3D/SkySceneWebGPU';
 import { DevTuningPanel } from '../../src/components/SkyScreen/DevTuningPanel';
@@ -22,7 +22,6 @@ import { ScoreGraph } from '../../src/components/SkyScreen/ScoreGraph';
 import { scoreWindow, sampleScores } from '../../src/utils/learn/scoreSeries';
 import { sunPosition } from '../../src/utils/astronomy/solarPosition';
 import { SandboxPanel } from '../../src/components/SkyScreen/SandboxPanel';
-import { SceneBar } from '../../src/components/SkyScreen/SceneBar';
 import { SceneSheet, type SaveResult } from '../../src/components/SkyScreen/SceneSheet';
 import { addScene, makeScene, nextSceneId, removeScene, renameScene, type SavedScene } from '../../src/utils/scene/savedScenes';
 import { DialPair, MoveStick } from '../../src/components/SkyScreen/SandboxDials';
@@ -150,7 +149,7 @@ function WordsRepro({ W }: { W: number }) {
 }
 
 /**
- * scenes:1 — 장면 저장 줄(`SceneBar`)과 저장한 장면 시트(`SceneSheet`)만(2026-11-20, 계획 12.3). 저장소 대신 이 컴포넌트의 상태에 목록을 둡니다.
+ * scenes:1 — 저장한 장면 시트(`SceneSheet`)와 그것을 여는 단추만(2026-11-20, 계획 12.3). 저장소 대신 이 컴포넌트의 상태에 목록을 둡니다.
  *   n 처음 장면 수(기본 3: 시안의 잠실한강공원 남단 · 탄천 둔치 · 남산 전망대, 0 이면 비어 있음, 50 이면 가득), open:1 이면 시트가 열린 채로, lang, tz(기본 9),
  *   t 지금 시각(ISO, 기본 2026-11-24T09:30:00Z = 현지 18:30), noDraft:1 이면 지금 장면을 못 읽는 상태.
  *   결과는 window.__scenes = {list, opened: [id …], saves: [이름 …], results: […]} 에 남깁니다. 시트가 읽는 "지금 장면"은 31 m · 128.4° · 20× · 롯데월드타워 꼭대기 입니다.
@@ -189,7 +188,7 @@ function ScenesRepro({ W, H }: { W: number; H: number }) {
   };
   return (
     <View style={{ width: W, height: H, backgroundColor: '#3a4a6a', padding: 12, gap: 10 }}>
-      <SceneBar boxed language={lang} scenes={list} onSave={() => setOpen(true)} onOpen={(sc) => { log.current.opened.push(sc.id); }} onAll={() => setOpen(true)} />
+      <Text accessibilityRole="button" accessibilityLabel="시트 열기" onPress={() => setOpen(true)}>{`저장한 장면 ${list.length}`}</Text>
       <SceneSheet
         visible={open}
         language={lang}

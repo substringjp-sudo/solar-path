@@ -15,10 +15,12 @@ export type FarStageLimit = { singles: number; cells: number; tall: number; near
 export const MOBILE_MAX_BUILDINGS = 22_000;
 /** 단계마다 그릴 최대 수. near 0 = 수 제한 없음(웹) */
 export const FAR_STAGE: FarStageLimit = { singles: 30000, cells: 15000, tall: 15000, near: isBrowserRuntime() ? 0 : MOBILE_MAX_BUILDINGS, nearM: PIPELINE_THRESHOLDS.lod.detailEndM };
-/** 낱채로 남길 높은 건물의 낮은 끝(m). `tall` 을 넘으면 올라감 */
-const TALL_M = 30;
+/** 둘레보다 솟는 건물의 낮은 끝(m): 낱채로 남기고(`tall` 을 넘으면 올라감), 초고층 타일에서는 입체로 세움 */
+export const FAR_TALL_M = 30;
 /** 경계 앞뒤로 이 비율만큼 두 단계를 칸마다 섞음 */
 const BLEND = 0.15;
+/** 모양이 복잡한 · 부피가 큰 낮은 건물을 입체로 세우는 거리(m) */
+export const FAR_PROMOTE_M = isBrowserRuntime() ? 9000 : 6000;
 /** 칸의 겉보기 크기(라디안) 시작값과 칸의 가장 작은 · 큰 변(m) */
 const CELL_RAD = 0.0114, CELL_MIN_M = 40, CELL_MAX_M = 320;
 
@@ -29,7 +31,7 @@ export function stageFarPicks(singles: Pick[], clusters: Pick[], lat0: number, l
   if (singles.length <= limit.singles) return same;
   const RAD = Math.PI / 180, mLat = 111320, mLon = 111320 * Math.cos((lat0 * Math.PI) / 180);
   const east = (p: Pick) => (p.item.lon - lon0) * mLon, south = (p: Pick) => -(p.item.lat - lat0) * mLat;
-  let tallM = TALL_M;
+  let tallM = FAR_TALL_M;
   for (;; tallM *= 1.25) {
     let n = 0;
     for (const p of singles) if (p.item.heightM >= tallM) n++;

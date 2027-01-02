@@ -5,13 +5,11 @@
  *   ① 지금(파란 실선) · ② 앞으로 24시간(주황 점선) → ③ 앞으로 16일(보라 점선) → ④ 원리(청록/초록) → 근거 데이터 · 낮과 밤
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RING } from '../../theme/glassTokens';
 import { InteractionManager, Platform, View, Text, ScrollView } from 'react-native';
 import { useCelestialStore } from '../../store/useCelestialStore';
-import { L3, type Language } from '../../utils/ui/i18n';
+import { L3 } from '../../utils/ui/i18n';
 import { radius, space, tint, type, TOUCH } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
-import { PressScale } from '../ui';
 import { localHHMM, verdictWord } from '../SunsetSimulation/PredictionCard';
 import { useForecastDays } from '../../hooks/useForecastDays';
 import { getPrimarySky } from '../SkyScene3D/primarySky';

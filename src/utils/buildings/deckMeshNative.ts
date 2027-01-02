@@ -5,11 +5,12 @@
  */
 import { nativeBuildDeckMesh } from '../../../modules/native-bake';
 import { deckSurroundings, rememberDeckMesh, type BridgeDeck, type DeckSurroundings, type TunnelPortal } from './bridgeDecks';
+import { DECK_CHUNK, evenCells } from '../terrain/viewCells';
 import { DECK_INTS, type DeckVerts } from './meshVerts';
 
 const MAGIC = 0x324d4b44;   // 'DKM2'
 const BRIDGE = ['', 'arch', 'truss', 'cable-stayed', 'suspension'];
-const LINE = ['', 'platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier'];
+const LINE = ['', 'platform', 'noise_barrier', 'noise_tunnel', 'retaining_wall', 'guard_rail', 'jersey_barrier', 'bridge_member', 'bridge_tower', 'bridge_span'];
 const POINT = ['', 'gantry', 'toll_booth'];
 const kindOf = (names: readonly string[], v: string | undefined) => Math.max(0, names.indexOf(v ?? ''));
 
@@ -39,11 +40,11 @@ export function packDeckInput(decks: readonly BridgeDeck[], portals: readonly Tu
 export function unpackDeckMesh(raw: Uint8Array): DeckVerts | null | undefined {
   if (raw.byteLength < 16) return undefined;
   const bytes = raw.byteOffset % 4 ? raw.slice() : raw;
-  const [magic, n] = new Uint32Array(bytes.buffer, bytes.byteOffset, 2);
-  if (magic !== MAGIC || bytes.byteLength !== 16 + n * 36) return undefined;
+  const [magic, n, nc] = new Uint32Array(bytes.buffer, bytes.byteOffset, 3);
+  if (magic !== MAGIC || nc !== Math.ceil(n / DECK_CHUNK) || bytes.byteLength !== 16 + n * 36 + nc * 16) return undefined;
   if (n === 0) return null;
   const at = bytes.byteOffset + 16;
-  return { ints: new Int16Array(bytes.buffer, at, n * DECK_INTS), bytes: new Int8Array(bytes.buffer, at + n * DECK_INTS * 2, n * 4), vertexCount: n };
+  return { ints: new Int16Array(bytes.buffer, at, n * DECK_INTS), bytes: new Int8Array(bytes.buffer, at + n * DECK_INTS * 2, n * 4), vertexCount: n, cells: evenCells(0, n, new Float32Array(bytes.buffer, at + n * 36, nc * 4)) };
 }
 
 /**

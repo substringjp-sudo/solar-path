@@ -8,20 +8,14 @@
  */
 import { triangulatePolygonXZ } from './buildingTiles';
 import type { UrbanMaskResult } from './mvtTiles';
-import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
+import { ROAD_CODE, ROAD_DRAPE_BASE, ROAD_NEAR_M, type RoadMeshWriter, type BuildingApronInput } from './roadSurfaceMesh';
+export type { BuildingApronInput };
 
 interface PtXZ {
   x: number;
   z: number;
 }
 
-export interface BuildingApronInput {
-  footprints: readonly Float32Array[];
-  water?: Uint8Array;
-  waterSize?: number;
-  waterHalfM?: number;
-  waterHi?: { data: Uint8Array; size: number; halfM: number };
-}
 
 /** 건물 마당에 쓰는 도로 메시 코드: 상판(TOP) + 콘크리트/연석(WALK) + 교차로 비트(JUNCTION → 차선·보도블록 제외, 마당 취급). */
 export const ROAD_APRON_CODE = ROAD_CODE.TOP + ROAD_CODE.WALK + ROAD_CODE.JUNCTION;

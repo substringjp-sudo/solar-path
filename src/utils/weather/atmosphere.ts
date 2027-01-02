@@ -17,13 +17,11 @@
  * TS 구현과 GLSL 구현이 **같은 상수**를 공유하도록, 상수를 TS에서 정의하고
  * GLSL 문자열에 주입합니다. 두 구현이 갈라지는 것을 구조적으로 막습니다.
  */
-import { type RGB } from './sunsetPhysics';
 import { EARTH_RADIUS_KM_GLSL } from '../earth';
 import { getTuning } from './skyTuning';
-import { CLOUD_G, GROUND_DARKEN, GROUND_FADE_DEG, LAMBDA_RGB, MIE_G, MIE_GAIN, MS_OZONE_TWILIGHT_FRACTION, NIGHT_SKY, OZONE_TAU, OZONE_TWILIGHT_MAX, RAYLEIGH_GAIN, SCATTER_HEIGHT_HORIZON, SKY_EXPOSURE, TAU_R_550, TAU_R_EXP, TRANSMITTANCE_MIN_SUN_ALT, TWILIGHT_END_DEG, TWILIGHT_WARM_MIX } from './atmosphereParams';
-import { skyRadiance } from './atmosphereSky';
+import { CLOUD_G, GROUND_DARKEN, GROUND_FADE_DEG, LAMBDA_RGB, MIE_G, MIE_GAIN, MS_OZONE_TWILIGHT_FRACTION, NIGHT_SKY, OZONE_TAU, OZONE_TWILIGHT_MAX, RAYLEIGH_GAIN, SCATTER_HEIGHT_HORIZON, TAU_R_550, TAU_R_EXP, TRANSMITTANCE_MIN_SUN_ALT, TWILIGHT_END_DEG, TWILIGHT_WARM_MIX } from './atmosphereParams';
 import { SCALE_HEIGHT_KM } from './atmosphereParams';
-import { AERIAL_STRENGTH, CLOUD_DIM_DESAT, CLOUD_DIM_FLOOR, TWILIGHT_TINT_HORIZON, TWILIGHT_TINT_ZENITH } from './atmosphereLight';
+import { AERIAL_STRENGTH, TWILIGHT_TINT_HORIZON, TWILIGHT_TINT_ZENITH } from './atmosphereLight';
 export * from './atmosphereParams';
 export * from './atmosphereSky';
 export * from './atmosphereLight';

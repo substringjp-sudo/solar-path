@@ -9,25 +9,15 @@
  * 타일은 받자마자 디코드해 후보만 남기고 바이트는 버립니다(공용 타일 캐시에도 넣지 않습니다). 한 번 읽은 타일은 호출 사이에
  * `existing` 맵으로 이어 받아 다시 받지 않습니다. 네트워크는 `loadTile` 로 바꿔 끼울 수 있어 시험이 가짜 타일로 돕니다.
  */
+import { dropSameBuildings } from './farSame';
 import { stageFarPicks, type FarStageLimit } from './farStage';
-import {
-  decodeMvtTile,
-  extractOuterRings,
-  fetchMvtTileRaw,
-  LAMP_ROAD_CLASSES,
-  LAMP_SPACING_M,
-  MAX_RENDER_HEIGHT_M,
-  ringSignedArea,
-  tileListForRadius,
-  tilePointToLonLat,
-  type MvtLayer,
-  type TileCoord,
-} from './mvtTiles';
+import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, LAMP_ROAD_CLASSES, LAMP_SPACING_M, MAX_RENDER_HEIGHT_M, ringSignedArea, tilePointToLonLat, type MvtLayer, type TileCoord } from './mvtTiles';
 import { decodeFar1Tile } from './far1TileCodec';
 import { loadFarLod } from './farLodLoad';
-import { fetchCustomFarCityTile, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
+import { farRoofKind, picksOf } from './farPickPack';
+import { fetchCustomFarCityTile, geoDataStamp, geoTileTag, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
 import type { HeightSampler } from '../terrain/demPick';
-import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
+import { buildHorizonProfileOffThread, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 import { concatPickIndex } from './buildingPick';
@@ -36,28 +26,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
-import {
-  FAR_CLUSTER_RINGS,
-  FAR_INNER_M,
-  FAR_MAX_BUILDINGS,
-  FAR_MAX_TILES,
-  FAR_OUTER_M,
-  isVolumeLandmark,
-  lonLatToEastSouth,
-  planFarTiles,
-  selectVisibleFar,
-  visibleAngleDeg,
-  type FarCandidate,
-  type FarPick,
-  type FarTilePlan,
-} from './farBuildings';
-import {
-  CITY_REF_LOCAL,
-  lightAt,
-  sampleCityLightPatch,
-  type CityLightField,
-  type NightLights,
-} from './cityLightMap';
+import { FAR_CLUSTER_RINGS, FAR_INNER_M, FAR_MAX_BUILDINGS, FAR_MAX_TILES, FAR_OUTER_M, isVolumeLandmark, lonLatToEastSouth, planFarTiles, selectVisibleFar, type FarCandidate, type FarPick, type FarTilePlan } from './farBuildings';
 
 /** 한 번 부를 때 받는 바이트 한도(압축 전 타일 크기 합) — 갯수/바이트 제한 해제. */
 export const FAR_MAX_BYTES = Number.POSITIVE_INFINITY;
@@ -70,6 +39,8 @@ const FAR_TILE_LAYERS = new Set(['building', 'transportation']);
 export interface FarTileData {
   key: string;
   picks: Array<FarPick<FarBuildingCandidate>>;
+  /** C++ 가 고른 건물 표(farPickPack.ts). 있으면 `picks` 는 비어 있음 — 수는 `pickCount`, 하나씩은 `unpackPick` */
+  packed?: Float64Array;
   /** 큰 도로 중심선을 따라 한 개씩 일렬로 찍은 가로등 위경도 [lat, lon, ...] 쌍 */
   roadLamps?: Float32Array;
   /** 받은 바이트(0 = 시험용 가짜 타일) */
@@ -286,15 +257,14 @@ export interface FarLoadArgs {
   maxBytes?: number;
   perTileCap?: number;
   loadTile?: LoadTileFn;
-  onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number }) => void;
+  /** tilesDone = 읽어서 쓸 수 있는 수, tilesReceived = 받기만 한 것까지(진행 막대용) */
+  onProgress?: (p: { tilesDone: number; tilesTotal: number; bytes: number; tilesReceived?: number }) => void;
   /** 진행 중 사용자 조작 시 잠시 양보하도록 일시정지 여부 반환 */
   shouldPause?: () => boolean;
   /** 동시 타일 디코드 수 (기본 CONCURRENCY) */
   concurrency?: number;
   /** 네트워크 다운로드 전용 워커 수(지정 시 네트워크와 JS 디코드를 분리) */
   fetchConcurrency?: number;
-  /** 지정 시 planFarTiles 대신 이 타일 목록만 직접 로드합니다(초고층 랜드마크 우선 로딩용). */
-  explicitTiles?: TileCoord[];
   /** true 면 메모리·디스크 MVT 캐시를 건너뛰고 네트워크에서 다시 받습니다. */
   forceRefresh?: boolean;
 }
@@ -341,7 +311,7 @@ function rememberFarTile(key: string, v: FarDecoded): void {
  */
 export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult> {
   const { lat, lon, eyeM, sample, signal } = args;
-  const profile = args.profile ?? buildHorizonProfile(sample, eyeM);
+  const profile = args.profile ?? (await buildHorizonProfileOffThread(sample, eyeM));
   const tiles = args.existing ?? new Map<string, FarTileData>();
   const loadTile: LoadTileFn = args.loadTile ?? ((tc, sig) => loadTileFromNetwork(tc, sig, Boolean(args.forceRefresh)));
   const maxBytes = args.maxBytes ?? FAR_MAX_BYTES;
@@ -383,14 +353,14 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
   };
 
   // 거리별 3단계(FAR2) 층이 있으면 먼저 — 먼 곳은 묶어 둔 칸만 받아 FAR1 의 1/5 ~ 1/8 만 받습니다.
-  if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {
+  if (!args.loadTile && args.dropRings && !signal?.aborted) {
     const lod = await hasCustomFarLodAt(lat, lon);
     const res = lod && !signal?.aborted ? await loadFarLod(args, profile, tiles, lod.version, { waitIfPaused, withTimeout: withTileTimeout }) : null;
     if (res) return res;
   }
 
   // 사전 베이킹된 원거리 야경빛/실루엣(FAR1) PMTiles가 등록된 권역이면 z=14 MVT 수십~백여 장 대신 z=12/13 FAR1을 먼저 사용합니다.
-  if (!args.loadTile && args.dropRings && !args.explicitTiles && !signal?.aborted) {
+  if (!args.loadTile && args.dropRings && !signal?.aborted) {
     const farLayer = await hasCustomFarCityAt(lat, lon);
     if (farLayer && !signal?.aborted) {
       const farZ = farLayer.maxZoom;
@@ -453,7 +423,7 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
           if (idx >= farTodo.length) return;
           const tc = farTodo[idx];
           try {
-            const diskKey = farDiskKeyOf(tc);
+            const diskKey = `${await geoTileTag('far-city', tc.z, tc.x, tc.y)}${farDiskKeyOf(tc)}`;
             let raw: Uint8Array | null = !args.forceRefresh ? await readAuxBinaryCache(diskKey) : null;
             const fromDisk = Boolean(raw && raw.byteLength > 0);
             if (!fromDisk) {
@@ -510,15 +480,13 @@ export async function loadFarBuildings(args: FarLoadArgs): Promise<FarLoadResult
     }
   }
 
-  const plan: FarTilePlan = args.explicitTiles
-    ? { tiles: args.explicitTiles, considered: args.explicitTiles.length, hidden: 0 }
-    : planFarTiles(profile, sample, lat, lon, {
-        sector: args.sector,
-        outerM: args.outerM,
-        minVisibleDeg: args.minVisibleDeg,
-        keepTile: args.keepTile,
-        maxTiles: args.maxTiles ?? FAR_MAX_TILES,
-      });
+  const plan = planFarTiles(profile, sample, lat, lon, {
+    sector: args.sector,
+    outerM: args.outerM,
+    minVisibleDeg: args.minVisibleDeg,
+    keepTile: args.keepTile,
+    maxTiles: args.maxTiles ?? FAR_MAX_TILES,
+  });
   const loadSeq = ++farLoadSeq;
   const reusable = !args.loadTile && !args.forceRefresh;
   const decodedKey = (tc: TileCoord) => `${tileKey(tc)}|${args.dropRings ? 1 : 0}${(args.promoteComplex3DMaxDistM ?? 0) > 0 ? 1 : 0}`;
@@ -714,16 +682,6 @@ export function packSilSide(sign: number, halfWidthM: number, axisE: number, axi
   return sign * (Math.max(1, Math.round(halfWidthM * 10)) + 0.98 * Math.min(0.9999, (((a % q) + q) % q) / q));
 }
 
-/** 먼 윤곽의 지붕 꼴: 0 평평 · 1 뾰족 · 2 둥긂 · 3 비탈 */
-export function farRoofKind(shape: string | undefined): number {
-  switch ((shape ?? '').toLowerCase().trim()) {
-    case 'pyramidal': case 'cone': case 'onion': case 'spire': return 1;
-    case 'dome': case 'round': return 2;
-    case 'gabled': case 'hipped': case 'mansard': case 'gambrel': case 'skillion': case 'saltbox': return 3;
-    default: return 0;
-  }
-}
-
 /** 한 번에 그리는 먼 도로 가로등 한도 */
 export const FAR_LAMPS_MAX = 120000;
 
@@ -747,7 +705,7 @@ export function buildFarBuildingLights(
   const singles: Array<FarPick<FarBuildingCandidate>> = [];
   const clusterDedup = new Map<string, FarPick<FarBuildingCandidate>>();
   for (const t of tiles) {
-    for (const p of t.picks) {
+    for (const p of picksOf(t)) {
       if (p.item.isCluster) {
         const key = p.item.clusterKey ?? `${p.item.clusterRing ?? 0}:${p.item.lat.toFixed(5)}:${p.item.lon.toFixed(5)}`;
         const prev = clusterDedup.get(key);
@@ -761,7 +719,7 @@ export function buildFarBuildingLights(
   }
   const synth = opts.syntheticBlocks;
   if (singles.length === 0 && clusterDedup.size === 0 && (!synth || synth.length === 0)) return null;
-  const staged = stageFarPicks(singles, Array.from(clusterDedup.values()), lat0, lon0, opts.stage);
+  const staged = stageFarPicks(dropSameBuildings(singles, lat0, lon0), Array.from(clusterDedup.values()), lat0, lon0, opts.stage);
   staged.singles.sort((a, b) => b.visibleDeg - a.visibleDeg);
 
   // 전역 클러스터 링별 상한(FAR_CLUSTER_RINGS.cap)을 면적 내림차순으로 강제합니다.
@@ -1086,7 +1044,7 @@ export function unpackFarLightBundle(
 }
 
 export function farLightDiskCacheKey(lat: number, lon: number, high: boolean): string {
-  return `farlights_v21_${lat.toFixed(3)}_${lon.toFixed(3)}${high ? '_h' : ''}`;
+  return `farlights_v22_${lat.toFixed(3)}_${lon.toFixed(3)}${high ? '_h' : ''}`;
 }
 
 export async function readFarLightDiskCache(
@@ -1094,7 +1052,7 @@ export async function readFarLightDiskCache(
   lon: number,
   high: boolean,
 ): Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null } | null> {
-  const compressed = await readAuxBinaryCache(farLightDiskCacheKey(lat, lon, high));
+  const compressed = await readAuxBinaryCache(`${await geoDataStamp(lat, lon)}${farLightDiskCacheKey(lat, lon, high)}`);
   if (!compressed || compressed.byteLength === 0) return null;
   try {
     const raw = (await nativeGunzipAsync(compressed)) ?? gunzipSync(compressed);
@@ -1116,7 +1074,7 @@ export async function writeFarLightDiskCache(
   try {
     const raw = prepackedRaw ?? packFarLightBundle(lights, lamps);
     const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw);
-    writeAuxBinaryCache(farLightDiskCacheKey(lat, lon, high), gz);
+    writeAuxBinaryCache(`${await geoDataStamp(lat, lon)}${farLightDiskCacheKey(lat, lon, high)}`, gz);
   } catch {
     // ignore cache write errors
   }

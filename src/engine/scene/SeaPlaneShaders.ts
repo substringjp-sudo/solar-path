@@ -2,7 +2,7 @@
  * SeaPlaneShaders.ts — 해수면 구면 투영 · 수심/포말 · 프레넬/윤슬 GLSL 셰이더 모음.
  * SeaPlane.ts 에서 GPU 셰이더 문자열을 분리해 관리합니다.
  */
-import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
+import { demGlsl } from '../../utils/terrain/demTiles';
 import { GROUND_PROJECT_GLSL } from './groundProjection';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';

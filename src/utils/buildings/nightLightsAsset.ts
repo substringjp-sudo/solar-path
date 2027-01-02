@@ -16,11 +16,12 @@ import {
   type NightLights,
 } from './cityLightMap';
 import { setMvtDiskCacheAdapter } from '../cache/binaryCache';
-import { fromBase64, toBase64 } from '../base64';
+import { fromBase64 } from '../base64';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';
 import { readWebBinaryCache, writeWebBinaryCache } from '../cache/webBinaryCache';
+import { MAP_CACHE_MAX, folderLru } from '../cache/nativeDiskLru';
 import { perfStart, perfEnd } from '../perf/perfTrace';
 
 export { fromBase64 };
@@ -191,16 +192,13 @@ if (DISK_CACHE_ROOT) {
 
 const MVT_CACHE_DIR = DISK_CACHE_ROOT ? `${DISK_CACHE_ROOT}mvt_tiles/` : null;
 const LEGACY_MVT_CACHE_DIR = LEGACY_DOC_ROOT ? `${LEGACY_DOC_ROOT}mvt_tiles/` : null;
-const MAX_MVT_DISK_FILES = 600;
-const PRUNE_MVT_EVERY_SAVES = 30;
+const mvtLru = MVT_CACHE_DIR ? folderLru(MVT_CACHE_DIR, MAP_CACHE_MAX) : null;
 let mvtDirPromise: Promise<unknown> | null = null;
-let mvtSavesSincePrune = 0;
-let mvtPruneRunning = false;
 
 export function resetMvtCacheDirFlag(): void {
   mvtDirPromise = null;
   noiseDirPromise = null;
-  mvtSavesSincePrune = 0;
+  mvtLru?.reset();
 }
 
 const ensureMvtDir = () => {
@@ -210,33 +208,6 @@ const ensureMvtDir = () => {
 };
 const sanitizeCacheKey = (key: string) => key.replace(/[^a-zA-Z0-9._-]/g, '_');
 
-async function pruneMvtDiskCacheIfNeeded(): Promise<void> {
-  if (!MVT_CACHE_DIR || mvtPruneRunning) return;
-  mvtPruneRunning = true;
-  try {
-    const names = await FileSystem.readDirectoryAsync(MVT_CACHE_DIR);
-    if (names.length <= MAX_MVT_DISK_FILES) return;
-    const entries: Array<{ uri: string; mtime: number }> = [];
-    for (let i = 0; i < names.length; i++) {
-      const uri = `${MVT_CACHE_DIR}${names[i]}`;
-      try {
-        const info = await FileSystem.getInfoAsync(uri);
-        if (info.exists && !info.isDirectory) {
-          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
-        }
-      } catch { /* ignore */ }
-    }
-    if (entries.length <= MAX_MVT_DISK_FILES) return;
-    entries.sort((a, b) => a.mtime - b.mtime);
-    const keepCount = Math.floor(MAX_MVT_DISK_FILES * 0.85);
-    const removeCount = entries.length - keepCount;
-    for (let i = 0; i < removeCount; i++) {
-      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
-    }
-  } catch { /* ignore */ }
-  finally { mvtPruneRunning = false; }
-}
-
 if (MVT_CACHE_DIR) {
   setMvtDiskCacheAdapter({
     read: async (key: string) => {
@@ -244,7 +215,7 @@ if (MVT_CACHE_DIR) {
       try {
         const binPath = `${MVT_CACHE_DIR}${safe}.bin`;
         const hit = await readBinaryFileAsync(binPath);
-        if (hit && hit.byteLength > 0) return hit;
+        if (hit && hit.byteLength > 0) { mvtLru?.touch(`${safe}.bin`); return hit; }
         if (LEGACY_MVT_CACHE_DIR) {
           const legacyBin = await readBinaryFileAsync(`${LEGACY_MVT_CACHE_DIR}${safe}.bin`);
           if (legacyBin && legacyBin.byteLength > 0) return legacyBin;
@@ -264,10 +235,7 @@ if (MVT_CACHE_DIR) {
     write: (key: string, bytes: Uint8Array) => {
       const safe = sanitizeCacheKey(key);
       enqueueChunkedBinaryWrite(`${MVT_CACHE_DIR}${safe}.bin`, bytes, ensureMvtDir);
-      if (++mvtSavesSincePrune >= PRUNE_MVT_EVERY_SAVES) {
-        mvtSavesSincePrune = 0;
-        void pruneMvtDiskCacheIfNeeded();
-      }
+      mvtLru?.wrote(`${safe}.bin`, bytes.byteLength);
     },
   });
 } else if (PLATFORM_OS === 'web') {

@@ -1,5 +1,5 @@
 /**
- * far2TileCodec.ts — 거리별 3단계 먼 건물 타일(`FAR2`) 읽기. 바이트 규격은 `tools/geo/build-far-lod-pmtiles.py` 머리말과 1:1.
+ * far2TileCodec.ts — 거리별 3단계 먼 건물 타일(`FAR2`) 읽기. 바이트 규격은 `tools/geo/build-far-lod-pmtiles.py` 머리말과 1:1, C++ 짝은 `far_select_bake.h`.
  *
  * 건물마다 객체를 만들지 않고 성분별 배열로 풉니다 — 뽑히는 것은 일부라, 뽑힌 뒤에만 객체로 만듭니다.
  */

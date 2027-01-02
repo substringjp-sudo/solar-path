@@ -1,8 +1,7 @@
 /** atmosphere.ts 분할 조각 — 같은 모양으로 atmosphere.ts 가 다시 내보냅니다. */
-import { directBeamRGB, airMass, clamp01, type RGB } from './sunsetPhysics';
+import { airMass, clamp01, type RGB } from './sunsetPhysics';
 import { getTuning } from './skyTuning';
-import { CLOUD_G, SCALE_HEIGHT_KM } from './atmosphereParams';
-import { skyRadiance } from './atmosphereSky';
+import { CLOUD_G } from './atmosphereParams';
 
 
 /**

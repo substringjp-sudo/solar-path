@@ -8,7 +8,6 @@
  *  [2] demGlsl / makeDemUniforms / loadDemPatch: zoom ≤ 10 광역 패치 seaTexture 생성·해제, zoom > 10 생략,
  *      readRenderTargetPixels 미지원 렌더러 폴백
  *  [3] TerrainField & SeaPlane 셰이더 구문·전처리기·유니폼·setPatch 왕복 배선
- *  [4] waterMask createWaterMask2DTexture: 내륙 5km 0m 단독 표본 방어 및 바다/waterFrac 정상 판정
  */
 const fs = require('fs');
 const os = require('os');
@@ -105,8 +104,7 @@ function findDuplicateUniforms(s) {
     import * as demTiles from ${JSON.stringify(path.join(ROOT, 'src/utils/terrain/demTiles.ts'))};
     import * as terrainField from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/TerrainField.ts'))};
     import * as seaPlane from ${JSON.stringify(path.join(ROOT, 'src/engine/scene/SeaPlane.ts'))};
-    import * as waterMask from ${JSON.stringify(path.join(ROOT, 'src/utils/terrain/waterMask.ts'))};
-    (globalThis as any).__OCEAN_MOD = { THREE, ...demTiles, ...terrainField, ...seaPlane, ...waterMask };
+    (globalThis as any).__OCEAN_MOD = { THREE, ...demTiles, ...terrainField, ...seaPlane };
   `);
   execFileSync(
     'npx',
@@ -353,52 +351,6 @@ function findDuplicateUniforms(s) {
     sp.dispose();
     seaTex.dispose();
     fineTex.dispose();
-  }
-
-  console.log('\n[4] waterMask 예비 원반 내륙 0m 방어 검증');
-  {
-    const AZ = 31;
-    // y=63, x=96 → 동쪽(u≈+0.51, v≈0, r≈0.51 > beachR)
-    const sampleEastIdx = (63 * 128 + 96) * 4;
-
-    const inlandElevs = new Array(AZ * 3);
-    for (let i = 0; i < AZ; i++) {
-      inlandElevs[i * 3 + 0] = 0.0;  // 5km 내륙 평야 0m
-      inlandElevs[i * 3 + 1] = 18.0; // 15km 육지
-      inlandElevs[i * 3 + 2] = 45.0; // 40km 육지
-    }
-    const dryWf = new Array(AZ).fill(0.0);
-    const wmInland = M.createWaterMask2DTexture({
-      latitude: 37.5, longitude: 127.0, observerElevation: 0,
-      elevations: inlandElevs, waterFrac: dryWf,
-    });
-    ok(wmInland.texture.image.data[sampleEastIdx] === 0,
-      `내륙 e5=0m 단독(e15=+18m, e40=+45m, wf=0) → 수면=0 (실측 ${wmInland.texture.image.data[sampleEastIdx]})`);
-    wmInland.dispose();
-
-    const seaElevs = [...inlandElevs];
-    for (let i = 0; i < AZ; i++) {
-      seaElevs[i * 3 + 1] = -12.0; // 15km 진짜 바다
-      seaElevs[i * 3 + 2] = -35.0; // 40km 진짜 바다
-    }
-    const wmSea = M.createWaterMask2DTexture({
-      latitude: 37.25, longitude: 126.5, observerElevation: 2,
-      elevations: seaElevs, waterFrac: dryWf,
-    });
-    ok(wmSea.texture.image.data[sampleEastIdx] === 255,
-      `외해 연결(e5=0m, e15=-12m, e40=-35m) → 수면=255 (실측 ${wmSea.texture.image.data[sampleEastIdx]})`);
-    wmSea.dispose();
-
-    const eastWf = new Array(AZ).fill(0.0);
-    eastWf[7] = 0.8;
-    eastWf[8] = 0.8;
-    const wmWfOnly = M.createWaterMask2DTexture({
-      latitude: 37.25, longitude: 126.5, observerElevation: 2,
-      waterFrac: eastWf,
-    });
-    ok(wmWfOnly.texture.image.data[sampleEastIdx] === 255,
-      `waterFrac 전용(elevations 생략) 모드 → 동쪽 수면=255 (실측 ${wmWfOnly.texture.image.data[sampleEastIdx]})`);
-    wmWfOnly.dispose();
   }
 
   console.log(`\npass ${pass} / fail ${fail}`);

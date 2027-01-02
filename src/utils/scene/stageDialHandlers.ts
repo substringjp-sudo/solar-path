@@ -44,13 +44,6 @@ export interface StageDragState {
   spaceTriggered: boolean;
 }
 
-export function isStageParam(p: string): boolean {
-  return (
-    p === 'satAlt' || p === 'satZoom' || p === 'satTilt' || p === 'satYaw' || p === 'satExag' ||
-    p === 'spaceDist' || p === 'spaceZoom' || p === 'spaceLon' || p === 'spaceLat'
-  );
-}
-
 export function initialStageDragVal(param: string, tel: StageViewTelemetry): number {
   switch (param) {
     case 'satAlt': return valueToT(tel.satAltKm, SAT_ALT_RANGE);

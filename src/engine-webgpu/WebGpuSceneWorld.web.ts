@@ -16,7 +16,7 @@ import { farVertsOf } from '../utils/buildings/farVerts';
 import { BAKED_BYTES, BAKED_INTS, BAKED_TILE_SLOTS, BAKED_XZ, BAKED_Y } from '../utils/buildings/bakedTileCodec';
 import { buildDeckHeightRgba, DECK_HEIGHT_TEX_SIZE } from '../utils/buildings/bridgeDecks';
 import { maskNearBuildingPaveChannel } from '../utils/buildings/buildingAprons';
-import { buildWaterPontoonMesh } from '../utils/buildings/waterPontoons';
+import { buildWaterPontoonFloats, type PontoonFloats } from '../utils/buildings/waterPontoonsNative';
 import type { FarBuildingLightData } from '../utils/buildings/farBuildingsLoad';
 import type { UrbanMaskResult } from '../utils/buildings/mvtTiles';
 import { NATURE_LEVELS, NATURE_SIZE } from '../utils/terrain/landcoverTiles';
@@ -317,6 +317,8 @@ export class WebGpuSceneWorld {
   // 3D 건물 · 원거리 건물 실루엣 · 원거리 도로 버퍼
   private rawBuildingMesh: BuildingMeshData | null = null;
   private rawUrbanMask: UrbanMaskResult | null = null;
+  /** 물 위 건물의 받침. 건물과 물 지도가 그대로면 다시 만들지 않음 */
+  private pontoon: { pick: unknown; mask: unknown; mesh: PontoonFloats | null } | null = null;
   private buildingBuffers: BuildingGpuBuffers | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
@@ -877,6 +879,20 @@ export class WebGpuSceneWorld {
     this.baked = want.map((p) => old.find((b) => b.of === p) ?? { of: p, ints: upload(p.ints, 'ForeScape.BakedBldVB'), bytes: upload(p.bytes, 'ForeScape.BakedBldNormVB') });
   }
 
+  /** 다 만든 받침. 아직이면 별도 스레드에 맡기고, 생기면 버퍼를 다시 만듦 */
+  private pontoonFor(all: BuildingMeshData): PontoonFloats | null {
+    const pick = all.pick, mask = this.rawUrbanMask;
+    if (!pick || !mask) return null;
+    if (this.pontoon?.pick === pick && this.pontoon.mask === mask) return this.pontoon.mesh;
+    const job = this.pontoon = { pick, mask, mesh: null as PontoonFloats | null };
+    void buildWaterPontoonFloats(pick, mask).then((m) => {
+      if (this.disposed || this.pontoon !== job || !m) return;
+      job.mesh = m;
+      if (this.rawBuildingMesh?.pick === pick) this.rebuildBuildingVertexBuffers(this.rawBuildingMesh);
+    });
+    return null;
+  }
+
   private rebuildBuildingVertexBuffers(all: BuildingMeshData): void {
     this.destroyBuildingBuffers();
     // 정수 정점으로 올렸으면 여기서는 폰툰만
@@ -884,9 +900,7 @@ export class WebGpuSceneWorld {
     const baseStyles = mesh.styles && mesh.styles.length === mesh.vertexCount
       ? mesh.styles
       : new Float32Array(mesh.vertexCount);
-    const pontoon = mesh.pick && this.rawUrbanMask
-      ? buildWaterPontoonMesh(mesh.pick, this.rawUrbanMask, 0, 0)
-      : null;
+    const pontoon = this.pontoonFor(all);
     const joinF32 = (a: Float32Array, b: Float32Array | undefined): Float32Array => {
       if (!b || b.length === 0) return a;
       const out = new Float32Array(a.length + b.length);

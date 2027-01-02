@@ -3,6 +3,7 @@
  */
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { SAT_CACHE_MAX, folderLru } from '../cache/nativeDiskLru';
 import { esriWorldImageryUrl } from './satelliteBridgeTiles';
 import { fetchCustomSatTileBytes } from '../geo/geoTileRouter';
 import {
@@ -28,13 +29,11 @@ const LEGACY_SAT_CACHE_DIR = Platform.OS !== 'web'
   ? `${FileSystem.documentDirectory}sat_tiles/`
   : null;
 
-const MAX_SAT_DISK_TILES = 1200;
-const PRUNE_EVERY_SAVES = 40;
 const MAX_WEB_SAT_BLOBS = 256;
 
 let dirEnsured = false;
-let savesSincePrune = 0;
-let pruneRunning = false;
+const lru = SAT_CACHE_DIR ? folderLru(SAT_CACHE_DIR, SAT_CACHE_MAX) : null;
+const nameOf = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
 const inFlightDownload = new Map<string, Promise<string>>();
 const webSatBlobCache = new Map<string, string>();
 const prewarmMeshInFlight = new Set<string>();
@@ -69,7 +68,7 @@ function detectSatImageType(bytes: Uint8Array): { mime: string; ext: string } {
 
 export function resetSatCacheDirFlag(): void {
   dirEnsured = false;
-  savesSincePrune = 0;
+  lru?.reset();
 }
 
 async function ensureSatCacheDir(): Promise<void> {
@@ -79,33 +78,6 @@ async function ensureSatCacheDir(): Promise<void> {
     if (!info.exists) await FileSystem.makeDirectoryAsync(SAT_CACHE_DIR, { intermediates: true });
     dirEnsured = true;
   } catch { /* ignore */ }
-}
-
-async function pruneSatDiskCacheIfNeeded(): Promise<void> {
-  if (!SAT_CACHE_DIR || pruneRunning) return;
-  pruneRunning = true;
-  try {
-    const names = await FileSystem.readDirectoryAsync(SAT_CACHE_DIR);
-    if (names.length <= MAX_SAT_DISK_TILES) return;
-    const entries: Array<{ uri: string; mtime: number }> = [];
-    for (let i = 0; i < names.length; i++) {
-      const uri = `${SAT_CACHE_DIR}${names[i]}`;
-      try {
-        const info = await FileSystem.getInfoAsync(uri);
-        if (info.exists && !info.isDirectory) {
-          entries.push({ uri, mtime: (info as { modificationTime?: number }).modificationTime ?? 0 });
-        }
-      } catch { /* ignore */ }
-    }
-    if (entries.length <= MAX_SAT_DISK_TILES) return;
-    entries.sort((a, b) => a.mtime - b.mtime);
-    const keepCount = Math.floor(MAX_SAT_DISK_TILES * 0.85);
-    const removeCount = entries.length - keepCount;
-    for (let i = 0; i < removeCount; i++) {
-      await FileSystem.deleteAsync(entries[i].uri, { idempotent: true }).catch(() => {});
-    }
-  } catch { /* ignore */ }
-  finally { pruneRunning = false; }
 }
 
 const SAT_DOWNLOAD_TIMEOUT_MS = 10_000;
@@ -176,9 +148,9 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
     try {
       await ensureSatCacheDir();
       const infoJpg = await FileSystem.getInfoAsync(localJpgUri);
-      if (infoJpg.exists && infoJpg.size && infoJpg.size > 512) return localJpgUri;
+      if (infoJpg.exists && infoJpg.size && infoJpg.size > 512) { lru?.touch(nameOf(localJpgUri)); return localJpgUri; }
       const infoPng = await FileSystem.getInfoAsync(localPngUri);
-      if (infoPng.exists && infoPng.size && infoPng.size > 512) return localPngUri;
+      if (infoPng.exists && infoPng.size && infoPng.size > 512) { lru?.touch(nameOf(localPngUri)); return localPngUri; }
       if (LEGACY_SAT_CACHE_DIR) {
         const legacyUri = `${LEGACY_SAT_CACHE_DIR}${key}.jpg`;
         const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
@@ -197,10 +169,7 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
           });
           await FileSystem.deleteAsync(targetUri, { idempotent: true }).catch(() => {});
           await FileSystem.moveAsync({ from: customTmp, to: targetUri });
-          if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
-            savesSincePrune = 0;
-            void pruneSatDiskCacheIfNeeded();
-          }
+          lru?.wrote(nameOf(targetUri), customBytes.byteLength);
           return targetUri;
         }
       } catch { /* fallback to Esri */ }
@@ -212,10 +181,7 @@ export async function getSatTileUri(z: number, tx: number, ty: number): Promise<
         if (saved.exists && saved.size && saved.size > 512) {
           await FileSystem.deleteAsync(localJpgUri, { idempotent: true }).catch(() => {});
           await FileSystem.moveAsync({ from: tmpUri, to: localJpgUri });
-          if (++savesSincePrune >= PRUNE_EVERY_SAVES) {
-            savesSincePrune = 0;
-            void pruneSatDiskCacheIfNeeded();
-          }
+          lru?.wrote(nameOf(localJpgUri), saved.size);
           return localJpgUri;
         }
       }

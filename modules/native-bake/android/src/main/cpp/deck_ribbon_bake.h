@@ -47,7 +47,7 @@ static inline int64_t fl(double v) { return (int64_t)std::floor(v); }
 static inline double sgn(double v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
 
 enum { BS_NONE = 0, BS_ARCH, BS_TRUSS, BS_CABLE, BS_SUSPENSION };
-enum { LK_OTHER = 0, LK_PLATFORM, LK_NOISE_BARRIER, LK_NOISE_TUNNEL, LK_RETAINING, LK_GUARD, LK_JERSEY };
+enum { LK_OTHER = 0, LK_PLATFORM, LK_NOISE_BARRIER, LK_NOISE_TUNNEL, LK_RETAINING, LK_GUARD, LK_JERSEY, LK_MEMBER, LK_TOWER, LK_SPAN };
 enum { PK_OTHER = 0, PK_GANTRY, PK_TOLL };
 
 struct Deck {

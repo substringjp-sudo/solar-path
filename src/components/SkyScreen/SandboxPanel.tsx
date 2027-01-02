@@ -26,7 +26,6 @@ import type { LatLon } from '../../utils/navigation/joystickDriver';
 import { loadBar, type LoadBar, type LoadProgress } from '../../utils/perf/loadProgress';
 import { distanceM } from '../../utils/terrain/geoMove';
 import { useJoystickDriver, type DriverHost } from '../../hooks/useJoystickDriver';
-import { RING } from '../../theme/glassTokens';
 
 /** 먼 건물 받기 상태(계획 6). loading 중엔 진행, done 이면 결과, off 는 건물 레이어가 꺼져 있거나 지형이 아직 없음. */
 export interface FarStatus {

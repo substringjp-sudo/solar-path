@@ -342,4 +342,3 @@ export function glStage5(k: GK5) {
 
   return { animate };
 }
-export type GK6 = GK5 & ReturnType<typeof glStage5>;

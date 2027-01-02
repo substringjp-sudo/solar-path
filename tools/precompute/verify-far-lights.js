@@ -8,7 +8,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'farl-')), f = (n) => path.join(dir, n);
 const stub = path.join(ROOT, 'tools/audit/rn-stub.cjs'), U = `${ROOT}/src/utils/buildings`;
-fs.writeFileSync(f('e.ts'), `export { nativeBuildFarLights } from '${ROOT}/modules/native-bake';\nexport { stageFarPicks } from '${U}/farStage';\nexport { packFarLights, buildFarLightsAndLampsAsync } from '${U}/farLightsNative';\nexport { buildFarBuildingLights, buildFarRoadLamps, unpackFarLightBundle } from '${U}/farBuildingsLoad';\nexport { buildSyntheticFarCityBlocks, buildSyntheticFarCityBlocksAsync } from '${U}/farCitySynth';`);
+fs.writeFileSync(f('e.ts'), `export { makeDemSampler } from '${ROOT}/src/utils/terrain/demSampler';\nexport { nativeBuildFarLights } from '${ROOT}/modules/native-bake';\nexport { stageFarPicks } from '${U}/farStage';\nexport { packFarLights, packSynth, buildFarLightsAndLampsAsync } from '${U}/farLightsNative';\nexport { buildFarBuildingLights, buildFarRoadLamps, unpackFarLightBundle } from '${U}/farBuildingsLoad';\nexport { buildSyntheticFarCityBlocks, buildSyntheticFarCityBlocksAsync } from '${U}/farCitySynth';`);
 execFileSync('npx', ['esbuild', f('e.ts'), '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:@=${ROOT}/src`, ...['expo', 'react-native', 'expo-modules-core', 'expo-asset', 'expo-constants'].map((m) => `--alias:${m}=${stub}`), '--loader:.cjs=js', `--outfile=${f('m.cjs')}`, '--log-level=error'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_PATH: path.join(ROOT, 'node_modules') } });
 const M = require(f('m.cjs'));
 
@@ -62,6 +62,13 @@ async function both(list, synth, name, stage) {
   await both(singles, [], '낱채만');
   await both(mixed, [], '낱채 + 뭉치(타일을 넘는 같은 칸)');
   await both(tiles(4, 9000, true), [], '뭉치가 링 한도를 넘음');
+  {
+    // 입체로 세우는 건물이 다른 타일에 낱채로 또 적힌 경우
+    const up = mixed.flatMap((t) => t.picks.filter((p) => p.item.ring.length)), again = up.map((p) => ({ ...p, item: { ...p.item, ring: [], lat: p.item.lat + (rnd() - 0.5) * 2e-5, heightM: p.item.heightM + rnd() * 0.5 } }));
+    const twice = [...mixed, { key: 'far2:12/0/0', bytes: 0, picks: again }], a = M.buildFarBuildingLights(mixed, lat0, lon0), b = M.buildFarBuildingLights(twice, lat0, lon0);
+    check(up.length > 100 && a.count === b.count && a.silCount === b.silCount, `입체로 세운 ${up.length}채가 다른 타일에 또 있어도 윤곽 · 불빛 수가 그대로(${b.silCount})`);
+    await both(twice, [], '같은 건물 빼기');
+  }
   await both(mixed, [], '낱채 한도를 넘어 칸으로 묶임', { singles: 2000, cells: 900, tall: 300, near: 0, nearM: 0 });
   await both(mixed, [], '가까운 입체 건물이 끝나는 곳부터 셈', { singles: 2000, cells: 900, tall: 300, near: 1500, nearM: 4000 });
   {
@@ -88,6 +95,29 @@ async function both(list, synth, name, stage) {
   await both(mixed, s1, '채운 시가지까지');
   const r = await M.buildFarLightsAndLampsAsync(mixed, lat0, lon0, { synthetic: opt });
   check(!!r.raw && diff(r.lights.positions, M.buildFarBuildingLights(mixed, lat0, lon0, { syntheticBlocks: s1 }).positions).n <= 4, '앱이 부르는 함수도 같은 결과(C++ 길)');
+  {
+    // 채우기까지 C++ 에서: 분포를 배울 만큼 촘촘한 타일 · 산 · 바다 · 도시 구조
+    const dem = (tiles, span) => { const n = 256 * tiles, rgba = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const e = ((i + 0.5) / 256 - tiles / 2) * span, s = ((j + 0.5) / 256 - tiles / 2) * span, h = 32768 + Math.max(-1, 40 + 50 * Math.sin(e / 4000) * Math.cos(s / 3600) + (e > 15000 ? 260 * Math.sin(s / 2500) : 0)), o = (j * n + i) * 4; rgba[o] = h >> 8; rgba[o + 1] = h & 255; rgba[o + 2] = (h * 256) & 255; rgba[o + 3] = e < -24000 ? 0 : 255; } return { blockTiles: tiles, rawRgba: rgba, tileSpanM: span, observerU: tiles / 2, observerV: tiles / 2 }; };
+    const fine = M.makeDemSampler({}, dem(2, 4000)), far = M.makeDemSampler({}, dem(2, 34000)), sample = Object.assign((e, s) => fine(e, s) ?? far(e, s) ?? null, { __demNative: { fine: fine.__demNative.fine, far: far.__demNative.fine } });
+    const nP = 240, glow = Float32Array.from({ length: nP * nP }, (_, i) => Math.max(0, 1.25 * Math.exp(-(((i % nP) - 125) ** 2 + (Math.floor(i / nP) - 118) ** 2) / 1800))), nS = 500, share = Uint8Array.from({ length: nS * nS }, (_, i) => 60 + 120 * Math.abs(Math.sin(i / 7) * Math.cos(i / 3100)));
+    const at = (lat, lon) => { const n = 4096; return [Math.floor(((lon + 180) / 360) * n), Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n)]; };
+    const [x0, y0] = at(lat0, lon0), per = new Map();
+    const base = tiles(1, 60000, true)[0].picks.filter((p) => p.distM < 15000 && p.item.lat > lat0 - 0.06);
+    for (const p of base) { const [x, y] = at(p.item.lat, p.item.lon), k = `far2:12/${x}/${y}`; if (!per.has(k)) per.set(k, { key: k, bytes: 0, picks: [] }); per.get(k).picks.push(p); }
+    const learn = [...per.values()], extra = { key: `14/${x0 * 4}/${y0 * 4}`, bytes: 0, picks: mixed[0].picks }, list = [...learn, extra];
+    for (const [name, o] of [['촘촘한 도시 구조', { detail: { n: nS, halfKm: 32, share, road: share } }], ['구조 없이, 한도를 넘음', { max: 900 }]]) {
+      const opts = { sample, eyeM: 130, ground0: 40, maxBlocks: o.max, cityField: { patch: glow, n: nP, halfKm: 60, detail: o.detail } };
+      const t0 = performance.now(), synth = M.buildSyntheticFarCityBlocks(learn, lat0, lon0, opts), t1 = performance.now(), js = M.buildFarBuildingLights(list, lat0, lon0, { syntheticBlocks: synth });
+      const pack = M.packSynth(list, learn, opts), t2 = performance.now(), raw = pack && await M.nativeBuildFarLights(() => M.packFarLights(list, lat0, lon0, [], undefined, pack)), ms = performance.now() - t2, c = raw && M.unpackFarLightBundle(raw);
+      const gaps = KEYS.map((k) => diff(js[k], c?.lights?.[k])), n = gaps.reduce((s, d) => s + d.n, 0), most = Math.max(...gaps.map((d) => d.max)), tall = synth.filter((b) => b.item.heightM >= 30).length;
+      check(synth.length > 500 && (o.max || tall > 20) && n <= 4 + js.silCount * 1e-3 && most < 2e-3, `채우기까지 C++ — ${name}: ${synth.length}채(높은 것 ${tall}), 윤곽 ${js.silCount}, 다른 값 ${n}개(최대 ${most}), JS 채우기 ${(t1 - t0).toFixed(0)} ms, C++ 전부 ${ms.toFixed(0)} ms`);
+      const app = await M.buildFarLightsAndLampsAsync(list, lat0, lon0, { synthetic: opts, syntheticSourceTiles: learn });
+      check(!!raw && !!app.raw && Buffer.from(app.raw).equals(Buffer.from(raw)), `${name}: 앱이 부르는 함수가 C++ 길을 탐`);
+      if (!o.max) for (let i = 0; i < 24; i++) { const x = M.packFarLights(list, lat0, lon0, [], undefined, pack), from = x.length - pack.length; if (i % 2) for (let k = 0; k < 6; k++) x[from + ((i * 977 + k * k * 131) % (k < 3 ? 192 : pack.length))] ^= 1 << (i + k) % 8; await M.nativeBuildFarLights(() => (i % 2 ? x : x.slice(0, from + ((i * 7919 * 31) % pack.length)))); }
+      if (!o.max) check(Buffer.from(await M.nativeBuildFarLights(() => M.packFarLights(list, lat0, lon0, [], undefined, pack))).equals(Buffer.from(raw)), '채울 재료가 깨지거나 잘려도 멈추지 않고, 그 뒤 결과가 같음');
+    }
+    check(M.packSynth(list, learn, { ...opt }) === null && M.packSynth(learn, list, { sample, eyeM: 130, cityField: { patch: glow, n: nP, halfKm: 60 } }) === null, '땅 자료가 함수뿐이거나 목록에 없는 타일에서 배우면 JS 로');
+  }
   const none = await M.buildFarLightsAndLampsAsync([], lat0, lon0);
   check(none.lights === null && none.lamps === null, '타일이 없으면 null');
 

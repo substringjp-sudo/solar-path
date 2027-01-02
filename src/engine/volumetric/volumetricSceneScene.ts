@@ -746,4 +746,3 @@ export function runVolStage3(c: VolC3) {
 
   return { applyScene, setScene, setSceneAsync, hasCachedScene, prewarmScenesAsync, setPreset, setView, setDate, scheduleAsyncRefine, updateContinuousScene, tsunBuildInputOf };
 }
-export type VolC4 = VolC3 & ReturnType<typeof runVolStage3>;

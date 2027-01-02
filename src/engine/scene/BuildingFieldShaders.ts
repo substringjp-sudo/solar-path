@@ -3,8 +3,8 @@
  * BuildingField.ts 에서 GPU 셰이더 문자열을 분리해 관리합니다.
  */
 /** BuildingFieldShaders 분할 조각 — 셰이더 문자열 그대로. */
-import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
-import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
+import { demGlsl } from '../../utils/terrain/demTiles';
+import { ATMOSPHERE_GLSL } from '../../utils/weather/atmosphere';
 import { GROUND_PROJECT_GLSL, RADIUS_FAR, RADIUS_NEAR, RADIUS_REF_FAR_M, RADIUS_REF_NEAR_M } from './groundProjection';
 import { TERRAIN_DIST_GLSL } from './SceneComposerShaders';
 import { LIGHT_HAZE_FRAG_GLSL, LIGHT_HAZE_VERT_GLSL } from './lightHazeGlsl';
@@ -120,6 +120,17 @@ float bf_groundElev(vec2 g) {
   if (inFar && uDemFarDespike > 0.5) hFar = demFar_despikeApply(uvFar, hFar);
   if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
+}
+/** 구조물이 놓이는 높이. 땅 다듬기가 땅(알파 160)으로 적은 칸은 잰 그대로, 바다 칸 · 모르는 칸은 바닥이 아니라 수면 위 lowM 아래로 내려가지 않음(WebGPU sampleSeatElevM 과 같은 규칙) */
+float bf_seatElev(vec2 g, float lowM) {
+  float h = bf_groundElev(g);
+  if (h >= lowM) return h;
+  if (uDemValid > 0.5 && dem_inside(g) > 0.5) {
+    float n = uDemBlock * 256.0;
+    float a = texture2D(uDemTex, (floor(dem_uv(g) * n) + 0.5) / n).a;
+    if (a > 0.5 && a < 0.7) return h;
+  }
+  return lowM;
 }
 ${DECK_ELEV_GLSL}
 float bf_ringRadius(float distM) {
@@ -356,86 +367,6 @@ bool bf_hasDetailBuildingAt(vec2 bldXZ) {
     max(bf_detailBldHeightAt(bUv + vec2(0.0, s)), bf_detailBldHeightAt(bUv - vec2(0.0, s)))
   );
   return h > 1.0;
-}
-`;
-
-/**
- * 원거리(900 m ~ 30 km) 건물들의 층별 야간 불빛 점 스프라이트(낮에는 정점 셰이더에서 즉시 폐기).
- */
-export const FAR_BLD_LIGHT_VERT = BUILDING_VERT.slice(0, BUILDING_VERT.indexOf('void main() {')) + LIGHT_HAZE_VERT_GLSL + BF_DETAIL_OCC_VERT_GLSL + /* glsl */ `
-attribute vec2 aLightSeed;
-uniform float uLampPx, uWinRate, uWinGlow, uBeta, uFogExtKm, uGroundGrain, uGroundGrainCell, uFarCityInnerM;
-varying float vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
-void main() {
-  vec2 g = vec2(position.x, position.z) - uBldEyeOffset;
-  float d = max(length(g), 0.1);
-  if (uWinGlow <= 0.001 || uWinRate <= 0.0 || aLightSeed.x >= uWinRate || d < uFarCityInnerM || d > ${F_BLD_MAX} || bf_hasDetailBuildingAt(vec2(position.x, position.z))) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-    vSlantM = 0.0;
-    vOrigPx = 1.0; vDrawPx = 0.0; vHazeSpread = 1.0; vPxAreaScale = 1.0;
-    return;
-  }
-  float r = bf_ringRadius(d) - 0.38;
-  float h = bf_groundElev(g) + position.y;
-  float eyeElevM = bf_groundAtEye() + uEyeHeightM;
-  vec3 p = gp_project(g, h, eyeElevM, r);
-  vDistM = d; vTone = aLightSeed.y;
-  float dzM = h - eyeElevM - gp_drop(d);
-  vSlantM = sqrt(d * d + dzM * dzM);
-  gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(p, 1.0));
-  float zoomScale = clamp(projectionMatrix[1][1] / 1.73205, 0.28, 3.0);
-  float zoomMaxBoost = clamp(sqrt(max(1.0, zoomScale)), 1.0, 1.85);
-  float szRaw = uLampPx * (4000.0 / max(d, uFarCityInnerM)) * zoomScale;
-  float minPx = 1.25 * uLampPx;
-  float maxPx = 5.8 * uLampPx * zoomMaxBoost;
-  float basePx = clamp(szRaw, minPx, maxPx);
-  float origPx = min(basePx * lh_hazeSpread(d * 0.001, 1.25, uBeta, uFogExtKm, 2.6), 13.5 * uLampPx * zoomMaxBoost);
-  float padPx = uGroundGrain > 0.5 ? min(uGroundGrainCell * 0.5, origPx * 0.35 + uGroundGrainCell * 0.25) : 0.0;
-  gl_PointSize = origPx + padPx;
-  vOrigPx = origPx; vDrawPx = gl_PointSize;
-  vHazeSpread = origPx / max(basePx, 0.001);
-  // 줌 배율(0.5x~3x) 및 원거리에서 최소 픽셀 하한에 걸린 스프라이트의 가산 에너지 밀도 보존
-  vPxAreaScale = pow(max(1e-4, min(1.0, szRaw / max(basePx, 0.001))), 1.05);
-  vDistGain = lh_distFalloff(d);
-}
-`;
-export const FAR_BLD_LIGHT_FRAG = /* glsl */ `
-precision highp float;
-${ATMOSPHERE_GLSL}
-${LIGHT_TINT_GLSL}
-${GRAIN_JITTER_GLSL}
-${LIGHT_HAZE_FRAG_GLSL}
-${TERRAIN_DIST_OCCLUDE_GLSL}
-varying float vDistM, vSlantM, vTone, vDistGain, vOrigPx, vDrawPx, vHazeSpread, vPxAreaScale;
-uniform float uWinGlow, uBeta, uFogExtKm, uAngstrom, uElevScale, uFarCityInnerM;
-uniform vec2 uFarCityFadeIn;
-void main() {
-  if (uWinGlow <= 0.001 || vDistM < uFarCityInnerM) discard;
-  if (bf_isBehindTerrain(vSlantM, true)) discard;
-  vec2 q = (gl_PointCoord - 0.5) * (2.0 * vDrawPx / max(vOrigPx, 1.0));
-  if (uGroundGrain > 0.5) {
-    float distR = mix(0.14, 0.30, exp(-max(vDistM * 0.001 - 1.5, 0.0) / 8.0));
-    float szR = distR * (0.40 + 0.60 * smoothstep(2.0, 7.0, vOrigPx));
-    vec2 dPx = bf_grainDeltaPx(szR, 3.0);
-    q += vec2(dPx.x, -dPx.y) * (2.0 / max(vOrigPx, 1.0));
-  }
-  float r2 = dot(q, q);
-  if (r2 > 1.0) discard;
-  LightHazeAtten hz = lh_eval(vDistM * 0.001, 1.25, uBeta, uFogExtKm, uAngstrom, uElevScale);
-  if (hz.alive <= 0.001) discard;
-  float r2Core = r2 * vHazeSpread * vHazeSpread;
-  float edgeBlur = smoothstep(10000.0, 14500.0, vDistM);
-  float coreExp = mix(mix(10.5, 4.2, hz.hazeAmt), mix(7.8, 3.6, hz.hazeAmt), edgeBlur);
-  float core = exp(-r2Core * coreExp) * mix(1.0, 0.48, hz.hazeAmt);
-  float halo = exp(-r2Core * mix(3.6, 1.35, hz.hazeAmt)) * (0.50 + 0.38 * hz.hazeAmt);
-  float scHalo = lh_scatterProfile(r2, vHazeSpread) * 0.34;
-  vec3 Tsum = (core + halo) * hz.Tdirect + scHalo * hz.Tscatter;
-  if (dot(Tsum, vec3(1.0)) <= 0.001) discard;
-  float fade = smoothstep(uFarCityFadeIn.x, uFarCityFadeIn.y, vDistM) * (1.0 - smoothstep(${F_BLD_OUT0}, ${F_BLD_OUT1}, vDistM));
-  float midBoost = mix(1.45, 1.15, smoothstep(1200.0, 6500.0, vDistM));
-  float gLum = uGroundGrain > 0.5 ? clamp(1.0 + bf_grainCellNoise(3.7) * 0.06, 0.94, 1.06) : 1.0;
-  gl_FragColor = vec4(lh_lightTint(vTone) * Tsum * lh_toneLuminance(vTone) * uWinGlow * midBoost * fade * vDistGain * vPxAreaScale * gLum, 1.0);
 }
 `;
 

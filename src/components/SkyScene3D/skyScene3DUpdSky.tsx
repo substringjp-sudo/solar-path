@@ -202,4 +202,3 @@ export function updStage3(k: UK3) {
 
   return { tAfterStarsPaths, weatherChanged, altDelta, sceneDeltaMin, wallDeltaSec, sceneThresholdMin, tAfterClouds };
 }
-export type UK4 = UK3 & ReturnType<typeof updStage3>;

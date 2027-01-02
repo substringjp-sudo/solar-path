@@ -37,14 +37,6 @@ export const GROUND_GRAIN_GLSL = [
   '}',
 ].join('\n');
 
-export function patchShadowPassNan(_clouds: NativeCloudState): void {
-  // 자체 2패스 엔진(customCloudPass)은 ShadowPass를 사용하지 않음.
-}
-
-export function patchCloudsNanAndAccum(_clouds: NativeCloudState, _skipShadow = false): void {
-  // 자체 2패스 엔진(customCloudPass)이 네이티브 NaN 방어 및 TAA 누적을 처리함.
-}
-
 export function patchCloudsDepthAndLod(clouds: NativeCloudState, genusTileKm: number): void {
   const mat = clouds.cloudsPass.currentMaterial as unknown as { uniforms?: Record<string, { value: unknown }> };
   if (mat.uniforms?.weatherTexelM) {

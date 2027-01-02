@@ -26,7 +26,6 @@ let on = readInitial();
 export const riversOn = (): boolean => on;
 /** 지형 타일 캐시 이름 앞가지(꺼져 있으면 빈 글자라 예전 캐시 그대로). */
 export let RIVER_CACHE_TAG = on ? 'riv2_' : '';
-export const getRiverCacheTag = (): string => (on ? 'riv2_' : '');
 
 /** 개발자 옵션 토글에서 실행 중 값을 바꿉니다(지형 타일·셰이더 반영은 지역 다시 불러오기 또는 새로고침 필요). */
 export function setRiversOverride(next: boolean): void {

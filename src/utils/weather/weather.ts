@@ -3,15 +3,13 @@
  * Considers Earth's curvature and multi-point sampling along the sun's path.
  */
 
-import { findPresetTerrain } from '../terrain/presetTerrains';
-import { EARTH_RADIUS_KM, EARTH_RADIUS_EFFECTIVE_M, TERRAIN_CURVATURE_MODEL } from '../earth';
-import { BLEND_MODELS_PARAM, blendHourly } from './modelBlend';
+import { blendHourly } from './modelBlend';
 import { reconcileEnsembleCloudConflict } from './ensembleConflict';
 import { FLATBUFFERS_FORMAT_PARAM, parseOpenMeteoResponse } from './openMeteoFlatBuffers';
-import { CANARY_VARIABLE, ringCacheKey } from '../cache/cachePolicy';
+import { ringCacheKey } from '../cache/cachePolicy';
 import { localDateString } from '../localDate';
 import { fetchSatelliteIrradiance, attachSatelliteIrradiance, satelliteDateRange } from './satelliteIrradiance';
-import { weatherSourceFor, archiveFallbackOf, isArchiveOrigin, isHistoricalForbidden, setHistoricalForbidden, ICON_ONLY_PARAM, type WeatherSource, type WeatherOrigin } from './weatherSource';
+import { weatherSourceFor, archiveFallbackOf, isArchiveOrigin, isHistoricalForbidden, setHistoricalForbidden, ICON_ONLY_PARAM, type WeatherSource } from './weatherSource';
 import { extractProfile, layerAltitudes, lowDeck } from './cloudProfile';
 import { gridBucket } from './weatherCacheKey';
 import { getSunPosition } from '../astronomy/celestial';
@@ -20,7 +18,7 @@ import { perfStart, perfEnd } from '../perf/perfTrace';
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 export type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
-import type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoPoint, SpatialThermoAnchorHourly } from './weatherTypes';
+import type { CloudData, LayerWind, LayerWinds, RawWeatherSnapshot, HourlyCloudData, CloudPathData, LayerWindHourly, AirQualityHourly, ThermoHourly, SpatialThermoAnchorHourly } from './weatherTypes';
 import { OUTER_THERMO_ANCHORS, OUTER_THERMO_VARS } from './spatialThermoField';
 import { REGION_AIR_VARS, REGION_ANCHORS, REGION_WX_VARS, attachRegionalAir, buildRegionalAir } from './regionalAir';
 import type { RegionalAirAnchorHourly } from './weatherTypes';

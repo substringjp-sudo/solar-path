@@ -1,6 +1,5 @@
 import { StyleSheet } from 'react-native';
 import { mono, radius, tint } from '../../theme/tokens';
-import { RING } from '../../theme/glassTokens';
 import { makeStyles } from '../../theme/useTheme';
 export const useStyles = makeStyles((color) => ({
   tileGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

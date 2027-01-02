@@ -3,9 +3,8 @@
  * cloudGenus.ts(CPU/네이티브 날씨 타일 생성)에서 분리되었으며, 하위 호환성을 위해 cloudGenus.ts에서도 re-export됩니다.
  */
 import { Vector3, Vector4 } from 'three';
-import { smoothstep } from '../../utils/math';
-import { COLUMN_N, DIFFUSE_G, DIFFUSE_GLSL, DIFFUSE_K, ICE_DIFFUSE_SCALE, INV_2PI, MU0_MIN, SKY_SECANT } from './cloudDiffuse';
-import { FLOW_DEFAULTS, FLOW_D_POW, type FlowLayerParams } from './cloudFlow';
+import { COLUMN_N, DIFFUSE_G, DIFFUSE_GLSL, DIFFUSE_K, ICE_DIFFUSE_SCALE, INV_2PI, SKY_SECANT } from './cloudDiffuse';
+import { FLOW_DEFAULTS, type FlowLayerParams } from './cloudFlow';
 import { applyLightingFixClouds, LIGHTING_FIX_OFF, type LightingFixFlags } from './lightingFix';
 import { injectTsun, syncTsunUniforms, tsunUniformValues, type TsunShaderConfig, type TsunUniformValues } from './cloudTsun';
 import { perfMark } from '../../utils/perf/appPerf';
@@ -961,12 +960,4 @@ export function setGrainKnobs(mat: PatchableMaterial, knobs: GrainKnobs, erodePi
  * 가운데 걸음 위치는 `genusBakeMarch` 가 정함(원래 genusMarchSun 과 같은 기하급수 배치 · 같은 먼 이웃 · 층 간 항).
  */
 export const SUN_BAKE_N = 256;
-export const SUN_BAKE_S = 3;
-
-/**
- * 진단(2026-11-30): 폰 Adreno 840 에서 genusMarchSun 이 해 쪽 두께를 거의 0 으로 돌려줌(맥북에서 걸음 0 과 같은 하얀 구름).
- *  0 지금 판 · 1 루프 상한을 n 으로(`for (i < n)`, break 는 두께 조건만) · 2 전역 gLite 안 씀(가벼운 읽기 끔) ·
- *  3 해 쪽 걸음마다 sampleMedia(모양 · 잔무늬 잡음 전체) 대신 날씨 밀도 × 층 단면만 — 중첩 루프 안에 큰 함수를 다시 펼치지 않음(Adreno 한계 의심).
- */
-export type SunMarchVariant = 0 | 1 | 2 | 3 | 4;
 

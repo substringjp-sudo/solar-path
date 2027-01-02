@@ -21,7 +21,7 @@ import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
-import { loadWebGpuDemBundle, observerGroundM, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
+import { demHasStandIn, loadWebGpuDemBundle, observerGroundM, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import { computeEarthCamera, pickEarthLatLon } from '../../engine-webgpu/WebGpuEarthViews.web';
@@ -42,6 +42,9 @@ import {
   writeFarLightDiskCache,
   type FarTileData,
 } from '../../utils/buildings/farBuildingsLoad';
+import { loadTallLandmarks } from '../../utils/buildings/farLandmarks';
+import { readFarPromotedCache, writeFarPromotedCache } from '../../utils/buildings/farPromotedCache';
+import { FAR_PROMOTE_M } from '../../utils/buildings/farStage';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
 import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { fetchUrbanMask, mvtBridgeLoader } from '../../utils/buildings/mvtTiles';
@@ -66,14 +69,14 @@ import { BottomCompassRuler, type BottomCompassRulerHandle } from './BottomCompa
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { PickedOutlineOverlay, type PickedOutlineCam } from './PickedOutlineOverlay';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
-import { SatelliteBridge, type SatelliteBridgeHandle } from './SatelliteBridge';
-import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
+import { type SatelliteBridgeHandle } from './SatelliteBridge';
+import { type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
 import { GlassSurface } from '../glass/GlassSurface';
-import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 import {
   azElToScreenPoint,
   buildHorizonProfileAsync,
+  demNativeRef,
   fovForTelephoto,
   makeToLatLon,
   pickWebGpuTarget,
@@ -265,6 +268,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const eyeOffsetRef = useRef<{ eastM: number; southM: number }>({ eastM: 0, southM: 0 });
   const eyeMovingRef = useRef<boolean>(false);
   const lastReloadNonceRef = useRef<number>(cityReloadNonce);
+  /** 공개 자료로 대신 그린 땅을 다시 받은 횟수(자리마다 세 번까지) */
+  const demRetryRef = useRef<{ key: string; n: number }>({ key: '', n: 0 });
   const syncEyeOffset = useCallback((eyeLat: number, eyeLon: number) => {
     const orig = loadedOriginRef.current;
     if (!orig) {
@@ -952,14 +957,14 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     let nearBldMesh: BuildingMeshData | null = null;
     let promotedFar: Awaited<ReturnType<typeof promotedFarMeshAsync>> = null;
     const farLightTiles = new Map<string, FarTileData>();
-    const emptyFarTiles = new Map<string, FarTileData>();
+    let tallTiles = new Map<string, FarTileData>();   // 입체로 세우는 초고층(farLandmarks.ts)
     let applySeq = 0;
     const applyMergedBuildings = async () => {
       const seq = ++applySeq;
       if (!active || !engineRef.current) return;
-      if (!nearBldMesh && !promotedFar) return;
-      const merged = promotedFar
-        ? await mergeBuildingsAsync(nearBldMesh, emptyFarTiles, latDeg, lonDeg, undefined, promotedFar)
+      if (!nearBldMesh && !promotedFar && !tallTiles.size) return;
+      const merged = promotedFar || tallTiles.size
+        ? await mergeBuildingsAsync(nearBldMesh, tallTiles, latDeg, lonDeg, undefined, promotedFar)
         : nearBldMesh;
       if (merged) await prepareFarVerts(merged);
       if (seq !== applySeq || !active || !engineRef.current || !merged) return;
@@ -970,6 +975,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     };
     roads.update(latDeg, lonDeg);
 
+    let demRetryTimer: ReturnType<typeof setTimeout> | undefined;
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
     // 첫 로딩 화면 해제 조건: 지형(DEM) + 주변 건물 요청이 끝남(성공/실패 무관) 또는 15초 상한
     const gate = { dem: false, bld: false };
@@ -988,6 +994,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         demBundleRef.current = { near, far };
         horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
+        const spot = `${latDeg},${lonDeg}`, tries = demRetryRef.current.key === spot ? demRetryRef.current.n : 0;
+        if (demHasStandIn(near) && tries < 3) {
+          demRetryRef.current = { key: spot, n: tries + 1 };
+          demRetryTimer = setTimeout(() => { if (active) useCelestialStore.getState().requestCityReload(); }, 3000 * 2 ** (tries + 1));
+        }
         const { eastM: ex, southM: ez } = eyeOffsetRef.current;
         const ground = observerGroundM(near, ex, ez) ?? observerGroundM(far, ex, ez);
         if (ground != null) groundElevRef.current = ground;
@@ -1013,12 +1024,26 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           }
         }).catch(() => {});
 
+        const sample: HeightSampler = Object.assign(
+          (eastM: number, southM: number) => sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM),
+          { __demNative: { fine: demNativeRef(near), far: demNativeRef(far) } },   // 먼 건물 고르기를 별도 스레드(WASM)에서
+        );
+        const ground0 = groundElevRef.current;
+        const eyeM = farPlanEyeM(ground0, true);   // PC 는 처음부터 높은 눈으로 고름(눈을 올려도 다시 안 고름)
+        const tallJob = loadTallLandmarks({ lat: latDeg, lon: lonDeg, eyeM, sample, promoteM: FAR_PROMOTE_M, signal: ctl.signal }).then(({ tiles, complete }) => {
+          if (!active) return false;
+          tallTiles = tiles;
+          if (tiles.size) void applyMergedBuildings();
+          return complete;
+        }).catch(() => false);
+
         // 원거리 건물 실루엣·간선도로(900m~30km): 디스크 캐시 우선, 없으면 MVT/FAR1 타일 점진 로드
         if (!forceRefresh) {
           try {
-            const cached = await readFarLightDiskCache(latDeg, lonDeg, true);
+            const [cached, cachedPromoted] = await Promise.all([readFarLightDiskCache(latDeg, lonDeg, true), readFarPromotedCache(latDeg, lonDeg, true)]);
             if (!active || !engineRef.current) return;
             if (cached && (cached.lights || cached.lamps)) {
+              if (cachedPromoted) { promotedFar = cachedPromoted; void applyMergedBuildings(); }
               engineRef.current.setFarCity(cached.lights);
               engineRef.current.setFarLamps(cached.lamps);
               setFarBldCount(cached.lights?.silCount ?? 0);
@@ -1028,10 +1053,6 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           } catch { /* fallback to network */ }
         }
 
-        const sample: HeightSampler = (eastM, southM) =>
-          sampleWebGpuDemElevM(near, eastM, southM) ?? sampleWebGpuDemElevM(far, eastM, southM);
-        const ground0 = groundElevRef.current;
-        const eyeM = farPlanEyeM(ground0, true);   // PC 는 처음부터 높은 눈으로 고름(눈을 올려도 다시 안 고름)
         const [profile, lightMap] = await Promise.all([
           buildHorizonProfileAsync(sample, eyeM, { maxDistM: 30000 }, ctl.signal, { near, far }),
           lightMapPromise,
@@ -1049,7 +1070,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           signal: ctl.signal,
           ...FAR_CITY_LOAD,
           maxTiles: 128,
-          promoteComplex3DMaxDistM: 9000,
+          promoteComplex3DMaxDistM: FAR_PROMOTE_M,
           keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
           concurrency: 6,
           fetchConcurrency: 12,
@@ -1063,7 +1084,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
               // 가까운 12타일이 오면 한 번만 먼저 보이고, 나머지는 다 온 뒤 한 번에(WebGL 쪽과 같은 규칙)
               if (!waveShown && p.tilesDone >= 12 && p.tilesDone < p.tilesTotal) {
                 waveShown = true;
-                void buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg)
+                void buildFarLightsAndLampsAsync([...farLightTiles.values(), ...tallTiles.values()], latDeg, lonDeg)
                   .then(({ lights, lamps }) => {
                     if (!active || finalStarted || !engineRef.current) return;
                     engineRef.current.setFarCity(lights);
@@ -1085,18 +1106,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           if (!active || !engineRef.current) return;
 
           // 중·원거리(1~9 km) 승격 3D 초고층·복합 랜드마크를 백그라운드 C++ WASM으로 병합
-          let hasPromotable = false;
-          outer: for (const t of farLightTiles.values()) {
-            for (const p of t.picks) {
-              if (p.item.ring.length >= 3) { hasPromotable = true; break outer; }
-            }
-          }
-          if (hasPromotable) {
-            const nextPromoted = await promotedFarMeshAsync(emptyFarTiles, farLightTiles, latDeg, lonDeg, nearBldMesh);
-            if (active && engineRef.current && nextPromoted) {
-              promotedFar = nextPromoted;
-              await applyMergedBuildings();
-            }
+          const tallDone = await tallJob;   // 세울 초고층이 정해져야 같은 건물을 윤곽에서 뺄 수 있음
+          const nextPromoted = await promotedFarMeshAsync(tallTiles, farLightTiles, latDeg, lonDeg, nearBldMesh);
+          if (active && engineRef.current && nextPromoted) {
+            promotedFar = nextPromoted;
+            await applyMergedBuildings();
           }
 
           const [nightPatch, nlField] = await Promise.all([nightPatchPromise, nlLocPromise]);
@@ -1105,7 +1119,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           const nl = getCachedNightLights();
           const nightLights = hasNightLightData(nl) ? nl : (lightMap ?? null);
           finalStarted = true;
-          const { lights, lamps, raw } = await buildFarLightsAndLampsAsync(farLightTiles.values(), latDeg, lonDeg, {
+          const { lights, lamps, raw } = await buildFarLightsAndLampsAsync([...farLightTiles.values(), ...tallTiles.values()], latDeg, lonDeg, {
+            syntheticSourceTiles: farLightTiles.values(),
             synthetic: nightLights || cityField
               ? { sample, eyeM, ground0, profile, nightLights, cityField }
               : undefined,
@@ -1115,8 +1130,9 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
           engineRef.current.setFarLamps(lamps);
           setFarBldCount(lights?.silCount ?? 0);
           wakeFullRate(1500);
-          if (res.failed === 0 && !res.truncated && nightPatch) {
+          if (res.failed === 0 && !res.truncated && tallDone && nightPatch) {
             void writeFarLightDiskCache(latDeg, lonDeg, true, lights, lamps, raw);
+            void writeFarPromotedCache(latDeg, lonDeg, true, nextPromoted);
           }
         } catch { /* ignore */ }
       })
@@ -1185,6 +1201,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     return () => {
       active = false;
       clearTimeout(gateTimer);
+      clearTimeout(demRetryTimer);
       roads.dispose();
       ctl.abort();
     };

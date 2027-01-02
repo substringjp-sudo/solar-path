@@ -2,7 +2,6 @@ import { Platform, StyleSheet } from 'react-native';
 import { color, color as DARK, radius, mono, type } from '../../theme/tokens';
 import { makeStyles } from '../../theme/useTheme';
 import { belowHeader } from '../../utils/ui/headerLayout';
-import { RING } from '../../theme/glassTokens';
 import { LAYER } from '../../theme/layers';
 
 /** 하늘 위의 떠 있는 것 — 화면 모드와 상관없이 어둡습니다(모듈의 어두운 `color`). */
@@ -31,7 +30,6 @@ export const overlayStyles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   // 고른 대상이 없을 때의 장면 저장 줄: 도구 열었을 때 하단 툴독 위에 배치
-  sceneBar: { position: 'absolute', left: 12, right: 12, bottom: 72, zIndex: LAYER.hud + 2 },
   sandboxDock: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     paddingHorizontal: 10, paddingTop: 8, paddingBottom: Platform.OS === 'android' ? 20 : 8,

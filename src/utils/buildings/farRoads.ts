@@ -14,7 +14,7 @@ import { customRoadsBounds, fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { isRailClass } from '../terrain/rdn1TileCodec';
 import { decodeRoadTile, roadPackBytes } from '../terrain/roadTilePack';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge, type RoadXZ } from './roadGraph';
-import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
+import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, ROAD_SPAN_M, type RoadMeshWriter } from './roadSurfaceMesh';
 import { clipToTile, mvtRailClassAndWidth, type BridgeMvtLoader } from './bridgeDecks';
 
 /** 고리의 바깥 끝(m) */
@@ -26,7 +26,7 @@ const LIFT_M = 0.6;
 
 export interface FarRoadLine {
   pts: RoadXZ[];
-  /** 상판: 점마다 땅에서 띄운 높이와 절대 고도 */
+  /** 상판: 점마다 땅에서 띄운 높이와 절대 고도(지도만 아는 다리는 고도 대신 ROAD_DRAPE_BASE + ROAD_SPAN_M) */
   lifts?: number[];
   elevM?: number[];
   widthM: number;
@@ -92,7 +92,11 @@ async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (t
       if (!widthM || (ROAD_RANK[cls] ?? 0) < ring.minRank || String(f.props.brunnel ?? '') === 'tunnel' || layer < 0) continue;
       for (const r of f.rings) for (const piece of clipToTile(r, ext)) {
         let pts: RoadXZ[] = [];
-        const flush = () => { if (pts.length > 1) lines.push({ pts, widthM, cls }); pts = []; };
+        const span = String(f.props.brunnel ?? '') === 'bridge' ? ROAD_SPAN_M : 0;
+        const flush = () => {
+          if (pts.length > 1) lines.push(span > 0 ? { pts, widthM, cls, lifts: pts.map(() => span), elevM: pts.map(() => ROAD_DRAPE_BASE + span) } : { pts, widthM, cls });
+          pts = [];
+        };
         for (const p of piece) {
           const c = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, p.x, p.y, ext);
           if (own && covered(c.lat, c.lon)) { flush(); continue; }

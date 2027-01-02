@@ -10,6 +10,8 @@
 #include <string>
 #include <tuple>
 #include "deck_ribbon_bake.h"
+#include "footprint_ring.h"
+#include "gunzip.h"
 #include "mesh_verts_bake.h"
 
 namespace bake {
@@ -887,11 +889,145 @@ static void rasterMask(const std::vector<Edge>& edges, int size, double halfM, d
     }
   }
 }
+
+// ── 건물 마당(buildingAprons.ts buildBuildingApronMesh) ──
+/** 거의 일직선인 꼭짓점까지 정리 */
+static fring::Ring cleanYard(const fring::Ring& p) {
+  const fring::Ring d = fring::dropShort(p, 0.35);
+  const size_t n = d.size();
+  if (n < 4) return d;
+  fring::Ring out;
+  for (size_t i = 0; i < n; i++) {
+    const auto &a = d[(i + n - 1) % n], &b = d[i], &c = d[(i + 1) % n];
+    const double ax = b.x - a.x, az = b.z - a.z, bx = c.x - b.x, bz = c.z - b.z, la = hyp(ax, az), lb = hyp(bx, bz);
+    if (la < 1e-4 || lb < 1e-4 || (ax * bx + az * bz) / (la * lb) > 0.996) continue;
+    out.push_back(b);
+  }
+  return out.size() >= 3 ? out : d;
+}
+/** 발자국 하나의 마당: 바깥 연석 띠와 안쪽 면. 멀거나 물에 걸치면 깔지 않음 */
+static void emitYard(Writer& w, const fring::Ring& fp, const fring::Water& water, std::vector<int>& tris) {
+  static constexpr double H = -10000 + 0.04, BAND = 0.45, EDGE = 0.12, CODE = 1 + 2 + 4;   // 차례: 땅 위 4 cm, 연석 띠 폭, 바깥 가로, TOP + WALK + JUNCTION
+  const size_t n0 = fp.size();
+  double sx = 0, sz = 0;
+  for (const auto& p : fp) { sx += p.x; sz += p.z; }
+  const double cx = sx / (double)n0, cz = sz / (double)n0, d = hyp(cx, cz);
+  if (!(d <= NEAR_M + 16)) return;
+  if (water.any()) {
+    if (water.at(cx, cz)) return;
+    double wet = 0, total = 0;
+    for (size_t i = 0, step = n0 > 16 ? (n0 + 15) / 16 : 1; i < n0; i += step, total++) if (water.at(fp[i].x, fp[i].z)) wet++;
+    if (wet / total >= 0.30) return;
+  }
+  fring::Ring base = cleanYard(fp);
+  if (base.size() < 3) return;
+  const double signedA = bld_detail::signedAreaXZ(base), area = std::fabs(signedA);
+  if (!(area >= 4)) return;
+  if (signedA < 0) std::reverse(base.begin(), base.end());
+  const double yard = std::max(2.2, std::min(3.5, 2.0 + std::sqrt(area) * 0.045)), pad = std::max(0.4, yard - BAND);
+  fring::Ring outer = fring::offset(base, yard, 1.9, 0.45), inner = fring::offset(base, pad, 1.9, 0.45);
+  const double oA = bld_detail::signedAreaXZ(outer), iA = bld_detail::signedAreaXZ(inner);
+  tris.clear();
+  if (oA > iA && iA > area * 0.5) bld_detail::triangulatePolygonXZ(inner, tris);
+  if (tris.size() < 3) {
+    outer = fring::padBox(base, yard); inner = fring::padBox(base, pad);
+    bld_detail::triangulatePolygonXZ(inner, tris);
+    if (tris.size() < 3) return;
+  }
+  const double size = clamp(6 + (d - 150) / 60, 6, 14);
+  const int n = (int)outer.size(), at = (int)(w.v.size() / FLOATS);   // 꼭짓점마다 [바깥, 안쪽 띠, 안쪽 면]
+  for (int i = 0; i < n; i++) {
+    w.put(outer[i].x, outer[i].z, H, size, EDGE, 0, 0, CODE);
+    w.put(inner[i].x, inner[i].z, H, size, EDGE + BAND, 0, 0, CODE);
+    w.put(inner[i].x, inner[i].z, H, size, 2, 0, 0, CODE);
+  }
+  for (int i = 0; i < n; i++) { const int a = at + 3 * i, b = at + 3 * ((i + 1) % n); w.quad(a, b, a + 1, b + 1); }
+  for (size_t t = 0; t + 2 < tris.size(); t += 3) w.tri(at + 3 * tris[t] + 2, at + 3 * tris[t + 2] + 2, at + 3 * tris[t + 1] + 2);
+}
+
+/**
+ * 가까운 도로 타일(RDC1, gzip 도 됨)을 관측점 기준 m 로 풀어 숫자 열로. 읽는 쪽: roadTileLocal.ts
+ * 출력: u32 8칸 ['RDL1', 깃발, 엣지, 점, 상판 점, 선 구조물, 그 점, 점 구조물], i32 엣지 × 5 [종류, 폭 0.1 m, 차로, 층, 점 수], i32 선 × 4 [종류, 높이 0.1 m, 상판 위, 점 수] (8 바이트로 맞춤),
+ *   f64 점 [동, 남]…, 점 높이(없으면 NaN), 상판 띄움, 상판 기울기(라디안), 선 점 [동, 남]…, 선 점 높이, 점 구조물 × 8 [동, 남, 높이, 종류, 키, 폭, 방향(라디안), 상판 위]
+ * sunkOnly 면 땅속으로 내려가는 상판만. 다른 꼴(RDN1)이거나 깨졌으면 빈 배열
+ */
+static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat, double lon, bool sunkOnly) {
+  const uint8_t* d = b.data();
+  const size_t len = b.size();
+  if (len < 56) return {};
+  uint32_t h[10]; double org[2];
+  std::memcpy(h, d, 40); std::memcpy(org, d + 40, 16);
+  if (h[0] != 0x31434452 || h[2] == 0 || !(std::fabs(org[0]) <= 86) || !(std::fabs(org[1]) <= 180)) return {};
+  const size_t nE = h[3], nP = h[4], nD = h[5], nL = h[6], nQ = h[7], nK = h[8];
+  size_t at = 56;
+  std::vector<int32_t> c[23];
+  const size_t rows[23] = {nE, nE, nE, nE, nE, nP, nP, nP, nD, nD, nL, nL, nL, nL, nQ, nQ, nQ, nK, nK, nK, nK, nK, nK};
+  const auto col = [&](size_t n, std::vector<int32_t>& o) {
+    if (at >= len) return false;
+    const size_t planes = d[at++];
+    if (planes > 4 || n > ((size_t)1 << 26) || at + n * planes > len || (!planes && n > len * 64)) return false;
+    o.assign(n, 0);
+    for (size_t p = 0; p < planes; p++) { const uint8_t* q = d + at + p * n; for (size_t k = 0; k < n; k++) o[k] |= (int32_t)((uint32_t)q[k] << (8 * p)); }
+    for (size_t k = 0; k < n; k++) { const uint32_t v = (uint32_t)o[k]; o[k] = (int32_t)(v >> 1) ^ -(int32_t)(v & 1); }
+    at += n * planes;
+    return true;
+  };
+  for (int i = 0; i < 23; i++) if (!col(rows[i], c[i])) return {};
+  std::vector<int32_t> yaw, onDeck;
+  if (!col(nK, yaw) || !col(nK, onDeck)) return {};
+  constexpr double PI = 3.14159265358979323846, M = 111320;
+  const double q = h[2], kx = 1 / (M * std::cos((org[0] * PI) / 180) * q), ky = 1 / (M * q), mLon = M * std::max(0.2, std::cos((lat * PI) / 180)), NaN = std::nan("");
+  const auto sums = [](const std::vector<int32_t>& v, size_t want) { uint64_t s = 0; for (const int32_t n : v) { if (n < 0) return false; s += (uint32_t)n; } return s == want; };
+  if (!sums(c[4], nP) || !sums(c[13], nQ)) return {};
+  const auto east = [&](double px) { return (org[1] + px * kx - lon) * mLon; };
+  const auto south = [&](double py) { return -(org[0] + py * ky - lat) * M; };
+  const auto keep = [&](size_t i) { const int f = c[0][i] >> 8; return !sunkOnly || (!(f & 2) && (f & 128) && c[3][i] < 0 && c[4][i] >= 2); };
+  uint32_t head[8] = {0x314c4452, h[1] >> 8, 0, 0, 0, 0, 0, 0};
+  for (size_t i = 0; i < nE; i++) if (keep(i)) { head[2]++; head[3] += (uint32_t)c[4][i]; if ((c[0][i] >> 8) & 128) head[4] += (uint32_t)c[4][i]; }
+  if (!sunkOnly) { head[5] = (uint32_t)nL; head[6] = (uint32_t)nQ; head[7] = (uint32_t)nK; }
+  const size_t ints = ((size_t)head[2] * 5 + (size_t)head[5] * 4 + 1) & ~(size_t)1, nF = (size_t)head[3] * 3 + (size_t)head[4] * 2 + (size_t)head[6] * 3 + (size_t)head[7] * 8;
+  std::vector<uint8_t> out(32 + ints * 4 + nF * 8);
+  std::memcpy(out.data(), head, 32);
+  int32_t* oi = reinterpret_cast<int32_t*>(out.data() + 32);
+  double *xz = reinterpret_cast<double*>(out.data() + 32 + ints * 4), *z = xz + (size_t)head[3] * 2, *lift = z + head[3], *bank = lift + head[4];
+  double *lxz = bank + head[4], *lz = lxz + (size_t)head[6] * 2, *prop = lz + head[6];
+  int64_t px = 0, py = 0;
+  for (size_t i = 0, k = 0, dk = 0; i < nE; i++) {
+    const bool use = keep(i), deck = (c[0][i] >> 8) & 128;
+    const size_t n = (size_t)c[4][i];
+    if (deck && dk + n > nD) return {};
+    int64_t pz = 0;
+    for (size_t e = k + n; k < e; k++) {
+      px += c[5][k]; py += c[6][k]; pz += c[7][k];
+      if (!use) continue;
+      *xz++ = east((double)px); *xz++ = south((double)py); *z++ = pz == -32768 ? NaN : (double)pz * 0.1;
+    }
+    if (use) for (int j = 0; j < 5; j++) *oi++ = c[j][i];
+    if (!deck) continue;
+    if (use) for (size_t j = dk; j < dk + n; j++) { *lift++ = c[8][j] * 0.1; *bank++ = (c[9][j] * 0.25 * PI) / 180; }
+    dk += n;
+  }
+  if (sunkOnly) return out;
+  px = py = 0;
+  for (size_t i = 0, k = 0; i < nL; i++) {
+    for (int j = 10; j < 14; j++) *oi++ = c[j][i];
+    int64_t pz = 0;
+    for (size_t e = k + (size_t)c[13][i]; k < e; k++) { px += c[14][k]; py += c[15][k]; pz += c[16][k]; *lxz++ = east((double)px); *lxz++ = south((double)py); *lz++ = pz == -32768 ? NaN : (double)pz * 0.1; }
+  }
+  px = py = 0;
+  for (size_t i = 0; i < nK; i++) {
+    px += c[17][i]; py += c[18][i];
+    const double r[8] = {east((double)px), south((double)py), c[19][i] == -32768 ? NaN : c[19][i] * 0.1, (double)c[20][i], c[21][i] * 0.1, c[22][i] * 0.2, (yaw[i] * 0.01 * PI) / 180, (double)(onDeck[i] == 1)};
+    std::copy(r, r + 8, prop); prop += 8;
+  }
+  return out;
+}
 }  // namespace road
 
 /**
- * 입력(roadMeshNative.ts): u32 [f64 수, 노면 줄 f32 수, 마당 정점 f32 수, 마당 색인 수, 타일 수, 0] + 타일마다 u32 [길이, 줌] (8 바이트로 맞춤) + f64 · f32 · f32 · u32 · 타일 바이트(저마다 4 로 맞춤).
- * f64: [일(1 = 메시, 2 = 지도), lat, lon, 노란 중앙선, 좌측통행, 엣지 수, 상판 수, 먼 선 수, 지도 수] 뒤에 차례로. 결과가 비면 깨진 입력.
+ * 입력(roadMeshNative.ts): u32 [f64 수, 노면 줄 f32 수, 마당을 깔 발자국 f32 수, 발자국 수, 타일 수, 물 지도 바이트 수] + 타일마다 u32 [길이, 줌] (8 바이트로 맞춤) + f64 · f32 노면 줄 · f32 발자국 · u32 발자국마다 점 수 · 물 지도 · 타일 바이트(저마다 4 로 맞춤).
+ * f64: [일(3 = 메시, 2 = 지도, 4 = 타일 풀기), lat, lon, 노란 중앙선, 좌측통행, 엣지 수, 상판 수, 먼 선 수, 지도 수] 뒤에 차례로, 메시면 그 뒤에 [넓은 물 지도 크기, 반폭, 촘촘한 것 크기, 반폭]. 결과가 비면 깨진 입력.
+ * 타일 풀기는 [4, lat, lon, 땅속으로 내려가는 상판만, 0…] 과 타일 한 장만 받아 localTile 꼴로 돌려줌.
  */
 static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
   using namespace road;
@@ -901,8 +1037,8 @@ static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
   size_t at = 24 + (size_t)h[4] * 8;
   if (h[4] > 4096 || at > len) return {};
   auto take = [&](size_t bytes) -> const uint8_t* { if (bytes > len || at + bytes > len) return nullptr; const uint8_t* p = in + at; at += (bytes + 3) & ~(size_t)3; return p; };
-  const uint8_t *bN = take((size_t)h[0] * 8), *bH = bN ? take((size_t)h[1] * 4) : nullptr, *bV = bH ? take((size_t)h[2] * 4) : nullptr, *bI = bV ? take((size_t)h[3] * 4) : nullptr;
-  if (!bI || h[0] < 9) return {};
+  const uint8_t *bN = take((size_t)h[0] * 8), *bH = bN ? take((size_t)h[1] * 4) : nullptr, *bV = bH ? take((size_t)h[2] * 4) : nullptr, *bI = bV ? take((size_t)h[3] * 4) : nullptr, *bW = bI ? take(h[5]) : nullptr;
+  if (!bW || h[0] < 9) return {};
   std::vector<double> num(h[0]);
   std::memcpy(num.data(), bN, num.size() * 8);
   std::vector<float> heights(h[1]);
@@ -911,6 +1047,14 @@ static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
   auto within = [](const double* v, size_t n, double lim) { for (size_t k = 0; k < n; k++) if (!(std::fabs(v[k]) <= lim)) return false; return true; };
   if (!within(num.data(), num.size(), 1e6)) return {};
   for (const float v : heights) if (!(std::fabs(v) <= 1e6f)) return {};
+  if (num[0] == 4) {
+    uint32_t n;
+    if (h[4] != 1 || !(std::fabs(num[1]) <= 90)) return {};
+    std::memcpy(&n, in + 24, 4);
+    const uint8_t* p = take(n);
+    return p ? localTile(gunzipOrCopy(p, n, (size_t)64 << 20), num[1], num[2], num[3] != 0) : std::vector<uint8_t>();
+  }
+  if (num[0] != 2 && num[0] != 3) return {};
   const double *d = num.data() + 9, *end = num.data() + num.size();
   bool ok = true;
   auto need = [&](double n) { if (!(n >= 0) || n > (double)(end - d)) ok = false; return ok; };
@@ -961,12 +1105,27 @@ static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
     const bool wide = e[1] < 11;
     if (!p || !readFarTile(p, e[0], num[1], num[2], wide ? 4 : 2, far[wide ? 1 : 0])) return {};
   }
+  if (!need(4)) return {};
+  fring::Water water;
+  const size_t wide = d[0] >= 1 && d[0] <= 16384 ? (size_t)d[0] : 0, hi = d[2] >= 1 && d[2] <= 16384 ? (size_t)d[2] : 0;
+  if (wide * wide + hi * hi != h[5] || (wide && !(d[1] > 0)) || (hi && !(d[3] > 0))) return {};
+  if (wide) water.wide = {bW, (int)wide, d[1]};
+  if (hi) water.hi = {bW + wide * wide, (int)hi, d[3]};
   Writer w;
-  w.v.resize(h[2] - h[2] % FLOATS);
-  if (!w.v.empty()) std::memcpy(w.v.data(), bV, w.v.size() * 4);
-  w.idx.resize(h[3]);
-  if (h[3]) std::memcpy(w.idx.data(), bI, (size_t)h[3] * 4);
-  for (const uint32_t i : w.idx) if (i >= w.v.size() / FLOATS) return {};
+  {
+    fring::Ring fp;
+    std::vector<int> tris;
+    size_t o = 0;
+    for (size_t i = 0; i < h[3]; i++) {
+      uint32_t n;
+      std::memcpy(&n, bI + i * 4, 4);
+      if ((uint64_t)n * 2 > h[2] - o) return {};
+      if (n < 3) { o += (size_t)n * 2; continue; }
+      fp.resize(n);
+      for (auto& p : fp) { float v[2]; std::memcpy(v, bV + o * 4, 8); p = {v[0], v[1]}; o += 2; if (!(std::fabs(p.x) <= 6e4 && std::fabs(p.z) <= 6e4)) return {}; }
+      emitYard(w, fp, water, tris);
+    }
+  }
   w.v.reserve(w.v.size() + ((size_t)3 << 20));
   near.heights = heights.data(); near.nHeights = heights.size();
   NearBuilder(near, w).run();

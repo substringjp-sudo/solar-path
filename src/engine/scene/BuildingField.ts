@@ -18,9 +18,9 @@ import {
 } from '../../utils/buildings/buildingTiles';
 import { createBuildingLayers } from './buildingLayers';
 import { BAKED_TILE_SLOTS } from '../../utils/buildings/bakedTileCodec';
-import { buildDeckHeightTexture, buildDeckMesh, createEmptyDeckHeightTexture, deckAt, deckLampEncoding, DECK_LAMPS_MAX, type DeckMesh } from '../../utils/buildings/bridgeDecks';
+import { buildDeckHeightTexture, buildDeckMesh, createEmptyDeckHeightTexture, deckAt, deckLampEncoding, DECK_LAMPS_MAX } from '../../utils/buildings/bridgeDecks';
 import type { DeckVerts } from '../../utils/buildings/meshVerts';
-import { buildWaterPontoonMesh } from '../../utils/buildings/waterPontoons';
+import { buildWaterPontoons } from '../../utils/buildings/waterPontoonsNative';
 import { SKY_TINT } from './terrainSkyDir';
 import { LAMP_ARM_REACH_M, LAMP_POLE_HEIGHT_M } from '../../utils/buildings/roadLampAlign';
 import { clamp01, smoothstep01 as smooth01 } from '../../utils/math';
@@ -493,7 +493,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
 
   let rawBuildingData: BuildingMeshData | null = null;
   let deckMesh: DeckVerts | null = null;      // 다리 · 고가 상판
-  let pontoonMesh: DeckMesh | null = null;   // 수면 위 건물 부유 콘크리트 폰툰
+  let pontoonMesh: DeckVerts | null = null, pontoonOf: unknown = null, pontoonJob = 0;   // 수면 위 건물 부유 콘크리트 폰툰
   let deckLampDx = 0, deckLampDz = 0;        // 가로등 좌표(포장 지도 기준) → 건물 좌표
   let pontoonDx = Number.NaN, pontoonDz = Number.NaN;
   const decksNow = () => rawBuildingData?.bridges ?? [];
@@ -547,10 +547,16 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
     const b = uniforms.uBldEyeOffset.value as THREE.Vector2;
     pontoonDx = b.x - u.x;
     pontoonDz = b.y - u.y;
-    pontoonMesh = rawBuildingData?.pick && rawUrbanMask
-      ? buildWaterPontoonMesh(rawBuildingData.pick, rawUrbanMask, pontoonDx, pontoonDz)
-      : null;
+    const job = ++pontoonJob, pick = rawBuildingData?.pick;
+    if (pontoonOf !== pick || !rawUrbanMask) pontoonMesh = null;   // 같은 건물이면 새로 될 때까지 있던 것을 둠
+    pontoonOf = pick;
     layers.setDecks(deckMesh, pontoonMesh);
+    if (pick && rawUrbanMask) void buildWaterPontoons(pick, rawUrbanMask, pontoonDx, pontoonDz).then((m) => {
+      if (job !== pontoonJob || (!m && !pontoonMesh)) return;
+      pontoonMesh = m;
+      layers.setDecks(deckMesh, m);
+      opts.onSwap?.();
+    });
   };
 
   const rebuildNearLamps3D = (eastM: number, southM: number, force = false) => {
@@ -989,6 +995,7 @@ export function createBuildingField(opts: { observerElevM?: number; eyeHeightM?:
       deckTexture: enabled ? activeDeckHeightTex : null,
     }),
     dispose: () => {
+      pontoonJob++;
       rawBuildingData = null;
       layers.dispose();
       activeBldHeightTex?.dispose();

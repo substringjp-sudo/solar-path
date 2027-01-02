@@ -21,8 +21,6 @@ import { brunetonLutGlsl, type BrunetonLutNames } from './brunetonLutGlsl';
 export const TA_ND = 48;       // 거리 칸(제곱근 간격)
 export const TA_NNU = 24;      // 해와의 각(cos) 칸
 export const TA_NMU = 24;      // 시선 고도(sin) 칸 = 3D 의 깊이 — 부호 있는 제곱근 간격(지평선 근처 촘촘)
-export const TA_MU0 = -0.2;
-export const TA_MU1 = 0.35;
 /** 제곱근 공간 범위: s = sign(mu)·√|mu|. */
 export const TA_S0 = -Math.sqrt(0.2);
 export const TA_S1 = Math.sqrt(0.35);

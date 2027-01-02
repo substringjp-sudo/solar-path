@@ -39,15 +39,27 @@ struct Mesh {
                          (float)w.v[0], (float)w.v[1], (float)w.v[2], (float)w.v[3], (float)ax, (float)az, (float)bx, (float)bz, (float)t, (float)e0, (float)e1, (float)e2};
     v.insert(v.end(), a, a + 20);
   }
-  /** 그리는 정점(mesh_verts_bake.h): 머리 16 B ['DKM2', 정점 수, 0, 0] + i16 × 16 전부 + i8 × 4 전부 */
+  static constexpr size_t CHUNK = 3000;
+  /** 그리는 정점(mesh_verts_bake.h): 머리 16 B ['DKM2', 정점 수, 칸 수, 0] + i16 × 16 전부 + i8 × 4 전부 + 칸(정점 CHUNK 개)마다 범위 f32 × 4(viewCells.ts chunkCells) */
   std::vector<uint8_t> packInts() const {
-    const size_t n = v.size() / 20;
-    std::vector<uint8_t> out(16 + n * 36);
-    const uint32_t head[4] = {0x324d4b44U, (uint32_t)n, 0, 0};
+    const size_t n = v.size() / 20, nc = (n + CHUNK - 1) / CHUNK;
+    std::vector<uint8_t> out(16 + n * 36 + nc * 16);
+    const uint32_t head[4] = {0x324d4b44U, (uint32_t)n, (uint32_t)nc, 0};
     std::memcpy(out.data(), head, 16);
     int16_t* o = reinterpret_cast<int16_t*>(out.data() + 16);
     int8_t* b = reinterpret_cast<int8_t*>(o + n * mverts::DECK_INTS);
     for (size_t i = 0; i < n; i++) mverts::packDeck(&v[i * 20], o + i * mverts::DECK_INTS, b + i * 4);
+    float* box = reinterpret_cast<float*>(b + n * 4);
+    for (size_t c = 0; c < nc; c++, box += 4) {
+      double x0 = INF, x1 = -INF, z0 = INF, z1 = -INF;
+      for (size_t i = c * CHUNK; i < std::min(n, (c + 1) * CHUNK); i++) {
+        const int16_t* q = o + i * mverts::DECK_INTS;
+        const double s = (double)(1 << (2 * ((q[7] >> 1) & 3))) / mverts::XZ, x = q[0] * s, z = q[2] * s;
+        x0 = std::min(x0, x); x1 = std::max(x1, x); z0 = std::min(z0, z); z1 = std::max(z1, z);
+      }
+      const float f[4] = {(float)x0, (float)z0, (float)x1, (float)z1};
+      std::copy(f, f + 4, box);
+    }
     return out;
   }
   std::vector<uint8_t> pack() const {
@@ -61,6 +73,60 @@ struct Mesh {
     return out;
   }
 };
+
+/**
+ * 긴 삼각형을 변 길이 한도 아래로 나눔(roadGraphMesh.ts refineDeckVerts). 앱 엔진의 깊이는 거리의 로그라, 긴 변의 가운데는 실제보다 가깝게 나와
+ * 앞 건물을 뚫고 보임. 한도 0.85·√거리 = 가운데가 어긋나는 몫을 거리와 상관없이 1 m 안팎으로.
+ * 나눌지는 변의 두 끝만 보고 정하므로 이웃 삼각형과 맞닿은 변도 똑같이 나뉘어 틈이 없음.
+ */
+static inline void refineVerts(std::vector<float>& v) {
+  static constexpr int F = 20;
+  static constexpr double FAR2 = 6e4 * 6e4;
+  using A = std::array<float, F>;
+  auto kind = [](float t) { return t < 0.5 ? 0 : t >= 5000 ? 1 : t >= 2.5 ? 2 : 3; };
+  auto plainEnd = [](float e) { return e == 0 || (e > 0.05 && e < 0.15) || e > 0.5; };   // 뜸 · 땅 옆 · 내려앉음(지하차도 · 옹벽 윗변은 아님)
+  // 변의 길이²(한도를 안 넘거나, 높이를 매기는 방식이 달라 가운데 값이 뜻이 없으면 0)
+  auto over = [&](const A& a, const A& b) -> double {
+    const double dx = (double)a[0] - b[0], dz = (double)a[2] - b[2], l2 = dx * dx + dz * dz;
+    if (l2 <= 36) return 0;
+    const double mx = ((double)a[0] + b[0]) / 2, mz = ((double)a[2] + b[2]) / 2, d2 = mx * mx + mz * mz;
+    if (!(d2 < FAR2) || !(l2 < FAR2)) return 0;
+    const double lim = clampD(0.85 * std::sqrt(std::sqrt(d2)), 6, 40);
+    if (l2 <= lim * lim) return 0;
+    const int k = kind(a[16]);
+    if (k != kind(b[16]) || a[11] != b[11]) return 0;
+    if (k == 3) {   // 두 둑 사이: 같은 둑 · 같은 끝이라야 사잇값이 뜻이 있음(끝은 19 가 0 이면 안 쓰임)
+      for (int i = 12; i < 16; i++) if (a[i] != b[i]) return 0;
+      if (a[19] != 0 && b[19] != 0 && (a[17] != b[17] || a[18] != b[18])) return 0;
+    } else if (a[19] != b[19] && !(plainEnd(a[19]) && plainEnd(b[19]))) return 0;
+    return l2;
+  };
+  std::vector<float> out;
+  out.reserve(v.size() + v.size() / 2);
+  struct T { A a, b, c; };
+  std::vector<T> todo;
+  for (size_t o = 0; o + 3 * F <= v.size(); o += 3 * F) {
+    T t;
+    std::copy_n(&v[o], F, t.a.begin()); std::copy_n(&v[o + F], F, t.b.begin()); std::copy_n(&v[o + 2 * F], F, t.c.begin());
+    todo.push_back(t);
+    while (!todo.empty()) {
+      const T q = todo.back();
+      todo.pop_back();
+      const double ab = over(q.a, q.b), bc = over(q.b, q.c), ca = over(q.c, q.a), top = std::max(ab, std::max(bc, ca));
+      if (top == 0) { for (const A* p : {&q.a, &q.b, &q.c}) out.insert(out.end(), p->begin(), p->end()); continue; }
+      const A &p0 = top == ab ? q.a : top == bc ? q.b : q.c, &p1 = top == ab ? q.b : top == bc ? q.c : q.a, &p2 = top == ab ? q.c : top == bc ? q.a : q.b;
+      A m;
+      for (int i = 0; i < F; i++) m[i] = (float)(((double)p0[i] + p1[i]) / 2);
+      if (p0[19] != p1[19]) {
+        if (kind(p0[16]) != 3) m[19] = std::max(p0[19], p1[19]);   // 내려앉는 식은 높이 뜬 곳에서 제 높이와 같아 이어짐
+        else if (p0[19] == 0 || p1[19] == 0) { const A& e = p0[19] != 0 ? p0 : p1; m[17] = e[17]; m[18] = e[18]; }
+      }
+      todo.push_back({m, p1, p2});
+      todo.push_back({p0, m, p2});
+    }
+  }
+  v.swap(out);
+}
 
 static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t di) {
   const Deck& d = decks[di];
@@ -153,7 +219,24 @@ static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t
   }
 }
 
-static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb) {
+// 케이블 · 트러스 · 아치가 받치는 구간(굽기가 적음)에는 교각을 세우지 않음. 그 아래를 지나는 다른 고가(15 m 넘게 낮음)는 그대로
+static inline bool spanned(const std::vector<PropLine>& lines, XZ p, bool hasAbs, double deckZ) {
+  for (const PropLine& l : lines) {
+    if (l.kind != LK_SPAN) continue;
+    for (size_t k = 1; k < l.pts.size(); k++) {
+      const XZ a = l.pts[k - 1], b = l.pts[k];
+      const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) continue;
+      const double f = ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2;
+      if (f < 0 || f > 1) continue;
+      const double ex = p.x - a.x - dx * f, ez = p.z - a.z - dz * f, za = l.abs[k - 1];
+      if (ex * ex + ez * ez <= l.heightM * l.heightM && (!hasAbs || std::isnan(za) || deckZ > za - 15)) return true;
+    }
+  }
+  return false;
+}
+
+static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb, const std::vector<PropLine>& lines) {
   const int n = rb.n;
   const auto &pts = rb.pts, &side = rb.side;
   const Vec &along = rb.along, &tArr = rb.t;
@@ -422,6 +505,7 @@ static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb) {
     if (isViaduct && lift < 5.5) continue;
     const double absZ = hasAbs ? L(rb.abs) : 0, t = L(tArr);
     const XZ p0 = pts[k - 1], p1 = pts[k], c{p0.x + (p1.x - p0.x) * f, p0.z + (p1.z - p0.z) * f}, m = side[k], ax{m.z, -m.x};
+    if (spanned(lines, c, hasAbs, absZ)) continue;
     const double hw = h * 0.7, ht = PIER_THICK_M * 0.5;
     const double uv[4][2] = {{-hw, -ht}, {hw, -ht}, {hw, ht}, {-hw, ht}};
     XZ corner[4];
@@ -539,27 +623,27 @@ static inline void emitPlatform(Mesh& M, const PropLine& pl) {
       std::vector<int> rem(m);
       for (int i = 0; i < m; i++) rem[i] = i;
       auto cross2 = [](XZ o, XZ a, XZ b) { return (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x); };
-      int guard = m * m;
-      while (rem.size() > 2 && guard-- > 0) {
-        bool clipped = false;
+      // 잇는 선이 가장 짧은 귀부터 잘라, 긴 승강장이 끝에서 끝까지 가는 바늘 모양 삼각형이 되지 않게
+      while (rem.size() > 2) {
         const int R = (int)rem.size();
+        int best = -1;
+        double bestL = INF;
         for (int i = 0; i < R; i++) {
           const int i0 = rem[(i + R - 1) % R], i1 = rem[i], i2 = rem[(i + 1) % R];
           const XZ a = P[i0], b = P[i1], c = P[i2];
-          if (cross2(a, b, c) <= 1e-4) continue;
+          const double l = (c.x - a.x) * (c.x - a.x) + (c.z - a.z) * (c.z - a.z);
+          if (l >= bestL || cross2(a, b, c) <= 1e-4) continue;
           bool anyIn = false;
           for (int ik : rem) {
             if (ik == i0 || ik == i1 || ik == i2) continue;
             const XZ p = P[ik];
             if (cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0) { anyIn = true; break; }
           }
-          if (anyIn) continue;
-          top(i0); top(i2); top(i1);
-          rem.erase(rem.begin() + i);
-          clipped = true;
-          break;
+          if (!anyIn) { best = i; bestL = l; }
         }
-        if (!clipped) break;
+        if (best < 0) break;
+        top(rem[(best + R - 1) % R]); top(rem[(best + 1) % R]); top(rem[best]);
+        rem.erase(rem.begin() + best);
       }
     } else if (m >= 3) {
       double cx = 0, cz = 0, zs = 0;
@@ -636,9 +720,38 @@ static inline void emitPlatform(Mesh& M, const PropLine& pl) {
   emitCanopy(M, slices, h);
 }
 
+/** 두 점(절대 고도) 사이의 네모 부재(roadGraphMesh.ts addMember) */
+static inline void emitMember(Mesh& M, XZ p0, XZ p1, double z0, double z1, double rad, const W4& w) {
+  const double ex = p1.x - p0.x, ey = z1 - z0, ez = p1.z - p0.z, el = hyp(ex, ey, ez);
+  if (el < 0.2) return;
+  const double ux = ex / el, uy = ey / el, uz = ez / el;
+  double vx = -uz, vz = ux, vl = hyp(vx, vz);
+  if (vl < 0.05) { vx = 1; vz = 0; vl = 1; }
+  vx /= vl; vz /= vl;
+  const double wx = uy * vz, wy = uz * vx - ux * vz, wz = -uy * vx;
+  const double offs[4][2] = {{-rad, -rad}, {rad, -rad}, {rad, rad}, {-rad, rad}};
+  const V3 norm[4] = {{-wx, -wy, -wz}, {vx, 0, vz}, {wx, wy, wz}, {-vx, 0, -vz}};
+  for (int i = 0; i < 4; i++) {
+    const double* o[2] = {offs[i], offs[(i + 1) % 4]};
+    V3 c[4];
+    for (int q = 0; q < 4; q++) {
+      const double o1 = o[q == 0 || q == 3 ? 0 : 1][0], o2 = o[q == 0 || q == 3 ? 0 : 1][1];
+      const XZ p = q < 2 ? p0 : p1;
+      c[q] = {p.x + vx * o1 + wx * o2, wy * o2, p.z + vz * o1 + wz * o2};
+    }
+    const int* ord = facing(c[0], c[1], {c[2].x, c[2].y + ey, c[2].z}, norm[i]);
+    for (int k = 0; k < 6; k++) { const int q = ord[k]; const XZ p = q < 2 ? p0 : p1; putProp(M, c[q], norm[i], w, p.x, p.z, q < 2 ? z0 : z1); }
+  }
+}
+
 static inline void emitPropLine(Mesh& M, const PropLine& pl) {
   const size_t nPts = pl.pts.size();
-  if (nPts < 2) return;
+  if (nPts < 2 || pl.kind == LK_SPAN) return;
+  if (pl.kind == LK_MEMBER || pl.kind == LK_TOWER) {
+    for (size_t k = 1; k < nPts; k++)
+      if (!std::isnan(pl.abs[k - 1]) && !std::isnan(pl.abs[k])) emitMember(M, pl.pts[k - 1], pl.pts[k], pl.abs[k - 1], pl.abs[k], pl.heightM * 0.5, pl.kind == LK_TOWER ? PLAIN : STEEL);
+    return;
+  }
   if (pl.kind == LK_PLATFORM) { emitPlatform(M, pl); return; }
   const double h = pl.heightM;
   for (size_t k = 1; k < nPts; k++) {
@@ -726,12 +839,14 @@ static inline std::vector<uint8_t> buildDeckMeshPacked(const double* data, size_
     if (!usable(d)) { emitUnderpass(M, in.decks, di); continue; }
     if (!ribbons[di]) continue;
     thinRibbon(*ribbons[di], d, DECK_LAND_M);
-    emitDeck(M, d, *ribbons[di]);
+    emitDeck(M, d, *ribbons[di], in.lines);
     ribbons[di].reset();
   }
   for (const Portal& p : in.portals) emitPortal(M, p);
   for (const PropLine& l : in.lines) emitPropLine(M, l);
   for (const PropPoint& p : in.points) emitPropPoint(M, p);
+  if (cancel.isCancelled()) return {};
+  refineVerts(M.v);
   return in.packed ? M.packInts() : M.pack();
 }
 

@@ -25,9 +25,6 @@ import {
 import { ROAD_GLSL_COLOR } from './roadPalette';
 import { PAVE_SIZE } from '../../utils/buildings/mvtTiles';
 
-/** `NEAR_DETAIL` 정의가 있을 때 near, 없으면 old 를 쓰는 GLSL 조각. */
-export const nearSwitch = (near: string, old = ''): string => `#ifdef NEAR_DETAIL\n${near}\n${old ? `#else\n${old}\n` : ''}#endif`;
-
 const f1 = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 const CELL = f1(WINDOW_CELL_M);
 

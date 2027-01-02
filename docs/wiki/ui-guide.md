@@ -57,7 +57,7 @@
 - 사용자 결정: 낮에 인터페이스를 하얗게 하는 적응형은 별로 → 폐기. 유리 효과를 안 쓰므로 하늘 위 조작부(칩 · 단추 · 헤더 버튼 · 읽음 줄 · 아래 막대 · 가운데 패널)는 **불투명한 매트 면 + 굵은 테두리(`SHELL_BORDER` 1.5)** 이고 색은 **테마 팔레트(밝게/어둡게/시스템)** 를 따른다.
 - 코드: `theme/glassTokens.ts` `shellInk`, 훅 `glass/useGlassTone.ts` `useGlassInk(forceDark?)`, `GlassSurface`(칩 `panelRaised`, 패널 `panel`), `DockSheet` 아래 `dockPlate`(매트 판, 위 둥근 모서리). 위쪽 어두운 막은 없앰(읽음 줄은 알약 안).
 - 촬영 화면은 `ForceScheme dark`(App.tsx 에서 SunCamera 를 감쌈) · 헤더는 카메라 중이면 어둡게 — 노출 판단과 암순응 때문.
-- 가운데 패널 내용(SandboxShootPanel · SandboxPanel · SceneBar · SpaceLayersPanel · 시뮬 시트)과 레이어 시트는 `makeStyles`/`useThemeColors` 로 테마를 따름. 남은 것: `TimeRuler`(카메라 전용), 다른 모듈 상수 `DARK` 를 쓰는 화면은 밝은 모드에서 어두운 채일 수 있음.
+- 가운데 패널 내용(SandboxShootPanel · SandboxPanel · SpaceLayersPanel · 시뮬 시트)과 레이어 시트는 `makeStyles`/`useThemeColors` 로 테마를 따름. 남은 것: `TimeRuler`(카메라 전용), 다른 모듈 상수 `DARK` 를 쓰는 화면은 밝은 모드에서 어두운 채일 수 있음.
 - 새 부품은 글자색에 `TEXT` 상수 대신 `useGlassInk().text` / `useThemeColors()` 를 쓴다.
 
 ## 고리 언어 + 주제 장식(2026-12-04)

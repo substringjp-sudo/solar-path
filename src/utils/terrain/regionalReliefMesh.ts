@@ -16,6 +16,7 @@ import {
 } from '../../../modules/native-bake';
 import { gzipSync, gunzipSync } from 'fflate';
 import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
+import { demTileTag } from '../geo/geoTileRouter';
 import { decodePngRgbaAsync } from '../image/decodePngRgba';
 import { getDemTileUri } from './demTileCache';
 import { D2R } from '../math';
@@ -25,7 +26,6 @@ export const REGIONAL_GRID_W = 160;
 export const REGIONAL_GRID_H = 160;
 export const REGIONAL_BLOCK_SIDE = 7;
 export const REGIONAL_TILE_PX = 256;
-export const REGIONAL_DEFAULT_EXAG = 3.2;
 
 /** 세로 과장 배율 — 확대 폭(lonDelta°)의 연속 함수(지상 핸드오프 1.0× → 광역 3.8×). */
 export function regionalExagForLonDelta(lonDelta: number): number {
@@ -33,15 +33,6 @@ export function regionalExagForLonDelta(lonDelta: number): number {
   if (d <= 0.14) return 1.0;
   if (d < 0.35) { const u = Math.log(d / 0.14) / Math.log(0.35 / 0.14); return 1.0 + u * u * (3 - 2 * u); }
   return 2.0 + 1.8 * Math.max(0, Math.min(1, Math.log(d / 0.35) / Math.log(4.0 / 0.35)));
-}
-
-/** 옛 호출부용: 줌 단계 → 대표 배율(블록 중심 확대 폭 기준). */
-export function regionalExagForZoom(zoom: number): number {
-  if (zoom >= 11) return 2.0;
-  if (zoom === 10) return 2.1;
-  if (zoom === 9) return 2.6;
-  if (zoom === 8) return 3.3;
-  return 3.8;
 }
 
 export interface RegionalBlockSpec {
@@ -663,9 +654,12 @@ export function unpackRegionalMeshData(raw: Uint8Array, block: RegionalBlockSpec
   };
 }
 
+/** 서버의 땅을 새로 구우면 바뀌는 글자(블록 가운데 타일) */
+const blockTag = (b: RegionalBlockSpec) => demTileTag(b.zoom, b.originTileX + 1, b.originTileY + 1);
+
 async function readRegionalMeshDiskCache(cacheKey: string, block: RegionalBlockSpec): Promise<RegionalTerrainMeshData | null> {
   try {
-    const gz = await readAuxBinaryCache(`regmesh_v3_${cacheKey}`);
+    const gz = await readAuxBinaryCache(`regmesh_v3_${await blockTag(block)}${cacheKey}`);
     if (!gz || gz.byteLength < 12) return null;
     const raw = (await nativeGunzipAsync(gz)) ?? gunzipSync(gz);
     return raw ? unpackRegionalMeshData(raw, block) : null;
@@ -679,7 +673,7 @@ function writeRegionalMeshDiskCache(cacheKey: string, data: RegionalTerrainMeshD
     try {
       const raw = packRegionalMeshData(data);
       const gz = (await nativeGzipAsync(raw)) ?? gzipSync(raw, { level: 1 });
-      writeAuxBinaryCache(`regmesh_v3_${cacheKey}`, gz);
+      writeAuxBinaryCache(`regmesh_v3_${await blockTag(data.block)}${cacheKey}`, gz);
     } catch { /* ignore */ }
   })();
 }

@@ -5,14 +5,16 @@
  * 어디가 얼마나 빽빽한지는 밤 불빛 지도가 압니다. 그래서:
  *  1. 받은 타일(7~14 km)에서 "불빛 밝기 → 한 칸에 낮은 뭉치 · 높은 건물이 설 확률"과 그 밝기의 실제 것들(높이 · 폭 · 방향)을 모으고,
  *  2. 타일이 없는 칸마다 같은 밝기의 실제 것을 골라 세웁니다. 도심과 주택가의 차이는 대부분 높은 건물이 섞인 비율에서 납니다.
+ * C++ `far_synth_bake.h` 와 1:1(한쪽을 고치면 다른 쪽도). 앱과 웹은 그쪽을 쓰고, 여기는 핵이 없을 때와 비교용입니다.
  * 그리는 길은 실제 먼 건물과 같아서(윤곽 · 그림자 · 창문) 경계에서 모양이 바뀌지 않습니다. 자리와 모양은 추정이고, 실제 건물이 아닙니다.
  */
 import type { HeightSampler } from '../terrain/demPick';
-import { buildHorizonProfile, normAz, type HorizonProfile } from '../terrain/horizon';
+import { buildHorizonProfile, buildHorizonProfileOffThread, normAz, type HorizonProfile } from '../terrain/horizon';
 import { CITY_REF_LOCAL, lightAt, sampleCityLightPatch, type CityLightField, type NightLights } from './cityLightMap';
 import { FAR_CLUSTER_MAX_DIST_M, FAR_CLUSTER_RINGS, lonLatToEastSouth, visibleAngleDeg, type FarPick } from './farBuildings';
 import type { FarBuildingCandidate, FarTileData } from './farBuildingsLoad';
 import { shareAt } from './cityStructure';
+import { packTile, PICK_CLUSTER, PICK_COMPLEX, PICK_REC, unpackPick } from './farPickPack';
 import { lonLatToTileXY } from './mvtTiles';
 import type { NightPatch } from './nightRadiance';
 
@@ -30,14 +32,18 @@ export interface SyntheticFarCityOpts {
   innerM?: number;
   outerM?: number;
   maxBlocks?: number;
+  /** true 인 동안 쉼(카메라를 돌리는 중) */
+  shouldPause?: () => boolean;
 }
 
 type Block = FarPick<FarBuildingCandidate>;
+/** 본보기 건물: 표 r 의 o 번째 칸부터(객체는 실제로 쓸 때만 만듦), 또는 기본 모양 */
+type Sample = { r: Float64Array; o: number } | FarBuildingCandidate;
 const RAD = Math.PI / 180;
-const INNER_M = 3000;
-const OUTER_M = 30000;
+export const INNER_M = 3000;
+export const OUTER_M = 30000;
 /** 정점 수 안전선 */
-const MAX_BLOCKS = 16000;
+export const MAX_BLOCKS = 16000;
 /** 실제 뭉치의 칸(7~14 km 링)과 같은 크기에서 시작해, 화면에서 한 칸이 비슷한 크기가 되도록 멀수록 키웁니다. */
 const BASE_CELL_M = FAR_CLUSTER_RINGS[FAR_CLUSTER_RINGS.length - 1].cellSizeM;
 const CELL_BANDS = [{ toM: 16000, scale: 1 }, { toM: 22000, scale: 1.4 }, { toM: OUTER_M, scale: 2 }] as const;
@@ -58,50 +64,35 @@ const MIN_CELLS_PER_BIN = 60;
 const MIN_BLOCKS_PER_BIN = 12;
 
 interface TileCoverage {
-  /** '14/x/y' 또는 'far1:z/x/y' 타일 키 집합 */
+  /** 받은 타일의 열쇠 */
   keys: Set<string>;
-  /** 로드된 'far1:z/x/y' 타일의 줌 레벨 목록(보통 [12] 또는 [12, 13]) */
-  far1Zooms: number[];
+  /** 열쇠 앞글자('14' · 'far1:12' · 'far2:12')와 그 지도 줌 */
+  prefixes: Array<[string, number]>;
 }
 
-function buildTileCoverageFromKeys(keyIter: Iterable<string>): TileCoverage {
-  const keys = new Set<string>();
-  const zoomSet = new Set<number>();
+/** '14/x/y', 'far1:z/x/y', 'far2:z/x/y' — 앞글자와 지도 줌 */
+const KEY_RE = /^(14|far\d+:(\d+))\/(\d+)\/(\d+)/;
+export function tileKeyOf(key: string): { prefix: string; z: number; x: number; y: number } | null {
+  const m = KEY_RE.exec(key);
+  return m && { prefix: m[1], z: Number(m[2] ?? 14), x: Number(m[3]), y: Number(m[4]) };
+}
+/** 이보다 높은 땅에는 채우지 않음(m) */
+export const maxBuildableM = (o: SyntheticFarCityOpts) => Math.max(320, (o.ground0 ?? o.sample(0, 0) ?? 0) + 220);
+function buildTileCoverage(keyIter: Iterable<string>): TileCoverage {
+  const keys = new Set<string>(), prefixes = new Map<string, number>();
   for (const key of keyIter) {
-    if (key.startsWith('14/')) {
-      keys.add(key);
-    } else if (key.startsWith('far1:')) {
-      keys.add(key);
-      const z = Number(key.slice(5).split('/')[0]);
-      if (Number.isInteger(z) && z >= 0 && z <= 22) zoomSet.add(z);
-    }
+    const k = tileKeyOf(key);
+    if (!k) continue;
+    keys.add(key);
+    prefixes.set(k.prefix, k.z);
   }
-  return { keys, far1Zooms: Array.from(zoomSet) };
-}
-
-function buildTileCoverage(tiles: ReadonlyArray<FarTileData>): TileCoverage {
-  const keys = new Set<string>();
-  const zoomSet = new Set<number>();
-  for (const t of tiles) {
-    if (t.key.startsWith('14/')) {
-      keys.add(t.key);
-    } else if (t.key.startsWith('far1:')) {
-      keys.add(t.key);
-      const z = Number(t.key.slice(5).split('/')[0]);
-      if (Number.isInteger(z) && z >= 0 && z <= 22) zoomSet.add(z);
-    }
-  }
-  return { keys, far1Zooms: Array.from(zoomSet) };
+  return { keys, prefixes: Array.from(prefixes) };
 }
 
 function isLatLonCovered(cov: TileCoverage, lat: number, lon: number): boolean {
-  if (cov.keys.size === 0) return false;
-  const t14 = lonLatToTileXY(lat, lon, 14);
-  if (cov.keys.has(`14/${t14.x}/${t14.y}`)) return true;
-  for (let i = 0; i < cov.far1Zooms.length; i++) {
-    const z = cov.far1Zooms[i];
-    const tz = lonLatToTileXY(lat, lon, z);
-    if (cov.keys.has(`far1:${z}/${tz.x}/${tz.y}`)) return true;
+  for (const [prefix, z] of cov.prefixes) {
+    const t = lonLatToTileXY(lat, lon, z);
+    if (cov.keys.has(`${prefix}/${t.x}/${t.y}`)) return true;
   }
   return false;
 }
@@ -133,10 +124,10 @@ export interface LearnedCity {
   /** 밝기 구간마다 한 칸(140 m)에 낮은 뭉치가 설 확률 */
   prob: number[];
   /** 밝기 구간마다 실제 낮은 뭉치들 */
-  pool: FarBuildingCandidate[][];
+  pool: Sample[][];
   /** 밝기 구간마다 한 칸에 높은 건물이 설 확률과 실제 높은 건물들. 하나도 못 봤으면 0 · 빈 목록. */
   tallProb: number[];
-  tall: FarBuildingCandidate[][];
+  tall: Sample[][];
 }
 
 /** 실제 자료가 모자란 구간의 기본값: 시가지 정면 면적비 0.1~0.4 가 되는 저층 뭉치. */
@@ -151,27 +142,31 @@ function defaultBlock(bin: number, h: number): FarBuildingCandidate {
 }
 
 /** 받은 타일에서 밝기별 밀도와 실제 뭉치를 모읍니다. */
-function* learnCity(tiles: ReadonlyArray<FarTileData>, covered: ReadonlySet<string> | TileCoverage, lightOf: (lat: number, lon: number, e: number, s: number) => number,
+function* learnCity(tiles: ReadonlyArray<FarTileData>, cov: TileCoverage, lightOf: (lat: number, lon: number, e: number, s: number) => number,
   land: (e: number, s: number) => number | null, lat0: number, lon0: number): Generator<void, LearnedCity> {
-  const cov: TileCoverage = covered instanceof Set ? buildTileCoverageFromKeys(covered) : (covered as TileCoverage);
   const nB = LIGHT_BINS.length;
-  const cells = new Array<number>(nB).fill(0), pool: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []), tall: FarBuildingCandidate[][] = Array.from({ length: nB }, () => []);
-  const lowCells = Array.from({ length: nB }, () => new Set<string>());
-  const seen = new Set<string>();
-  for (const t of tiles) { yield; for (const p of t.picks) {
-    if (p.distM < LEARN_FROM_M || p.distM > FAR_CLUSTER_MAX_DIST_M || !cov.keys.has(t.key)) continue;
-    const it = p.item;
-    // 공중 부양 상부 파트(minHeightM > 1m), 특수 랜드마크 형상, 초고층(>120m)은 일반 시가지 분포 학습에서 제외
-    if ((it.minHeightM ?? 0) > 1.0 || it.isComplexShape || !Number.isFinite(it.heightM) || it.heightM <= 0 || it.heightM > MAX_SYNTH_TALL_HEIGHT_M) continue;
-    const k = it.clusterKey ?? `${it.lat.toFixed(5)}:${it.lon.toFixed(5)}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const [e, s] = lonLatToEastSouth(lat0, lon0, it.lat, it.lon);
-    const b = binOf(lightOf(it.lat, it.lon, e, s));
-    if (b < 0) continue;
-    if (it.heightM >= TALL_M) tall[b].push(it);
-    else { pool[b].push(it); lowCells[b].add(`${Math.floor(e / BASE_CELL_M)}:${Math.floor(s / BASE_CELL_M)}`); }
-  } }
+  const cells = new Array<number>(nB).fill(0), pool: Sample[][] = Array.from({ length: nB }, () => []), tall: Sample[][] = Array.from({ length: nB }, () => []);
+  const lowCells = Array.from({ length: nB }, () => new Set<number>());
+  const seen = new Set<number>();
+  const mE = 111320 * Math.cos(lat0 * RAD), near2 = LEARN_FROM_M ** 2, far2 = FAR_CLUSTER_MAX_DIST_M ** 2;
+  for (const t of tiles) {
+    if (!cov.keys.has(t.key)) continue;
+    const r = packTile(t);
+    for (let o = 0; o < r.length; o += PICK_REC) {
+      if (o % (512 * PICK_REC) === 0) yield;
+      const lat = r[o], lon = r[o + 1], h = r[o + 2], flags = r[o + 12], e = (lon - lon0) * mE, s = (lat0 - lat) * 111320, d2 = e * e + s * s;
+      if (d2 < near2 || d2 > far2) continue;
+      // 공중 부양 상부 파트(바닥 > 1m), 특수 랜드마크 형상, 초고층(>120m)은 일반 시가지 분포 학습에서 제외
+      if (r[o + 3] > 1.0 || (flags & PICK_COMPLEX) || !(h > 0) || h > MAX_SYNTH_TALL_HEIGHT_M) continue;
+      const k = flags & PICK_CLUSTER ? r[o + 13] : -(Math.round((lat + 90) * 1e5) * 67108864 + Math.round((lon + 180) * 1e5)) - 1;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const b = binOf(lightOf(lat, lon, e, s));
+      if (b < 0) continue;
+      if (h >= TALL_M) tall[b].push({ r, o });
+      else { pool[b].push({ r, o }); lowCells[b].add(Math.floor(e / BASE_CELL_M) * 65536 + Math.floor(s / BASE_CELL_M)); }
+    }
+  }
   // 확률의 분모: 같은 범위에서 받은 타일 안의 지을 만한 칸. 네 칸에 하나만 세어도 충분합니다.
   const step = BASE_CELL_M * 2, mLat = 111320, mLon = 111320 * Math.max(0.05, Math.cos(lat0 * RAD));
   for (let s = -FAR_CLUSTER_MAX_DIST_M; s <= FAR_CLUSTER_MAX_DIST_M; s += step) { yield; for (let e = -FAR_CLUSTER_MAX_DIST_M; e <= FAR_CLUSTER_MAX_DIST_M; e += step) {
@@ -202,14 +197,20 @@ export function buildSyntheticFarCityBlocks(tiles: Iterable<FarTileData>, lat0: 
 
 /** 땅 높이를 화면 스레드에서 읽어야 해서, 짧게 나눠 하며 사이사이 화면에 차례를 넘깁니다. 결과는 한 번에 한 것과 같습니다. */
 export async function buildSyntheticFarCityBlocksAsync(tiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Promise<Block[]> {
-  const steps = syntheticSteps(tiles, lat0, lon0, opts);
+  const outerM = opts.outerM ?? OUTER_M, ready = opts.profile && opts.profile.nDist * opts.profile.distStepM >= outerM;
+  const steps = syntheticSteps(tiles, lat0, lon0, ready ? opts : { ...opts, profile: await buildHorizonProfileOffThread(opts.sample, opts.eyeM, { maxDistM: outerM }) });
+  let rested = 0;
   for (let t = Date.now(); ;) {
     const r = steps.next();
     if (r.done) return r.value;
-    if (Date.now() - t >= SLICE_MS) { await new Promise((go) => setTimeout(go, 0)); t = Date.now(); }
+    if (Date.now() - t < SLICE_MS) continue;
+    do { await new Promise((go) => setTimeout(go, 0)); } while (opts.shouldPause?.() && rested < REST_MAX_MS && (await new Promise((go) => setTimeout(go, 50)), rested += 50));
+    t = Date.now();
   }
 }
-const SLICE_MS = 8;
+const SLICE_MS = 6;
+/** 카메라를 돌리는 동안 쉬는 시간의 합. 계속 돌려도 끝은 나게 */
+const REST_MAX_MS = 6000;
 
 function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon0: number, opts: SyntheticFarCityOpts): Generator<void, Block[]> {
   const cf = opts.cityField && opts.cityField.patch.length > 0 ? opts.cityField : null;
@@ -217,11 +218,11 @@ function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon
   if (!cf && !nl) return [];
   const innerM = opts.innerM ?? INNER_M, outerM = opts.outerM ?? OUTER_M, maxBlocks = opts.maxBlocks ?? MAX_BLOCKS;
   const { sample } = opts;
-  const maxElevM = Math.max(320, (opts.ground0 ?? sample(0, 0) ?? 0) + 220);
+  const maxElevM = maxBuildableM(opts);
   const lightOf = (lat: number, lon: number, e: number, s: number) => (cf ? sampleCityLightPatch(cf, e, s) * shareAt((cf as NightPatch).detail, e, s) : lightAt(nl!, lat, lon) / CITY_REF_LOCAL);
   const land = (e: number, s: number) => buildableElevM(sample, e, s, maxElevM);
   const tiles = Array.isArray(existingTiles) ? (existingTiles as FarTileData[]) : Array.from(existingTiles);
-  const cov = buildTileCoverage(tiles);
+  const cov = buildTileCoverage(tiles.map((t) => t.key));
   const { prob, pool, tallProb, tall } = yield* learnCity(tiles, cov, lightOf, land, lat0, lon0);
   const profile = opts.profile && opts.profile.nDist * opts.profile.distStepM >= outerM
     ? opts.profile : buildHorizonProfile(sample, opts.eyeM, { maxDistM: outerM });
@@ -240,7 +241,8 @@ function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon
     for (let iy = iy0; iy <= iy1; iy++) { yield; for (let ix = ix0; ix <= ix1; ix++) {
       // 해시 씨앗은 작은 정수로(위경도 칸 번호가 커서 sin 해시가 뭉개짐)
       const hx = ((ix % 4099) + 4099) % 4099, hy = ((iy % 4093) + 4093) % 4093;
-      const lat = (iy + 0.25 + 0.5 * hash01(hx, hy, 11.3)) * stepLat, lon = (ix + 0.25 + 0.5 * hash01(hx, hy, 29.7)) * stepLon;
+      // 1 cm 로 맞춤: 창문 난수의 씨앗이라 끝자리만 달라도(기기마다 sin 이 다름) 불빛 무늬가 바뀜
+      const lat = Math.round((iy + 0.25 + 0.5 * hash01(hx, hy, 11.3)) * stepLat * 1e7) / 1e7, lon = Math.round((ix + 0.25 + 0.5 * hash01(hx, hy, 29.7)) * stepLon * 1e7) / 1e7;
       const [e, s] = lonLatToEastSouth(lat0, lon0, lat, lon);
       const distM = Math.hypot(e, s);
       if (distM < fromM || distM >= toM) continue;
@@ -254,7 +256,7 @@ function* syntheticSteps(existingTiles: Iterable<FarTileData>, lat0: number, lon
       if (g == null) continue;
       const from = isTall ? tall[b] : pool[b];
       if (from.length === 0) continue;
-      const src = from[Math.floor(hash01(hx, hy, 79.9) * from.length)];
+      const pick = from[Math.floor(hash01(hx, hy, 79.9) * from.length)], src = 'r' in pick ? unpackPick(pick.r, pick.o) : pick;
       const clampedH = Math.min(src.heightM, MAX_SYNTH_TALL_HEIGHT_M);
       const azDeg = normAz(Math.atan2(e, -s) / RAD);
       const visibleDeg = visibleAngleDeg(profile, azDeg, distM, g, clampedH);

@@ -2,7 +2,6 @@
 import { sunPosition } from '../../utils/astronomy/solarPosition';
 import { PROFILE_LEVELS, THERMO_RH_LEVELS, type CloudData, type CloudPathData } from '../../utils/weather/weather';
 import { type ForecastGenus, type GenusForecast } from '../../utils/weather/cloudGenusForecast';
-import { type ProfileLevel } from '../../utils/weather/cloudProfile';
 import { GENUS, type GenusKey } from './cloudGenus';
 import { clearSkyGHIMean } from '../../utils/weather/satelliteBias';
 import { DIFFUSE_G, DIFFUSE_K } from './cloudDiffuse';

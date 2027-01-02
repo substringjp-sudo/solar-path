@@ -21,7 +21,7 @@
 import type { GenusKey } from './cloudGenusKey';
 import { perfMark } from '../../utils/perf/appPerf';
 import { DataTexture, LinearFilter, LinearMipMapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
-import { FLOW_DEFAULTS, FLOW_D_POW, flowComposeSteps, flowCoreSteps, flowLayerWeightsOf, newFlowCore, normalizeTemplate, quantileHist, rankNormalize, rankNormalizeSteps, type FlowCore, type FlowSceneParams } from './cloudFlow';
+import { FLOW_DEFAULTS, FLOW_D_POW, flowComposeSteps, flowCoreSteps, flowLayerWeightsOf, newFlowCore, normalizeTemplate, quantileHist, rankNormalizeSteps, type FlowCore, type FlowSceneParams } from './cloudFlow';
 import { GenusLayer, fp, param } from './cloudGenusParams';
 import { FieldPx, fbm, quantile } from './cloudGenusNoise';
 import { FIELDS, alignedFbm, morphField } from './cloudGenusFields';

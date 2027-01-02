@@ -10,10 +10,8 @@ import { nativeDecodePngRgbaSync, nativeDecodePngRgbaAsync } from '../../../modu
 import { decodePngRgbaJs } from '../../utils/image/decodePngRgba';
 import { waitForAppActive } from '../../hooks/useAppActive';
 
-import { createGlobalCloudUniforms, syncGlobalCloudUniforms } from '../../utils/weather/globalCloudGrid';
 
 
-import { createGlobeLocalDetailController, createGlobeLocalDetailUniforms, type GlobeLocalDetailController } from './globeLocalDetail'; import { GLOBE_LOD_RENDER_SCALE, GlobeScaledBlitter } from './globeScaledBlit'; import type { CloudPathData } from '../../utils/weather/weather';
 
 
 

@@ -135,12 +135,3 @@ export function pickRenderTargetType(
   return UnsignedByteType;
 }
 
-export function isWebglContextUsable(gl: GlLike | null | undefined): boolean {
-  if (!gl) return false;
-  try {
-    if (typeof gl.isContextLost === 'function' && gl.isContextLost()) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}

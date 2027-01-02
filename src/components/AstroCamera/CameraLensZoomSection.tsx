@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, Ellipse, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, Ellipse, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassChip } from '../glass/GlassChip';
 import { ZoomDialPill } from '../glass/ZoomDialPill';
 import { color as DARK } from '../../theme/tokens';

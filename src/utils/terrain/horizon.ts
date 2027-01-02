@@ -11,7 +11,7 @@
 import { curvatureDropM, REFRACTION_K } from '../earth';
 import { groundXZ, type HeightSampler } from './demPick';
 import type { HeightSamplerWithNative } from './demSampler';
-import { nativeHorizonProfileSync } from '../../../modules/native-bake';
+import { nativeHorizonProfileAsync, nativeHorizonProfileSync } from '../../../modules/native-bake';
 
 const RAD = Math.PI / 180;
 
@@ -82,6 +82,15 @@ export function buildHorizonProfile(
     while (k < nDist) { cum[a * nDist + k] = m; k++; }
   }
   return { eyeM, nAz, azStepDeg, nDist, distStepM, cum };
+}
+
+/** `buildHorizonProfile` 을 별도 스레드에서(화면을 막지 않음). 땅 자료를 C++ 에 넘길 수 없으면 그 자리에서 계산 */
+export async function buildHorizonProfileOffThread(sample: HeightSampler, eyeM: number, opts: { distStepM?: number; maxDistM?: number } = {}): Promise<HorizonProfile> {
+  const azStepDeg = 1, nAz = 360, distStepM = opts.distStepM ?? 250, maxDistM = opts.maxDistM ?? 15000, nDist = Math.ceil(maxDistM / distStepM);
+  const dem = (sample as HeightSamplerWithNative).__demNative;
+  const cum = dem && (dem.fine || dem.far)
+    ? await nativeHorizonProfileAsync({ fine: dem.fine, far: dem.far, eyeM, nAz, azStepDeg, nDist, distStepM, maxDistM, refrK: REFRACTION_K }) : null;
+  return cum ? { eyeM, nAz, azStepDeg, nDist, distStepM, cum } : buildHorizonProfile(sample, eyeM, { distStepM, maxDistM });
 }
 
 /**

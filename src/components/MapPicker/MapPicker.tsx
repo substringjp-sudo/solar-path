@@ -21,7 +21,7 @@ import { ChamferBorder } from '../glass/ChamferBorder';
 import * as Location from 'expo-location';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { radius, mono, type, tint, labelFor } from '../../theme/tokens';
+import { mono, type, tint, labelFor } from '../../theme/tokens';
 import { useThemeColors } from '../../theme/useTheme';
 import { RING } from '../../theme/glassTokens';
 import { GlassSurface } from '../glass/GlassSurface';

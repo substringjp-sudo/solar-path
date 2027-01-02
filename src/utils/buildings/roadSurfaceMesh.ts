@@ -19,6 +19,9 @@ export const ROAD_FLOATS = 8;
 export const ROAD_LAYER = 1024;
 export const ROAD_DRAPE_T = -5000;
 export const ROAD_DRAPE_BASE = -10000;
+/** 땅에 붙인 먼 길 중 다리: 띄움이 ROAD_SPAN_T 를 넘으면 셰이더가 물 위에서만 수면 + ROAD_SPAN_M 로 띄움(땅에서는 보통 길처럼 땅에 붙음) */
+export const ROAD_SPAN_M = 7;
+export const ROAD_SPAN_T = 4;
 /** 코드 비트. 차로 수는 LANES × n (0 ~ 7). */
 export const ROAD_CODE = {
   TOP: 1, WALK: 2, JUNCTION: 4, LANES: 8, ONEWAY: 64, YELLOW: 128,
@@ -43,6 +46,14 @@ const WALL_M = 12;
 const DRAPE_LIFT_M = 0.1;
 /** 안쪽으로 들어갈 수 있는 교차로 반경의 한도(m) */
 const MAX_TRIM_M = 32;
+
+export interface BuildingApronInput {
+  footprints: readonly Float32Array[];
+  water?: Uint8Array;
+  waterSize?: number;
+  waterHalfM?: number;
+  waterHi?: { data: Uint8Array; size: number; halfM: number };
+}
 
 /** 정점은 meshVerts.ts 의 정수 짜임 */
 export interface RoadMesh { vertices: Int16Array; /** 땅 칸 순서 */ indices: Uint32Array; cells: ViewCells }

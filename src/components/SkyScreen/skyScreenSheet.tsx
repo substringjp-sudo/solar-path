@@ -7,7 +7,7 @@
 import { perfAction } from '../../utils/perf/appPerf'; import { DEV_PANEL_ENABLED } from '../../utils/devPanelFlag';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Platform, View, Text, Switch } from 'react-native';
-import { Sun, Sunset, Moon, ListChecks } from '../ui/icons';
+import { Sun, Sunset, Moon } from '../ui/icons';
 import { useLiveGpsFollow } from '../../hooks/useLiveGpsFollow';
 import { getLocalTimeAtLocation } from '../../utils/timezone';
 import { useCelestialStore } from '../../store/useCelestialStore';
@@ -32,7 +32,6 @@ import { useForecastDays } from '../../hooks/useForecastDays';
 import { UpcomingCards } from './UpcomingCards';
 import { t, L3 } from '../../utils/ui/i18n';
 import { useThemeColors, useScheme } from '../../theme/useTheme';
-import { PressScale } from '../ui';
 import { distanceM } from '../../utils/terrain/geoMove';
 import { useGlassInk } from '../glass/useGlassTone';
 import { SandboxShootPanel } from './SandboxShootPanel';

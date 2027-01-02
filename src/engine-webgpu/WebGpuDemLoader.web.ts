@@ -18,6 +18,7 @@ import { lonLatToTileFloat, tileSpanMetres } from '../utils/terrain/demGeometry'
 import { getDemTileUri } from '../utils/terrain/demTileCache';
 import { loadFarDemBlock } from '../utils/terrain/farDemTiles';
 import { loadWebDemStitched } from '../utils/terrain/webDemLoader';
+import { isDemStandIn } from '../utils/geo/geoTileRouter';
 import type { WebGpuDemPatchData } from './webgpuTypes';
 
 async function loadSingleWebGpuDemPatch(
@@ -82,6 +83,13 @@ async function loadNear(lat: number, lon: number, signal?: AbortSignal): Promise
       tileSpanM: tileSpanMetres(zoom, lat), observerU: t.x - r.originX, observerV: t.y - r.originY, seaMask: null };
   }
   return loadSingleWebGpuDemPatch(lat, lon, 3500, DEM_BLOCK_TILES, signal);
+}
+
+/** 공개 자료로 대신 받은 타일이 섞였나(매립지 · 인공섬이 바다로 나옴) → 부르는 쪽이 다시 받음 */
+export function demHasStandIn(p: WebGpuDemPatchData | null): boolean {
+  if (!p) return false;
+  for (let i = 0; i < p.blockTiles * p.blockTiles; i++) if (isDemStandIn(p.zoom, p.originTileX + (i % p.blockTiles), p.originTileY + Math.floor(i / p.blockTiles))) return true;
+  return false;
 }
 
 /**
