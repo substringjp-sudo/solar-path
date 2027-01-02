@@ -72,6 +72,7 @@ sys.modules["far1"] = far1
 _far1_spec.loader.exec_module(far1)
 
 sys.path.insert(0, str(HERE))
+import bank_walls  # noqa: E402
 import bridge_frames  # noqa: E402
 import road_lanes  # noqa: E402
 import sea_works  # noqa: E402
@@ -262,6 +263,7 @@ class PropLine:
     height_m: float
     flags: int = 0
     pts: List[Tuple[float, float, Optional[float]]] = field(default_factory=list)
+    near_only: bool = False      # In-memory only: 성긴 줌(먼 거리)에는 담지 않음
 
 
 @dataclass
@@ -2324,7 +2326,7 @@ def _tiles_all_zooms(
         if not oe:
             continue
         # 주탑 · 케이블은 수 km 밖에서도 보이므로 가까운 쪽 성긴 줌에도(앱은 FRAME_REACH_M 까지 읽음)
-        frames = [p for p in prop_lines if p.kind in (PROP_LINE_BRIDGE_TOWER, PROP_LINE_BRIDGE_MEMBER)] if ramps else []
+        frames = [p for p in prop_lines if p.kind in (PROP_LINE_BRIDGE_TOWER, PROP_LINE_BRIDGE_MEMBER) and not p.near_only] if ramps else []
         ot, _, ont, one, _ = _split_global_to_tiles(oj, oe, oz, has_z, frames)
         tiles.update(ot)
         print(f"[rdn1] 먼 거리용 z{oz}({lowest} 이상): {ont}타일, 도로선={one:,}, 점={sum(len(e.pts) for e in oe):,}, {sum(len(b) for b in ot.values()) / 1024:.0f} KB")
@@ -2469,6 +2471,8 @@ def _extract_from_pbf(
 
     service_decks: List[tuple] = []
     works: List[tuple] = []          # 방파제 · 부두
+    waters: List[tuple] = []         # 물가 선
+    walls: List[tuple] = []          # 축대
     raw_edges: List[Tuple] = []
     spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
@@ -2502,6 +2506,10 @@ def _extract_from_pbf(
             "w/man_made=gantry",
             "wr/man_made=bridge",
             "wr/man_made=" + ",".join(sea_works.KINDS),
+            "wr/natural=water",
+            "wr/waterway=riverbank",
+            "w/waterway=river,canal,stream",
+            "w/natural=coastline",
             "nw/bridge:support",
             "wr/tower:type=*ridge*",
             "-o", str(filtered),
@@ -2554,6 +2562,23 @@ def _extract_from_pbf(
                         works.append((mm, str(tags.get("floating") or "").lower() == "yes", _parse_float(tags.get("height")), _parse_float(tags.get("width")), closed, [(float(c[1]), float(c[0])) for c in ring]))
                     if hw not in HW_CLASS_MAP:
                         continue
+
+                # 0c) 물가 선: 콘크리트 호안 · 안벽을 세울 자리
+                nat, wway = (str(tags.get(k) or "").strip().lower() for k in ("natural", "waterway"))
+                if (nat in ("water", "coastline") or wway) and hw not in HW_CLASS_MAP and not tags.get("railway"):
+                    g = geom.get("coordinates") or []
+                    wkind = str(tags.get("water") or "").strip().lower()
+                    ll = lambda ring: [(float(c[1]), float(c[0])) for c in ring]
+                    if nat == "coastline":
+                        if gtype == "LineString" and len(g) >= 2:
+                            waters.append(("coast", "", ll(g)))
+                    elif nat == "water" or wway == "riverbank":
+                        if wway == "riverbank" or wkind in bank_walls.FLOWING:
+                            for poly in [g] if gtype == "Polygon" else g if gtype == "MultiPolygon" else []:
+                                waters += [("hole" if k else "area", wkind, ll(ring)) for k, ring in enumerate(poly) if len(ring) >= 4]
+                    elif gtype == "LineString" and wway in bank_walls.LINE_HALF_M and not _is_underground(tags, int(_parse_float(tags.get("layer")) or 0)) and tn not in ("culvert", "covered", "flooded"):
+                        waters.append(("line", wway, ll(g)))
+                    continue
 
                 # 1) 점형 도로 구조물 (요금소 · 톨 갠트리)
                 pt_kind = 0
@@ -2722,7 +2747,9 @@ def _extract_from_pbf(
                     pl_kind, h_default = PROP_LINE_GUARD_RAIL, 0.9
                 elif bar_tag == "jersey_barrier":
                     pl_kind, h_default = PROP_LINE_JERSEY_BARRIER, 1.0
-                if pl_kind != 0:
+                if pl_kind == PROP_LINE_RETAINING_WALL and dem_sampler is not None:
+                    walls.append((_parse_float(tags.get("height")), [(p[0], p[1]) for p in pts]))
+                elif pl_kind != 0:
                     h_val = max(0.5, min(20.0, _parse_float(tags.get("height")) or h_default))
                     raw_prop_lines.append(PropLine(kind=pl_kind, height_m=h_val, pts=pts))
 
@@ -2771,10 +2798,15 @@ def _extract_from_pbf(
     frames, kinds = bridge_frames.build(edges, outlines, supports, (lambda la, lo: dem_sampler.sample(la, lo) or 0.0) if dem_sampler is not None else (lambda _la, _lo: None), ref_lat, FLAG_TUNNEL, FLAG_BRIDGE)
     baked_plines += [PropLine(kind={bridge_frames.TOWER: PROP_LINE_BRIDGE_TOWER, bridge_frames.SPAN: PROP_LINE_BRIDGE_SPAN}.get(k, PROP_LINE_BRIDGE_MEMBER), height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for k, t, q in frames]
     print(f"[rdn1] 다리 상부 구조: 아치={kinds.get(1, 0)}, 트러스={kinds.get(2, 0)}, 사장교={kinds.get(3, 0)}, 현수교={kinds.get(4, 0)} (윤곽={len(outlines):,}, 받침={len(supports):,}, 부재={len(frames):,})")
+    on_bars = bank_walls.roads_of(edges, FLAG_TUNNEL, ref_lat) if works or waters or walls else None
     if dem_sampler is not None and works:
-        bars = sea_works.build(works, dem_sampler.sample, ref_lat)
+        bars = sea_works.build(works, dem_sampler.sample, ref_lat, on_bars.under)
         baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for t, q in bars]
         print(f"[rdn1] 방파제 · 부두 {len(works):,}개 → 막대 {len(bars):,}")
+    if dem_sampler is not None and (waters or walls):
+        bars, size = bank_walls.build(waters, walls, dem_sampler.sample, on_bars, ref_lat)
+        baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q, near_only=True) for t, q in bars]
+        print(f"[rdn1] 콘크리트 물가 {size['물가'] / 1000:.1f} km · 축대 {size['축대'] / 1000:.1f} km → 막대 {len(bars):,}")
     raw_prop_lines.clear()
     raw_prop_points.clear()
     if dem_sampler is not None:
@@ -2787,6 +2819,7 @@ def _extract_from_pbf(
 
 def run_self_test() -> int:
     sea_works.self_test()
+    bank_walls.self_test()
 
     class _FlatDem:
         def sample(self, lat: float, lon: float) -> float:

@@ -175,7 +175,7 @@ def axis_of(ring: Sequence[Pt]) -> List[Tuple[Pt, Pt, float]]:
     return bars
 
 
-def build(works: Sequence[tuple], ground: Callable[[float, float], float | None], ref_lat: float) -> List[Tuple[float, List[Tuple[float, float, float]]]]:
+def build(works: Sequence[tuple], ground: Callable[[float, float], float | None], ref_lat: float, road_under: Callable[[Pt, Pt, float], float] | None = None) -> List[Tuple[float, List[Tuple[float, float, float]]]]:
     """works = (종류, 떠 있음, 높이|None, 너비|None, 닫힌 면인가, [(lat, lon)]) → (굵기, [(lat, lon, 막대 가운데의 절대 고도)])."""
     ml, mo = 110574.0, 111320.0 * math.cos(math.radians(ref_lat))
 
@@ -207,7 +207,9 @@ def build(works: Sequence[tuple], ground: Callable[[float, float], float | None]
             above = DECK_M["floating" if floating else kind]
         top = water + (height if height and kind != "pier" else above)
         for a, b, w in bars:
-            out.append((w, [(q[1] / ml, q[0] / mo, top - w / 2) for q in (a, b)]))
+            t = min(top, road_under(a, b, w)) if road_under else top       # 그 위로 길이 지나면 노면 밑까지만
+            if t > water + 0.2:
+                out.append((w, [(q[1] / ml, q[0] / mo, t - w / 2) for q in (a, b)]))
     return out
 
 
