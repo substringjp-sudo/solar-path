@@ -52,7 +52,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -2466,6 +2466,7 @@ def _extract_from_pbf(
     if not osmium:
         raise RuntimeError("PBF 직접 추출에는 osmium-tool이 필요합니다 (`brew install osmium-tool`). 또는 --mvt 모드를 쓰세요.")
 
+    service_decks: List[tuple] = []
     raw_edges: List[Tuple] = []
     spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
@@ -2654,6 +2655,14 @@ def _extract_from_pbf(
                         raw_prop_lines.append(PropLine(kind=PROP_LINE_NOISE_TUNNEL, height_m=h_val, pts=pts))
                     continue
 
+                # 2a) 관리 도로 다리(고가 휴게소 · 주차장 진입). 고가나 램프에 이어진 것만 나중에 넣음
+                if hw == "service" and str(tags.get("bridge") or "").strip().lower() in ("yes", "true", "1", "viaduct") and str(tags.get("area") or "").lower() != "yes":
+                    layer = max(0, min(5, int(round(_parse_float(tags.get("layer")) or 0))))
+                    ow = str(tags.get("oneway") or "").strip().lower()
+                    flags = FLAG_BRIDGE | FLAG_NO_SIDEWALK | (FLAG_ONEWAY if ow in ("yes", "true", "1") else FLAG_REV_ONEWAY if ow == "-1" else 0)
+                    service_decks.append((_parse_float(tags.get("width")) or ROAD_WIDTH_M["service"], CLASS_TO_ID["service"], flags, 1 if flags & (FLAG_ONEWAY | FLAG_REV_ONEWAY) else 2, layer, pts, 0, False, 0.0))
+                    continue
+
                 # 2b) 철도 본선/도시철도/경전철/모노레일/트램
                 rw = str(tags.get("railway") or "").strip().lower()
                 if rw in RAIL_CLASS_MAP and str(tags.get("area") or "").lower() != "yes":
@@ -2702,6 +2711,27 @@ def _extract_from_pbf(
                 if pl_kind != 0:
                     h_val = max(0.5, min(20.0, _parse_float(tags.get("height")) or h_default))
                     raw_prop_lines.append(PropLine(kind=pl_kind, height_m=h_val, pts=pts))
+
+    # 땅끼리만 잇거나 한쪽이 막다른(건물 · 주차장 안으로 드는) 관리 도로 다리는 빼고, 고가 · 램프에서 갈라져 다시 길로 이어지는 것만
+    reach = {p[:2] for it in raw_edges if it[1] < 7 and it[2] & (FLAG_BRIDGE | FLAG_RAMP) for p in it[5]}
+    n_all, joined = len(service_decks), []
+    while True:
+        hit = [any(p[:2] in reach for p in it[5]) for it in service_decks]
+        if not any(hit):
+            break
+        new = [it for it, h in zip(service_decks, hit) if h]
+        service_decks = [it for it, h in zip(service_decks, hit) if not h]
+        joined += new
+        reach |= {p[:2] for it in new for p in it[5]}
+    main_pts = {p[:2] for it in raw_edges if it[1] < 7 and not it[2] & FLAG_TUNNEL for p in it[5]} if joined else set()
+    while True:
+        cnt = Counter(p for it in joined for p in {q[:2] for q in it[5]})
+        keep = [it for it in joined if all(it[5][k][:2] in main_pts or cnt[it[5][k][:2]] > 1 for k in (0, -1))]
+        if len(keep) == len(joined):
+            break
+        joined = keep
+    raw_edges += joined
+    print(f"[rdn1] 고가 · 램프에 이어진 관리 도로 다리 {len(joined):,}, 뺀 것 {n_all - len(joined):,}")
 
     if not raw_edges:
         return {}, (0.0, 0.0, 0.0, 0.0), 0, 0, 0

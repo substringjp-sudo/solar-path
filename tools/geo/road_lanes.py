@@ -65,6 +65,13 @@ def prepare(raw: Sequence[tuple], ref_lat: float) -> List[tuple]:
     ml, mo = 110574.0, 111320.0 * math.cos(math.radians(ref_lat))
     # 다른 길의 끝점이 지나는 자리에서 나눔. 거꾸로 적힌 일방통행은 진행 방향으로 돌림.
     road_ends = {_key(p) for it in raw if it[1] < 7 and not it[2] & TUNNEL for p in (it[5][0], it[5][-1])}
+    # 램프가 다른 길과 가운데 점에서 만나는 평면 교차도 나눔(차로를 다듬으면 점이 조금 옮겨져 만나는 점인 줄 모르게 되므로)
+    mid: Dict[tuple, List[bool]] = defaultdict(list)
+    for it in raw:
+        if it[1] < 7 and not it[2] & TUNNEL:
+            for k in {_key(p) for p in it[5][1:-1]}:
+                mid[k].append(bool(it[2] & RAMP))
+    road_ends |= {k for k, v in mid.items() if len(v) > 1 and any(v)}
     rail_ends = {_key(p) for it in raw if it[1] >= 7 and not it[2] & TUNNEL for p in (it[5][0], it[5][-1])}
     E: List[list] = []
     for it in raw:
