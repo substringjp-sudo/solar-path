@@ -64,6 +64,7 @@ export interface NativeBakeNative {
   canvasPackOpticalMasks?(ints: number[], horizonBytes: Uint8Array, gridsBytes: Uint8Array, gen?: number): Promise<unknown>;
   buildFarLights?(inputBytes: Uint8Array): Promise<unknown>;
   selectFarBuildings?(inputBytes: Uint8Array): Promise<unknown>;
+  selectLandmarks?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingMesh?(inputBytes: Uint8Array): Promise<unknown>;
   packBuildingVerts?(inputBytes: Uint8Array): Promise<unknown>;
   refineNearWalls?(inputBytes: Uint8Array): Promise<unknown>;
@@ -1675,6 +1676,14 @@ export async function nativeSelectFarBuildings(pack: () => Uint8Array): Promise<
   const b = await getBackendAsync();
   if (typeof b?.selectFarBuildings !== 'function') return null;
   const res = await bytesFrom((v) => b.selectFarBuildings!(v), pack());
+  return res?.byteLength ? res : null;
+}
+
+/** 초고층 타일에서 입체로 세울 먼 건물 고르기(far_landmark_bake.h). 핵이 있을 때만 pack 을 부름. 미지원 · 실패 시 null */
+export async function nativeSelectLandmarks(pack: () => Uint8Array): Promise<Uint8Array | null> {
+  const b = await getBackendAsync();
+  if (typeof b?.selectLandmarks !== 'function') return null;
+  const res = await bytesFrom((v) => b.selectLandmarks!(v), pack());
   return res?.byteLength ? res : null;
 }
 

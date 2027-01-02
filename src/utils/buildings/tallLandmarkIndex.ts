@@ -141,7 +141,7 @@ const LMI1_HEADER_SIZE = 16;
 const LMI1_REC_SIZE = 12;
 
 let regionalLandmarks: ReadonlyArray<readonly [number, number, number]> | null = null;
-let regionalLandmarksPromise: Promise<void> | null = null;
+let regionalLandmarksPromise: Promise<boolean> | null = null;
 let regionalLandmarksAttempted = false;
 
 /**
@@ -182,20 +182,23 @@ export function decodeLmi1Index(rawBytes: Uint8Array): Array<readonly [number, n
 /**
  * R2 `manifest.json`의 `landmarks`(LMI1) 인덱스를 한 번 비동기로 받아 메모리에 적재합니다.
  * 실패하거나 미설정이어도 하드코딩된 `TALL_LANDMARKS`가 그대로 동작합니다.
+ * 돌려주는 값 false = 받다가 실패(다음에 다시 시도).
  */
-export function loadRegionalLandmarks(): Promise<void> {
-  if (regionalLandmarks || regionalLandmarksAttempted) return regionalLandmarksPromise ?? Promise.resolve();
+export function loadRegionalLandmarks(): Promise<boolean> {
+  if (regionalLandmarks || regionalLandmarksAttempted) return regionalLandmarksPromise ?? Promise.resolve(true);
   regionalLandmarksAttempted = true;
   regionalLandmarksPromise = (async () => {
     try {
       const bytes = await fetchCustomLandmarksBytes();
-      if (!bytes) return;
+      if (!bytes) return true;
       const decoded = decodeLmi1Index(bytes);
       if (decoded && decoded.length > 0) {
         regionalLandmarks = decoded;
       }
+      return true;
     } catch {
-      /* 하드코딩 TALL_LANDMARKS 로 폴백 */
+      regionalLandmarksAttempted = false;   // 하드코딩 TALL_LANDMARKS 로 폴백
+      return false;
     }
   })();
   return regionalLandmarksPromise;

@@ -62,6 +62,13 @@ async function both(list, synth, name, stage) {
   await both(singles, [], '낱채만');
   await both(mixed, [], '낱채 + 뭉치(타일을 넘는 같은 칸)');
   await both(tiles(4, 9000, true), [], '뭉치가 링 한도를 넘음');
+  {
+    // 입체로 세우는 건물이 다른 타일에 낱채로 또 적힌 경우
+    const up = mixed.flatMap((t) => t.picks.filter((p) => p.item.ring.length)), again = up.map((p) => ({ ...p, item: { ...p.item, ring: [], lat: p.item.lat + (rnd() - 0.5) * 2e-5, heightM: p.item.heightM + rnd() * 0.5 } }));
+    const twice = [...mixed, { key: 'far2:12/0/0', bytes: 0, picks: again }], a = M.buildFarBuildingLights(mixed, lat0, lon0), b = M.buildFarBuildingLights(twice, lat0, lon0);
+    check(up.length > 100 && a.count === b.count && a.silCount === b.silCount, `입체로 세운 ${up.length}채가 다른 타일에 또 있어도 윤곽 · 불빛 수가 그대로(${b.silCount})`);
+    await both(twice, [], '같은 건물 빼기');
+  }
   await both(mixed, [], '낱채 한도를 넘어 칸으로 묶임', { singles: 2000, cells: 900, tall: 300, near: 0, nearM: 0 });
   await both(mixed, [], '가까운 입체 건물이 끝나는 곳부터 셈', { singles: 2000, cells: 900, tall: 300, near: 1500, nearM: 4000 });
   {

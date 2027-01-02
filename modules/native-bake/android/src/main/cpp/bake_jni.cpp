@@ -93,6 +93,7 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeBench(JNIEnv* env, jobject, j
 #include "canvas_bake.h"
 #include "far_lights_bake.h"
 #include "far_select_bake.h"
+#include "far_landmark_bake.h"
 #include "building_pack_bake.h"
 #include "building_verts_bake.h"
 #include "near_walls_bake.h"
@@ -933,6 +934,20 @@ Java_com_pplaner_nativebake_NativeBakeModule_nativeSelectFarBuildings(JNIEnv* en
   std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
   env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
   const auto packed = bake::selectFarBuildings(in.data(), in.size());
+  if (packed.empty() || packed.size() > (size_t)192 * 1024 * 1024) return nullptr;
+  jbyteArray arr = env->NewByteArray((jsize)packed.size());
+  if (!arr) return nullptr;
+  env->SetByteArrayRegion(arr, 0, (jsize)packed.size(), reinterpret_cast<const jbyte*>(packed.data()));
+  return arr;
+}
+
+// 초고층 타일에서 입체로 세울 먼 건물 고르기 (far_landmark_bake.h)
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_pplaner_nativebake_NativeBakeModule_nativeSelectLandmarks(JNIEnv* env, jobject, jbyteArray inBytes) {
+  if (!inBytes) return nullptr;
+  std::vector<uint8_t> in((size_t)env->GetArrayLength(inBytes));
+  env->GetByteArrayRegion(inBytes, 0, (jsize)in.size(), reinterpret_cast<jbyte*>(in.data()));
+  const auto packed = bake::selectLandmarks(in.data(), in.size());
   if (packed.empty() || packed.size() > (size_t)192 * 1024 * 1024) return nullptr;
   jbyteArray arr = env->NewByteArray((jsize)packed.size());
   if (!arr) return nullptr;

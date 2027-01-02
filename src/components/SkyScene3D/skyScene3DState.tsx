@@ -25,9 +25,10 @@ import { type BuildingFieldHandle } from '../../engine';
 import { readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
 import type { LoadProgress } from '../../utils/perf/loadProgress';
 import { farEyeIsHigh, farPlanEyeM } from '../../utils/buildings/farBuildings';
-import { loadFarBuildings, type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
+import { type FarBuildingLightData, type FarTileData } from '../../utils/buildings/farBuildingsLoad';
 import { buildFarLightsAndLampsAsync } from '../../utils/buildings/farLightsNative';
-import { planTallLandmarkTiles } from '../../utils/buildings/tallLandmarkIndex';
+import { loadTallLandmarks } from '../../utils/buildings/farLandmarks';
+import { FAR_PROMOTE_M } from '../../utils/buildings/farStage';
 import { buildCityLightPointsAsync, collectCityLightOccPoints } from '../../utils/buildings/cityLightPoints';
 import { type BuildingCover } from '../../utils/terrain/demBuildingFlatten';
 import { type SeaPlaneHandle } from '../../engine';
@@ -105,38 +106,38 @@ export function useSky3D0(c: C0) {
   const farAbortRef = useRef<AbortController | null>(null);
   const tallPrefetchKeyRef = useRef('');
   const tallPrefetchAbortRef = useRef<AbortController | null>(null);
-  const prefetchTallLandmarks = (lat: number, lng: number) => {
+  /** 진행 중이거나 끝난 초고층 읽기(`prefetchTallLandmarks` 가 돌려줌). true = 다 읽어 `farTilesRef` 에 넣음 */
+  const tallJobRef = useRef<Promise<boolean> | null>(null);
+  const prefetchTallLandmarks = (lat: number, lng: number): Promise<boolean> => {
     const renderer = rendererRef.current, patch = demPatchRef.current, field = buildingFieldRef.current;
-    if (!renderer || !patch || !field || !nearBuildingDataRef.current) return;
+    if (!renderer || !patch || !field || (!nearBuildingDataRef.current && buildingLoadedKeyRef.current === null)) return Promise.resolve(false);
     const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
-    const high = farLightPlanIsHigh() || farEyeIsHigh(eyeHeightRef.current), planKey = high ? `${key}|h` : key;
-    if (tallPrefetchKeyRef.current === planKey) return;
+    // 먼 땅 높이가 오기 전에는 먼 초고층을 고를 수 없으므로, 오면 다시 고름
+    const high = farLightPlanIsHigh() || farEyeIsHigh(eyeHeightRef.current), planKey = `${key}${high ? '|h' : ''}${demMaskPatchRef.current ? '|f' : ''}`;
+    if (tallPrefetchKeyRef.current === planKey && tallJobRef.current) return tallJobRef.current;
     const sample = sceneHeightSampler(renderer, patch, demMaskPatchRef.current);
-    if (!sample) return;
-    const replan = tallPrefetchKeyRef.current === key;   // 같은 자리에서 눈만 높아짐: 낮은 눈으로 고른 타일은 버림
+    if (!sample) return Promise.resolve(false);
     tallPrefetchKeyRef.current = planKey;
     const ground = sample(0, 0) ?? simRef.current?.terrain?.observerElevation ?? 0;
-    const eye = farPlanEyeM(ground, high);
-    const profile = perfSpan('랜드마크:지평선 프로필', () => buildHorizonProfile(sample, eye));
-    const tiles = perfSpan('랜드마크:타일 계획', () => planTallLandmarkTiles(profile, sample, lat, lng));
-    if (tiles.length === 0) return;
-    if (replan || farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
+    if (farLocKeyRef.current !== key) { farTilesRef.current = new Map(); farLocKeyRef.current = key; }
     tallPrefetchAbortRef.current?.abort();
     const ctl = new AbortController();
     tallPrefetchAbortRef.current = ctl;
-    void loadFarBuildings({
-      lat, lon: lng, eyeM: eye, sample, profile,
-      explicitTiles: tiles,
-      existing: farTilesRef.current,
-      concurrency: 4,
-      signal: ctl.signal,
-    }).then(async (res) => {
-      if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
-      if (res.fetched === 0) return;
+    const stale = () => ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current;
+    const pLoad = perfBegin('랜드마크:받기 · 고르기');
+    const job = loadTallLandmarks({ lat, lon: lng, eyeM: farPlanEyeM(ground, high), sample, promoteM: FAR_PROMOTE_M, signal: ctl.signal }).then(({ tiles, complete }) => {
+      perfEnd(pLoad);
+      if (stale()) return false;
+      farTilesRef.current = tiles;
+      return complete;
+    }).catch(() => false).then((done) => { if (!done && tallPrefetchAbortRef.current === ctl) tallPrefetchKeyRef.current = ''; return done; });   // 다 못 받았으면 다음에 다시
+    tallJobRef.current = job;
+    void job.then(async () => {
+      if (stale() || (farTilesRef.current.size === 0 && mergedBuildingRef.current === nearBuildingDataRef.current)) return;
       const pMerge = perfBegin('랜드마크:건물 합치기(C++)');
       const merged = await readyBuildings(await mergeBuildingsAsync(nearBuildingDataRef.current, farTilesRef.current, lat, lng, farLightTilesRef.current, farLightCachedDataRef.current?.promoted));
       perfEnd(pMerge);
-      if (ctl.signal.aborted || farLocKeyRef.current !== key || !buildingFieldRef.current) return;
+      if (stale() || !buildingFieldRef.current) return;
       mergedBuildingRef.current = merged;
       perfSpan('랜드마크:건물 필드 반영', () => buildingFieldRef.current!.setBuildings(merged));
       if (!farLightLoadingRef.current) void applyFarBuildingLights(lat, lng, { skipSynthetic: farLightTilesRef.current.size === 0 });   // 불러오는 중이면 그쪽이 마지막에 함께 만듦
@@ -147,6 +148,7 @@ export function useSky3D0(c: C0) {
       sceneDirtyRef.current = true;
       requestRender(10);
     }).catch(() => {});
+    return job;
   };
   /** 밤 전용 원거리 건물 불빛 점광(3D 메시 없이 좌표·높이만 추출). */
   const farLightTilesRef = useRef<Map<string, FarTileData>>(new Map());
@@ -163,8 +165,7 @@ export function useSky3D0(c: C0) {
     const field = buildingFieldRef.current;
     if (!field) return { lights: null, lamps: null }; if (farLightTilesRef.current.size === 0 && farLightCachedDataRef.current) return { lights: farLightCachedDataRef.current, lamps: null }; // 2026-12-17 디스크 캐시로 깐 원거리 불빛·실루엣을 랜드마크만으로 다시 만들어 덮어쓰지 않음
     const seq = ++farLightBuildSeqRef.current;
-    const combined = new Map<string, FarTileData>(farLightTilesRef.current);
-    for (const [k, v] of farTilesRef.current) combined.set(k, v);
+    const all = [...farLightTilesRef.current.values(), ...farTilesRef.current.values()];   // 같은 건물은 만들 때 자리로 가려냄(farSame.ts)
     let synthetic: import('../../utils/buildings/farCitySynth').SyntheticFarCityOpts | undefined;
     if (!opts?.skipSynthetic && farLightTilesRef.current.size > 0 && rendererRef.current && demPatchRef.current) {
       const sample = sceneHeightSampler(rendererRef.current, demPatchRef.current, demMaskPatchRef.current);
@@ -178,7 +179,7 @@ export function useSky3D0(c: C0) {
     }
     const p = perfBegin('원거리불빛:건물·가로등빌드');
     try {
-      const built = await buildFarLightsAndLampsAsync(combined.values(), lat, lng, {
+      const built = await buildFarLightsAndLampsAsync(all, lat, lng, {
         synthetic,
         syntheticSourceTiles: farLightTilesRef.current.values(),
       });

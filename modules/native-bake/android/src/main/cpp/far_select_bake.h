@@ -292,6 +292,27 @@ static inline void select(const Ctx& c, const std::vector<Tile>& tiles, std::vec
   }
 }
 
+/** 입력 머리 1~19번 칸과 이어지는 지평선 · 땅 높이(far_landmark_bake.h 도 같은 꼴). cum 은 c 보다 오래 살아 있어야 함 */
+static inline bool readView(const double* h, const uint8_t* in, size_t len, size_t& o, Ctx& c, std::vector<float>& cum) {
+  const auto whole = [&](int i, double hi) { return h[i] >= 0 && h[i] <= hi && h[i] == std::floor(h[i]); };
+  if (!whole(7, 7200) || !whole(9, 4000) || h[7] < 1 || h[9] < 1 || !whole(12, 8192) || !whole(16, 8192)) return false;
+  if (!(h[8] > 0) || !(h[10] > 0) || !(h[11] > 0) || !(h[13] > 0) || !(h[17] > 0)) return false;
+  c.lat0 = h[1]; c.lon0 = h[2]; c.innerM = h[3]; c.outerM = h[4]; c.minVis = h[5]; c.eyeM = h[6];
+  c.nAz = (int)h[7]; c.azStep = h[8]; c.nDist = (int)h[9]; c.distStep = h[10]; c.effR = h[11];
+  if (!(std::abs(c.lat0) < 89) || !(std::abs(c.lon0) <= 360) || !(c.outerM <= 1e5) || !(c.azStep * c.nAz <= 361)) return false;
+  c.fine = { nullptr, (int)h[12], h[13], h[14], h[15] };
+  c.far = { nullptr, (int)h[16], h[17], h[18], h[19] };
+  c.mLon = 111320.0 * std::cos((c.lat0 * PI_) / 180);
+  const auto take = [&](size_t n) -> const uint8_t* { if (n > len - o) return nullptr; const uint8_t* p = in + o; o += n; return p; };
+  const uint8_t* cumIn = take((size_t)c.nAz * c.nDist * 4);
+  if (!cumIn) return false;
+  cum.resize((size_t)c.nAz * c.nDist);
+  std::memcpy(cum.data(), cumIn, cum.size() * 4);
+  c.cum = cum.data();
+  for (Ctx::Dem* d : { &c.fine, &c.far }) if (d->n && !(d->rgba = take((size_t)d->n * d->n * 4))) return false;
+  return true;
+}
+
 }  // namespace farsel
 
 static inline std::vector<uint8_t> selectFarBuildings(const uint8_t* in, size_t len) {
@@ -302,30 +323,18 @@ static inline std::vector<uint8_t> selectFarBuildings(const uint8_t* in, size_t 
   std::memcpy(h, in, sizeof h);
   for (const double v : h) if (std::isnan(v)) return {};
   const auto whole = [&](int i, double hi) { return h[i] >= 0 && h[i] <= hi && h[i] == std::floor(h[i]); };
-  if (h[0] != 1 || !whole(7, 7200) || !whole(9, 4000) || h[7] < 1 || h[9] < 1 || !whole(12, 8192) || !whole(16, 8192) || !whole(20, 4096)) return {};
-  if (!(h[8] > 0) || !(h[10] > 0) || !(h[11] > 0) || !(h[13] > 0) || !(h[17] > 0)) return {};
+  if (h[0] != 1 || !whole(20, 4096)) return {};
   Ctx c;
-  c.lat0 = h[1]; c.lon0 = h[2]; c.innerM = h[3]; c.outerM = h[4]; c.minVis = h[5]; c.eyeM = h[6];
-  c.nAz = (int)h[7]; c.azStep = h[8]; c.nDist = (int)h[9]; c.distStep = h[10]; c.effR = h[11];
-  if (!(std::abs(c.lat0) < 89) || !(std::abs(c.lon0) <= 360) || !(c.outerM <= 1e5) || !(c.azStep * c.nAz <= 361)) return {};
-  c.fine = { nullptr, (int)h[12], h[13], h[14], h[15] };
-  c.far = { nullptr, (int)h[16], h[17], h[18], h[19] };
   c.maxH = h[21]; c.volH = h[22]; c.landmark = h[23]; c.cut[0] = h[24]; c.cut[1] = h[25];
   for (int r = 0; r < 3; r++) {
     const double* q = h + 26 + r * 5;
     if (!whole(41 + r * 2, 22) || !whole(42 + r * 2, 4096) || h[42 + r * 2] < 1 || !(q[4] >= 0)) return {};
     c.ring[r] = { q[0], q[1], q[2], q[3], std::min(q[4], 4e6), (int)h[41 + r * 2], (int)h[42 + r * 2] };
   }
-  c.mLon = 111320.0 * std::cos((c.lat0 * PI_) / 180);
-
   size_t o = HEAD * 8;
+  std::vector<float> cum;
+  if (!readView(h, in, len, o, c, cum)) return {};
   const auto take = [&](size_t n) -> const uint8_t* { if (n > len - o) return nullptr; const uint8_t* p = in + o; o += n; return p; };
-  const uint8_t* cumIn = take((size_t)c.nAz * c.nDist * 4);
-  if (!cumIn) return {};
-  std::vector<float> cum((size_t)c.nAz * c.nDist);
-  std::memcpy(cum.data(), cumIn, cum.size() * 4);
-  c.cum = cum.data();
-  for (Ctx::Dem* d : { &c.fine, &c.far }) if (d->n && !(d->rgba = take((size_t)d->n * d->n * 4))) return {};
 
   const uint32_t nFam = (uint32_t)h[20];
   std::vector<uint32_t> head = { 0x314c5346u, nFam };   // 'FSL1'

@@ -269,7 +269,8 @@ inline void pushBuilding(const TileIn& t, double ext, const Val* p, const std::v
   if (!outer) add(rings[0]);
 }
 
-inline void decodeTile(const TileIn& t, double lat, double lon, double kx, double kz, TileOut& out) {
+/** 타일의 건물마다 building(ext, 이름표, 고리들), 큰길마다 road(ext, 고리들). 이름표의 글자는 t.data 를 가리킴 */
+template <class B, class R> inline void walkTile(const TileIn& t, B&& building, R&& road) {
   const uint8_t* d = t.data;
   size_t sl[2][2] = { { 0, 0 }, { 0, 0 } };   // 건물 · 도로 층의 [시작, 끝)
   mvt::Cursor tc{ d, t.len, 0 };
@@ -343,13 +344,19 @@ inline void decodeTile(const TileIn& t, double lat, double lon, double kx, doubl
       }
       mvt::decodeGeometryRings(geom, rings);
       if (rings.empty()) continue;
-      if (layer == 0) { pushBuilding(t, ext, props, rings, out.els); continue; }
-      for (const auto& r : rings) for (size_t i = 0; i + 1 < r.size(); i++) {
-        const LL a = tileLL(t, r[i].x, r[i].y, ext), b = tileLL(t, r[i + 1].x, r[i + 1].y, ext);
-        out.roads.push_back({ (a.lon - lon) * kx, -(a.lat - lat) * kz, (b.lon - lon) * kx, -(b.lat - lat) * kz });
-      }
+      if (layer == 0) building(ext, props, rings); else road(ext, rings);
     }
   }
+}
+
+inline void decodeTile(const TileIn& t, double lat, double lon, double kx, double kz, TileOut& out) {
+  using Rings = std::vector<std::vector<mvt::RingPt>>;
+  walkTile(t, [&](double ext, const Val* props, const Rings& rings) { pushBuilding(t, ext, props, rings, out.els); }, [&](double ext, const Rings& rings) {
+    for (const auto& r : rings) for (size_t i = 0; i + 1 < r.size(); i++) {
+      const LL a = tileLL(t, r[i].x, r[i].y, ext), b = tileLL(t, r[i + 1].x, r[i + 1].y, ext);
+      out.roads.push_back({ (a.lon - lon) * kx, -(a.lat - lat) * kz, (b.lon - lon) * kx, -(b.lat - lat) * kz });
+    }
+  });
 }
 
 /** 둘레 밀도 · 이웃 높이로 낮은 건물 높이를 채움(buildingHeightInfer.ts applyLowRiseHeightInference) */

@@ -30,6 +30,7 @@ import {
   type FarBuildingLightData,
   type FarTileData,
 } from '../../utils/buildings/farBuildingsLoad';
+import { FAR_PROMOTE_M } from '../../utils/buildings/farStage';
 import {
   CITY_REF_LOCAL,
   lightAt,
@@ -94,7 +95,7 @@ export interface SkySurfaceUniformsContext {
   applyCityLights: (lat: number, lng: number) => void;
   fullLightMap: () => NightLights | null;
   applyFarBuildingLights: (lat: number, lng: number, opts?: { skipSynthetic?: boolean }) => Promise<{ lights: FarBuildingLightData | null; lamps: Float32Array | null; raw?: Uint8Array }>;
-  prefetchTallLandmarks: (lat: number, lng: number) => void;
+  prefetchTallLandmarks: (lat: number, lng: number) => Promise<boolean>;
   applyEye: () => void;
   layerWindsNow: () => LayerWinds;
   requestRender: (frames?: number) => void;
@@ -367,6 +368,7 @@ export function markFarLightsForceRefresh(key = '*'): void {
 
 /** 먼 땅 높이를 기다리는 한도(ms). 넘으면 가까운 자료만으로 그리되 저장하지 않아 다음에 다시 받습니다. */
 const FAR_DEM_WAIT_MS = 20000;
+const TALL_WAIT_MS = 15000;
 
 /** 촘촘한 밤 불빛 지도. 아직 없으면 받기 시작하고, 오면 한 번 다시 그립니다. */
 function nightPatchOrFetch(lat: number, lon: number, ctx: Pick<SkySurfaceUniformsContext, 'sceneDirtyRef' | 'requestRender'>): NightPatch | null {
@@ -459,7 +461,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
     if (!raise) return;
     farLightTilesRef.current = freshTiles;
     farLightCachedDataRef.current = null;
-    prefetchTallLandmarks(cLat, cLng);   // 초고층 타일도 높은 눈으로 다시
+    void prefetchTallLandmarks(cLat, cLng);   // 초고층 타일도 높은 눈으로 다시
   };
   /** 승격 3D 건물(네트워크로 막 만든 것 또는 디스크 캐시에서 되살린 것)을 가까운 건물·랜드마크와 합쳐 비동기로 반영합니다. */
   const applyPromoted = (promoted: FarPromoted) => {
@@ -530,7 +532,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         existing: freshTiles,
         ...FAR_CITY_LOAD,
         maxTiles: Platform.OS === 'web' ? 128 : 96,
-        promoteComplex3DMaxDistM: Platform.OS === 'web' ? 9000 : 6000,
+        promoteComplex3DMaxDistM: FAR_PROMOTE_M,
         keepTile: lightMap ? (la: number, lo: number) => lightAt(lightMap, la, lo) >= 0.008 : undefined,
         concurrency: Platform.OS === 'web' ? 6 : 4,
         fetchConcurrency: Platform.OS === 'web' ? 12 : 10,
@@ -592,15 +594,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       farLightLocKeyRef.current = lightLocKey;
       const pFinal = perfBegin('원거리불빛:최종반영');
       publishBuildingPatch(buildingFieldRef.current, patch, maskPatch);
-      let hasPromotableRings = farTilesRef.current.size > 0;
-      if (!hasPromotableRings) {
-        outer: for (const t of farLightTilesRef.current.values()) {
-          for (const p of t.picks) { if (p.item.ring.length >= 3) { hasPromotableRings = true; break outer; } }
-        }
-      }
-      const promoted = hasPromotableRings
-        ? await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearBuildingDataRef.current)
-        : null;
+      // 입체로 세울 초고층이 정해져야 같은 건물을 윤곽에서 뺄 수 있음. 늦으면 먼저 만들고, 온 뒤 skyScene3DState 가 다시 만듦(저장은 안 함)
+      const tallDone = await Promise.race([prefetchTallLandmarks(cLat, cLng), new Promise<boolean>((r) => setTimeout(() => r(false), TALL_WAIT_MS))]);
+      if (ctl.signal.aborted || !buildingFieldRef.current) return;
+      const promoted = await promotedFarMeshAsync(farTilesRef.current, farLightTilesRef.current, cLat, cLng, nearBuildingDataRef.current);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (promoted) applyPromoted(promoted);
       const nightPatch = await nightPatchPromise;   // 병렬로 미리 시작한 밤 불빛 패치 수거
@@ -608,10 +605,10 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
         await ensureNightLightsForLocation(cLat, cLng).catch(() => null);
       }
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
-      const tallCount = farTilesRef.current.size;
+      const tallTiles = farTilesRef.current;
       let built = await applyFarBuildingLights(cLat, cLng);
       // 만드는 동안 온 초고층 타일은 여기서 한 번 더 넣습니다(불러오는 중에는 skyScene3DState 가 따로 만들지 않음).
-      if (farTilesRef.current.size !== tallCount && !ctl.signal.aborted) built = await applyFarBuildingLights(cLat, cLng);
+      if (farTilesRef.current !== tallTiles && !ctl.signal.aborted) built = await applyFarBuildingLights(cLat, cLng);
       perfEnd(pFinal);
       if (ctl.signal.aborted || !buildingFieldRef.current) return;
       if (farLightAbortRef.current === ctl) farLightLoadingRef.current = false;
@@ -619,7 +616,7 @@ function maybeLoadFarBuildingLights(ctx: SkySurfaceUniformsContext, cityLightsOn
       applyEye();
       requestRender(4);
       // 일부 타일이 실패하거나 잘린 결과는 디스크 캐시에 쓰지 않아 깨진 도시가 영구 고정되는 것을 막습니다.
-      if (loadRes.failed === 0 && !loadRes.truncated && planComplete && nightPatch) {
+      if (loadRes.failed === 0 && !loadRes.truncated && planComplete && tallDone && nightPatch) {
         void (async () => {
           const pCacheWrite = perfBegin('원거리불빛:캐시쓰기');
           try {
