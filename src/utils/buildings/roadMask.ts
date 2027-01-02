@@ -87,7 +87,7 @@ async function cutUnderpasses(pave: PaveMap, lat: number, lon: number, mvt: Brid
   const { size, halfM } = pave, cell = (2 * halfM) / size;
   const segs: { a: readonly number[]; b: readonly number[]; half: number; ends: number; d: number }[] = [];
   await Promise.all(mvt.tileListForRadius(lat, lon, halfM + 100, 13).map(async (tc) => {
-    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? await localRoadTile(raw, lat, lon, true) : null;
+    const raw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null), rdn = raw ? await localRoadTile(raw, lat, lon, 1) : null;
     for (const e of rdn?.edges ?? []) {
       const p = e.pts.map((q) => [q.x, q.z] as const), along = [0], half = e.widthM * 0.5;
       for (let k = 1; k < p.length; k++) along.push(along[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]));

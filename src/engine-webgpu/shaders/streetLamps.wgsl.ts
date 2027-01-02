@@ -2,7 +2,7 @@
  * streetLamps.wgsl.ts — 가로등: 400 m 안은 기둥 · 팔 · 갓 · 전구 입체, 밤 240 m ~ 30 km 는 빛점.
  * 모양 · 크기 · 색은 WebGL2 엔진(BuildingFieldShadersFar 의 LAMP_3D, BuildingFieldShaders 의 LAMP)과 같습니다.
  */
-import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_LIFT_M } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_LIFT_M, spanClearExpr } from '../../utils/buildings/bridgeDecks';
 import { WORLD_COMMON_WGSL } from './worldCommon.wgsl';
 
 /** 밤 노출(×38) 기준 발광 세기 — 화면에서 전구가 희게 차는 값. */
@@ -21,7 +21,7 @@ fn lampBaseElevM(xz: vec2<f32>, deckAB: vec4<f32>, deckT: f32) -> f32 {
     let h = sampleSeatElevM(deckAB.xy, 0.0) + (deckT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  let h = mix(sampleSeatElevM(deckAB.xy, 0.0), sampleSeatElevM(deckAB.zw, 0.0), deckT - 1.0);
+  let h = max(mix(sampleSeatElevM(deckAB.xy, 0.0), sampleSeatElevM(deckAB.zw, 0.0), deckT - 1.0), ${spanClearExpr('deckAB.xy', 'deckAB.zw', 'deckT')});
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 `;

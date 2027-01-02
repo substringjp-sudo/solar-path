@@ -19,10 +19,10 @@ export { FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM } from '${ROOT}/src/utils/b
 export { farLightDiskCacheKey } from '${ROOT}/src/utils/buildings/farBuildingsLoad';
 export { openArchive } from '${ROOT}/src/utils/geo/geoTileRouter';
 export { decodeMvtTile } from '${ROOT}/src/utils/buildings/mvtTiles';
-export { decksFromChains } from '${ROOT}/src/utils/buildings/bridgeDecks';
+export { decksFromChains, deckLampEncoding, spanClearExpr } from '${ROOT}/src/utils/buildings/bridgeDecks';
 export { ROAD_NEAR_M, URBAN_RELOAD_M } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${path.join(__dirname, 'rn-stub.cjs')}`, `--alias:@=${ROOT}/src`, `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
-const { seatPlatforms, EYE_MAX_ALT_M, FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM, farLightDiskCacheKey, ROAD_NEAR_M, URBAN_RELOAD_M, decksFromChains, decodeMvtTile, openArchive } = require(out);
+const { seatPlatforms, EYE_MAX_ALT_M, FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM, farLightDiskCacheKey, ROAD_NEAR_M, URBAN_RELOAD_M, decksFromChains, deckLampEncoding, spanClearExpr, decodeMvtTile, openArchive } = require(out);
 fs.rmSync(dir, { recursive: true, force: true });
 
 const pts = Array.from({ length: 21 }, (_, i) => ({ x: i * 10, z: 0 }));
@@ -83,6 +83,23 @@ check('바다로 나가는 다리는 지도가 끝난 자리에서 물로 내려
   const [dry] = decksFromChains([chain], () => false);
   assert(dry.lifts[n - 1] < 0.1, '땅에서 끝나는 다리가 안 내려옴');
 });
+check('다리 위 가로등이 제 다리 밑의 땅을 읽음', () => {
+  // 가로등 좌표 = 상판 좌표 - (dx, dz). 셰이더는 가로등 좌표 기준으로 땅을 읽음
+  const dx = 300, dz = -120, deck = { kind: 'viaduct', a: { x: 0, z: 0 }, b: { x: 100, z: 40 } };
+  const v = deckLampEncoding({ deck, t: 0.5, center: { x: 50, z: 20 }, liftM: 6.5 }, dx, dz).ab, w = deckLampEncoding({ deck: { ...deck, kind: 'water' }, t: 0.5 }, dx, dz).ab;
+  assert(v[0] + dx === 50 && v[1] + dz === 20, v.join()); assert(w[0] + dx === 0 && w[1] + dz === 0 && w[2] + dx === 100 && w[3] + dz === 40, w.join());
+});
+check('낮은 둑 사이의 긴 다리가 바다에 깔리지 않음', () => {
+  const up = new Function('min', 'distance', 'a', 'b', 't', `return ${spanClearExpr('a', 'b', 't')}`).bind(null, Math.min, (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]));
+  assert(up([0, 0], [3000, 0], 1) === 0 && up([0, 0], [3000, 0], 1.5) === 6.5 && up([0, 0], [40, 0], 1.5) <= 1, '높이 식이 어긋남');
+  for (const f of ['src/utils/buildings/bridgeDecks.ts', 'src/engine-webgpu/shaders/bridgeDecks.wgsl.ts', 'src/engine-webgpu/shaders/streetLamps.wgsl.ts']) assert(/\$\{spanClearExpr\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), `${f} 가 같은 식을 안 씀`);
+});
+check('먼 길 · 먼 주탑은 한 타일에 걸친 여러 곳의 자료를 모두 읽음', () => {
+  const src = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8'), bake = src('tools/geo/build-road-network-pmtiles.py');
+  for (const f of ['src/utils/buildings/farRoads.ts', 'src/utils/buildings/bridgeDecks.ts']) assert(/await fetchCoarseRoadsTiles\(tc\.z/.test(src(f)), `${f} 가 한 곳 것만 읽음`);
+  const zoom = Number(/FRAME_ZOOM = (\d+)/.exec(src('src/utils/buildings/bridgeDecks.ts'))[1]);
+  assert(new RegExp(`\\(${zoom}, "\\w+", True,`).test(bake) && /if ramps else \[\]/.test(bake), `굽기가 줌 ${zoom} 에 주탑을 안 담음`);
+});
 check('공개 자료로 대신 받은 땅은 완성으로 치지 않고 다시 받음', () => {
   const fx = read('src/components/SkyScene3D/skyScene3DEffects.tsx');
   assert(/cur\.coverage >= 1 && blockCovers\(cur/.test(fx), '모자란 묶음을 그대로 씀');
@@ -104,7 +121,7 @@ check('먼 다리 · 건물도 수면에서 잼(두 엔진 같은 식)', () => {
   const a = body(gl, 'float rd_seat(float hGround, float lift) {'), b = body(wg, 'fn roadSeat(hGround: f32, lift: f32) -> f32 {');
   assert(a.length > 100 && a === b, `식이 다름\n${a}\n${b}`);
   assert(/fieldElev\(g\), rdRoad/.test(gl) && /roadSeat\(sampleDemElevM\(g\)/.test(wg), '도로가 안 씀');
-  assert(/brunnel \?\? ''\) === 'bridge' \? ROAD_SPAN_M/.test(read('src/utils/buildings/farRoads.ts')), '먼 길이 다리 표시를 잃음');
+  assert(/brunnel \?\? ''\) === 'bridge' \? mapDeckLiftM\(/.test(read('src/utils/buildings/farRoads.ts')), '먼 길이 다리 표시를 잃음');
   assert(/bf_seatElev\(g, [^)]*\)\}\) \+ position\.y : bf_groundElev/.test(read('src/engine/scene/BuildingFieldShadersFar.ts')), 'WebGL 먼 건물');
   assert(/sampleBldBaseElevM\(g\), in\.position\.y/.test(read('src/engine-webgpu/shaders/farCity.wgsl.ts')), 'WebGPU 먼 건물');
 });

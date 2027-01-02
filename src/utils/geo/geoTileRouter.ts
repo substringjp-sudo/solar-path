@@ -470,6 +470,8 @@ async function fetchFromArchive(
   y: number,
   signal?: AbortSignal,
   miss?: { failed: boolean },
+  /** 이 파일에서만 */
+  onlyUrl?: string,
 ): Promise<Uint8Array | null> {
   if (signal?.aborted) return null;
   const manifest = await loadManifest();
@@ -484,6 +486,7 @@ async function fetchFromArchive(
     if (entry.kind !== kind) continue;
     if (z < entry.minZoom || z > entry.maxZoom) continue;
     if (!tileIntersectsBbox(z, x, y, entry.bbox)) continue;
+    if (onlyUrl && entry.url !== onlyUrl) continue;
     candidates.push(entry);
   }
   if (candidates.length === 0) return null;
@@ -831,6 +834,17 @@ export async function fetchCustomRoadsTile(
 const ROAD_TILES_MAX = 32;
 const roadTiles = new Map<string, Uint8Array>();
 const shareRoadTile = createInFlightShare<Uint8Array | null>();
+
+/** 성긴 줌의 도로망 타일 — 한 장에 이웃한 여러 곳(고베 · 아카시, 도쿄 · 요코하마)이 걸치므로 걸친 곳의 것을 모두. 하나만 쓰면 나머지 곳의 먼 길이 통째로 빔 */
+export async function fetchCoarseRoadsTiles(z: number, x: number, y: number): Promise<Uint8Array[]> {
+  const layers = (await loadManifest())?.layers ?? [];
+  const own = layers.filter((l) => l.kind === 'roads' && z >= l.minZoom && z <= l.maxZoom && tileIntersectsBbox(z, x, y, l.bbox));
+  const got = await Promise.all(own.map(async (l) => {
+    const pack = layers.find((p) => p.kind === 'roads-pack' && p.source === l.url.split('/').pop()), key = `${l.url}|${z}/${x}/${y}`;
+    return shareRoadTile(key, undefined, async (sig) => (pack ? await fetchFromArchive('roads-pack', z, x, y, sig, undefined, pack.url) : null) ?? fetchFromArchive('roads', z, x, y, sig, undefined, l.url));
+  }));
+  return got.filter((b): b is Uint8Array => !!b);
+}
 
 /** 그 줌의 자체 도로망이 덮는 범위들. 성긴 줌에서는 타일 하나가 범위 밖까지 걸치므로, 밖은 공개 지도로 채웁니다. */
 export async function customRoadsBounds(z: number): Promise<[number, number, number, number][]> {

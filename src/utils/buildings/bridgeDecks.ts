@@ -17,7 +17,7 @@ import {
   type Rdn1PropPointKind,
 } from '../terrain/rdn1TileCodec';
 import { localRoadTile } from './roadTileLocal';
-import { fetchCustomRoadsTile } from '../geo/geoTileRouter';
+import { fetchCoarseRoadsTiles, fetchCustomRoadsTile } from '../geo/geoTileRouter';
 import { seatPlatforms } from './platformSeat';
 import { LANES_OF_FIELD, ROAD_SIDEWALK_M, isYellowCentre, laneCountFor } from './roadLampAlign';
 import { DECK_UNPACK_GLSL, packDeckVerts, type DeckVerts } from './meshVerts';
@@ -33,6 +33,8 @@ export interface BridgeMvtLoader {
 
 /** 촘촘한 지형(z13 3×3 장)이 덮는 거리. 밖은 성긴 지형이라 물도 덜 깎여 있어 예전처럼 납작한 도로로 둡니다. */
 const REACH_M = 3000;
+/** 주탑 · 케이블이 보이는 거리와 그것을 담은 성긴 줌 */
+const FRAME_REACH_M = 12000, FRAME_ZOOM = 11;
 const GRID_M = 5;
 const HALF_M = REACH_M + 400;
 const N = Math.ceil((2 * HALF_M) / GRID_M);
@@ -80,6 +82,10 @@ const MIN_RAMP_WIDTH_M = 3.5;
 const MIN_RAIL_WIDTH_M = 3.0;
 const VIADUCT_CLEARANCE_M = 6.5;
 const VIADUCT_LAYER_STEP_M = 4.5;
+/** 구운 높이가 없는 다리 · 고가가 땅(물 위에서는 수면)에서 뜨는 높이 — 가까운 상판과 먼 리본이 같은 값을 써야 이어짐 */
+export const mapDeckLiftM = (layer: number): number => VIADUCT_CLEARANCE_M + Math.max(0, Math.min(3, layer - 1)) * VIADUCT_LAYER_STEP_M;
+/** 낮은 둑 사이의 긴 다리도 가운데는 배가 지나게 수면에서 뜨는 높이(기울기 5 %까지). GLSL · WGSL 공용 식 */
+export const spanClearExpr = (a: string, b: string, t: string): string => `min(${VIADUCT_CLEARANCE_M.toFixed(1)}, 0.05 * distance(${a}, ${b}) * min(${t} - 1.0, 2.0 - ${t}))`;
 const EMBANKMENT_LIFT_M = 0.75;
 const VIADUCT_RAMP_M = 45;
 const VIADUCT_MAX_SLOPE = 0.14;
@@ -509,7 +515,7 @@ export function decksFromChains(
         while (k + 1 < spans.length && (spans[k + 1][0] - j) * STEP_M <= ISLAND_GAP_M) j = spans[++k][1];
         const r = Math.round(Math.min(BANK_REACH_M, 40 + (j - i + 1) * STEP_M) / STEP_M);
         const loP = Math.max(0, i - r), hiP = Math.min(p.length - 1, j + r);
-        raw.push({ pts: p.slice(loP, hiP + 1), widthM: c.widthM, oneway: c.oneway, cls: c.cls, noSidewalk: c.noSidewalk });
+        raw.push({ ...c, elevM: undefined, pts: p.slice(loP, hiP + 1) });
         covered.push([Math.max(0, loP - nPre), Math.min(core.length - 1, hiP - nPre)]);
       }
       // 물 위 다리 구간 바깥의 육지 접속 고가 구간도 버리지 않고 도심 고가 후보로 살립니다.
@@ -541,7 +547,8 @@ export function decksFromChains(
   for (const d of raw) {
     let a = d.pts[0], b = d.pts[d.pts.length - 1];
     const l = dist(a, b);
-    if (l < 8 || l < MIN_STRAIGHT * d.pts.reduce((sum, q, k) => sum + (k > 0 ? dist(d.pts[k - 1], q) : 0), 0)) continue;
+    // 둑을 잇는 직선으로 볼 수 없게 굽은 다리는 고가로(버리면 물속 땅에 깔림)
+    if (l < 8 || l < MIN_STRAIGHT * d.pts.reduce((sum, q, k) => sum + (k > 0 ? dist(d.pts[k - 1], q) : 0), 0)) { viaductChains.push(d); continue; }
     const mate = out.find((o) => {
       const L = dist(o.a, o.b), ux = (o.b.x - o.a.x) / L, uz = (o.b.z - o.a.z) / L;
       if (Math.abs(((b.x - a.x) * ux + (b.z - a.z) * uz) / l) < 0.97) return false;
@@ -590,7 +597,7 @@ export function decksFromChains(
     if (!inReach || len < MIN_VIADUCT_LEN_M) continue;
     const elevated = c.elevated !== false;
     const baseLift = elevated
-      ? VIADUCT_CLEARANCE_M + Math.max(0, Math.min(3, (c.layer ?? 1) - 1)) * VIADUCT_LAYER_STEP_M
+      ? mapDeckLiftM(c.layer ?? 1)
       : EMBANKMENT_LIFT_M;
     const deck: BridgeDeck = {
       pts, a: pts[0], b: pts[pts.length - 1], widthM: c.widthM, lanes: laneCountFor(c.widthM), oneway: c.oneway === true, yellow: false, landM: 0,
@@ -848,9 +855,24 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   let propLines: RoadPropLine[] = [];
   const propPoints: RoadPropPoint[] = [];
   let failed = 0;
+  const isNear = (l: { pts: XZ[] }) => l.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M);
+  /** 받은 타일의 네모(동 · 남 m). 그 밖은 땅인지 물인지 모름 */
+  const seen: [number, number, number, number][] = [];
+  const unknown = (x: number, z: number) => !seen.some(([x0, z0, x1, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1);
+
+  // 더 먼 다리는 상판이 먼 리본(farRoads)이고, 주탑 · 케이블만 성긴 줌에서 이어 받습니다.
+  const farFrames = Promise.all(mvt.tileListForRadius(lat, lon, FRAME_REACH_M, FRAME_ZOOM).map(async (tc) => {
+    const got = await Promise.all((await fetchCoarseRoadsTiles(tc.z, tc.x, tc.y).catch(() => [])).map((raw) => localRoadTile(raw, lat, lon, 2)));
+    return got.flatMap((t) => t?.propLines ?? []).flatMap(({ kind, ...l }): RoadPropLine[] =>
+      (kind === 'bridge_tower' || kind === 'bridge_member') && !isNear(l) && l.pts.some((p) => Math.hypot(p.x, p.z) < FRAME_REACH_M) ? [{ ...l, kind }] : []);
+  }));
 
   // 1단계: 모든 z13 타일에서 RDN1 우선, 없으면 MVT로 폴백해 단일 UnifiedGraphEdge 리스트로 수집합니다.
   await Promise.all(mvt.tileListForRadius(lat, lon, REACH_M + 200, 13).map(async (tc) => {
+    const see = () => {
+      const a = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, 0, 0, 1), b = mvt.tilePointToLonLat(tc.x, tc.y, tc.z, 1, 1, 1);
+      seen.push([(a.lon - lon) * mLon, -(a.lat - lat) * mLat, (b.lon - lon) * mLon, -(b.lat - lat) * mLat]);
+    };
     const rdnRaw = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
     const rdn = rdnRaw ? await localRoadTile(rdnRaw, lat, lon) : null;
     if (rdn && rdn.globalBaked && rdn.hasZ) {
@@ -880,12 +902,14 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
           plainEnds: e.plainEnds,
         });
       }
-      for (const { kind, ...l } of rdn.propLines) if (kind !== 'none' && l.pts.length >= 2 && l.pts.some((p) => Math.hypot(p.x, p.z) < REACH_M)) propLines.push({ ...l, kind });
+      for (const { kind, ...l } of rdn.propLines) if (kind !== 'none' && l.pts.length >= 2 && isNear(l)) propLines.push({ ...l, kind });
       for (const { kind, ...p } of rdn.propPoints) if (kind !== 'none' && Math.hypot(p.x, p.z) < REACH_M) propPoints.push({ ...p, kind });
+      see();
       return;
     }
     const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
     if (!raw) { failed++; return; }
+    see();
     const wanted = rdn ? new Set(['water', 'waterway']) : new Set(['water', 'waterway', 'transportation']);
     const { water, waterway, transportation } = mvt.decodeMvtTile(raw, wanted);
     const local = (p: { x: number; y: number }, ext: number): XZ => {
@@ -1145,8 +1169,9 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   }
 
   // 2d) MVT/레거시 체인을 RDN1 앵커 상판과 함께 수렴시켜 RDN↔MVT 경계 높이·폭 단차를 해소합니다.
+  // 받은 지도 밖에서 끝나는 다리는 거기가 둑이 아니라 모르는 곳 → 물로 쳐서 높이를 그대로 이어 감(땅으로 치면 바다로 내려감)
   const dynamicDecks = dynamicChains.length > 0
-    ? decksFromChains(stitchBridgeLines(dynamicChains), (x, z) => grid.at(x, z), REACH_M, includeWater, anchorDecks).map((d) => ({ ...d, yellow }))
+    ? decksFromChains(stitchBridgeLines(dynamicChains), (x, z) => grid.at(x, z) || unknown(x, z), REACH_M, includeWater, anchorDecks).map((d) => ({ ...d, yellow }))
     : [];
   for (const e of maybeDeck) {
     let run: XZ[] = [];
@@ -1158,6 +1183,7 @@ async function loadAt(lat: number, lon: number, mvt: BridgeMvtLoader, includeWat
   const decks = anchorDecks.length > 0 ? [...anchorDecks, ...dynamicDecks] : dynamicDecks;
   const portals = detectTunnelPortals(tunnels, openEndpoints);
   const groundEdges = mvtGround.length > 0 ? [...ownGround, ...splitAtCrossings(mvtGround)] : ownGround;
+  for (const l of await farFrames) propLines.push(...l);
   deckPropsMap.set(decks, { propLines, propPoints, ground: ownGround.filter((e) => e.elevM) });
   return { decks, groundEdges, complete: failed === 0, groundRoad: (x, z) => ground.at(x, z), portals, propLines, propPoints };
 }
@@ -1221,15 +1247,15 @@ export interface DeckHit {
   center?: XZ;
 }
 
-/** 상판 위 가로등 정점/인스턴스 속성 인코딩(WebGL2 BuildingField · WebGPU WebGpuStreetLamps 공용). */
+/** 상판 위 가로등 정점/인스턴스 속성 인코딩(WebGL2 BuildingField · WebGPU WebGpuStreetLamps 공용). dx · dz = 가로등 좌표 → 상판 좌표. 셰이더가 가로등 원점으로 땅을 읽으므로 빼서 되돌립니다. */
 export function deckLampEncoding(hit: DeckHit, dx = 0, dz = 0): { ab: [number, number, number, number]; t: number } {
   if (hit.deck.kind === 'viaduct' && hit.center) {
-    const cx = hit.center.x + dx, cz = hit.center.z + dz;
+    const cx = hit.center.x - dx, cz = hit.center.z - dz;
     const t = hit.absElevM !== undefined ? DECK_ABS_T_BASE + hit.absElevM : 3 + (hit.liftM ?? 0);
     return { ab: [cx, cz, cx, cz], t };
   }
   return {
-    ab: [hit.deck.a.x + dx, hit.deck.a.z + dz, hit.deck.b.x + dx, hit.deck.b.z + dz],
+    ab: [hit.deck.a.x - dx, hit.deck.a.z - dz, hit.deck.b.x - dx, hit.deck.b.z - dz],
     t: 1 + hit.t,
   };
 }
@@ -1332,6 +1358,7 @@ float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
   float h = mix(bf_seatElev(dkAB.xy - eyeOffset, 0.0), bf_seatElev(dkAB.zw - eyeOffset, 0.0), dkT - 1.0);
+  h = max(h, ${spanClearExpr('dkAB.xy', 'dkAB.zw', 'dkT')});
   if (dkEnd.z > 0.0) h = mix(h, bf_seatElev(dkEnd.xy - eyeOffset, 0.0), dkEnd.z);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }

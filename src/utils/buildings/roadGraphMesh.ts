@@ -15,6 +15,8 @@ const PIER_STEP_M = 40;
 const PIER_THICK_M = 2;
 const ABUT_M = 30;
 const FOOT_M = 30;
+/** 구운 띄움의 한도(25.5 m)에 닿은 상판은 실제로 얼마나 높은지 모름 → 교각을 해수면 아래까지 내림(정점 높이 한도 안에서) */
+const LIFT_FULL_M = 25.4, FOOT_MAX_M = 300;
 const EMBANKMENT_SKIRT_M = 3.5;
 const PARAPET_H_M = 0.95;
 const PARAPET_W_M = 0.35;
@@ -591,6 +593,7 @@ export function buildRoadGraphDeckMesh(
       const pierAbs = absElevM ? absElevM[k - 1] + (absElevM[k] - absElevM[k - 1]) * f : undefined;
       const cx = p0.x + (p1.x - p0.x) * f, cz = p0.z + (p1.z - p0.z) * f;
       if (freeSpans.length && spanned(cx, cz, pierAbs)) continue;
+      const foot = (pierLift ?? 0) >= LIFT_FULL_M && pierAbs !== undefined ? clamp(pierAbs + 4, FOOT_M, FOOT_MAX_M) : FOOT_M;
       const tVal = tArr[k - 1] + (tArr[k] - tArr[k - 1]) * f;
       const pierCenter: XZ = { x: cx, z: cz };
       const m = side[k], ax = { x: m.z, z: -m.x }, hw = h * 0.7, ht = PIER_THICK_M * 0.5;
@@ -602,7 +605,7 @@ export function buildRoadGraphDeckMesh(
         const a = corner[i], b = corner[(i + 1) % 4], l = dist(a, b);
         let nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
         if (nx * ((a.x + b.x) / 2 - cx) + nz * ((a.z + b.z) / 2 - cz) < 0) { nx = -nx; nz = -nz; }
-        const c = [[a, -thick], [a, -FOOT_M], [b, -FOOT_M], [b, -thick]] as [XZ, number][];
+        const c = [[a, -thick], [a, -foot], [b, -foot], [b, -thick]] as [XZ, number][];
         const wx = -(b.z - a.z), wz = b.x - a.x;
         const order = wx * nx + wz * nz > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
         for (const o of order) put(c[o][0].x, c[o][1], c[o][0].z, nx, 0, nz, plain, tVal, s, pierCenter, pierLift, pierAbs);

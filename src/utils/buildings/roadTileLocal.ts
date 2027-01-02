@@ -15,27 +15,30 @@ export type LocalPropLine = Omit<Rdn1PropLine, 'pts'> & { pts: XZ[]; absElevM: (
 export type LocalPropPoint = Omit<Rdn1PropPoint, 'lat' | 'lon' | 'zM' | 'yawDeg'> & XZ & { absElevM: number | null; yawRad: number };
 export interface LocalRoadTile { hasZ: boolean; globalBaked: boolean; roadZ: boolean; edges: LocalEdge[]; propLines: LocalPropLine[]; propPoints: LocalPropPoint[] }
 
+/** 0 = 모두, 1 = 땅속으로 내려가는 상판만, 2 = 도로 없이 시설물 선만(먼 다리의 주탑 · 케이블) */
+export type RoadTilePart = 0 | 1 | 2;
+
 const M_LAT = 111320, EDGE_INTS = 5, LINE_INTS = 4, PROP_NUMS = 8;
 /** 땅속으로 내려가는 상판(지하차도) */
 const sunk = (e: { tunnel: boolean; bakedDeck: boolean; layer: number; pts: { length: number } }) => !e.tunnel && e.bakedDeck && e.layer < 0 && e.pts.length >= 2;
 
-export function localRoadTileJs(raw: Uint8Array, lat: number, lon: number, sunkOnly = false): LocalRoadTile | null {
+export function localRoadTileJs(raw: Uint8Array, lat: number, lon: number, only: RoadTilePart = 0): LocalRoadTile | null {
   const t = decodeRoadTile(raw), mLon = M_LAT * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   if (!t) return null;
   const at = (la: number, lo: number): XZ => ({ x: (lo - lon) * mLon, z: -(la - lat) * M_LAT });
   return {
     hasZ: t.hasZ, globalBaked: t.globalBaked, roadZ: t.roadZ,
-    edges: (sunkOnly ? t.edges.filter(sunk) : t.edges).map(({ pts, banksDeg, ...e }) => ({ ...e, pts: pts.map((p) => at(p[0], p[1])), elevM: pts.map((p) => p[2]), hasAllZ: pts.every((p) => p[2] !== null), banksRad: banksDeg?.map((d) => (d * Math.PI) / 180) })),
-    propLines: sunkOnly ? [] : (t.propLines ?? []).map((l) => ({ ...l, pts: l.pts.map((p) => at(p[0], p[1])), absElevM: l.pts.map((p) => p[2]) })),
-    propPoints: sunkOnly ? [] : (t.propPoints ?? []).map(({ lat: la, lon: lo, zM, yawDeg, ...p }) => ({ ...p, ...at(la, lo), absElevM: zM, yawRad: (yawDeg * Math.PI) / 180 })),
+    edges: (only === 2 ? [] : only ? t.edges.filter(sunk) : t.edges).map(({ pts, banksDeg, ...e }) => ({ ...e, pts: pts.map((p) => at(p[0], p[1])), elevM: pts.map((p) => p[2]), hasAllZ: pts.every((p) => p[2] !== null), banksRad: banksDeg?.map((d) => (d * Math.PI) / 180) })),
+    propLines: only === 1 ? [] : (t.propLines ?? []).map((l) => ({ ...l, pts: l.pts.map((p) => at(p[0], p[1])), absElevM: l.pts.map((p) => p[2]) })),
+    propPoints: only ? [] : (t.propPoints ?? []).map(({ lat: la, lon: lo, zM, yawDeg, ...p }) => ({ ...p, ...at(la, lo), absElevM: zM, yawRad: (yawDeg * Math.PI) / 180 })),
   };
 }
 
 /** buildRoads(road_mesh_bake.h) 입력: [실수 9개, 타일 1장] */
-export function packRoadTileInput(raw: Uint8Array, lat: number, lon: number, sunkOnly: boolean): Uint8Array {
+export function packRoadTileInput(raw: Uint8Array, lat: number, lon: number, only: RoadTilePart): Uint8Array {
   const TILE = 4, head = 32 + 72, out = new Uint8Array(head + ((raw.byteLength + 3) & ~3));
   new Uint32Array(out.buffer, 0, 8).set([9, 0, 0, 0, 1, 0, raw.byteLength, 13]);
-  new Float64Array(out.buffer, 32, 4).set([TILE, lat, lon, sunkOnly ? 1 : 0]);
+  new Float64Array(out.buffer, 32, 4).set([TILE, lat, lon, only]);
   out.set(raw, head);
   return out;
 }
@@ -82,8 +85,8 @@ export function unpackLocalTile(raw: Uint8Array): LocalRoadTile | null {
   };
 }
 
-/** 도로 타일 한 장. sunkOnly = 땅속으로 내려가는 상판만. 읽을 수 없으면 null */
-export async function localRoadTile(raw: Uint8Array, lat: number, lon: number, sunkOnly = false): Promise<LocalRoadTile | null> {
-  const out = await nativeBuildRoads(() => packRoadTileInput(raw, lat, lon, sunkOnly));
-  return (out && unpackLocalTile(out)) ?? localRoadTileJs(raw, lat, lon, sunkOnly);
+/** 도로 타일 한 장. 읽을 수 없으면 null */
+export async function localRoadTile(raw: Uint8Array, lat: number, lon: number, only: RoadTilePart = 0): Promise<LocalRoadTile | null> {
+  const out = await nativeBuildRoads(() => packRoadTileInput(raw, lat, lon, only));
+  return (out && unpackLocalTile(out)) ?? localRoadTileJs(raw, lat, lon, only);
 }

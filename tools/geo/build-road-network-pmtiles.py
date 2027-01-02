@@ -647,14 +647,29 @@ class DemPmtilesSampler:
                 if z == self.zoom:
                     self._index[(x, y)] = (off, ln)
 
+        self.more: Optional["DemPmtilesSampler"] = None      # 이 파일에 없는 타일을 읽을 다음 파일
         self._tile_size = 256
         from PIL import Image  # noqa: PLC0415
         import numpy as np  # noqa: PLC0415
         self._Image = Image
         self._np = np
 
+    def add(self, other: "DemPmtilesSampler") -> None:
+        """두 권역에 걸친 다리: 앞 파일에 없는 타일은 뒤 파일에서"""
+        if other.zoom != self.zoom:
+            raise ValueError(f"고도 파일의 줌이 다름: {self.zoom} · {other.zoom}")
+        if self.more:
+            self.more.add(other)
+        else:
+            self.more = other
+        self.bare_tiles |= other.bare_tiles - set(self._index)
+        for k in other._index:
+            self._index.setdefault(k, None)
+
     def close(self) -> None:
         self._fp.close()
+        if self.more:
+            self.more.close()
 
     def _load_tile(self, tx: int, ty: int):
         key = (tx, ty)
@@ -664,6 +679,10 @@ class DemPmtilesSampler:
             return hit
         ent = self._index.get(key)
         if ent is None:
+            if key in self._index:
+                elev = self.more._load_tile(tx, ty)
+                self._tile_size = self.more._tile_size
+                return elev
             return None
         off, ln = ent
         self._fp.seek(self._data_off + off)
@@ -2046,7 +2065,9 @@ def _tiles_all_zooms(
         oj, oe = _overview_network(juncs, edges, lowest, ramps, tol, tol_z)
         if not oe:
             continue
-        ot, _, ont, one, _ = _split_global_to_tiles(oj, oe, oz, has_z)
+        # 주탑 · 케이블은 수 km 밖에서도 보이므로 가까운 쪽 성긴 줌에도(앱은 FRAME_REACH_M 까지 읽음)
+        frames = [p for p in prop_lines if p.kind in (PROP_LINE_BRIDGE_TOWER, PROP_LINE_BRIDGE_MEMBER)] if ramps else []
+        ot, _, ont, one, _ = _split_global_to_tiles(oj, oe, oz, has_z, frames)
         tiles.update(ot)
         print(f"[rdn1] 먼 거리용 z{oz}({lowest} 이상): {ont}타일, 도로선={one:,}, 점={sum(len(e.pts) for e in oe):,}, {sum(len(b) for b in ot.values()) / 1024:.0f} KB")
         del oj, oe, ot
@@ -2221,6 +2242,7 @@ def _extract_from_pbf(
             "w/man_made=gantry",
             "wr/man_made=bridge",
             "nw/bridge:support",
+            "wr/tower:type=*ridge*",
             "-o", str(filtered),
         ], check=True)
         seq = tmp / "roads.geojsonseq"
@@ -2247,6 +2269,8 @@ def _extract_from_pbf(
 
                 # 0) 다리 윤곽 · 받침
                 sup = str(tags.get("bridge:support") or "").strip().lower()
+                if not sup and "bridge" in str(tags.get("tower:type") or "").lower():     # 건물로 그려진 주탑
+                    sup = "pylon"
                 if (mm == "bridge" or sup) and hw not in HW_CLASS_MAP and not tags.get("railway"):
                     g = geom.get("coordinates") or []
                     rings = [[g]] if gtype == "Point" else g[:1] if gtype == "Polygon" else [q[0] for q in g if q] if gtype == "MultiPolygon" else []
@@ -2630,7 +2654,7 @@ def main() -> int:
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--pbf", type=Path, help="입력 OSM PBF 파일 (osmium 필요)")
     ap.add_argument("--mvt", type=Path, help="입력 MVT PMTiles 파일 (순수 Python 폴백)")
-    ap.add_argument("--dem", type=Path, help="선택: Terrarium RGB PMTiles (있으면 zDm/liftDm/bankQ 사전 계산)")
+    ap.add_argument("--dem", type=Path, nargs="+", help="선택: Terrarium RGB PMTiles, 여럿이면 앞의 것이 먼저 (있으면 zDm/liftDm/bankQ 사전 계산)")
     ap.add_argument("--dem-zoom", type=int, help="DEM 샘플링 줌 레벨 (생략 시 maxZoom 사용)")
     ap.add_argument("--bbox", type=str, help="PBF 자르기 bbox: minLon,minLat,maxLon,maxLat")
     ap.add_argument("--out", type=Path, default=Path("dist/r2-geo"))
@@ -2653,8 +2677,10 @@ def main() -> int:
     dem_sampler: Optional[DemPmtilesSampler] = None
     try:
         if args.dem:
-            dem_sampler = DemPmtilesSampler(args.dem, zoom=args.dem_zoom)
-            print(f"[rdn1] DEM 로드: {args.dem} (z{dem_sampler.zoom}, {len(dem_sampler._index):,}타일)")
+            dem_sampler = DemPmtilesSampler(args.dem[0], zoom=args.dem_zoom)
+            for p in args.dem[1:]:
+                dem_sampler.add(DemPmtilesSampler(p, zoom=dem_sampler.zoom))
+            print(f"[rdn1] DEM 로드: {' '.join(map(str, args.dem))} (z{dem_sampler.zoom}, {len(dem_sampler._index):,}타일)")
         if args.pbf:
             tiles, bbox, src_t, n_edges, n_juncs = _extract_from_pbf(args.pbf, args.zoom, bbox_arg, dem_sampler)  # type: ignore[arg-type]
         else:

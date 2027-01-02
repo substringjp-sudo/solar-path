@@ -5,7 +5,7 @@
  * 도로/인도/연석 색은 terrainSea.wgsl.ts 와 맞춥니다.
  */
 import { LANES_OF_FIELD } from '../../utils/buildings/roadLampAlign';
-import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M, UNDERPASS_CURB_H_M } from '../../utils/buildings/bridgeDecks';
+import { DECK_ABS_T_BASE, DECK_ABS_T_THRESHOLD, DECK_HEIGHT_MAX_M, DECK_LAMPS_MAX, DECK_LAND_M, DECK_LIFT_M, spanClearExpr, UNDERPASS_CURB_H_M } from '../../utils/buildings/bridgeDecks';
 import { DECK_UNPACK_WGSL } from '../../utils/buildings/meshVerts';
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 import { ROAD_WGSL_COLOR } from '../../engine/scene/roadPalette';
@@ -187,7 +187,7 @@ fn vsMain(packed: DeckPacked) -> DeckVsOut {
   } else if (in.deckT >= 2.5) {
     h = sampleSeatElevM(in.deckAB.xy, 0.0) + (in.deckT - 3.0);
   } else {
-    h = mix(sampleSeatElevM(in.deckAB.xy, 0.0), sampleSeatElevM(in.deckAB.zw, 0.0), in.deckT - 1.0);
+    h = max(mix(sampleSeatElevM(in.deckAB.xy, 0.0), sampleSeatElevM(in.deckAB.zw, 0.0), in.deckT - 1.0), ${spanClearExpr('in.deckAB.xy', 'in.deckAB.zw', 'in.deckT')});
     if (in.deckEnd.z > 0.0) {
       h = mix(h, sampleSeatElevM(in.deckEnd.xy, 0.0), in.deckEnd.z);
     }

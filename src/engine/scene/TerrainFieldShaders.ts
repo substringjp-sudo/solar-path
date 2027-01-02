@@ -304,7 +304,7 @@ ${ROAD_VERT_PERSP}}
 /** 웹 전용 거리 판(terrainField:dist) 경량 프래그먼트 셰이더 (~35줄). */
 export const FIELD_FRAG_DIST = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { seaOnly: true })}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
 ${demGlsl('demFar', { seaOnly: true })}
 ${TERRAIN_DIST_GLSL}
 uniform sampler2D uUrbanTex;
@@ -329,7 +329,7 @@ void main() {
   vec2 wHi = waterHiCut(vGround);
   float mvtW = mix(uSample.g, wHi.x, wHi.y);
   if (inW > 0.5 && vSeaDeep < 0.5 && mvtW >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
-  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && (vElevM >= -0.5 || (dem_inside(vGround) > 0.5 && dem_elevationAt(vGround) >= -0.5));
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   gl_FragColor = terrainDistEncode(vSlantM / 1000.0);
 }
@@ -422,7 +422,7 @@ ${ROAD_VERT_PERSP}}
 /** 웹 전용 Frame 0 폴백(terrainField:main) 경량 프래그먼트 셰이더 (~45줄). */
 export const FIELD_FRAG_MAIN_LITE = /* glsl */ `
 precision highp float;
-${demGlsl('dem', { seaOnly: true })}
+${demGlsl('dem', { bicubic: false, despike: false, shore: false, extended: false })}
 ${demGlsl('demFar', { seaOnly: true })}
 uniform float uDepthOnly;
 uniform sampler2D uUrbanTex;
@@ -455,7 +455,7 @@ void main() {
   vec2 wHi = waterHiCut(vGround);
   float mvtW = mix(uSample.g, wHi.x, wHi.y);
   if (inW > 0.5 && vSeaDeep < 0.5 && mvtW >= 0.5 && vElevM <= 0.0 && dem_seaFlag(vGround) > 0.5) seaVal = 1.0;   // 좁은 내항(Frag1 과 같은 규칙)
-  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && vElevM >= -0.5;
+  bool mvtDryLand = inW > 0.5 && vSeaDeep < 0.5 && mvtW < (wHi.y > 0.001 ? 0.5 : 0.25) && (uSample.r * wEdge) >= 0.45 && (vElevM >= -0.5 || (dem_inside(vGround) > 0.5 && dem_elevationAt(vGround) >= -0.5));
   if (uDemValid > 0.5 && seaVal > 0.5 && !mvtDryLand && vElevM <= 0.0) discard;
   if (uDepthOnly > 0.5) {
     gl_FragColor = vec4(0.0);

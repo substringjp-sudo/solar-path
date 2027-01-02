@@ -14,7 +14,7 @@ namespace bake {
 namespace deck {
 
 static constexpr double ABS_T_BASE = 10000, UNDERPASS_CURB_H_M = 0.85, DECK_LAND_M = 4, DECK_LIFT_M = 0.15;
-static constexpr double PIER_STEP_M = 40, PIER_THICK_M = 2, ABUT_M = 30, FOOT_M = 30, EMBANKMENT_SKIRT_M = 3.5, PARAPET_H_M = 0.95, PARAPET_W_M = 0.35;
+static constexpr double PIER_STEP_M = 40, PIER_THICK_M = 2, ABUT_M = 30, FOOT_M = 30, LIFT_FULL_M = 25.4, FOOT_MAX_M = 300, EMBANKMENT_SKIRT_M = 3.5, PARAPET_H_M = 0.95, PARAPET_W_M = 0.35;
 static constexpr double PORTAL_OPEN_H_M = 5.4, PORTAL_HEAD_EXTRA_H_M = 1.6, PORTAL_WING_W_M = 1.4, PORTAL_DEPTH_M = 3.2;
 static constexpr double UNDERPASS_INSIDE_M = 18, UNDERPASS_MIN_M = 1.9, UNDERPASS_WALL_W_M = 0.55, GORE_TUCK_M = 0.04;
 
@@ -506,6 +506,7 @@ static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb, const std:
     const double absZ = hasAbs ? L(rb.abs) : 0, t = L(tArr);
     const XZ p0 = pts[k - 1], p1 = pts[k], c{p0.x + (p1.x - p0.x) * f, p0.z + (p1.z - p0.z) * f}, m = side[k], ax{m.z, -m.x};
     if (spanned(lines, c, hasAbs, absZ)) continue;
+    const double foot = lift >= LIFT_FULL_M && hasAbs ? std::min(FOOT_MAX_M, std::max(FOOT_M, absZ + 4)) : FOOT_M;
     const double hw = h * 0.7, ht = PIER_THICK_M * 0.5;
     const double uv[4][2] = {{-hw, -ht}, {hw, -ht}, {hw, ht}, {-hw, ht}};
     XZ corner[4];
@@ -515,7 +516,7 @@ static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb, const std:
       const double l = dist(a, b);
       double nx = (b.z - a.z) / l, nz = -(b.x - a.x) / l;
       if (nx * ((a.x + b.x) / 2 - c.x) + nz * ((a.z + b.z) / 2 - c.z) < 0) { nx = -nx; nz = -nz; }
-      const V3 v[4] = {{a.x, -thick, a.z}, {a.x, -FOOT_M, a.z}, {b.x, -FOOT_M, b.z}, {b.x, -thick, b.z}};
+      const V3 v[4] = {{a.x, -thick, a.z}, {a.x, -foot, a.z}, {b.x, -foot, b.z}, {b.x, -thick, b.z}};
       const int* ord = -(b.z - a.z) * nx + (b.x - a.x) * nz > 0 ? FAN : FLIP;
       for (int o = 0; o < 6; o++) put(v[ord[o]], {nx, 0, nz}, PLAIN, t, s, c, lift, absZ);
     }

@@ -949,9 +949,9 @@ static void emitYard(Writer& w, const fring::Ring& fp, const fring::Water& water
  * 가까운 도로 타일(RDC1, gzip 도 됨)을 관측점 기준 m 로 풀어 숫자 열로. 읽는 쪽: roadTileLocal.ts
  * 출력: u32 8칸 ['RDL1', 깃발, 엣지, 점, 상판 점, 선 구조물, 그 점, 점 구조물], i32 엣지 × 5 [종류, 폭 0.1 m, 차로, 층, 점 수], i32 선 × 4 [종류, 높이 0.1 m, 상판 위, 점 수] (8 바이트로 맞춤),
  *   f64 점 [동, 남]…, 점 높이(없으면 NaN), 상판 띄움, 상판 기울기(라디안), 선 점 [동, 남]…, 선 점 높이, 점 구조물 × 8 [동, 남, 높이, 종류, 키, 폭, 방향(라디안), 상판 위]
- * sunkOnly 면 땅속으로 내려가는 상판만. 다른 꼴(RDN1)이거나 깨졌으면 빈 배열
+ * only: 1 = 땅속으로 내려가는 상판만, 2 = 도로 없이 시설물 선만(먼 다리의 주탑 · 케이블). 다른 꼴(RDN1)이거나 깨졌으면 빈 배열
  */
-static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat, double lon, bool sunkOnly) {
+static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat, double lon, int only) {
   const uint8_t* d = b.data();
   const size_t len = b.size();
   if (len < 56) return {};
@@ -981,10 +981,11 @@ static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat,
   if (!sums(c[4], nP) || !sums(c[13], nQ)) return {};
   const auto east = [&](double px) { return (org[1] + px * kx - lon) * mLon; };
   const auto south = [&](double py) { return -(org[0] + py * ky - lat) * M; };
-  const auto keep = [&](size_t i) { const int f = c[0][i] >> 8; return !sunkOnly || (!(f & 2) && (f & 128) && c[3][i] < 0 && c[4][i] >= 2); };
+  const auto keep = [&](size_t i) { const int f = c[0][i] >> 8; return !only || (only == 1 && !(f & 2) && (f & 128) && c[3][i] < 0 && c[4][i] >= 2); };
   uint32_t head[8] = {0x314c4452, h[1] >> 8, 0, 0, 0, 0, 0, 0};
   for (size_t i = 0; i < nE; i++) if (keep(i)) { head[2]++; head[3] += (uint32_t)c[4][i]; if ((c[0][i] >> 8) & 128) head[4] += (uint32_t)c[4][i]; }
-  if (!sunkOnly) { head[5] = (uint32_t)nL; head[6] = (uint32_t)nQ; head[7] = (uint32_t)nK; }
+  if (only != 1) { head[5] = (uint32_t)nL; head[6] = (uint32_t)nQ; }
+  if (!only) head[7] = (uint32_t)nK;
   const size_t ints = ((size_t)head[2] * 5 + (size_t)head[5] * 4 + 1) & ~(size_t)1, nF = (size_t)head[3] * 3 + (size_t)head[4] * 2 + (size_t)head[6] * 3 + (size_t)head[7] * 8;
   std::vector<uint8_t> out(32 + ints * 4 + nF * 8);
   std::memcpy(out.data(), head, 32);
@@ -1007,13 +1008,14 @@ static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat,
     if (use) for (size_t j = dk; j < dk + n; j++) { *lift++ = c[8][j] * 0.1; *bank++ = (c[9][j] * 0.25 * PI) / 180; }
     dk += n;
   }
-  if (sunkOnly) return out;
+  if (only == 1) return out;
   px = py = 0;
   for (size_t i = 0, k = 0; i < nL; i++) {
     for (int j = 10; j < 14; j++) *oi++ = c[j][i];
     int64_t pz = 0;
     for (size_t e = k + (size_t)c[13][i]; k < e; k++) { px += c[14][k]; py += c[15][k]; pz += c[16][k]; *lxz++ = east((double)px); *lxz++ = south((double)py); *lz++ = pz == -32768 ? NaN : (double)pz * 0.1; }
   }
+  if (only) return out;
   px = py = 0;
   for (size_t i = 0; i < nK; i++) {
     px += c[17][i]; py += c[18][i];
@@ -1027,7 +1029,7 @@ static std::vector<uint8_t> localTile(const std::vector<uint8_t>& b, double lat,
 /**
  * 입력(roadMeshNative.ts): u32 [f64 수, 노면 줄 f32 수, 마당을 깔 발자국 f32 수, 발자국 수, 타일 수, 물 지도 바이트 수] + 타일마다 u32 [길이, 줌] (8 바이트로 맞춤) + f64 · f32 노면 줄 · f32 발자국 · u32 발자국마다 점 수 · 물 지도 · 타일 바이트(저마다 4 로 맞춤).
  * f64: [일(3 = 메시, 2 = 지도, 4 = 타일 풀기), lat, lon, 노란 중앙선, 좌측통행, 엣지 수, 상판 수, 먼 선 수, 지도 수] 뒤에 차례로, 메시면 그 뒤에 [넓은 물 지도 크기, 반폭, 촘촘한 것 크기, 반폭]. 결과가 비면 깨진 입력.
- * 타일 풀기는 [4, lat, lon, 땅속으로 내려가는 상판만, 0…] 과 타일 한 장만 받아 localTile 꼴로 돌려줌.
+ * 타일 풀기는 [4, lat, lon, 고르기(localTile 의 only), 0…] 과 타일 한 장만 받아 localTile 꼴로 돌려줌.
  */
 static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
   using namespace road;
@@ -1052,7 +1054,7 @@ static std::vector<uint8_t> buildRoads(const uint8_t* in, size_t len) {
     if (h[4] != 1 || !(std::fabs(num[1]) <= 90)) return {};
     std::memcpy(&n, in + 24, 4);
     const uint8_t* p = take(n);
-    return p ? localTile(gunzipOrCopy(p, n, (size_t)64 << 20), num[1], num[2], num[3] != 0) : std::vector<uint8_t>();
+    return p ? localTile(gunzipOrCopy(p, n, (size_t)64 << 20), num[1], num[2], num[3] == 2 ? 2 : num[3] != 0) : std::vector<uint8_t>();
   }
   if (num[0] != 2 && num[0] != 3) return {};
   const double *d = num.data() + 9, *end = num.data() + num.size();

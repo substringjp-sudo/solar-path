@@ -119,15 +119,15 @@ function gap(a, b) {
   rough.propPoints = Array.from({ length: 30 }, (_, i) => ({ lat: LAT - i * 1e-4, lon: LON + i * 1e-4, zM: i % 5 ? i * 0.7 : null, kind: i % 2 ? 'gantry' : 'toll_booth', heightM: 5.5, widthM: 12.4, yawDeg: i * 11.11, onDeck: i % 2 === 0 }));
   const flat = (v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 + 0 : Array.isArray(v) ? v.map(flat) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, flat(v[k])])) : v);
   const rdc = encodeRoadPack(rough);
-  for (const [how, raw] of [['', rdc], [' (gzip)', new Uint8Array(require('zlib').gzipSync(rdc))]]) for (const sunk of [false, true]) {
-    const js = localRoadTileJs(raw, LAT + 0.02, LON - 0.01, sunk), got = await nativeBuildRoads(() => packRoadTileInput(raw, LAT + 0.02, LON - 0.01, sunk)), c = got && unpackLocalTile(got);
-    check(c && js.edges.length > (sunk ? 20 : 1000) && JSON.stringify(flat(js)) === JSON.stringify(flat(c)), `타일 풀기${how}${sunk ? ', 지하차도만' : ''}: 엣지 ${js.edges.length} · 선 ${js.propLines.length} · 점 ${js.propPoints.length} 이 같음`);
+  for (const [how, raw] of [['', rdc], [' (gzip)', new Uint8Array(require('zlib').gzipSync(rdc))]]) for (const only of [0, 1, 2]) {
+    const js = localRoadTileJs(raw, LAT + 0.02, LON - 0.01, only), got = await nativeBuildRoads(() => packRoadTileInput(raw, LAT + 0.02, LON - 0.01, only)), c = got && unpackLocalTile(got);
+    check(c && (only === 2 ? js.edges.length === 0 && js.propLines.length === 50 : js.edges.length > (only ? 20 : 1000)) && JSON.stringify(flat(js)) === JSON.stringify(flat(c)), `타일 풀기${how}${['', ', 지하차도만', ', 시설물 선만'][only]}: 엣지 ${js.edges.length} · 선 ${js.propLines.length} · 점 ${js.propPoints.length} 이 같음`);
   }
   let wild = 0;
   for (let i = 0; i < 60; i++) {
     const x = rdc.slice(0, i % 3 ? rdc.length : (i * 7919) % rdc.length);
     if (i % 3) for (let k = 0; k < 5; k++) x[(i * 977 + k * k * 131) % (k < 2 ? 56 : x.length)] ^= 1 << (i + k) % 8;
-    const got = await nativeBuildRoads(() => packRoadTileInput(x, LAT, LON, false));
+    const got = await nativeBuildRoads(() => packRoadTileInput(x, LAT, LON, 0));
     if (got && !unpackLocalTile(got)) wild++;
   }
   check(wild === 0, '깨진 타일은 비거나 모양이 맞는 결과만');

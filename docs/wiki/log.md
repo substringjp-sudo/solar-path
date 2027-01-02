@@ -1,3 +1,4 @@
+- 2027-01-02 · fix(scene) — 일본 다리 다섯 가지: 다리 가로등이 떠 있던 것, 멀어지면 끊기던 것, 높은 교각이 공중에 뜨던 것은 앱에서 고침(두 엔진, C++ · JS 같음). 레인보우 · 아카시 · 세토 등 큰 다리의 주탑 · 케이블과 물 위에 선 먼 건물은 굽기를 고침 — 구워 올려야 보임. [지형](terrain-ground.md)
 - 2027-01-02 · fix(weather) — 눈구름으로 꽉 찬 하늘이 틈 많은 노을로 그려지던 것(청주): 공항 "구름 많음"을 75 → 85 % 로(한국 · 일본 850시간을 위성 일사로 재서 정함). 그 장면 저층 69 → 77 %, 꽉 찬 덱으로. 남은 것은 [열린 문제](open-issues.md). [날씨 자료](weather-data.md)
 - 2027-01-02 · refactor — 대체된 옛 구름 코드 둘을 지움: 워클릿 파동장(`skyWorklet.ts`, 지금은 `wave_bake.h` C++ 가 별도 스레드에서 계산)과 옛 엔진의 시공간 잡음(STBN)과 그 디스크 캐시(지금 셰이더가 읽지 않음). 앞 줄에서 '끊긴 기능'이라 적은 것은 잘못이었음. FAR1 과 승격 건물(`farPromotedCache` 등)은 먼 건물 타일이 없을 때의 예비로 남김.
 - 2027-01-02 · refactor — 안 쓰는 코드 정리: 부르는 곳 없는 파일 7개(`grazingRay` · `waterMask` · `simulationImage` · `ExposureCells` · `CornerExposureBadge` · `SceneBar` · `skyPreview.wgsl`)와 그것만 재던 점검 도구 5개, 안 쓰는 함수 · 상수 · import 를 지움(약 3,000줄, 동작 변화 없음). 연결이 끊긴 구름 기능 둘은 남기고 적어 둠. [열린 문제](open-issues.md)
