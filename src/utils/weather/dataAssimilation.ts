@@ -204,8 +204,8 @@ function parseStationForObs(
     }
   }
 
-  // 저층이 85% 이상 덮이면 지상 실링미터가 중층을 가려 관측 불가
-  if (lowCum != null && lowCum >= 85) {
+  // 저층이 다 덮이면(OVC · VV) 지상 실링미터가 중층을 가려 관측 불가
+  if (lowCum != null && lowCum > OKTA_PCT.BKN) {
     midOnly = null;
     midObsH = 0;
   } else if (midOnly != null && midCum != null && lowCum != null && lowCum < 100) {
@@ -496,19 +496,13 @@ export function assimilateObserverWeather(args: AssimilateObserverArgs): Assimil
       if (parsed.saturatedSurface && parsed.lowPct >= 40) obsSigma *= 0.78;
       if (parsed.lowPct === 0 && isNight && highLowRh && (obs.low ?? 0) >= 40) obsSigma *= 1.3;
 
-      // 비·눈 동반 BKN(75%)이 원 예보 흐림(>=85%)과 만날 때 BKN 상단(85%) 쪽으로 자연스럽게 해석
-      let effLowPct = parsed.lowPct;
-      if ((parsed.raining || parsed.snowing) && parsed.lowPct === OKTA_PCT.BKN && (obs.low ?? 0) >= 85) {
-        effLowPct = 88;
-      }
-
       const sigmaU = sigmaPctToLogit(obsSigma);
       const prec = (parsed.lowObsH * parsed.lowObsH * kLow) / (sigmaU * sigmaU);
-      lowTerms.push({ yLogit: pctToLogit(effLowPct), precision: prec, sigmaU, label: m.icao });
+      lowTerms.push({ yLogit: pctToLogit(parsed.lowPct), precision: prec, sigmaU, label: m.icao });
       stationContributed = true;
 
       if (kLow > maxLowWeight) maxLowWeight = kLow;
-      if (effLowPct > 0) addDeckBase(baseAcc, 'low', parsed.lowBaseKmAgl, kLow);
+      if (parsed.lowPct > 0) addDeckBase(baseAcc, 'low', parsed.lowBaseKmAgl, kLow);
       if (parsed.raining) rainVote += kLow;
       if (parsed.snowing) snowVote += kLow;
       if (!parsed.raining && !parsed.snowing && m.wx == null) dryVote += kLow;

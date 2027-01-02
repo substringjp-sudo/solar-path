@@ -38,8 +38,12 @@ export interface MetarObs {
   visCapped?: boolean;
 }
 
-/** 옥타 → 운량(%): FEW 1~2 · SCT 3~4 · BKN 5~7 · OVC 8 · VV(수직시정, 하늘 안 보임) 8 */
-export const OKTA_PCT: Record<MetarCover, number> = { FEW: 19, SCT: 44, BKN: 75, OVC: 100, VV: 100 };
+/**
+ * 옥타 → 운량(%): FEW 1~2 · SCT 3~4 · BKN 5~7 · OVC 8 · VV(수직시정, 하늘 안 보임) 8.
+ * BKN 은 산술 가운데(6/8 = 75)가 아니라 85: 공항이 BKN 이라 한 시각의 위성 일사로 되잰 대표값(한국 · 일본 공항 12곳, 2026-10~11 낮 850 시간 —
+ * 75 면 하늘 투과를 +0.05 맑게 치우쳐 읽고 85 에서 한국 · 일본 모두 0). 같은 등급 안에서 거의 덮인 하늘(7/8)이 더 흔함.
+ */
+export const OKTA_PCT: Record<MetarCover, number> = { FEW: 19, SCT: 44, BKN: 85, OVC: 100, VV: 100 };
 export const METAR_MAX_AGE_MIN = 90;
 export const METAR_MAX_KM = 60;
 /** 창 밖의 서서히 줄어드는 꼬리(2026-11-27): 보고 ±90 분 · 공항 60 km 안은 무게 1, 각각 240 분 · 120 km 에서 0 — 문턱에서 한 번에 끊기지 않게. */

@@ -1,3 +1,4 @@
+- 2027-01-02 · fix(weather) — 눈구름으로 꽉 찬 하늘이 틈 많은 노을로 그려지던 것(청주): 공항 "구름 많음"을 75 → 85 % 로(한국 · 일본 850시간을 위성 일사로 재서 정함). 그 장면 저층 69 → 77 %, 꽉 찬 덱으로. 남은 것은 [열린 문제](open-issues.md). [날씨 자료](weather-data.md)
 - 2027-01-02 · refactor — 대체된 옛 구름 코드 둘을 지움: 워클릿 파동장(`skyWorklet.ts`, 지금은 `wave_bake.h` C++ 가 별도 스레드에서 계산)과 옛 엔진의 시공간 잡음(STBN)과 그 디스크 캐시(지금 셰이더가 읽지 않음). 앞 줄에서 '끊긴 기능'이라 적은 것은 잘못이었음. FAR1 과 승격 건물(`farPromotedCache` 등)은 먼 건물 타일이 없을 때의 예비로 남김.
 - 2027-01-02 · refactor — 안 쓰는 코드 정리: 부르는 곳 없는 파일 7개(`grazingRay` · `waterMask` · `simulationImage` · `ExposureCells` · `CornerExposureBadge` · `SceneBar` · `skyPreview.wgsl`)와 그것만 재던 점검 도구 5개, 안 쓰는 함수 · 상수 · import 를 지움(약 3,000줄, 동작 변화 없음). 연결이 끊긴 구름 기능 둘은 남기고 적어 둠. [열린 문제](open-issues.md)
 - 2027-01-02 · perf(load) — 화면 스레드에 남은 다리 · 도로 계산을 C++ 별도 스레드로: 상판의 보이는 칸, 물 위 건물 받침, 건물 둘레 포장, 도로 타일 풀기, 지어낸 시가지(모든 지역, 두 엔진, C++ · JS · WASM 같음). 컨테이너 크롬 시부야에서 이 계산들 약 1,000 → 170 ms. 폰 · 실제 GPU 미확인. [성능](performance.md)
