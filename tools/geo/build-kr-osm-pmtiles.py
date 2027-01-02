@@ -1046,6 +1046,34 @@ def point_in_polygon_grid(
     return False
 
 
+# 지도에 건물로도 그려진 다리 주탑(명석해협대교 등) 자리. 주탑은 도로 타일이 다리 모양대로 세우므로 상자 건물은 뺍니다.
+BRIDGE_TOWERS: List[List[List[float]]] = []
+
+
+def is_bridge_tower(tags: Dict[str, Any]) -> bool:
+    return "bridge" in str(tags.get("tower:type") or "").lower() or str(tags.get("bridge:support") or "").lower() == "pylon"
+
+
+def drop_bridge_towers(path: Path) -> int:
+    """건물 자료(Overture 등)에 태그 없이 든 같은 주탑도 자리로 찾아 뺌"""
+    if not BRIDGE_TOWERS:
+        return 0
+    boxes = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)) for r in BRIDGE_TOWERS]
+    tmp, n = path.with_suffix(".towers"), 0
+    with open(path, encoding="utf-8") as src, open(tmp, "w", encoding="utf-8") as dst:
+        for line in src:
+            ring = outer_ring_of_geom(json.loads(line).get("geometry") or {})
+            if ring:
+                x, y = (min(p[0] for p in ring) + max(p[0] for p in ring)) / 2, (min(p[1] for p in ring) + max(p[1] for p in ring)) / 2
+                area = ring_area_deg2(ring)
+                if any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and area <= 3 * ring_area_deg2(r) for b, r in zip(boxes, BRIDGE_TOWERS)):
+                    n += 1
+                    continue
+            dst.write(line)
+    tmp.replace(path)
+    return n
+
+
 def stream_geojsonseq_to_layers(
     geojsonseq_path: Path,
     layer_files: Dict[str, Any],
@@ -1080,6 +1108,10 @@ def stream_geojsonseq_to_layers(
             if not geom or not geom.get("type"):
                 continue
             props = feat.get("properties") or {}
+            if is_bridge_tower(props):
+                if ring := outer_ring_of_geom(geom):
+                    BRIDGE_TOWERS.append(ring)
+                continue
             classified = classify_osm_feature(props, geom["type"])
             if not classified:
                 continue
@@ -1137,6 +1169,7 @@ def extract_from_pbf(
             "w/building:part", "r/building:part",
         ])
     filter_exprs.extend([
+        "wr/tower:type=*ridge*", "wr/bridge:support=pylon",
         "w/highway",
         "w/railway=rail,subway,light_rail,monorail,tram,narrow_gauge",
         "w/aeroway", "r/aeroway",
@@ -1787,6 +1820,8 @@ def main() -> int:
         if counts["building"] > 0:
             final_building = tmp_dir / "building_final.geojsonl"
             part_count, hide_count = apply_hide_3d_to_buildings(layer_paths["building"], final_building)
+            if n := drop_bridge_towers(final_building):
+                print(f"[build-kr-osm] 다리 주탑을 그린 건물 {n}채 뺌")
             layer_paths["building"] = final_building
             print(f"[build-kr-osm] 3D 건물 파트 처리 완료: building:part={part_count}, hide_3d 외곽={hide_count}")
 

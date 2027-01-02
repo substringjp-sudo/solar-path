@@ -10,7 +10,7 @@ update-all.py — 일본 전역 · 주요 도시, 한국, 싱가포르, 홍콩, 
 지역(--only, 쉼표로 여럿)  all(기본) · kr · kr-cities · jp · jp-major(간토 · 간사이 · 주부 · 규슈) · jp-cities · hk · tw · sg · 또는 kr-seoul, jp-kanto, jp-tokyo …
 단계(--steps)
   mvt 벡터 지도(건물 · 도로 · 물) · dem 땅 높이 · far1 · far2 먼 건물 · signals 신호등 · lite 첫 화면용 가벼운 지도 · mesh 미리 만든 건물 기하
-  landmarks 높은 건물 목록 · landcover 숲 · sat 위성 · fardem 먼 산 · plateau 일본 정밀 건물(주요 도시) · roads 도로 · 다리 · pack 작은 도로 타일 · terrain 한국 도시 땅 다듬기
+  landmarks 높은 건물 목록 · landcover 숲 · sat 위성 · fardem 먼 산 · plateau 일본 정밀 건물(주요 도시) · coast 먼 산 고도의 물가 · roads 도로 · 다리 · pack 작은 도로 타일 · terrain 한국 도시 땅 다듬기
 
 동작
   - 할 일은 서버 목록을 보고 스스로 정합니다: 없는 층, 옛 방식으로 구운 층, 범위가 바뀐 층, 바탕을 새로 구운 층. 끝낸 것은 건너뛰므로 멈춰도 같은 명령으로 잇습니다.
@@ -48,6 +48,7 @@ import region_cells  # noqa: E402
 
 _cfg = json.loads((GEO / "regions.json").read_text(encoding="utf-8"))
 REGIONS, CITIES = _cfg["regions"], _cfg["cities"]
+REGIONS["far"] = {"bbox": [-180, -60, 180, 84]}         # 먼 산 고도의 물가(나라를 가리지 않는 한 파일)
 KR_CITIES = [k for k in REGIONS if k.startswith("kr-")]
 JP_MAJOR = ["jp-kanto", "jp-kansai", "jp-chubu", "jp-kyushu"]
 JP_AREAS = JP_MAJOR + [k for k in REGIONS if k.startswith("jp-") and k not in JP_MAJOR]
@@ -55,7 +56,7 @@ BIG = {"kr", *JP_AREAS} - {"jp-okinawa", "jp-shikoku"}
 
 # 굽는 방식의 판. 올리면 그 단계는 모든 지역에서 다시 할 일이 됩니다.
 RECIPE = {"mvt": 1, "dem": 1, "far1": 1, "far2": 1, "signals": 1, "lite": 1, "mesh": 1, "landmarks": 1,
-          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 2, "pack": 2, "terrain": 1}
+          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 2, "pack": 2, "terrain": 1, "coast": 2}
 MAP = ["mvt", "far1", "far2", "signals", "lite", "mesh", "landmarks"]
 GROUND = ["dem", "roads", "pack", "terrain"]          # 함께 바뀌어야 하는 것
 LAND = ["fardem", "landcover", "sat"]
@@ -64,9 +65,9 @@ TAIL = {"far1": "far-city", "far2": "far-lod", "signals": "signals", "lite": "mv
 # 시작할 때 비어 있어야 하는 디스크(GB)와 걸리는 시간(분). 어림값이고, 시간은 한 번 돌고 나면 그 기계의 기록(times.json)을 씁니다.
 NEED_GB = {"pbf": 1, "overture": 3, "overture:big": 12, "mvt": 6, "mvt:big": 16, "dem": 4, "dem:big": 6, "far1": 2, "far2": 1, "signals": 1,
            "lite": 1, "lite:big": 3, "mesh": 1, "mesh:big": 4, "landmarks": 1, "landcover": 1, "sat": 1, "fardem": 1, "plateau": 8,
-           "roads": 2, "pack": 1, "terrain": 2}
+           "roads": 2, "pack": 1, "terrain": 2, "coast": 1}
 MINUTES = {"mvt": 4, "mvt:big": 25, "dem": 15, "dem:big": 50, "far1": 1, "far1:big": 3, "far2": 1, "signals": 1, "lite": 1, "lite:big": 5,
-           "mesh": 2, "mesh:big": 12, "landmarks": 1, "landcover": 3, "sat": 2, "fardem": 2, "plateau": 30, "roads": 3, "pack": 1, "terrain": 4}
+           "mesh": 2, "mesh:big": 12, "landmarks": 1, "landcover": 3, "sat": 2, "fardem": 2, "plateau": 30, "roads": 3, "pack": 1, "terrain": 4, "coast": 20}
 
 
 def log(msg: str) -> None:
@@ -146,8 +147,13 @@ def parent_of(u: str) -> str:
     return CITIES[u]["from"] if u in CITIES else "kr" if u in KR_CITIES else u
 
 
+def parents_of(u: str) -> list:
+    """두 권역에 걸친 다리는 둘 다(`with`)"""
+    return [parent_of(u), *CITIES.get(u, {}).get("with", [])]
+
+
 def children_of(u: str) -> list:
-    return KR_CITIES if u == "kr" else [c for c, v in CITIES.items() if v["from"] == u]
+    return (KR_CITIES if u == "kr" else []) + [c for c in CITIES if u in parents_of(c)]
 
 
 def box_of(u: str) -> list:
@@ -155,6 +161,8 @@ def box_of(u: str) -> list:
 
 
 def kinds_of(u: str) -> list:
+    if u == "far":
+        return ["coast"]
     if u == "jp":
         return [*LAND, "plateau"]
     if u in CITIES:
@@ -170,6 +178,8 @@ def kinds_of(u: str) -> list:
 def layer_id(u: str, k: str) -> str:
     if k == "landmarks":
         return "global-landmarks"
+    if k == "coast":
+        return "far-dem-fix"
     if k in ("mvt", "dem", "sat"):
         return REGIONS[u][k]["layerId"]
     return f"{u}-{TAIL[k]}"
@@ -177,7 +187,7 @@ def layer_id(u: str, k: str) -> str:
 
 def owners() -> dict:
     """층 이름 → (지역, 단계)"""
-    out = {layer_id(u, k): (u, k) for u in ["jp", "kr", "hk", "tw", "sg", *KR_CITIES, *JP_AREAS, *CITIES] for k in kinds_of(u) if k != "plateau"}
+    out = {layer_id(u, k): (u, k) for u in ["far", "jp", "kr", "hk", "tw", "sg", *KR_CITIES, *JP_AREAS, *CITIES] for k in kinds_of(u) if k != "plateau"}
     out.update({f"{u}-far-dem": (u, "dem") for u in JP_AREAS})
     return out
 
@@ -199,7 +209,9 @@ def inputs_of(u: str, k: str, layers: dict) -> list:
     if k == "pack":
         return [layer_id(u, "roads")]
     if k in ("roads", "terrain"):
-        return [layer_id(parent_of(u), "dem")]
+        return [layer_id(p, "dem") for p in parents_of(u)]
+    if k == "fardem":
+        return ["far-dem-fix"]
     return []
 
 
@@ -480,6 +492,17 @@ def sized(table: dict, u: str, k: str) -> float:
 
 
 def get_pbf(u: str, a, workers: int) -> Path:
+    if len(parents_of(u)) > 1:                       # 걸친 권역마다 상자만 잘라 합침
+        box, parts = ",".join(map(str, box_of(u))), []
+        (WORK / "pbf").mkdir(parents=True, exist_ok=True)
+        for p in parents_of(u):
+            parts.append(WORK / "pbf" / f"{u}.{p}.osm.pbf")
+            run(["osmium", "extract", "-s", "complete_ways", "-b", box, get_pbf(p, a, workers), "-O", "-o", parts[-1]], workers)
+        out = WORK / "pbf" / f"{u}.osm.pbf"
+        run(["osmium", "merge", *parts, "-O", "-o", out], workers)
+        for p in parts:
+            p.unlink()
+        return out
     m = REGIONS[parent_of(u)]["mvt"]
     p = CACHE / "osm-extract" / m["pbfFilename"]
     if p.exists() and time.time() - p.stat().st_mtime < a.pbf_days * 86400:
@@ -526,7 +549,7 @@ def do_step(u: str, k: str, a, live: dict, workers: int, rest: list) -> None:
     parts = WORK / "parts" / u
     # 이 곳의 남은 단계가 읽는 것은 지우지 않음
     keep = {file_of(layers[i]) for kk in (k, *rest) for i in inputs_of(u, kk, layers) if i in layers}
-    keep |= {CACHE / "overture" / u, CACHE / "osm-extract" / REGIONS[root].get("mvt", {}).get("pbfFilename", "-"), CACHE / "dem-unified" / u}
+    keep |= {CACHE / "overture" / u, *(CACHE / "osm-extract" / REGIONS[p].get("mvt", {}).get("pbfFilename", "-") for p in parents_of(u)), CACHE / "dem-unified" / u}
     if k == "dem":
         keep |= {CACHE / "mapterhorn", CACHE / "copernicus-dem", CACHE / "dem-unified"}
     room = lambda what: ensure_disk(sized(NEED_GB, u, what) + a.reserve, dist, keep)  # noqa: E731
@@ -559,7 +582,7 @@ def do_step(u: str, k: str, a, live: dict, workers: int, rest: list) -> None:
         run([*uv("pyogrio", "shapely", "numpy"), GEO / "add_sea.py", f"--bbox={box}", stage / m["filename"], stage / m["filename"]], workers)
     elif k == "dem" and u in JP_AREAS:               # 국토지리원 1~10 m 맨땅 + 도로 · 물길. 끝난 덩이는 parts 에 남아 이어서
         run([*sci, GEO / "build-tiered-dem.py", f"--bbox={box}", "--poly", get_poly(u), "--pbf", pbf, "--cache", CACHE / "mapterhorn", "--out", stage,
-             "--name", prefix, "--layer-id", lid, "--far-layer-id", f"{u}-far-dem", "--priority", cfg["dem"].get("priority", 140), "--far-priority", 20,
+             "--name", prefix, "--layer-id", lid, "--far-base", layer_file(dist, "far-dem-fix"), "--far-layer-id", f"{u}-far-dem", "--priority", cfg["dem"].get("priority", 140), "--far-priority", 20,
              "--parts", parts, "--workers", max(1, min(workers, int(ram_gb() // 5)))], workers)
     elif k == "dem":
         d, mvt, inter = cfg["dem"], layer_file(dist, layer_id(u, "mvt")), CACHE / "dem-unified" / u
@@ -589,14 +612,18 @@ def do_step(u: str, k: str, a, live: dict, workers: int, rest: list) -> None:
              "--priority", 100, "--workers", workers], workers)
     elif k == "sat":
         run([*py, GEO / "build-kr-sat-pmtiles.py", "--sentinel2", *band, "--zooms", "6,8,10", *out, "--filename", f"{prefix}_sat_v1.pmtiles", "--priority", cfg.get("priority", 100)], workers)
+    elif k == "coast":                               # 지역 땅 높이(줌 11)의 물가로 먼 산 고도의 뭍 · 바다를 맞춤
+        at = lambda l: str(dist / file_of(l)) if (dist / file_of(l)).exists() else f"{LIVE_URL.rsplit('/', 1)[0]}/{file_of(l)}"  # noqa: E731
+        dems = [at(l) for l in layers.values() if l["kind"] == "dem" and l["minZoom"] <= 11 <= l["maxZoom"]]
+        run([*uv("numpy", "pillow"), GEO / "fix-far-coast.py", "--dem", ",".join(dems), "--base", ",".join(at(layers[i]) for i in (lid, "far-dem-fix-world")),
+             *out, "--filename", "far_dem_fix_v1.pmtiles", "--workers", max(8, workers)], workers)
     elif k == "fardem":                              # 나라 둘레 400 km. 앞의 자료에 없는 타일은 다음 자료에서
-        fix, world = ("/".join([LIVE_URL.rsplit("/", 1)[0], file_of(layers[i])]) for i in ("far-dem-fix", "far-dem-fix-world"))
         run([*uv("numpy", "pillow"), GEO / "build-far-dem-pmtiles.py", *band, "--reach", 400, *out, "--name", f"{prefix}_far_dem_v1",
-             "--dem", f"{fix},{world}" if u in ("kr", "jp") else f"{world},{fix}"], workers)
+             "--dem", f"{src[0]},{LIVE_URL.rsplit('/', 1)[0]}/{file_of(layers['far-dem-fix-world'])}"], workers)
     elif k == "plateau":
         run([*py, GEO / "sync-plateau-regions.py", "--cities", ",".join(plateau_cities(layers)), "--clean-cache", "--out", stage, "--state-file", WORK / "plateau.json"], workers)
     elif k == "roads":
-        run([*sci, GEO / "build-road-network-pmtiles.py", "--pbf", pbf, "--dem", src[0], *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", 115, "--rev", 1], workers)
+        run([*sci, GEO / "build-road-network-pmtiles.py", "--pbf", pbf, "--dem", *src, *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", 115, "--rev", 1], workers)
     elif k == "pack":
         bbox = ",".join(map(str, layers[needs[0]]["bbox"]))
         run([*py, GEO / "build-roadpack-pmtiles.py", "--roads", src[0], "--bbox", bbox, *out], workers)
@@ -651,15 +678,15 @@ def main() -> int:
     if a.refresh is not None:
         a.pbf_days = min(a.pbf_days, max(a.refresh, 0.5))
 
-    jp = lambda areas: ["jp", *(x for r in areas for x in (r, *children_of(r)))]  # noqa: E731
+    jp = lambda areas: ["far", "jp", *(x for r in areas for x in (r, *children_of(r)))]  # noqa: E731
     tw = ["tw", *children_of("tw")]
-    groups = {"all": ["sg", "hk", *tw, *KR_CITIES, "kr", *jp(JP_AREAS)], "kr": ["kr", *KR_CITIES], "kr-cities": KR_CITIES,
+    groups = {"all": ["far", "sg", "hk", *tw, *children_of("kr"), "kr", *jp(JP_AREAS)], "kr": ["far", "kr", *children_of("kr")], "kr-cities": KR_CITIES,
               "jp": jp(JP_AREAS), "jp-major": jp(JP_MAJOR), "jp-cities": [c for c in CITIES if c.startswith("jp-")], "tw": tw}
     units: list = []
     for tok in a.only.split(","):
         got = groups.get(tok, [tok])
         if got[0] in JP_AREAS:                       # 먼 산(나라 층)이 있어야 권역의 가까운 먼 산만 바꿔 낄 수 있음
-            got = ["jp", *got]
+            got = ["far", "jp", *got]
         for u in got:
             if u not in CITIES and (u not in REGIONS or u == "global"):
                 ap.error(f"모르는 곳: {u}. 쓸 수 있는 것: {', '.join([*groups, *(r for r in REGIONS if r != 'global'), *CITIES])}")

@@ -117,7 +117,8 @@ python3 tools/geo/update-all.py --only kr --refresh 30 --upload   # 한 달 넘�
 - **땅을 올리기 전에 앱 · 웹부터 배포**: 옛 앱은 이미 본 곳의 옛 땅을 저장해 두고 그 위에 새 도로를 얹습니다(2027-01-02 뒤 앱은 땅의 판을 보고 다시 받음).
 - 로컬 목록보다 서버 목록이 기준입니다. 이 스크립트가 굽지 않은 로컬 전용 층은 목록에서 빠집니다(파일과 옛 목록 `.cache/manifest-backup` 은 남음).
 - 일본 권역은 네모가 아니라 OSM 원본을 자른 선(`.poly`, `region_cells.py`)대로 굽습니다. 오가사와라 · 다이토 제도는 빠집니다.
-- 도로 타일은 `regions.json` 의 `cities` 와 한국 도시 · 홍콩 · 싱가포르만. 나머지는 앱이 벡터 지도로 도로를 만듭니다. 도시를 더하려면 `cities` 에 한 줄.
+- 도로 타일은 `regions.json` 의 `cities` 와 한국 도시 · 홍콩 · 싱가포르만. 나머지는 앱이 벡터 지도로 도로를 만듭니다. 도시나 큰 다리를 더하려면 `cities` 에 한 줄. 두 권역에 걸친 다리는 `"with": ["다른 권역"]`.
+- 먼 산 고도의 물가(`far` · `coast` 단계, `fix-far-coast.py`)는 나라를 가리지 않는 한 파일. 지역 땅 높이가 정한 뭍 · 바다로 먼 거리 고도를 맞추고, 그 뒤 나라별 먼 산(`fardem`)을 다시 굽습니다.
 - 한국 건물을 새로 구울 때만 `~/Downloads/download` 의 `AL_D010` 압축 파일이 있어야 합니다(`--kr-buildings`).
 - 기록은 `.cache/update/update.log`. 점검은 `python3 tools/audit/verify-geo-update.py`.
 

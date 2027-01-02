@@ -10,12 +10,12 @@
  *
  * 화소보다 가는 길은 넓히지 않고 "화소에서 차지하는 몫"으로 땅색과 섞어(셰이더) 멀수록 저절로 옅어집니다.
  */
-import { customRoadsBounds, fetchCustomRoadsTile } from '../geo/geoTileRouter';
+import { customRoadsBounds, fetchCoarseRoadsTiles } from '../geo/geoTileRouter';
 import { isRailClass } from '../terrain/rdn1TileCodec';
 import { decodeRoadTile, roadPackBytes } from '../terrain/roadTilePack';
 import { ROAD_RANK, sidewalkOf, type GroundRoadEdge, type RoadXZ } from './roadGraph';
-import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, ROAD_SPAN_M, type RoadMeshWriter } from './roadSurfaceMesh';
-import { clipToTile, mvtRailClassAndWidth, type BridgeMvtLoader } from './bridgeDecks';
+import { circleCuts, ROAD_CODE, ROAD_DRAPE_BASE, ROAD_LAYER, ROAD_NEAR_M, type RoadMeshWriter } from './roadSurfaceMesh';
+import { clipToTile, mapDeckLiftM, mvtRailClassAndWidth, type BridgeMvtLoader } from './bridgeDecks';
 
 /** 고리의 바깥 끝(m) */
 const RING_Z13_M = 3000, RING_Z11_M = 12000, RING_Z9_M = 30000;
@@ -26,7 +26,7 @@ const LIFT_M = 0.6;
 
 export interface FarRoadLine {
   pts: RoadXZ[];
-  /** 상판: 점마다 땅에서 띄운 높이와 절대 고도(지도만 아는 다리는 고도 대신 ROAD_DRAPE_BASE + ROAD_SPAN_M) */
+  /** 상판: 점마다 땅에서 띄운 높이와 절대 고도(지도만 아는 다리는 고도 대신 ROAD_DRAPE_BASE + mapDeckLiftM) */
   lifts?: number[];
   elevM?: number[];
   widthM: number;
@@ -74,10 +74,12 @@ async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (t
   const covered = (la: number, lo: number) => bounds.some(([w, s, e, n]) => lo >= w && lo <= e && la >= s && la <= n);
   let ok = true;
   await Promise.all(mvt.tileListForRadius(lat, lon, ring.reach, ring.z).map(async (tc) => {
-    const own = await fetchCustomRoadsTile(tc.z, tc.x, tc.y).catch(() => null);
-    const bytes = own && roadPackBytes(own);
-    if (bytes) tiles.push({ z: ring.z, bytes });
-    else if (own) for (const l of linesOfTile(own, ring.minRank, lat, lon)) lines.push(l);
+    const got = await fetchCoarseRoadsTiles(tc.z, tc.x, tc.y).catch(() => []), own = got.length > 0;
+    for (const t of got) {
+      const bytes = roadPackBytes(t);
+      if (bytes) tiles.push({ z: ring.z, bytes });
+      else for (const l of linesOfTile(t, ring.minRank, lat, lon)) lines.push(l);
+    }
     const corner = (u: number, v: number) => mvt.tilePointToLonLat(tc.x, tc.y, tc.z, u, v, 1);
     if (own && [corner(0, 0), corner(1, 1), corner(0, 1), corner(1, 0)].every((c) => covered(c.lat, c.lon))) return;
     const raw = await mvt.fetchMvtTileRaw(tc).catch(() => null);
@@ -92,7 +94,7 @@ async function loadRing(lat: number, lon: number, mvt: BridgeMvtLoader, ring: (t
       if (!widthM || (ROAD_RANK[cls] ?? 0) < ring.minRank || String(f.props.brunnel ?? '') === 'tunnel' || layer < 0) continue;
       for (const r of f.rings) for (const piece of clipToTile(r, ext)) {
         let pts: RoadXZ[] = [];
-        const span = String(f.props.brunnel ?? '') === 'bridge' ? ROAD_SPAN_M : 0;
+        const span = String(f.props.brunnel ?? '') === 'bridge' ? mapDeckLiftM(layer || 1) : 0;
         const flush = () => {
           if (pts.length > 1) lines.push(span > 0 ? { pts, widthM, cls, lifts: pts.map(() => span), elevM: pts.map(() => ROAD_DRAPE_BASE + span) } : { pts, widthM, cls });
           pts = [];

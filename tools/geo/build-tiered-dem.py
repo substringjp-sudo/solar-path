@@ -146,9 +146,9 @@ def write(path: Path, tiles: dict, bbox, z0: int, z1: int, meta: dict, entry: di
     print(f"[tiered] {path.name}: {len(tiles)}장 {path.stat().st_size / 1e6:.2f} MB", flush=True)
 
 
-def far_tiles(src: fine_dem.Source, cx: int, cy: int, n: int, pad: int = 0) -> dict:
+def far_tiles(src: fine_dem.Source, cx: int, cy: int, n: int, base: str, pad: int = 0) -> dict:
     """줌 9 타일 (cx, cy) 부터 n×n 장. pad = 둘레로 더 읽는 줌 13 타일(이웃 칸까지 보고 줄이게)."""
-    f, arc, out = 1 << (Z - 9), far.Archive(FAR_LAYER), {}
+    f, arc, out = 1 << (Z - 9), far.Archive(base), {}
     h = fit(read(src, cx * f - pad, cy * f - pad, n * f + 2 * pad, n * f + 2 * pad), f)
     o = pad * TS // f
     for j in range(n):
@@ -225,13 +225,13 @@ def far_entry(a, tiles: dict) -> None:
     fp = a.out / f"{a.name}_far_dem_v{a.rev}.pmtiles"
     write(fp, tiles, unified.tile_range_bbox(9, min(xs), min(ys), max(xs), max(ys)), 9, 9,
           {"name": f"{a.name}-far-dem", "format": "fdm1", "type": "overlay", "attribution": fine_dem.CREDIT},
-          {"id": a.far_layer_id or f"{a.name}-far-dem", "kind": "dem-far", "source": FAR_LAYER.split("/")[-1], "version": f"v{a.rev}", "priority": a.far_priority or a.priority})
+          {"id": a.far_layer_id or f"{a.name}-far-dem", "kind": "dem-far", "source": a.far_base.split("/")[-1], "version": f"v{a.rev}", "priority": a.far_priority or a.priority})
     with open(fp, "r+b") as fh:      # tileCompression = gzip, tileType = 모름
         fh.seek(98)
         fh.write(bytes([2, 0]))
 
 
-def bake_part(cache: str, pbf: str, part: str, want: list, p: int) -> str:
+def bake_part(cache: str, pbf: str, part: str, want: list, p: int, base: str) -> str:
     """줌 9 타일 하나. want = 그 안에서 구울 줌 11 칸."""
     out = Path(part)
     src = fine_dem.Source(Path(cache))
@@ -242,7 +242,7 @@ def bake_part(cache: str, pbf: str, part: str, want: list, p: int) -> str:
     inside = lambda z, x, y: (x >> (z - 11), y >> (z - 11)) in keep  # noqa: E731
     r["tiles"] = {k: v for k, v in r["tiles"].items() if inside(*k)}
     r["bare"] = [b for b in r["bare"] if inside(Z, *b)]
-    r["far"] = far_tiles(src, want[0][0] >> 2, want[0][1] >> 2, 1, pad=2) if r["land"] else {}
+    r["far"] = far_tiles(src, want[0][0] >> 2, want[0][1] >> 2, 1, base, pad=2) if r["land"] else {}
     tmp = out.with_suffix(".tmp")
     tmp.write_bytes(pickle.dumps(r))
     tmp.replace(out)
@@ -267,7 +267,7 @@ def bake_region(a, bbox) -> None:
     print(f"[tiered] 덩이 {len(jobs)}개 가운데 {len(todo)}개 구움, 줌 11 칸 {len(cells)}", flush=True)
     # 덩이 하나가 2~3 GB 까지 쓰므로 매번 새 프로세스
     with ProcessPoolExecutor(a.workers, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
-        runs = [pool.submit(bake_part, str(a.cache), str(pbf), str(a.parts / f"{k[0]}_{k[1]}.part"), w, a.pad) for k, w in todo]
+        runs = [pool.submit(bake_part, str(a.cache), str(pbf), str(a.parts / f"{k[0]}_{k[1]}.part"), w, a.pad, a.far_base) for k, w in todo]
         try:
             for i, r in enumerate(as_completed(runs), 1):
                 print(f"[tiered] {i}/{len(todo)} {r.result()}", flush=True)
@@ -301,6 +301,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2, help="--poly: 함께 굽는 덩이 수(하나에 2~3 GB)")
     ap.add_argument("--layer-id")
     ap.add_argument("--far-layer-id")
+    ap.add_argument("--far-base", default=FAR_LAYER, help="지금 서버 목록에 있는 먼 산 고도(far-dem-fix) 파일")
     ap.add_argument("--far-priority", type=int)
     a = ap.parse_args()
     w, s, e, n = map(float, a.bbox.split(","))
@@ -318,7 +319,7 @@ def main() -> int:
     print(f"[tiered] 깎은 칸 {r['carved'] / (nx * ny * TS * TS) * 100:.1f} % · 손대지 않은 줌 13 타일 {r['same']}/{nx * ny} · 땅으로 메워져 있던 바다 칸 {r.get('filled', 0)}", flush=True)
     near_entry(a, r, unified.tile_range_bbox(Z, x0, y0, x0 + nx - 1, y0 + ny - 1), None)
     cx, cy = demb.lonlat_to_tile_xy((w + e) / 2, (s + n) / 2, 9)     # 앱이 먼 땅으로 쓰는 3×3 장
-    far_entry(a, far_tiles(src, cx - 1, cy - 1, 3))
+    far_entry(a, far_tiles(src, cx - 1, cy - 1, 3, a.far_base))
     print("[tiered] 걸린 시간(초) " + json.dumps(r["took"], ensure_ascii=False), flush=True)
     return 0
 

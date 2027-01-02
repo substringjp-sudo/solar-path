@@ -1,6 +1,6 @@
 /**
  * 공항 여러 곳의 METAR 로 거시 운량 고리를 보정하는 식(`src/utils/weather/metarRing.ts`) 판정 — 2026-11-27. 브라우저 · 네트워크 불필요.
- * 기기 07:13 서울: 성남 RKSM 관측 BKN030(저층 75 %) ↔ 예보 고리 저층 7 % → 화면에 구름이 1.2 % 만 남음(하네스). 고리를 관측으로 옮김.
+ * 기기 07:13 서울: 성남 RKSM 관측 BKN030(저층 85 %) ↔ 예보 고리 저층 7 % → 화면에 구름이 1.2 % 만 남음(하네스). 고리를 관측으로 옮김.
  *  1. 관측 바로 위 고리 점은 관측 쪽으로 크게 이동(잔차의 W/(W+W0) = 91 %), 3L(150 km) 넘게 먼 점은 거의 그대로.
  *  2. 시간 무게: 보고 ±90 분은 1, 240 분에서 0, 사이 단조 감소(한 번에 끊기지 않음). 240 분 넘으면 보정 없음.
  *  3. 층: 저층만 말하는 관측(CLR)은 중층 고리를 바꾸지 않음. 중층 값이 있으면 중층도 옮김. 상층은 늘 그대로.
@@ -31,14 +31,14 @@ const ringOf = (low, mid = 0.2, high = 0.7) => {
 const near = (a, b, e) => Math.abs(a - b) <= e;
 const nearest = (ring, x, y) => ring.low.reduce((best, p) => { const a = p.azimuthOffset * Math.PI / 180, px = p.distance * Math.sin(a), py = p.distance * Math.cos(a); const d = Math.hypot(px - x, py - y); return d < best.d ? { d, c: p.cover } : best; }, { d: 1e9, c: 0 });
 
-const bkn = mk('RKSM', -7, 6, [{ cover: 'BKN', baseFtAgl: 3000 }]);   // 성남: 저 75 %, 8 km
+const bkn = mk('RKSM', -7, 6, [{ cover: 'BKN', baseFtAgl: 3000 }]);   // 성남: 저 85 %, 8 km
 const sceneMs = T0 + 13 * 60_000;
 const base = ringOf(0.07);
 const fixed = R.correctMacroRing(base, [bkn], sceneMs, LAT, LON);
 
 console.log('\n[1] 거리');
 const at = nearest(fixed.ring, bkn.lon === 0 ? 0 : (bkn.lon - LON) * 111.32 * Math.cos(LAT * Math.PI / 180), (bkn.lat - LAT) * 110.57);
-ok(fixed.used === 1 && at.c > 0.07 + 0.91 * (0.75 - 0.07) * 0.8, `관측 가까운 고리 점 ${base.low[0].cover.toFixed(2)} → ${at.c.toFixed(2)} (관측 0.75)`);
+ok(fixed.used === 1 && at.c > 0.07 + 0.91 * (0.85 - 0.07) * 0.8, `관측 가까운 고리 점 ${base.low[0].cover.toFixed(2)} → ${at.c.toFixed(2)} (관측 0.75)`);
 const far = fixed.ring.low.filter(p => p.distance >= 360);
 ok(far.every(p => p.cover < 0.1), `360 km 점은 거의 그대로(최대 ${Math.max(...far.map(p => p.cover)).toFixed(3)})`);
 const byD = [8, 28, 80, 180, 360].map(d => Math.max(...fixed.ring.low.filter(p => p.distance === d).map(p => p.cover)));
