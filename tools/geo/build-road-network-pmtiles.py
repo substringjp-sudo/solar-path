@@ -1700,7 +1700,13 @@ def _bake_road_props(
     for pl in raw_prop_lines:
         if len(pl.pts) < 2:
             continue
-        rpts = _resample_pts_ll(pl.pts, DECK_RESAMPLE_M, m_lat, m_lon)
+        if pl.kind == PROP_LINE_PLATFORM:            # 승강장은 모서리를 살려 변마다 나눔
+            rpts = [pl.pts[0]]
+            for p, q in zip(pl.pts, pl.pts[1:]):
+                n = max(1, math.ceil(math.hypot((q[0] - p[0]) * m_lat, (q[1] - p[1]) * m_lon) / DECK_RESAMPLE_M))
+                rpts += [(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n, None) for i in range(1, n)] + [q]
+        else:
+            rpts = _resample_pts_ll(pl.pts, DECK_RESAMPLE_M, m_lat, m_lon)
         if len(rpts) < 2:
             continue
         out_pts: List[Tuple[float, float, Optional[float]]] = []
@@ -2275,6 +2281,8 @@ def _extract_from_pbf(
                     h_plat = max(0.5, min(2.0, _parse_float(tags.get("height")) or 1.1))
                     if gtype == "LineString":
                         coords_p = geom.get("coordinates") or []
+                        if len(coords_p) >= 4 and coords_p[0] == coords_p[-1] and tags.get("area") != "no":
+                            continue                         # 닫힌 길은 면으로도 나오므로 거기서 한 번만
                         p_pts = [(float(c[1]), float(c[0]), None) for c in coords_p if len(c) >= 2]
                         if len(p_pts) >= 2:
                             raw_prop_lines.append(PropLine(kind=PROP_LINE_PLATFORM, height_m=h_plat, pts=p_pts))

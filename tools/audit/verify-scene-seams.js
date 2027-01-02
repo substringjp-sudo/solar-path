@@ -2,6 +2,7 @@
 /**
  * verify-scene-seams.js — 승강장 높이 · 먼 도시 고르기 · 도로 다시 받기 거리가 약속을 지키는지(네트워크 · 브라우저 없음).
  *   1. 도로 다리 밑에서 높이가 튄 승강장이 옆 선로 높이로 내려오고, 고가역 승강장은 제 층에 남음
+ *      · 들쭉날쭉한 선로 높이에서도 한 승강장은 곧은 한 면이고, 두 번 든 승강장은 하나만 남음
  *   2. 선로 자료가 없으면 튄 정점만 깎고 평평한 곳은 그대로
  *   3. 먼 건물을 고르는 눈이 지금 눈보다 낮지 않고, 두 단계의 저장이 섞이지 않음
  *   4. 두 엔진이 같은 거리에서, 가까운 도로가 끝나기 300 m 전에 지도를 다시 받음
@@ -39,6 +40,15 @@ check('선로 자료가 없으면 튄 곳만 깎음', () => {
   assert(l.absElevM[0] === 11 && l.absElevM[20] === 11, '평평한 곳이 바뀜');
   assert(Math.max(...l.absElevM) < 13.5, `최고 ${Math.max(...l.absElevM)}`);
   return `18.5 → ${l.absElevM[10].toFixed(1)} m`;
+});
+check('승강장은 곧은 한 면, 두 번 든 것은 하나', () => {
+  const ring = (dx) => [[0, 0], [200, 0], [200, 8], [0, 8], [0, 0]].map(([x, z]) => ({ x: x + dx, z: z + dx }));
+  const one = (dx, onDeck) => ({ kind: 'platform', onDeck, pts: ring(dx), absElevM: [9, 9, 13, 9, 9] });
+  const far = { ...one(0, true), pts: ring(0).map((p) => ({ x: p.x, z: p.z + 14 })) };
+  const out = seatPlatforms([one(0, false), one(1.5, true), far], [rail(-3, 9), { pts: [{ x: 190, z: 11 }, { x: 220, z: 11 }], absElevM: [12, 12] }]);
+  assert.strictEqual(out.length, 2, `${out.length}개 남음`);
+  assert(out[0].onDeck, '제 층을 모르는 쪽이 남음');
+  for (const l of out) for (let i = 1; i < 4; i++) { const a = l.pts[i - 1], b = l.pts[i], g = Math.abs(l.absElevM[i] - l.absElevM[i - 1]) / Math.hypot(a.x - b.x, a.z - b.z); assert(g <= 0.036, `꺾임 ${(g * 100).toFixed(0)} %`); }
 });
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 check('먼 건물은 길 위 · 높은 눈 두 단계로 고름', () => {

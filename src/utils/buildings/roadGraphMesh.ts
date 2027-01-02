@@ -769,37 +769,29 @@ export function buildRoadGraphDeckMesh(
               putProp(pt.x, yy, pt.z, wnx, 0, wnz, plain, pt.x, pt.z, zm);
             }
           }
-          // 윗면 승강장 슬래브: 간단한 이어클리핑(최대 160정점, 초과 시 중심 팬)
+          // 윗면 승강장 슬래브: 이어클리핑(최대 160정점, 초과 시 중심 팬)
           if (m >= 3 && m <= 160) {
             const rem = ptsCCW.map((_, idx) => idx);
             const cross2 = (o: XZ, a: XZ, b: XZ) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
             const inTri = (p: XZ, a: XZ, b: XZ, c: XZ) =>
               cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0;
-            let guard = m * m;
-            while (rem.length > 2 && guard-- > 0) {
-              let clipped = false;
-              for (let i = 0; i < rem.length; i++) {
-                const i0 = rem[(i + rem.length - 1) % rem.length];
-                const i1 = rem[i];
-                const i2 = rem[(i + 1) % rem.length];
+            // 잇는 선이 가장 짧은 귀부터 잘라, 긴 승강장이 끝에서 끝까지 가는 바늘 모양 삼각형이 되지 않게
+            while (rem.length > 2) {
+              const R = rem.length;
+              let best = -1, bestL = Infinity;
+              for (let i = 0; i < R; i++) {
+                const i0 = rem[(i + R - 1) % R], i1 = rem[i], i2 = rem[(i + 1) % R];
                 const a = ptsCCW[i0], b = ptsCCW[i1], c = ptsCCW[i2];
-                if (cross2(a, b, c) <= 1e-4) continue;
-                let anyIn = false;
-                for (let k = 0; k < rem.length; k++) {
-                  const ik = rem[k];
-                  if (ik === i0 || ik === i1 || ik === i2) continue;
-                  if (inTri(ptsCCW[ik], a, b, c)) { anyIn = true; break; }
-                }
-                if (anyIn) continue;
-                for (const idx of [i0, i2, i1]) {
-                  const pt = ptsCCW[idx];
-                  putProp(pt.x, h, pt.z, 0, 1, 0, plain, pt.x, pt.z, zCCW[idx] ?? null);
-                }
-                rem.splice(i, 1);
-                clipped = true;
-                break;
+                const l = (c.x - a.x) * (c.x - a.x) + (c.z - a.z) * (c.z - a.z);
+                if (l >= bestL || cross2(a, b, c) <= 1e-4) continue;
+                if (!rem.some((ik) => ik !== i0 && ik !== i1 && ik !== i2 && inTri(ptsCCW[ik], a, b, c))) { best = i; bestL = l; }
               }
-              if (!clipped) break;
+              if (best < 0) break;
+              for (const idx of [rem[(best + R - 1) % R], rem[(best + 1) % R], rem[best]]) {
+                const pt = ptsCCW[idx];
+                putProp(pt.x, h, pt.z, 0, 1, 0, plain, pt.x, pt.z, zCCW[idx] ?? null);
+              }
+              rem.splice(best, 1);
             }
           } else if (m >= 3) {
             let cx = 0, cz = 0, zs = 0, zc = 0;
@@ -1001,18 +993,69 @@ export function buildRoadGraphDeckMesh(
     }
   }
 
-  const count = tt.length;
-  if (count === 0) return null;
+  if (tt.length === 0) return null;
+  const mesh = refineDeckVerts([pos, nor, gnd, wall, ab, tt, en].map((a) => Float32Array.from(a)));
+  const [positions, normals, groundPos, wallCoords, deckAB, deckT, deckEnd] = mesh, count = deckT.length;
   return {
-    positions: Float32Array.from(pos),
-    normals: Float32Array.from(nor),
-    groundPos: Float32Array.from(gnd),
-    wallCoords: Float32Array.from(wall),
+    positions, normals, groundPos, wallCoords, deckAB, deckT, deckEnd,
     styles: new Float32Array(count).fill(DECK_STYLE),
     buildingCount: 0,
     vertexCount: count,
-    deckAB: Float32Array.from(ab),
-    deckT: Float32Array.from(tt),
-    deckEnd: Float32Array.from(en),
   };
+}
+
+const PARTS = [3, 3, 2, 4, 4, 1, 3], F = 20;   // 자리 · 법선 · 중심 · 겉칠 · 두 둑 · 높이 · 끝
+const tKind = (t: number) => (t < 0.5 ? 0 : t >= 5000 ? 1 : t >= 2.5 ? 2 : 3);
+
+/**
+ * 긴 삼각형을 변 길이 한도 아래로 나눔(deck_mesh_bake.h refineVerts 와 1:1). 앱 엔진의 깊이는 거리의 로그라, 긴 변의 가운데는 실제보다
+ * 가깝게 나와 앞 건물을 뚫고 보임(2027-01-02 오사카역 400 m 승강장). 한도 0.85·√거리 = 가운데가 어긋나는 몫을 거리와 상관없이 1 m 안팎으로.
+ * 나눌지는 변의 두 끝만 보고 정하므로 이웃 삼각형과 맞닿은 변도 똑같이 나뉘어 틈이 없음.
+ */
+function refineDeckVerts(src: Float32Array[]): Float32Array[] {
+  const n = src[5].length;
+  const plainEnd = (e: number) => e === 0 || (e > 0.05 && e < 0.15) || e > 0.5;   // 뜸 · 땅 옆 · 내려앉음(지하차도 · 옹벽 윗변은 아님)
+  const over = (a: Float32Array, b: Float32Array): number => {
+    const dx = a[0] - b[0], dz = a[2] - b[2], l2 = dx * dx + dz * dz;
+    if (l2 <= 36) return 0;
+    const mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2, d2 = mx * mx + mz * mz;
+    if (!(d2 < 6e4 * 6e4) || !(l2 < 6e4 * 6e4)) return 0;
+    const lim = clamp(0.85 * Math.sqrt(Math.sqrt(d2)), 6, 40);
+    if (l2 <= lim * lim) return 0;
+    const k = tKind(a[16]);
+    if (k !== tKind(b[16]) || a[11] !== b[11]) return 0;
+    if (k === 3) {   // 두 둑 사이: 같은 둑 · 같은 끝이라야 사잇값이 뜻이 있음(끝은 19 가 0 이면 안 쓰임)
+      for (let i = 12; i < 16; i++) if (a[i] !== b[i]) return 0;
+      if (a[19] !== 0 && b[19] !== 0 && (a[17] !== b[17] || a[18] !== b[18])) return 0;
+    } else if (a[19] !== b[19] && !(plainEnd(a[19]) && plainEnd(b[19]))) return 0;
+    return l2;
+  };
+  const vert = (i: number): Float32Array => {
+    const v = new Float32Array(F);
+    for (let p = 0, o = 0; p < PARTS.length; o += PARTS[p++]) for (let c = 0; c < PARTS[p]; c++) v[o + c] = src[p][i * PARTS[p] + c];
+    return v;
+  };
+  const out: Float32Array[] = [], todo: Float32Array[][] = [];
+  for (let i = 0; i + 2 < n; i += 3) {
+    todo.push([vert(i), vert(i + 1), vert(i + 2)]);
+    while (todo.length) {
+      const [a, b, c] = todo.pop()!;
+      const ab = over(a, b), bc = over(b, c), ca = over(c, a), top = Math.max(ab, bc, ca);
+      if (top === 0) { out.push(a, b, c); continue; }
+      const [p0, p1, p2] = top === ab ? [a, b, c] : top === bc ? [b, c, a] : [c, a, b], m = new Float32Array(F);
+      for (let k = 0; k < F; k++) m[k] = (p0[k] + p1[k]) / 2;
+      if (p0[19] !== p1[19]) {
+        if (tKind(p0[16]) !== 3) m[19] = Math.max(p0[19], p1[19]);   // 내려앉는 식은 높이 뜬 곳에서 제 높이와 같아 이어짐
+        else if (p0[19] === 0 || p1[19] === 0) { const e = p0[19] !== 0 ? p0 : p1; m[17] = e[17]; m[18] = e[18]; }
+      }
+      todo.push([m, p1, p2], [p0, m, p2]);
+    }
+  }
+  let o = 0;
+  return PARTS.map((size) => {
+    const r = new Float32Array(out.length * size);
+    out.forEach((v, i) => { for (let c = 0; c < size; c++) r[i * size + c] = v[o + c]; });
+    o += size;
+    return r;
+  });
 }

@@ -61,6 +61,19 @@ function synthetic() {
   };
 }
 
+/** 앱 엔진은 정점을 거리의 로그 반경에 놓으므로 변 가운데가 실제보다 가깝게 그려짐. 30 m 밖 모든 변에서 가장 크게 당겨진 거리(m) */
+function worstPull(p, n) {
+  const L = Math.log(30000 / 0.6), rOf = (d) => 120 + 350 * Math.log(Math.max(d, 0.6) / 0.6) / L;
+  let worst = 0;
+  for (let i = 0; i < n; i += 3) for (let e = 0; e < 3; e++) {
+    const a = (i + e) * 3, b = (i + (e + 1) % 3) * 3, ax = p[a], az = p[a + 2], bx = p[b], bz = p[b + 2], da = Math.hypot(ax, az), db = Math.hypot(bx, bz);
+    if (da < 30 || db < 30) continue;
+    const ka = rOf(da) / da, kb = rOf(db) / db, t = kb / (ka + kb), d = Math.hypot(ax + (bx - ax) * t, az + (bz - az) * t);
+    if (d > 30) worst = Math.max(worst, d - 0.6 * Math.exp((Math.hypot(ax * ka + bx * kb, az * ka + bz * kb) / 2 - 120) / 350 * L));
+  }
+  return worst;
+}
+
 const KEYS = { positions: 3, normals: 3, groundPos: 2, wallCoords: 4, styles: 1, deckAB: 4, deckT: 1, deckEnd: 3 };
 let bad = 0;
 const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'}: ${msg}`); };
@@ -78,6 +91,8 @@ const check = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'
   for (const [name, s] of [['시부야역 둘레', real], ['합성 도로', synthetic()]]) {
     let t = Date.now();
     const js = buildRoadGraphDeckMesh(s.decks, s.portals, s), jsMs = Date.now() - t, input = packDeckInput(s.decks, s.portals, s, 1);
+    const pull = worstPull(js.positions, js.vertexCount);
+    check(pull < 1.6, `${name} — 가장 크게 앞으로 당겨 보이는 곳 ${pull.toFixed(2)} m(긴 삼각형이 앞 건물을 뚫지 않음)`);
     fs.writeFileSync(f('in'), input);
     const cppMs = execFileSync(f('bin'), [f('in'), f('out')]).toString();
     t = Date.now();
