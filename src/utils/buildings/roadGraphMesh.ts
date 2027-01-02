@@ -30,7 +30,47 @@ const UNDERPASS_INSIDE_M = 18;
 const UNDERPASS_MIN_M = 1.9;
 const UNDERPASS_WALL_W_M = 0.55;
 
+/** 터널 시설과 그 위 노면 사이(m) · 바닥에서 이만큼은 위여야 "위를 지나는 길"(입구 · 옹벽) */
+const ROOF_GAP_M = 0.05, ROOF_MIN_M = 1.5, ROOF_WALL_MIN_M = 0.4;
+
 const dist = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z);
+
+interface RoofRoad { pts: readonly XZ[]; z: readonly number[]; half: number; x0: number; x1: number; z0: number; z1: number }
+
+/** 터널 시설 위를 지날 수 있는 길: 높이를 아는 땅 도로와 상판 */
+function roofRoads(decks: readonly BridgeDeck[], ground: readonly { pts: readonly XZ[]; elevM?: number[]; widthM: number }[]): RoofRoad[] {
+  const out: RoofRoad[] = [];
+  const add = (pts: readonly XZ[], z: readonly number[] | undefined, widthM: number) => {
+    if (!z || z.length !== pts.length || pts.length < 2) return;
+    const half = widthM * 0.5, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const p of pts) { b.x0 = Math.min(b.x0, p.x - half); b.x1 = Math.max(b.x1, p.x + half); b.z0 = Math.min(b.z0, p.z - half); b.z1 = Math.max(b.z1, p.z + half); }
+    out.push({ pts, z, half, ...b });
+  };
+  for (const g of ground) add(g.pts, g.elevM, g.widthM);
+  for (const d of decks) if (!d.depressed && (d.layer ?? 0) >= 0 && d.kind === 'viaduct') add(d.pts, d.absElevM, d.widthM);
+  return out;
+}
+const roofNear = (roads: readonly RoofRoad[], x: number, z: number, r: number) => roads.filter((o) => o.x0 < x + r && o.x1 > x - r && o.z0 < z + r && o.z1 > z - r);
+
+/** (x, z) 위를 지나는 가장 낮은 노면까지의 높이(바닥 floorZ 에서, m). 없으면 Infinity */
+function roofOver(roads: readonly RoofRoad[], x: number, z: number, floorZ: number, minM = ROOF_MIN_M): number {
+  let best = Infinity;
+  for (const o of roads) {
+    if (x < o.x0 || x > o.x1 || z < o.z0 || z > o.z1) continue;
+    for (let k = 1; k < o.pts.length; k++) {
+      const a = o.pts[k - 1], dx = o.pts[k].x - a.x, dz = o.pts[k].z - a.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) continue;
+      const t = ((x - a.x) * dx + (z - a.z) * dz) / l2;
+      if (t < 0 || t > 1) continue;
+      const ex = x - a.x - dx * t, ez = z - a.z - dz * t;
+      if (ex * ex + ez * ez > o.half * o.half) continue;
+      const h = o.z[k - 1] + (o.z[k] - o.z[k - 1]) * t - floorZ;
+      if (h > minM && h < best) best = h;
+    }
+  }
+  return best - ROOF_GAP_M;
+}
+
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const smoothstep = (e0: number, e1: number, x: number) => {
   const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
@@ -119,6 +159,8 @@ export function buildRoadGraphDeckMesh(
     en.push(Math.max(0.01, c.lift), 0, c.lift < DECK_LAND_M ? 0.1 : 0);
   }
 
+  const roofs = roofRoads(decks, attachedProps?.ground ?? []);
+
   // ── 2) 도로 리본 · 지하차도 박스컷 · 교량 상부구조 · 교각 생성 ──────
   for (let di = 0; di < decks.length; di++) {
     const rawDeck = decks[di];
@@ -151,7 +193,16 @@ export function buildRoadGraphDeckMesh(
       };
 
       const floorAt = (kk: number) => (rawDeck.ownZ ? rawDeck.absElevM?.[kk] : undefined);
-      const wallTopAt = (kk: number): number => depths[kk] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[kk]);
+      const over = rawDeck.ownZ && rawDeck.absElevM ? roofNear(roofs, (pts[0].x + pts[n - 1].x) / 2, (pts[0].z + pts[n - 1].z) / 2, len / 2 + hw + 6) : [];
+      /** 옹벽 머리 높이(바닥에서). 위로 도로가 지나는 자리는 그 노면 밑까지만 */
+      const wallTops = [-1, 1].map((sg) => pts.map((p, kk) => {
+        let h = depths[kk] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[kk]);
+        if (over.length && depths[kk] > 0.1) for (const q of [-0.5, -0.25, 0, 0.25, 0.5]) {
+          const o = pts[clamp(kk + Math.sign(q), 0, n - 1)], f = Math.abs(q), w = sg * (hw + UNDERPASS_WALL_W_M * 0.5);
+          h = Math.min(h, roofOver(over, p.x + (o.x - p.x) * f + side[kk].x * w, p.z + (o.z - p.z) * f + side[kk].z * w, floorAt(kk)!, ROOF_WALL_MIN_M));
+        }
+        return h;
+      }));
 
       for (let k = 1; k < n; k++) {
         const quadU = (c: [number, number, number][], nx: number, ny: number, nz: number, top = false) => {
@@ -165,17 +216,17 @@ export function buildRoadGraphDeckMesh(
         // 바닥 아스팔트
         quadU([[k - 1, -hw, 0], [k - 1, hw, 0], [k, hw, 0], [k, -hw, 0]], 0, 1, 0, true);
         // 좌우 수직 옹벽 (안쪽면 · 상단 안전연석 윗면 · 바깥쪽 지중 스커트)
-        const wt0 = wallTopAt(k - 1), wt1 = wallTopAt(k);
+        const [lt0, lt1] = [wallTops[0][k - 1], wallTops[0][k]], [wt0, wt1] = [wallTops[1][k - 1], wallTops[1][k]];
         const outW = hw + UNDERPASS_WALL_W_M;
-        if (wt0 > 0.05 || wt1 > 0.05) {
+        if (Math.max(wt0, wt1, lt0, lt1) > 0.05) {
           // +쪽(오른쪽) 옹벽
           quadU([[k - 1, hw, 0], [k - 1, hw, wt0], [k, hw, wt1], [k, hw, 0]], -m.x, 0, -m.z);
           quadU([[k - 1, hw, wt0], [k - 1, outW, wt0], [k, outW, wt1], [k, hw, wt1]], 0, 1, 0);
           quadU([[k - 1, outW, wt0], [k - 1, outW, -1.5], [k, outW, -1.5], [k, outW, wt1]], m.x, 0, m.z);
           // -쪽(왼쪽) 옹벽
-          quadU([[k - 1, -hw, wt0], [k - 1, -hw, 0], [k, -hw, 0], [k, -hw, wt1]], m.x, 0, m.z);
-          quadU([[k - 1, -outW, wt0], [k - 1, -hw, wt0], [k, -hw, wt1], [k, -outW, wt1]], 0, 1, 0);
-          quadU([[k - 1, -outW, -1.5], [k - 1, -outW, wt0], [k, -outW, wt1], [k, -outW, -1.5]], -m.x, 0, -m.z);
+          quadU([[k - 1, -hw, lt0], [k - 1, -hw, 0], [k, -hw, 0], [k, -hw, lt1]], m.x, 0, m.z);
+          quadU([[k - 1, -outW, lt0], [k - 1, -hw, lt0], [k, -hw, lt1], [k, -outW, lt1]], 0, 1, 0);
+          quadU([[k - 1, -outW, -1.5], [k - 1, -outW, lt0], [k, -outW, lt1], [k, -outW, -1.5]], -m.x, 0, -m.z);
         }
       }
 
@@ -190,8 +241,11 @@ export function buildRoadGraphDeckMesh(
       const rx = fz, rz = -fx;
       const pDepth = depths[pIdx];
       const ow = hw + UNDERPASS_WALL_W_M + 0.35;
-      const hOpen = pDepth - 0.4;   // 깊이는 그 길의 높이 제한에서 나옴(굽기)
-      const hTop = pDepth + UNDERPASS_CURB_H_M;
+      let hTop = pDepth + UNDERPASS_CURB_H_M;
+      if (over.length) for (const u of [-ow, -hw / 2, 0, hw / 2, ow]) for (const f of [0.25, -1, -2.5]) {
+        hTop = Math.min(hTop, roofOver(over, pEnd.x + rx * u + fx * f, pEnd.z + rz * u + fz * f, floorAt(pIdx)!));
+      }
+      const hOpen = Math.min(pDepth - 0.4, hTop - 0.25);   // 깊이는 그 길의 높이 제한에서 나옴(굽기)
       const quadSP = (c: [number, number, number][], nx: number, ny: number, nz: number, w4: number[] | ((f: number) => number[])) => {
         const toW = (v: [number, number, number]): [number, number, number] => [
           pEnd.x + rx * v[0] + fx * v[2], v[1], pEnd.z + rz * v[0] + fz * v[2],
@@ -623,9 +677,16 @@ export function buildRoadGraphDeckMesh(
       const rx = fz, rz = -fx;
       const hw = p.widthM * 0.5 + 0.4;
       const ow = hw + PORTAL_WING_W_M;
-      const hOpen = PORTAL_OPEN_H_M;
-      const hTop = hOpen + PORTAL_HEAD_EXTRA_H_M;
-      const frontF = 0.4;
+      const frontF = 0.4, wallW = 0.65;
+      // 위로 도로가 지나면 그 노면 밑까지만
+      const over = p.absElevM !== undefined ? roofNear(roofs, p.x, p.z, ow + PORTAL_APPROACH_M) : [];
+      const under = (h: number, us: number[], fs: number[]) => {
+        if (over.length) for (const u of us) for (const f of fs) h = Math.min(h, roofOver(over, p.x + rx * u + fx * f, p.z + rz * u + fz * f, p.absElevM!));
+        return h;
+      };
+      const hTop = under(PORTAL_OPEN_H_M + PORTAL_HEAD_EXTRA_H_M, [-ow, -hw / 2, 0, hw / 2, ow], [frontF, -PORTAL_DEPTH_M / 2, -PORTAL_DEPTH_M]);
+      const hOpen = Math.min(PORTAL_OPEN_H_M, hTop - 0.4);
+      const [hL, hR] = [-1, 1].map((sg) => under(hOpen, [sg * (hw + wallW / 2)], [frontF, 3, 6, 9, 12, 15, PORTAL_APPROACH_M]));
       const portalT = p.absElevM !== undefined ? DECK_ABS_T_BASE + p.absElevM : 3.0;
       const putP = (u: number, y: number, f: number, nx: number, ny: number, nz: number, w4: number[]) => {
         pos.push(p.x + rx * u + fx * f, y, p.z + rz * u + fz * f);
@@ -654,14 +715,13 @@ export function buildRoadGraphDeckMesh(
       quadP([[hw, APPROACH_SKIRT, frontF], [ow, APPROACH_SKIRT, frontF], [ow, hOpen, frontF], [hw, hOpen, frontF]], fx, 0, fz, plain);
       quadP([[-ow, APPROACH_SKIRT, -PORTAL_DEPTH_M], [-ow, APPROACH_SKIRT, frontF], [-ow, hTop, frontF], [-ow, hTop, -PORTAL_DEPTH_M]], -rx, 0, -rz, plain);
       quadP([[ow, APPROACH_SKIRT, frontF], [ow, APPROACH_SKIRT, -PORTAL_DEPTH_M], [ow, hTop, -PORTAL_DEPTH_M], [ow, hTop, frontF]], rx, 0, rz, plain);
-      const wallW = 0.65;
       const lOut = -hw - wallW, rOut = hw + wallW;
-      quadP([[lOut, APPROACH_SKIRT, frontF], [lOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [lOut, hOpen, frontF]], -rx, 0, -rz, plain);
-      quadP([[lOut, hOpen, frontF], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, hOpen, frontF]], 0, 1, 0, plain);
-      quadP([[-hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [-hw, APPROACH_SKIRT, frontF], [-hw, hOpen, frontF], [-hw, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
-      quadP([[rOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [rOut, APPROACH_SKIRT, frontF], [rOut, hOpen, frontF], [rOut, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
-      quadP([[hw, hOpen, frontF], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, hOpen, frontF]], 0, 1, 0, plain);
-      quadP([[hw, APPROACH_SKIRT, frontF], [hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [hw, hOpen, frontF]], -rx, 0, -rz, plain);
+      quadP([[lOut, APPROACH_SKIRT, frontF], [lOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [lOut, hL, frontF]], -rx, 0, -rz, plain);
+      quadP([[lOut, hL, frontF], [lOut, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, APPROACH_END_H, PORTAL_APPROACH_M], [-hw, hL, frontF]], 0, 1, 0, plain);
+      quadP([[-hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [-hw, APPROACH_SKIRT, frontF], [-hw, hL, frontF], [-hw, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
+      quadP([[rOut, APPROACH_SKIRT, PORTAL_APPROACH_M], [rOut, APPROACH_SKIRT, frontF], [rOut, hR, frontF], [rOut, APPROACH_END_H, PORTAL_APPROACH_M]], rx, 0, rz, plain);
+      quadP([[hw, hR, frontF], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, APPROACH_END_H, PORTAL_APPROACH_M], [rOut, hR, frontF]], 0, 1, 0, plain);
+      quadP([[hw, APPROACH_SKIRT, frontF], [hw, APPROACH_SKIRT, PORTAL_APPROACH_M], [hw, APPROACH_END_H, PORTAL_APPROACH_M], [hw, hR, frontF]], -rx, 0, -rz, plain);
       quadP([[-hw, 0, frontF - 0.15], [hw, 0, frontF - 0.15], [hw, hOpen, frontF - 0.15], [-hw, hOpen, frontF - 0.15]], fx, 0, fz, darkOpening);
     }
   }

@@ -128,7 +128,50 @@ static inline void refineVerts(std::vector<float>& v) {
   v.swap(out);
 }
 
-static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t di) {
+// 터널 시설과 그 위 노면 사이 · 바닥에서 이만큼은 위여야 "위를 지나는 길"(입구 · 옹벽)
+static constexpr double ROOF_GAP_M = 0.05, ROOF_MIN_M = 1.5, ROOF_WALL_MIN_M = 0.4;
+struct RoofRoad { const std::vector<XZ>* pts; const Vec* z; double half, x0, x1, z0, z1; };
+using Roofs = std::vector<RoofRoad>;
+
+/** 터널 시설 위를 지날 수 있는 길: 높이를 아는 땅 도로와 상판 */
+static inline Roofs roofRoads(const Input& in) {
+  Roofs out;
+  auto add = [&](const std::vector<XZ>& pts, const Vec& z, double widthM) {
+    if (z.size() != pts.size() || pts.size() < 2) return;
+    RoofRoad o{&pts, &z, widthM * 0.5, INF, -INF, INF, -INF};
+    for (const XZ& p : pts) { o.x0 = std::min(o.x0, p.x - o.half); o.x1 = std::max(o.x1, p.x + o.half); o.z0 = std::min(o.z0, p.z - o.half); o.z1 = std::max(o.z1, p.z + o.half); }
+    out.push_back(o);
+  };
+  for (const Ground& g : in.ground) if (g.hasElev) add(g.pts, g.elev, g.widthM);
+  for (const Deck& d : in.decks) if (usable(d) && d.viaduct && d.hasAbs) add(d.pts, d.abs, d.widthM);
+  return out;
+}
+static inline Roofs roofNear(const Roofs& roads, double x, double z, double r) {
+  Roofs out;
+  for (const RoofRoad& o : roads) if (o.x0 < x + r && o.x1 > x - r && o.z0 < z + r && o.z1 > z - r) out.push_back(o);
+  return out;
+}
+/** (x, z) 위를 지나는 가장 낮은 노면까지의 높이(바닥 floorZ 에서, m). 없으면 무한 */
+static inline double roofOver(const Roofs& roads, double x, double z, double floorZ, double minM = ROOF_MIN_M) {
+  double best = INF;
+  for (const RoofRoad& o : roads) {
+    if (x < o.x0 || x > o.x1 || z < o.z0 || z > o.z1) continue;
+    for (size_t k = 1; k < o.pts->size(); k++) {
+      const XZ a = (*o.pts)[k - 1], b = (*o.pts)[k];
+      const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) continue;
+      const double t = ((x - a.x) * dx + (z - a.z) * dz) / l2;
+      if (t < 0 || t > 1) continue;
+      const double ex = x - a.x - dx * t, ez = z - a.z - dz * t;
+      if (ex * ex + ez * ez > o.half * o.half) continue;
+      const double h = (*o.z)[k - 1] + ((*o.z)[k] - (*o.z)[k - 1]) * t - floorZ;
+      if (h > minM && h < best) best = h;
+    }
+  }
+  return best - ROOF_GAP_M;
+}
+
+static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t di, const Roofs& roofs) {
   const Deck& d = decks[di];
   const auto& pts = d.pts;
   const Vec& depths = d.depths;
@@ -151,7 +194,18 @@ static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t
     if (ownFloor) M.vert(p, nn, c.x, c.z, w, c.x, c.z, c.x, c.z, ABS_T_BASE + (d.abs[kk] - DECK_LIFT_M), 0.01, wallTop ? p.y : 0, wallTop ? 0.3 : 0.1);
     else M.vert(p, nn, c.x, c.z, w, c.x, c.z, c.x, c.z, ABS_T_BASE + 0, -depth, 0, -1.0);
   };
-  auto wallTopAt = [&](int k) { return depths[k] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[k]); };
+  const Roofs over = ownFloor ? roofNear(roofs, (pts[0].x + pts[n - 1].x) / 2, (pts[0].z + pts[n - 1].z) / 2, along[n - 1] / 2 + hw + 6) : Roofs{};
+  // 옹벽 머리 높이(바닥에서). 위로 도로가 지나는 자리는 그 노면 밑까지만
+  Vec wallTops[2];
+  for (int s = 0; s < 2; s++) for (int k = 0; k < n; k++) {
+    double h = depths[k] + UNDERPASS_CURB_H_M * smoothstep(0.1, 0.9, depths[k]);
+    if (!over.empty() && depths[k] > 0.1) for (double q : {-0.5, -0.25, 0.0, 0.25, 0.5}) {
+      const XZ p = pts[k], o = pts[std::min(n - 1, std::max(0, k + (q > 0) - (q < 0)))];
+      const double f = std::fabs(q), w = (s ? 1 : -1) * (hw + UNDERPASS_WALL_W_M * 0.5);
+      h = std::min(h, roofOver(over, p.x + (o.x - p.x) * f + side[k].x * w, p.z + (o.z - p.z) * f + side[k].z * w, d.abs[k], ROOF_WALL_MIN_M));
+    }
+    wallTops[s].push_back(h);
+  }
   struct C { int k; double w, y; };
   auto quadU = [&](const C (&c)[4], V3 nn, bool top = false) {
     for (int i : FAN) {
@@ -165,14 +219,14 @@ static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t
     const XZ m = side[k];
     const V3 out{m.x, 0, m.z}, in{-m.x, 0, -m.z};
     quadU({{k - 1, -hw, 0}, {k - 1, hw, 0}, {k, hw, 0}, {k, -hw, 0}}, up, true);
-    const double wt0 = wallTopAt(k - 1), wt1 = wallTopAt(k), outW = hw + UNDERPASS_WALL_W_M;
-    if (wt0 > 0.05 || wt1 > 0.05) {
+    const double lt0 = wallTops[0][k - 1], lt1 = wallTops[0][k], wt0 = wallTops[1][k - 1], wt1 = wallTops[1][k], outW = hw + UNDERPASS_WALL_W_M;
+    if (std::max({wt0, wt1, lt0, lt1}) > 0.05) {
       quadU({{k - 1, hw, 0}, {k - 1, hw, wt0}, {k, hw, wt1}, {k, hw, 0}}, in);
       quadU({{k - 1, hw, wt0}, {k - 1, outW, wt0}, {k, outW, wt1}, {k, hw, wt1}}, up);
       quadU({{k - 1, outW, wt0}, {k - 1, outW, -1.5}, {k, outW, -1.5}, {k, outW, wt1}}, out);
-      quadU({{k - 1, -hw, wt0}, {k - 1, -hw, 0}, {k, -hw, 0}, {k, -hw, wt1}}, out);
-      quadU({{k - 1, -outW, wt0}, {k - 1, -hw, wt0}, {k, -hw, wt1}, {k, -outW, wt1}}, up);
-      quadU({{k - 1, -outW, -1.5}, {k - 1, -outW, wt0}, {k, -outW, wt1}, {k, -outW, -1.5}}, in);
+      quadU({{k - 1, -hw, lt0}, {k - 1, -hw, 0}, {k, -hw, 0}, {k, -hw, lt1}}, out);
+      quadU({{k - 1, -outW, lt0}, {k - 1, -hw, lt0}, {k, -hw, lt1}, {k, -outW, lt1}}, up);
+      quadU({{k - 1, -outW, -1.5}, {k - 1, -outW, lt0}, {k, -outW, lt1}, {k, -outW, -1.5}}, in);
     }
   }
   double deepest = -INF;
@@ -189,7 +243,12 @@ static inline void emitUnderpass(Mesh& M, const std::vector<Deck>& decks, size_t
     double pl = dist(pEnd, pNext);
     if (pl == 0) pl = 1;
     const double fx = (pNext.x - pEnd.x) / pl, fz = (pNext.z - pEnd.z) / pl, rx = fz, rz = -fx;
-    const double pDepth = depths[pIdx], ow = hw + UNDERPASS_WALL_W_M + 0.35, hOpen = pDepth - 0.4, hTop = pDepth + UNDERPASS_CURB_H_M;
+    const double pDepth = depths[pIdx], ow = hw + UNDERPASS_WALL_W_M + 0.35;
+    double hTop = pDepth + UNDERPASS_CURB_H_M;
+    if (!over.empty()) for (double u : {-ow, -hw / 2, 0.0, hw / 2, ow}) for (double f : {0.25, -1.0, -2.5}) {
+      hTop = std::min(hTop, roofOver(over, pEnd.x + rx * u + fx * f, pEnd.z + rz * u + fz * f, d.abs[pIdx]));
+    }
+    const double hOpen = std::min(pDepth - 0.4, hTop - 0.25);
     const double D = -UNDERPASS_INSIDE_M;
     // bright < 0: 재질 w 그대로, 아니면 들어갈수록 어두워짐
     auto quadSP = [&](const V3 (&c)[4], V3 nn, const W4& w, double bright = -1) {
@@ -523,10 +582,18 @@ static inline void emitDeck(Mesh& M, const Deck& d, const Ribbon& rb, const std:
   }
 }
 
-static inline void emitPortal(Mesh& M, const Portal& p) {
+static inline void emitPortal(Mesh& M, const Portal& p, const Roofs& roofs) {
   const double APPROACH = 18, END_H = 0.5, SK = -1.5;
   const double fx = p.dx, fz = p.dz, rx = fz, rz = -fx, hw = p.widthM * 0.5 + 0.4, ow = hw + PORTAL_WING_W_M;
-  const double hO = PORTAL_OPEN_H_M, hT = hO + PORTAL_HEAD_EXTRA_H_M, f = 0.4, D = -PORTAL_DEPTH_M;
+  const double f = 0.4, D = -PORTAL_DEPTH_M, wallW = 0.65;
+  // 위로 도로가 지나면 그 노면 밑까지만
+  const Roofs over = std::isnan(p.abs) ? Roofs{} : roofNear(roofs, p.x, p.z, ow + APPROACH);
+  auto under = [&](double h, std::initializer_list<double> us, std::initializer_list<double> fs) {
+    if (!over.empty()) for (double u : us) for (double g : fs) h = std::min(h, roofOver(over, p.x + rx * u + fx * g, p.z + rz * u + fz * g, p.abs));
+    return h;
+  };
+  const double hT = under(PORTAL_OPEN_H_M + PORTAL_HEAD_EXTRA_H_M, {-ow, -hw / 2, 0, hw / 2, ow}, {f, D / 2, D}), hO = std::min(PORTAL_OPEN_H_M, hT - 0.4);
+  const double hL = under(hO, {-(hw + wallW / 2)}, {f, 3, 6, 9, 12, 15, APPROACH}), hR = under(hO, {hw + wallW / 2}, {f, 3, 6, 9, 12, 15, APPROACH});
   const double T = std::isnan(p.abs) ? 3.0 : ABS_T_BASE + p.abs;
   auto toW = [&](V3 v) -> V3 { return {p.x + rx * v.x + fx * v.z, v.y, p.z + rz * v.x + fz * v.z}; };
   auto quad = [&](const V3 (&c)[4], V3 nn, const W4& w = PLAIN) {
@@ -541,13 +608,13 @@ static inline void emitPortal(Mesh& M, const Portal& p) {
   quad({{hw, SK, f}, {ow, SK, f}, {ow, hO, f}, {hw, hO, f}}, F);
   quad({{-ow, SK, D}, {-ow, SK, f}, {-ow, hT, f}, {-ow, hT, D}}, L);
   quad({{ow, SK, f}, {ow, SK, D}, {ow, hT, D}, {ow, hT, f}}, R);
-  const double wallW = 0.65, lo = -hw - wallW, ro = hw + wallW, A = APPROACH;
-  quad({{lo, SK, f}, {lo, SK, A}, {lo, END_H, A}, {lo, hO, f}}, L);
-  quad({{lo, hO, f}, {lo, END_H, A}, {-hw, END_H, A}, {-hw, hO, f}}, up);
-  quad({{-hw, SK, A}, {-hw, SK, f}, {-hw, hO, f}, {-hw, END_H, A}}, R);
-  quad({{ro, SK, A}, {ro, SK, f}, {ro, hO, f}, {ro, END_H, A}}, R);
-  quad({{hw, hO, f}, {hw, END_H, A}, {ro, END_H, A}, {ro, hO, f}}, up);
-  quad({{hw, SK, f}, {hw, SK, A}, {hw, END_H, A}, {hw, hO, f}}, L);
+  const double lo = -hw - wallW, ro = hw + wallW, A = APPROACH;
+  quad({{lo, SK, f}, {lo, SK, A}, {lo, END_H, A}, {lo, hL, f}}, L);
+  quad({{lo, hL, f}, {lo, END_H, A}, {-hw, END_H, A}, {-hw, hL, f}}, up);
+  quad({{-hw, SK, A}, {-hw, SK, f}, {-hw, hL, f}, {-hw, END_H, A}}, R);
+  quad({{ro, SK, A}, {ro, SK, f}, {ro, hR, f}, {ro, END_H, A}}, R);
+  quad({{hw, hR, f}, {hw, END_H, A}, {ro, END_H, A}, {ro, hR, f}}, up);
+  quad({{hw, SK, f}, {hw, SK, A}, {hw, END_H, A}, {hw, hR, f}}, L);
   quad({{-hw, 0, f - 0.15}, {hw, 0, f - 0.15}, {hw, hO, f - 0.15}, {-hw, hO, f - 0.15}}, F, DARK);
 }
 
@@ -833,17 +900,18 @@ static inline std::vector<uint8_t> buildDeckMeshPacked(const double* data, size_
     M.vert({c.x, -GORE_TUCK_M, c.z}, {0, 1, 0}, c.x, c.z, W4{{0, 0, 50, 8 + 16 + 128 + 256}}, c.x, c.z, c.x, c.z,
            ABS_T_BASE + c.y - DECK_LIFT_M, std::max(0.01, c.lift), 0, c.lift < DECK_LAND_M ? 0.1 : 0);
   }
+  const Roofs roofs = roofRoads(in);
   for (size_t di = 0; di < in.decks.size(); di++) {
     if ((di & 31) == 0 && cancel.isCancelled()) return {};
     const Deck& d = in.decks[di];
     if (d.pts.size() < 2) continue;
-    if (!usable(d)) { emitUnderpass(M, in.decks, di); continue; }
+    if (!usable(d)) { emitUnderpass(M, in.decks, di, roofs); continue; }
     if (!ribbons[di]) continue;
     thinRibbon(*ribbons[di], d, DECK_LAND_M);
     emitDeck(M, d, *ribbons[di], in.lines);
     ribbons[di].reset();
   }
-  for (const Portal& p : in.portals) emitPortal(M, p);
+  for (const Portal& p : in.portals) emitPortal(M, p, roofs);
   for (const PropLine& l : in.lines) emitPropLine(M, l);
   for (const PropPoint& p : in.points) emitPropPoint(M, p);
   if (cancel.isCancelled()) return {};

@@ -41,6 +41,7 @@ K_TWIN, K_FORK, K_TOUCH = 1 / 5.0 ** 2, 1 / 2.0 ** 2, 1 / 3.0 ** 2
 BARE_K_DATA, BARE_TRUST_M = 1 / 3.0 ** 2, 3.0
 BARE_FOOT = 0.3          # 교대 자리의 고도를 믿는 정도(옛 자료는 0.05)
 BARE_MAX_GRADE, BARE_MAX_RAIL_GRADE = 0.35, 0.06      # 땅이 등급별 한계보다 가파르면 여기까지는 땅을 따름
+FOOT_BACK_M = (10.0, 15.0, 20.0)      # 교대 높이를 읽는, 다리에서 땅 길 쪽으로 물러난 거리
 TIE_TRUST_M = 0.5        # 맞닿은 길끼리 이보다 크게 벌어지면 옹벽으로 나뉜 길로 보고 덜 당김
 K_GRADE = 300.0
 FORK_M, CROSS_GUARD_M = 80.0, 14.0
@@ -168,6 +169,36 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         vals = np.sort(np.stack([samp(xa[d_ids] + a * r, ya[d_ids] + b * r) for a, b in ring]), axis=0)      # nan 은 뒤로
         n_ok = np.sum(~np.isnan(vals), axis=0)
         G[d_ids] = np.where(n_ok > 0, vals[(n_ok * 0.35).astype(int).clip(0, 16), np.arange(len(d_ids))], np.nan)
+    # 교대 둘레에는 다리가 건너는 개천 · 철길 바닥이 섞여 낮게 나옴 → 이어지는 땅 길을 따라 물러난 둑 위 높이보다 낮게 보지 않음
+    back = {i: [] for i in np.flatnonzero(foot).tolist()}
+    for ei, ids in enumerate(edge_idx):
+        if ids is None or baked[ei] or ei in sunk:
+            continue
+        for q in (ids, ids[::-1]):
+            if q[0] not in back:
+                continue
+            run, k = 0.0, 1
+            for d in FOOT_BACK_M:
+                while k < len(q):
+                    l = math.hypot(X[q[k]] - X[q[k - 1]], Y[q[k]] - Y[q[k - 1]])
+                    if run + l >= d:
+                        f = (d - run) / max(l, 1e-6)
+                        back[q[0]].append((X[q[k - 1]] + (X[q[k]] - X[q[k - 1]]) * f, Y[q[k - 1]] + (Y[q[k]] - Y[q[k - 1]]) * f))
+                        break
+                    run += l
+                    k += 1
+    at_back = [(i, x, y) for i, v in back.items() for x, y in v]
+    if at_back:
+        bi = np.array([v[0] for v in at_back])
+        bz = samp(np.array([v[1] for v in at_back]), np.array([v[2] for v in at_back]))
+        by: Dict[int, List[float]] = defaultdict(list)
+        for i, v in zip(bi.tolist(), bz.tolist()):
+            if v == v:
+                by[i].append(v)
+        for i, v in by.items():
+            m = sorted(v)[(len(v) - 1) // 2]      # 길이 여럿이면 낮은 쪽 가운데값
+            if not G[i] >= m:
+                G[i] = m
     ok = seen_n & ~np.isnan(G)
     if not ok.any():
         return [None] * n_nodes, [None] * len(edges), [None] * len(edges), []
@@ -441,7 +472,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     kv, kf = K_VIADUCT * sf, np.where(deck_only, K_FLOOR * sf, 0.0)
     z = np.maximum(g, soft)
     if bare.any():
-        top = np.where(RAIL, BARE_MAX_RAIL_GRADE, BARE_MAX_GRADE)
+        top = np.where(RAIL, BARE_MAX_RAIL_GRADE, np.minimum(2.0 * LIM, BARE_MAX_GRADE))      # 큰길은 땅이 패여 있어도 제 한계의 두 배까지만
         LIM = np.where((TEN < 1.0) & bare_n[SA] & bare_n[SB], np.maximum(LIM, np.minimum(np.abs(gnd[SA] - gnd[SB]) / SL, top)), LIM)
     lim = LIM * SL
     kg = K_GRADE * SW / SL

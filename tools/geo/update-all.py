@@ -56,7 +56,7 @@ BIG = {"kr", *JP_AREAS} - {"jp-okinawa", "jp-shikoku"}
 
 # 굽는 방식의 판. 올리면 그 단계는 모든 지역에서 다시 할 일이 됩니다.
 RECIPE = {"mvt": 1, "dem": 1, "far1": 1, "far2": 1, "signals": 1, "lite": 1, "mesh": 1, "landmarks": 1,
-          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 3, "pack": 3, "terrain": 1, "coast": 2}
+          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 7, "pack": 7, "terrain": 1, "coast": 2}
 MAP = ["mvt", "far1", "far2", "signals", "lite", "mesh", "landmarks"]
 GROUND = ["dem", "roads", "pack", "terrain"]          # 함께 바뀌어야 하는 것
 LAND = ["fardem", "landcover", "sat"]
@@ -623,7 +623,13 @@ def do_step(u: str, k: str, a, live: dict, workers: int, rest: list) -> None:
     elif k == "plateau":
         run([*py, GEO / "sync-plateau-regions.py", "--cities", ",".join(plateau_cities(layers)), "--clean-cache", "--out", stage, "--state-file", WORK / "plateau.json"], workers)
     elif k == "roads":
-        run([*sci, GEO / "build-road-network-pmtiles.py", "--pbf", pbf, "--dem", *src, *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", 115, "--rev", 1], workers)
+        shore = []
+        if u.startswith("jp"):                       # 일본: 물가가 제방인지 국토지리원 자료로
+            f = CACHE / "gsi-shore" / f"{u}.json.gz"
+            if not f.exists() or time.time() - f.stat().st_mtime > 90 * 86400:
+                run([*uv("numpy", "pmtiles", "mapbox-vector-tile"), GEO / "gsi_shore.py", *band, "--out", f], workers)
+            shore = ["--shore", f]
+        run([*sci, GEO / "build-road-network-pmtiles.py", *shore, "--pbf", pbf, "--dem", *src, *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", 115, "--rev", 1], workers)
     elif k == "pack":
         bbox = ",".join(map(str, layers[needs[0]]["bbox"]))
         run([*py, GEO / "build-roadpack-pmtiles.py", "--roads", src[0], "--bbox", bbox, *out], workers)

@@ -66,6 +66,12 @@ export const API_DATA_ATTRIBUTIONS: readonly AttributionEntry[] = [
     url: 'https://mapterhorn.com/attribution',
   },
   {
+    name: '国土地理院最適化ベクトルタイル (GSI Japan)',
+    meta: 'Japan Levee & Quay Shorelines (processed)',
+    license: '出典：国土地理院最適化ベクトルタイル (PDL1.0) · 加工して作成',
+    url: 'https://github.com/gsi-cyberjapan/optimal_bvmap',
+  },
+  {
     name: 'NASA Blue Marble & MODIS GIBS',
     meta: 'Seasonal Earth Albedo, Night Lights & Cloud Snapshots',
     license: 'NASA Earth Observatory (Public Domain)',

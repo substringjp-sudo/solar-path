@@ -124,7 +124,7 @@ static inline bool readDeckInput(const double* d, size_t len, Input& in) {
 // ─────────────────────────── deckRibbons.ts ───────────────────────────
 static constexpr double ROAD_SIDEWALK_M = 3.5;
 static constexpr double NODE_XZ_M = 2.5, NODE_Z_M = 2.2, PAIR_DOT = -0.7, FINE_REACH_M = 60, FINE_M = 3, COARSE_M = 12, TAPER_M = 18;
-static constexpr double LEVEL_M = 2.5, CONFORM_M = 6, TUCK_M = 0.05, EASE_GRADE = 0.08, GROUND_LEVEL_M = 1, GORE_M = 2.5, BESIDE_M = 7, NOSE_M = 1;
+static constexpr double LEVEL_M = 1, CONFORM_M = 6, TUCK_M = 0.05, EASE_GRADE = 0.08, CROSS_GRADE = 0.05, GORE_M = 2.5, BESIDE_M = 7, NOSE_M = 1;
 
 struct Half { bool joined = false; Vec w; };
 struct Ribbon {
@@ -285,7 +285,7 @@ static inline std::unique_ptr<Ribbon> refine(const Ribbon& r, const std::array<V
   return out;
 }
 
-/** 높이 맞춤(fix)을 길을 따라 EASE_GRADE 보다 가파르지 않게 폄 */
+/** 높이 맞춤(fix)을 가로로는 CROSS_GRADE, 길을 따라서는 EASE_GRADE 보다 가파르지 않게 폄 */
 static inline void ease(Ribbons& ribbons, const Ends& ends, const std::vector<Bytes>& under) {
   std::vector<std::array<std::vector<float>, 2>> parts(ribbons.size());
   std::vector<int> todo;
@@ -297,6 +297,15 @@ static inline void ease(Ribbons& ribbons, const Ends& ends, const std::vector<By
     }
     if (any) todo.push_back((int)di);
   }
+  auto across = [](const Ribbon& r, std::vector<float>& v) {
+    for (int k = 0; k < r.n; k++) {
+      const int a = k * 3;
+      const double l = r.half[0].w[k] * CROSS_GRADE, h = r.half[1].w[k] * CROSS_GRADE;
+      v[a + 1] = (float)std::max({(double)v[a + 1], (double)v[a] - l, (double)v[a + 2] - h});
+      v[a] = (float)std::max((double)v[a], (double)v[a + 1] - l);
+      v[a + 2] = (float)std::max((double)v[a + 2], (double)v[a + 1] - h);
+    }
+  };
   auto spread = [](const Ribbon& r, std::vector<float>& v, int q) {
     for (int k = 1; k < r.n; k++) v[k * 3 + q] = (float)std::max((double)v[k * 3 + q], (double)v[(k - 1) * 3 + q] - EASE_GRADE * (r.along[k] - r.along[k - 1]));
     for (int k = r.n - 2; k >= 0; k--) v[k * 3 + q] = (float)std::max((double)v[k * 3 + q], (double)v[(k + 1) * 3 + q] - EASE_GRADE * (r.along[k + 1] - r.along[k]));
@@ -305,7 +314,7 @@ static inline void ease(Ribbons& ribbons, const Ends& ends, const std::vector<By
   while (!todo.empty()) {
     std::vector<int> next;
     std::fill(queued.begin(), queued.end(), 0);
-    for (int di : todo) for (auto& v : parts[di]) for (int q = 0; q < 3; q++) spread(*ribbons[di], v, q);
+    for (int di : todo) for (auto& v : parts[di]) { across(*ribbons[di], v); for (int q = 0; q < 3; q++) spread(*ribbons[di], v, q); }
     for (int di : todo) for (const auto& ep : ends.of[di]) {
       const End* e = ep.get();
       const End* m = e ? e->mate : nullptr;
@@ -436,7 +445,7 @@ static inline bool resolveOverlaps(Ribbons& ribbons, const std::vector<Deck>& de
       if (inside < reach || inside <= depth) continue;
       const double bank = o.banks ? mix(o.banks[k - 1], o.banks[k], u) : 0;
       const double h = mix(o.height(k - 1), o.height(k), u) + cross * std::sin(bank);
-      if (std::fabs(h - y) > (o.ground ? GROUND_LEVEL_M : LEVEL_M)) continue;
+      if (std::fabs(h - y) > LEVEL_M) continue;
       depth = inside; top = h;
     }
     return {depth, top};
@@ -475,7 +484,7 @@ static inline bool resolveOverlaps(Ribbons& ribbons, const std::vector<Deck>& de
         for (int i = 0; i < 3; i++) {
           const P3 p = at(r, k, sg * w);
           const Hit hit = over(p.x, p.z, p.y, di, true, -GORE_M);
-          if (hit.depth <= -GORE_M || hit.depth >= 0 || std::fabs(hit.top - p.y) > GROUND_LEVEL_M) break;
+          if (hit.depth <= -GORE_M || hit.depth >= 0 || std::fabs(hit.top - p.y) > LEVEL_M) break;
           const P3 o = at(r, k, sg * (w + 0.2));
           if (over(o.x, o.z, o.y, di, true, -GORE_M).depth <= hit.depth) break;
           w += 0.1 - hit.depth;

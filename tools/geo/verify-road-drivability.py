@@ -343,7 +343,8 @@ def seg_intersect_2d(
 KINK_DEG = 50.0
 PIT_DEEP_M = 1.0
 PIT_OVERLAP_M = 1.0
-PIT_GRADE = 0.16
+PIT_GRADE = 0.18         # 굽기 한도 16 % + 높이 눈금(0.1 m)이 6 m 조각에서 내는 오차
+LANE_END_M = 3.0         # 갈림점에서 이보다 떨어져 시작하는 선은 나중에 붙는 합류 차로 — 먼 갈림점이 아니라 바로 옆 노면과 견줌
 
 
 def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, float, str]]]:
@@ -387,8 +388,8 @@ def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, floa
         for i, (x, y) in enumerate(p):
             if i:
                 l = math.dist(p[i - 1], p[i])
-                if l > 1.0:
-                    steep = max(steep, (abs(e.pts[i][3] - e.pts[i - 1][3]) / l, i))
+                if l > 3.0 and e.pts[i][2] is not None and e.pts[i - 1][2] is not None:      # 땅에서 내려간 깊이가 아니라 노면의 경사
+                    steep = max(steep, (abs(e.pts[i][2] - e.pts[i - 1][2]) / l, i))
             if e.pts[i][3] < PIT_DEEP_M:
                 continue
             pa, pb = p[max(0, i - 1)], p[min(len(p) - 1, i + 1)]
@@ -408,6 +409,46 @@ def problem_places(edges: List[Edge]) -> Dict[str, List[Tuple[float, float, floa
     for v in out.values():
         v.sort(reverse=True)
     out["_pits"] = [(float(len(pits)), 0.0, 0.0, "")]
+    return out
+
+
+def at_node(tile, nid: int, p) -> bool:
+    if nid >= len(tile["junctions"]):
+        return True
+    j = tile["junctions"][nid]
+    return math.hypot((p[0] - j[0]) * 111320.0, (p[1] - j[1]) * 111320.0 * math.cos(math.radians(j[0]))) <= LANE_END_M
+
+
+def lane_end_steps(tile) -> List[Tuple[float, float, float]]:
+    """갈림점에서 떨어져 시작하는 합류 차로 끝과 바로 옆 노면의 높이 차 [(m, lat, lon)]. 옆에 노면이 없으면 뺌."""
+    ky, kx = 111320.0, 111320.0 * math.cos(math.radians(tile["tile_lat"]))
+    xy = lambda q: (q[1] * kx, q[0] * ky)
+    es = [e for e in tile["edges"] if not e.is_tunnel]
+    far = [(i, k) for i, e in enumerate(es) for nid, k in ((e.u_node, 0), (e.v_node, -1))
+           if nid != 0xFFFF and nid < len(tile["junctions"]) and math.dist(xy(e.pts[k]), xy(tile["junctions"][nid])) > LANE_END_M]
+    grid: Dict[Tuple[int, int], List[Tuple[int, int]]] = defaultdict(list)
+    for i, e in enumerate(es if far else ()):
+        for k in range(1, len(e.pts)):
+            (ax, ay), (bx, by) = xy(e.pts[k - 1]), xy(e.pts[k])
+            for cx in range(math.floor((min(ax, bx) - 12) / 30), math.floor((max(ax, bx) + 12) / 30) + 1):
+                for cy in range(math.floor((min(ay, by) - 12) / 30), math.floor((max(ay, by) + 12) / 30) + 1):
+                    grid[(cx, cy)].append((i, k))
+    out = []
+    for i, at in far:
+        x, y = xy(es[i].pts[at])
+        z, best = es[i].pts[at][2], None
+        for j, k in grid.get((math.floor(x / 30), math.floor(y / 30)), ()):
+            a, b = es[j].pts[k - 1], es[j].pts[k]
+            (ax, ay), (bx, by) = xy(a), xy(b)
+            l2 = (bx - ax) ** 2 + (by - ay) ** 2
+            if j == i or l2 < 1e-6 or z is None or a[2] is None or b[2] is None:
+                continue
+            t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2
+            if -0.02 <= t <= 1.02 and abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / math.sqrt(l2) <= (es[i].width_m + es[j].width_m) * 0.5 + 0.6:
+                dz = abs(a[2] * (1 - t) + b[2] * t - z)
+                best = dz if best is None else min(best, dz)
+        if best is not None:
+            out.append((best, es[i].pts[at][0], es[i].pts[at][1]))
     return out
 
 
@@ -436,10 +477,15 @@ def main():
         "tunnel-to-open": [],
     }
 
+    with open(args.pmtiles, "rb") as f:
+        max_zoom = f.read(102)[101]
+    lane_ends: Dict[Tuple[float, float], float] = {}
     for tid, payload in iter_pmtiles_tiles(args.pmtiles):
         tile = decode_rdn1_tile(tid, payload)
-        if tile is None:
+        if tile is None or tile["zoom"] < max_zoom:      # 먼 거리용으로 성기게 줄인 타일은 높이 검사 대상이 아님
             continue
+        for dz, la, lo in lane_end_steps(tile):
+            lane_ends[(round(la, 6), round(lo, 6))] = dz
         tile_count += 1
         versions[tile["version"]] += 1
         raw_edge_count += len(tile["edges"])
@@ -448,9 +494,9 @@ def main():
         junc_incidents: Dict[int, List[Tuple[Edge, Optional[float]]]] = defaultdict(list)
         for e in tile["edges"]:
             if e.u_node != 0xFFFF:
-                junc_incidents[e.u_node].append((e, e.pts[0][2]))
+                junc_incidents[e.u_node].append((e, e.pts[0][2] if at_node(tile, e.u_node, e.pts[0]) else None))
             if e.v_node != 0xFFFF:
-                junc_incidents[e.v_node].append((e, e.pts[-1][2]))
+                junc_incidents[e.v_node].append((e, e.pts[-1][2] if at_node(tile, e.v_node, e.pts[-1]) else None))
 
             k = edge_dedup_key(e)
             if k not in seen_keys:
@@ -853,6 +899,11 @@ def main():
             f"  {k:16s}: n={len(vals):6,d} | p99={percentile(vals,99):.2f}m | "
             f"max={vals[-1]:.2f}m | >0.5m: {gt05:,} | >1.5m: {gt15:,}"
         )
+
+    ends = sorted(((v, *k) for k, v in lane_ends.items()), reverse=True)
+    print(f"  merge-lane ends : n={len(ends):6,d} | >0.3m vs adjacent surface: {sum(1 for v in ends if v[0] > 0.3):,}")
+    for v, la, lo in [r for r in ends if r[0] > 0.3][: args.list]:
+        print(f"    {la:.5f},{lo:.5f}  {v:.1f} m")
 
     print("\n[7] Crossing Vertical Clearance (non-sharing edges, >5m from endpoints)")
     dd = sorted(deck_deck_clearances)
