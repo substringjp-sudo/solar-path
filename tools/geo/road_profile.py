@@ -93,7 +93,7 @@ def _sampler(dem, m_lat, m_lon):
     return f
 
 
-def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag_tunnel: int, flag_ramp: int, flag_bridge: int, dem, m_lat: float, m_lon: float, sunk=frozenset()):
+def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag_tunnel: int, flag_ramp: int, flag_bridge: int, dem, m_lat: float, m_lon: float, sunk=frozenset(), mouths: Optional[Dict[int, float]] = None):
     """노드 높이 · 엣지 정점 높이 · 엣지 정점 땅 · 교차점마다 (윗 엣지, 아랫 엣지, 높이 차, lat, lon)."""
     import numpy as np  # noqa: PLC0415
     import scipy.sparse as sp  # noqa: PLC0415
@@ -172,6 +172,10 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     if not ok.any():
         return [None] * n_nodes, [None] * len(edges), [None] * len(edges), []
     gnd = np.where(ok, G, 0.0)
+    # 다리가 바로 터널로 이어지는 자리: 둑 속으로 들어갈 높이를 땅 높이 대신 씀
+    mouth = {same[n]: z for n, z in (mouths or {}).items() if ok[same[n]]}
+    for n, z in mouth.items():
+        gnd[n] = z
 
     def limit_of(ei: int) -> float:
         e = edges[ei]
@@ -240,6 +244,16 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
         for j, l in adj[i]:
             heapq.heappush(hq, (d + l, j, z0))
     capa = np.array(cap)
+    # 곧 땅속으로 들어갈 다리: 옆에 나란한 길 위로 올리지 않음(터널이 그 밑을 지나감)
+    diving = np.zeros(N, bool)
+    hq = [(0.0, n) for n in mouth]
+    while hq:
+        d, i = heapq.heappop(hq)
+        if diving[i] or d > FORK_M:
+            continue
+        diving[i] = True
+        for j, l in adj[i]:
+            heapq.heappush(hq, (d + l, j))
 
     # ── 교차 · 겹침 · 갈림 ──
     CELL = 40.0
@@ -352,7 +366,7 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
                 near_fork = (run[k] < FORK_M and ids[0] in (edge_idx[ej][0], edge_idx[ej][-1])) or (run[-1] - run[k] < FORK_M and ids[-1] in (edge_idx[ej][0], edge_idx[ej][-1]))
                 if core[ei] and not near_fork and d < o.width_m * 0.5 + 7.0 and above(ei, ej) > 0 and (ej not in below or d < below[ej][0]):
                     below[ej] = (d, a, b, t)
-            for d, a, b, t in below.values():
+            for d, a, b, t in below.values() if not diving[i] else ():
                 over.append((i, a, b, t, min(CLEAR_M, max(0.0, capa[i] - (gnd[a] * (1 - t) + gnd[b] * t)))))
             if mate:
                 tie.append((i, mate[1], mate[2], mate[3], K_TWIN * span[i]))
@@ -415,6 +429,9 @@ def solve_road_profiles(edges: Sequence, n_nodes: int, baked, core, border, flag
     g, sf = gnd[free], span[free]
     deck_only = (on_deck & ~foot)[free]
     data_w = np.where(deck_only, 0.0, np.where(foot[free], np.where(bare, BARE_FOOT, 0.05), 1.0)) * np.where(bare, BARE_K_DATA, K_DATA) * sf       # 교대 자리의 고도는 거의 안 믿음(강둑 · 절벽 끝)
+    at_mouth = np.zeros(N, bool)
+    at_mouth[list(mouth)] = True
+    data_w = np.where(at_mouth[free], BARE_K_DATA * sf, data_w)
     dug = np.zeros(N, bool)
     for ei in sunk:
         if edge_idx[ei] is not None:

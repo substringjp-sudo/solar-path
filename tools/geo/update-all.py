@@ -56,7 +56,7 @@ BIG = {"kr", *JP_AREAS} - {"jp-okinawa", "jp-shikoku"}
 
 # 굽는 방식의 판. 올리면 그 단계는 모든 지역에서 다시 할 일이 됩니다.
 RECIPE = {"mvt": 1, "dem": 1, "far1": 1, "far2": 1, "signals": 1, "lite": 1, "mesh": 1, "landmarks": 1,
-          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 2, "pack": 2, "terrain": 1, "coast": 2}
+          "landcover": 1, "sat": 1, "fardem": 1, "plateau": 1, "roads": 3, "pack": 3, "terrain": 1, "coast": 2}
 MAP = ["mvt", "far1", "far2", "signals", "lite", "mesh", "landmarks"]
 GROUND = ["dem", "roads", "pack", "terrain"]          # 함께 바뀌어야 하는 것
 LAND = ["fardem", "landcover", "sat"]

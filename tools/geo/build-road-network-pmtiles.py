@@ -885,6 +885,9 @@ def _solve_network_pass(
     타일 분할 전 전체 권역 도로망을 하나의 위상 그래프로 묶어
     고가 본선 + 접속 합류/분기 램프의 3D 고도(zM)·띄움(liftM)·뱅크각(bankDeg)을 일괄 풀이합니다.
     """
+    # 앞 풀이에서 넘어온 것: 엣지 번호 = 함께 풀 얕은 터널, ("mouth", 노드) = 더 낮게 들어가야 하는 다리 끝
+    low_mouths = {x[1] for x in sunk if isinstance(x, tuple)}
+    sunk = frozenset(x for x in sunk if not isinstance(x, tuple))
     # sunk = 땅 도로와 함께 풀 지하차도(앞 풀이가 찾은 것). 새로 찾으면 셋째 값으로 돌려주고, last 면 있는 대로 끝냅니다.
     import road_profile  # noqa: PLC0415
 
@@ -1169,14 +1172,73 @@ def _solve_network_pass(
     for ei, e in enumerate(edges):
         if not baked_deck[ei] and (not e.flags & FLAG_TUNNEL or ei in sunk) and len(e.pts) >= 2:
             e.pts = road_profile.densify(e.pts, road_profile.ALLEY_STEP_M if e.cls_id in (5, 6) else road_profile.STEP_M, m_lat, m_lon)
+    # 다리가 땅 위 구간 없이 바로 터널로 이어지는 자리(강둑 · 산비탈로 들어가는 철도 · 도로)
+    COVER_M = 4.8              # 노면에서 위 땅까지(천장 두께 포함)
+    arms_of: Dict[int, List[Tuple[int, bool]]] = defaultdict(list)
+    for ei, e in enumerate(edges):
+        arms_of[e.u_node].append((ei, True))
+        arms_of[e.v_node].append((ei, False))
+
+    def _tunnel_chain(nid: int, reach: float) -> List[Tuple[int, bool, float]]:
+        """nid 에서 땅속으로 이어지는 터널들 [(엣지, 시작점부터인가, 앞까지 거리)]. 땅속 갈림에서 멈춤."""
+        arms = [a for a in arms_of[nid] if edges[a[0]].flags & FLAG_TUNNEL and a[0] not in sunk]
+        out, run = [], 0.0
+        while len(arms) == 1 and run < reach and all(arms[0][0] != c[0] for c in out) and len(edges[arms[0][0]].pts) >= 2:
+            ei, st = arms[0]
+            out.append((ei, st, run))
+            run += _edge_length_m(edges[ei].pts, m_lat, m_lon)
+            nxt = [a for a in arms_of[edges[ei].v_node if st else edges[ei].u_node] if a[0] != ei]
+            arms = nxt if len(nxt) == 1 and edges[nxt[0][0]].flags & FLAG_TUNNEL and nxt[0][0] not in sunk else []
+        return out
+
+    def _chain_line(chain) -> List[Tuple[float, float]]:
+        line: List[Tuple[float, float]] = []
+        for ei, st, _ in chain:
+            q = [(p[0], p[1]) for p in (edges[ei].pts if st else edges[ei].pts[::-1])]
+            line += q[1:] if line else q
+        return line
+
+    def _ground_along(line, reach: float, step: float = 2.0) -> List[Tuple[float, float]]:
+        """line 을 따라 (거리, 땅 높이)."""
+        out, run, want = [], 0.0, 0.0
+        for a, b in zip(line, line[1:]):
+            l = math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
+            while l > 1e-6 and want <= min(run + l, reach):
+                t = (want - run) / l
+                v = dem_sampler.sample(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                if v is None or not math.isfinite(v):
+                    return out
+                out.append((want, v))
+                want += step
+            run += l
+        return out
+
+    COVERED_M = 130.0          # 다리 사이의 이보다 짧은 철도 터널은 땅을 뚫은 것이 아니라 덮개
+    MOUTH_LOOK_M = 45.0        # 이 안에서 땅이 솟는 만큼 낮게 들어감
+    MOUTH_DIP_M = 2.0          # 다리 끝이 그 자리 땅보다 이보다 낮아지지는 않음(나머지는 안쪽에서 내려감)
+    mouths: Dict[int, float] = {}
+    for nid, arms in arms_of.items():
+        decks_here = [a for a, _ in arms if baked_deck[a] and not edges[a].flags & FLAG_TUNNEL]
+        if not decks_here or any(not baked_deck[a] and not edges[a].flags & FLAG_TUNNEL for a, _ in arms):
+            continue
+        chain = _tunnel_chain(nid, MOUTH_LOOK_M)
+        g = _ground_along(_chain_line(chain), MOUTH_LOOK_M) if chain else []
+        if g:
+            dip = COVER_M + 0.5 if nid in low_mouths else MOUTH_DIP_M
+            mouths[nid] = g[0][1] - dip if nid in low_mouths else min(g[0][1], max(g[0][1] - dip, max(v for _, v in g) - COVER_M - 0.5))
     node_z, edge_z, edge_gz, cross_info = road_profile.solve_road_profiles(
-        edges, len(juncs), baked_deck, core_elev, [_is_border_node(j) for j in juncs], FLAG_TUNNEL, FLAG_RAMP, FLAG_BRIDGE, dem_sampler, m_lat, m_lon, sunk)
+        edges, len(juncs), baked_deck, core_elev, [_is_border_node(j) for j in juncs], FLAG_TUNNEL, FLAG_RAMP, FLAG_BRIDGE, dem_sampler, m_lat, m_lon, sunk, mouths)
     # 5a) 짧은 지하차도는 열린 길로(윗길이 짧은 다리가 됨). 긴 것은 터널로 두고 양 끝에 입구를 세움
     OPEN_TUNNEL_M = 80.0
     for ei in sunk:
-        if edge_z[ei] is not None and _edge_length_m(edges[ei].pts, m_lat, m_lon) <= OPEN_TUNNEL_M:
+        if edge_z[ei] is not None and _edge_length_m(edges[ei].pts, m_lat, m_lon) <= (COVERED_M if edges[ei].cls_id in RAIL_CLASS_IDS else OPEN_TUNNEL_M):
             edges[ei].flags &= ~FLAG_TUNNEL
             edges[ei].layer = 0
+            # 고가 사이의 덮개(역사 · 건물 밑): 땅보다 높으면 다리로 이음
+            if max(a - g for a, g in zip(edge_z[ei], edge_gz[ei])) > 1.2 and any(baked_deck[a] for n in (edges[ei].u_node, edges[ei].v_node) for a, _ in arms_of[n]):
+                baked_deck[ei] = True
+                edges[ei].flags |= FLAG_BAKED_DECK
+                edges[ei].layer = 1
     # 5b) 땅에 그냥 누워 있는 램프는 일반 도로로 되돌립니다(땅 위에 상판을 겹쳐 깔지 않게).
     for ei, e in enumerate(edges):
         if baked_deck[ei] and not core_elev[ei] and edge_z[ei] is not None and max(a - g for a, g in zip(edge_z[ei], edge_gz[ei])) < 0.7:
@@ -1391,6 +1453,121 @@ def _solve_network_pass(
             at += 4.0
         return False
 
+    # 다리 → 터널: 위 땅이 충분히 두꺼워지는 첫 자리에 입구를 세우고, 거기까지는 옹벽 사이 열린 길로 내려감
+    MOUTH_REACH_M = 260.0
+    mouth_done: set[Tuple[int, bool]] = set()
+    opened: List[RoadEdge] = []
+    face_n = cut_n = bare_n = 0
+    lower: set = set()
+
+    def _over(line, s_m: float, own) -> Optional[float]:
+        """line 을 따라 s_m 자리 위에 놓인 땅 도로 · 철도의 높이."""
+        x, y = xy(_sample_along_pts(line, True, s_m))
+        best = None
+        for ei, x0, y0, x1, y1, za, zb in gseg.get((math.floor(x / CELL), math.floor(y / CELL)), ()):
+            if ei in own or za is None or zb is None:
+                continue
+            dx, dy = x1 - x0, y1 - y0
+            t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / max(1e-6, dx * dx + dy * dy)))
+            if math.hypot(x - x0 - dx * t, y - y0 - dy * t) < edges[ei].width_m * 0.5 + 1.0:
+                best = max(best if best is not None else -math.inf, za + (zb - za) * t)
+        return best
+
+    for nid in mouths:
+        z0 = juncs[nid].elev_m
+        chain = _tunnel_chain(nid, MOUTH_REACH_M)
+        if z0 is None or not chain:
+            continue
+        line = _chain_line(chain)
+        t0 = edges[chain[0][0]]
+        mouth_done.add(chain[0][:2])
+        total = chain[-1][2] + _edge_length_m(edges[chain[-1][0]].pts, m_lat, m_lon)
+        g = _ground_along(line, min(MOUTH_REACH_M, 0.45 * total))
+        if not g:
+            continue
+        mine = {c[0] for c in chain}
+        roads = [b for b in _blocks(line, 1.0, MOUTH_REACH_M, t0.width_m, mine) if b[1] > 2.0]
+        wall = min((b0 for b0, _ in roads), default=math.inf)      # 땅 도로가 위로 지나면 그 앞에서 들어가야 함
+        g = [(s_m, max(v, _over(line, s_m, mine) or v) if s_m <= wall + 8.0 else v) for s_m, v in g]
+        spot = None
+        for grade in (0.04, 0.06) if t0.cls_id in RAIL_CLASS_IDS else (0.08, 0.12):
+            spot = next(((s, max(0.0, COVER_M - (v - z0))) for s, v in g if s <= max(0.0, wall + 8.0) and COVER_M - (v - z0) <= grade * s / 1.5), None)
+            if spot:
+                break
+        if spot is None:
+            bare_n += 1            # 자리가 없음: 다시 풀고, 그래도 없으면 다리 끝에 입구만 세움
+            if total <= COVERED_M:
+                lower.update(c[0] for c in chain)
+            elif nid not in low_mouths:
+                lower.add(("mouth", nid))
+            continue
+        cut, drop = spot
+        if cut < 3.0:
+            face_n += 1
+            continue
+        cut_n += 1
+        gz = lambda s_m: g[min(len(g) - 1, int(round(s_m / 2.0)))][1]
+
+        def track_z(s_m: float) -> float:
+            t = min(1.0, s_m / cut)
+            return z0 - drop * t * t * (3.0 - 2.0 * t)
+
+        for ei, st, d0 in chain:
+            if d0 >= cut - 0.5:
+                break
+            e = edges[ei]
+            L = _edge_length_m(e.pts, m_lat, m_lon)
+            whole = d0 + L <= cut + 3.0
+            q = [(p[0], p[1], None) for p in (e.pts if st else e.pts[::-1])]
+            if not whole:
+                at = _sample_along_pts(q, True, cut - d0)
+                near, far, run = [q[0]], [(at[0], at[1], None)], 0.0
+                for k, (a, b) in enumerate(zip(q, q[1:])):
+                    run += math.hypot((b[0] - a[0]) * m_lat, (b[1] - a[1]) * m_lon)
+                    if run < cut - d0 - 0.5:
+                        near.append(b)
+                    elif run > cut - d0 + 0.5 or k == len(q) - 2:
+                        far.append(b)
+                near.append((at[0], at[1], None))
+            else:
+                near = q
+            near = _resample_pts_ll(near, UNDERPASS_RESAMPLE_M, m_lat, m_lon)
+            run, out_pts, deep = d0, [], []
+            for k, p in enumerate(near):
+                if k:
+                    run += math.hypot((p[0] - near[k - 1][0]) * m_lat, (p[1] - near[k - 1][1]) * m_lon)
+                out_pts.append((p[0], p[1], track_z(run)))
+                deep.append(max(0.0, min(25.5, gz(run) - track_z(run))))
+            n0 = e.u_node if st else e.v_node
+            n1 = e.v_node if st else e.u_node
+            if not whole:
+                n1 = len(juncs)
+                juncs.append(RoadJunction(lat=at[0], lon=at[1], elev_m=out_pts[-1][2], degree=2))
+                e.pts = far if st else far[::-1]
+                if st:
+                    e.u_node = n1
+                else:
+                    e.v_node = n1
+                e.lifts, e.banks_deg = [0.0] * len(e.pts), [0.0] * len(e.pts)
+                e.bridge_struct |= TUNNEL_PLAIN_U if st else TUNNEL_PLAIN_V
+                mouth_done.add((ei, st))
+            else:
+                juncs[n1].elev_m = out_pts[-1][2]
+                nx = next((c for c in chain if c[2] > d0), None)
+                if nx:
+                    edges[nx[0]].bridge_struct |= TUNNEL_PLAIN_U if nx[1] else TUNNEL_PLAIN_V
+                    mouth_done.add(nx[:2])
+            cut_e = RoadEdge(
+                u_node=n0 if st else n1, v_node=n1 if st else n0, width_m=e.width_m, cls_id=e.cls_id,
+                flags=(e.flags & ~FLAG_TUNNEL) | FLAG_BAKED_DECK | FLAG_NO_SIDEWALK, lanes=e.lanes, layer=-1,
+                pts=out_pts if st else out_pts[::-1], lifts=deep if st else deep[::-1], banks_deg=[0.0] * len(out_pts), bridge_struct=0,
+            )
+            if whole:
+                edges[ei] = cut_e
+            else:
+                opened.append(cut_e)
+    print(f"[deck] 다리에서 바로 들어가는 터널 {len(mouths):,}: 비탈에 바로 입구 {face_n:,}, 옹벽 길로 내려가 입구 {cut_n:,}, 자리가 없어 다리 끝에 입구 {bare_n:,}")
+
     poke_n = 0
     no_room: set[int] = set()
     for t_ei in range(n_orig_edges):
@@ -1404,6 +1581,8 @@ def _solve_network_pass(
                     t_e.bridge_struct |= TUNNEL_PLAIN_U if st else TUNNEL_PLAIN_V
             continue
         for t_at_start in (True, False):
+            if (t_ei, t_at_start) in mouth_done:
+                continue
             tn_pt = t_e.pts[0] if t_at_start else t_e.pts[-1]
             tn_nid = t_e.u_node if t_at_start else t_e.v_node
             dem_portal = dem_sampler.sample(tn_pt[0], tn_pt[1])
@@ -1505,7 +1684,7 @@ def _solve_network_pass(
                     break
             else:
                 free.append((-room, hi))
-            spot = next((f for need in (45.0, 24.0, UNDERPASS_MIN_LEN_M) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
+            spot = next((f for need in ((45.0,) if t_is_rail else (45.0, 24.0, UNDERPASS_MIN_LEN_M)) for f in free if f[0] <= 0.0 and f[1] - max(f[0], -room) >= need), None)
             if spot is None:
                 none_n += 1
                 if t_e.cls_id not in RAIL_CLASS_IDS:
@@ -1564,9 +1743,9 @@ def _solve_network_pass(
 
     print(f"[deck] 지하차도 진입로 {len(started):,}, 입구를 터널 쪽으로 옮긴 곳 {inner_n:,}, 자리가 없어 평평하게 둔 곳 {none_n:,}, 산악 터널 입구 {gates_n:,}")
     print(f"[deck] 천장이 윗길을 뚫는 터널 입구 {poke_n:,}")
-    if no_room and not last:
-        return juncs, edges, frozenset(no_room)
-    new_edges: List[RoadEdge] = []
+    if (no_room or lower) and not last:
+        return juncs, edges, frozenset(no_room | lower)
+    new_edges: List[RoadEdge] = opened
     for ei, src in sink.items():
         e = edges[ei]
         L = _edge_length_m(e.pts, m_lat, m_lon)
@@ -2597,6 +2776,28 @@ def run_self_test() -> int:
     r_road = [e for e in rail_edges if e.cls_id == CLASS_TO_ID["primary"]]
     assert len(r_br) == 1 and (r_br[0].flags & FLAG_BAKED_DECK) != 0 and r_br[0].bridge_struct == 2
     assert r_dep and all(max(e.lifts) <= 4.8 + 1e-6 for e in r_dep), "expected a depressed rail tunnel approach"
+
+    # 다리 → 바로 터널(강둑으로 들어가는 철도): 다리 끝이 뜨지 않고, 둑 속에 입구가 생겨야 함
+    class _BankDem:
+        def sample(self, lat: float, lon: float) -> float:
+            x = (lon - 126.97) * 88300.0
+            return 8.0 if x < 0 else min(18.0, 8.0 + x * 0.25)
+
+    bk = lambda x: (37.52, 126.97 + x / 88300.0, None)
+    for flat in (False, True):
+        _bj, b_edges = _solve_global_3d_network([  # type: ignore[arg-type]
+            (4.4, CLASS_TO_ID["subway"], FLAG_BRIDGE | FLAG_NO_SIDEWALK, 0, 1, [bk(-80), bk(0)], 0),
+            (4.4, CLASS_TO_ID["subway"], FLAG_TUNNEL | FLAG_NO_SIDEWALK, 0, -1, [bk(0), bk(12)], 0),
+            (4.4, CLASS_TO_ID["subway"], FLAG_TUNNEL | FLAG_NO_SIDEWALK, 0, -1, [bk(12), bk(700)], 0),
+        ], _FlatDem() if flat else _BankDem(), 37.52)
+        b_cut = [e for e in b_edges if e.layer < 0 and e.flags & FLAG_BAKED_DECK]
+        b_deck = next(e for e in b_edges if e.flags & FLAG_BRIDGE)
+        g0 = 20.0 if flat else 8.0
+        assert b_cut, "bridge straight into a tunnel needs an open cut"
+        assert abs(b_deck.pts[-1][2] - g0) < 2.5, f"bridge end must enter the bank, not float: {b_deck.pts[-1]}"
+        assert abs(max(max(e.lifts) for e in b_cut) - 4.8) < 0.6, f"portal needs cover: {[e.lifts for e in b_cut]}"
+        nodes = {n for e in b_cut for n in (e.u_node, e.v_node)}
+        assert b_deck.v_node in nodes and any(e.flags & FLAG_TUNNEL and {e.u_node, e.v_node} & nodes for e in b_edges), "cut must join bridge and tunnel"
     # 이어지는 조각끼리 깊이가 같아야 함(입구를 터널 쪽으로 옮기면 진입로가 두 조각이 됨)
     r_end = defaultdict(list)
     for e in r_dep:
