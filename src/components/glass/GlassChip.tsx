@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { ACTIVE_CHIP_TEXT, GLASS, TEXT } from '../../theme/glassTokens';
+import { GLASS } from '../../theme/glassTokens';
 import { mono as monoFont } from '../../theme/tokens';
 import { GlassSurface, glassTextShadow } from './GlassSurface';
 import { isRecentDrag } from './dragGuard';

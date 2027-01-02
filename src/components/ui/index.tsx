@@ -13,8 +13,7 @@ import {
   Text, Pressable, Animated, StyleSheet,
   type ViewStyle, type StyleProp, type PressableProps, type GestureResponderEvent, type LayoutChangeEvent,
 } from 'react-native';
-import { color, material, radius, space, type, motion, OVERLAY_BTN, TOUCH } from '../../theme/tokens';
-import { RING } from '../../theme/glassTokens';
+import { color, radius, space, type, motion, OVERLAY_BTN, TOUCH } from '../../theme/tokens';
 import { springTo, timeTo, pressScaleFor, isReducedMotion } from '../../theme/motion';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 
@@ -124,30 +123,6 @@ export const PrimaryButton: React.FC<{
     {icon}
     <Text style={styles.primaryText}>{label}</Text>
   </PressScale>
-  );
-};
-
-/** 켜짐·꺼짐이 `fast`(160ms) 에 걸쳐 스르르 바뀝니다 — 색 변화는 동작 줄이기에서도 남깁니다. */
-export const Chip: React.FC<{
-  label: string;
-  on?: boolean;
-  onPress?: () => void;
-  leading?: React.ReactNode;
-  style?: StyleProp<ViewStyle>;
-}> = ({ label, on, onPress, leading, style }) => {
-  const color = useThemeColors(); const styles = useStyles();
-  const t = useRef(new Animated.Value(on ? 1 : 0)).current;
-  useEffect(() => {
-    timeTo(t, on ? 1 : 0, 'fast', 'standard', { useNativeDriver: false, keepWhenReduced: true }).start();
-  }, [on, t]);
-  const bg = t.interpolate({ inputRange: [0, 1], outputRange: [color.fill, color.accentSoft] });
-  return (
-    <PressScale onPress={onPress} accessibilityState={{ selected: !!on }} style={style}>
-      <Animated.View style={[styles.chip, { backgroundColor: bg }]}>
-        {leading}
-        <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>{label}</Text>
-      </Animated.View>
-    </PressScale>
   );
 };
 

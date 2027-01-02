@@ -32,7 +32,7 @@ import { loadNatureAtlas } from '../../utils/terrain/landcoverTiles';
 import { terrainCoverOf } from '../../utils/buildings/terrainCover';
 import { SEA_MASK_RADIUS_M } from '../../engine';
 import { globeRadiusForDelta, deltaForGlobeRadius } from '../../utils/terrain/mapProjection';
-import { P_MAP_MOUNT, P_HANDOFF, P_BRIDGE_STRAIGHTEN_START, P_GLOBE_FADE_START, P_GLOBE_FADE_END, P_MAX, lonDeltaForProgress, progressForContinuumLonDelta } from '../../utils/navigation/zoomContinuum';
+import { P_MAP_MOUNT, P_HANDOFF, P_BRIDGE_STRAIGHTEN_START, P_GLOBE_FADE_START, P_GLOBE_FADE_END, lonDeltaForProgress, progressForContinuumLonDelta } from '../../utils/navigation/zoomContinuum';
 import { syncStageToStore } from './stageDialActions';
 import { buildSunOverlay } from '../../utils/astronomy/solarGeometry';
 import { useSatelliteBridgePrefetch } from './SatelliteBridge';

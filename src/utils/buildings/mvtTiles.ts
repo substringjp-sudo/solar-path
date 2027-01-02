@@ -4,7 +4,7 @@
  * - 외부 라이브러리(pbf 등) 없이 순수 TypeScript + 기존 `fflate` 만으로 MVT protobuf 를 해석합니다.
  * - `wantedLayers` 로 관심 레이어(`building`, `landuse`, `landcover`, `park`)만 선별 파싱해 모바일에서도 빠르게 동작합니다.
  */
-import { isBrowserRuntime, isReactNativeRuntime } from '../browserRuntime';
+import { isReactNativeRuntime } from '../browserRuntime';
 import { gunzipSync, gzipSync } from 'fflate';
 import { BAKED_FROM_M } from './bakedTileCodec';
 import { perfStart, perfEnd } from '../perf/perfTrace';
@@ -565,11 +565,6 @@ async function loadMvtTileRaw(
 }
 
 
-const URBAN_LANDUSE = new Set([
-  'residential', 'commercial', 'industrial', 'retail', 'railway',
-  'construction', 'education', 'hospital', 'university', 'school',
-  'military', 'harbour', 'port', 'garages', 'brownfield',
-]);
 const UNPAVED_SURFACES = new Set([
   'unpaved', 'gravel', 'dirt', 'earth', 'ground', 'sand', 'mud', 'compacted', 'fine_gravel',
 ]);
@@ -650,8 +645,6 @@ export interface UrbanMaskResult {
 export const ROAD_WIDTH_M: Record<string, number> = {
   motorway: 24, trunk: 20, primary: 16, secondary: 12, tertiary: 8.5, minor: 5.5, service: 4,
 };
-/** 건물 둘레 시멘트 마당 폭(m) — 도로 인도 바깥으로 둥근 혹처럼 튀어나오지 않도록 건물 바로 둘레(3.5m)로 제한 */
-export const PAVE_BUILDING_APRON_M = 3.5;
 import { PIPELINE_THRESHOLDS } from '../../engine/volumetric/pipelineThresholds';
 export const PAVE_HALF_M: number = PIPELINE_THRESHOLDS.lod.detailEndM;
 export const PAVE_SIZE = 1024;

@@ -5,10 +5,6 @@
  */
 import type { NativeCloudState } from '../atmosphere';
 
-export function patchCloudsTemporalMotion(_clouds: NativeCloudState): void {
-  // 자체 customCloudPass.ts 의 CLOUD_RESOLVE_FRAG 에 네이티브로 통합됨.
-}
-
 export function setCloudsCamMotion(clouds: NativeCloudState, motion: number): void {
   const next = Number.isFinite(motion) ? Math.max(0, Math.min(1, motion)) : 0;
   if (!clouds.uniforms.camMotion) {

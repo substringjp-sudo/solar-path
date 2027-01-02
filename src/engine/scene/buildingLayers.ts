@@ -72,7 +72,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
   let data: BuildingMeshData | null = null, cells: ViewCells | null = null;
   let wantE = Number.NaN, wantS = Number.NaN;   // 벽을 다듬을 눈 자리
   /** 화면에 있는 것과, 그것을 다듬은 눈 자리 */
-  let shown: BuildingMeshData | null = null, shownE = Number.NaN, shownS = Number.NaN;
+  let shown: BuildingMeshData | null = null;
   /** 지금 올려 둔 먼 쪽 정수 정점 · 가까운 벽. 같은 것이면 다시 올리지 않음 */
   let farInts: Int16Array | null = null, nearOf: RefinedWalls | null = null;
   let running = false, queued = false, disposed = false;
@@ -94,7 +94,6 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
       if (tiles) tileOrigins.set(tiles);
       shown = d;
     }
-    shownE = e; shownS = s;
     far.draw(near ? near.farCells : cells);
     packed.draw(near ? near.farPacked : d.packed?.cells ?? null);
     const w = near?.walls;
@@ -151,7 +150,7 @@ export function createBuildingLayers(parents: THREE.Mesh[], tileOrigins: Float32
       if (d !== data) cells = null;
       data = d; wantE = eye.x; wantS = eye.y;
       if (d) { if (refineWalls.isAsync()) kick(); else start(); return; }
-      shown = null; shownE = shownS = Number.NaN;
+      shown = null;
       farInts = null; nearOf = null;
       far.upload(null); far.draw(null); packed.upload(null); packed.draw(null);
       setNear(new THREE.BufferGeometry(), null);

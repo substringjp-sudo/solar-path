@@ -16,7 +16,7 @@ import {
   type NightLights,
 } from './cityLightMap';
 import { setMvtDiskCacheAdapter } from '../cache/binaryCache';
-import { fromBase64, toBase64 } from '../base64';
+import { fromBase64 } from '../base64';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from '../../engine/volumetric/volumetricCache';
 import { readWebGpuBakeCache, writeWebGpuBakeCache } from '../cache/webGpuBakeCache';

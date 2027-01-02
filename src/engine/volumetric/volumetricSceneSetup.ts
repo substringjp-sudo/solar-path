@@ -5,14 +5,13 @@
  * 속성으로 바뀌었고(`x` → `st.x`), 그 밖의 이름은 앞 단계가 돌려준 `c` 에서 받습니다. 그림 고정 시험: tools/audit/golden-volsky.js.
  */
 import { ClampToEdgeWrapping, Texture, Data3DTexture, DataTexture, HalfFloatType, LinearFilter, Matrix4, PerspectiveCamera, RedFormat, RepeatWrapping, Scene, Uniform, Vector2, Vector3, Vector4 } from 'three';
-import { EffectPass } from 'postprocessing';
 import { type CityLightField, type NightLights } from '../../utils/buildings/cityLightMap';
 import { NativeAerialPerspectiveEffect, NativeCloudState, radians } from '../atmosphere';
 import { sharedWaveCpuCache, touchWaveCpuCache, WAVE_CACHE_SIZE, waveCpuEntryToField, waveFieldToCpuEntry, writeWaveDiskCache, type MacroBand } from './volumetricCache';
 import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod } from './volumetricShaders';
 import { renderAtmosphere } from './spectralAtmosphere';
 import { setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, setGenusDiffuse, setGenusPhysics, setGrainKnobs, setLightingFix, withDeferredVariantRefresh } from './cloudGenusShaders';
-import { type GenusLayer, GENUS } from './cloudGenus';
+import { type GenusLayer } from './cloudGenus';
 import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
 import { hazeLayerParams } from './hazeLayer';
 import { airRegionOf, farAirRegionOf } from './airRegion';

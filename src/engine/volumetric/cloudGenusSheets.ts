@@ -1,7 +1,7 @@
 /** cloudGenus.ts 분할 조각 — 계산 그대로, 파일만 나눔. */
 import { mulberry32 as rng, smoothstep } from '../../utils/math';
 import { GenusLayer, fp, param } from './cloudGenusParams';
-import { FieldPx, bilinearPow2, evalFbm2, fbm, makeFbm2Data } from './cloudGenusNoise';
+import { FieldPx, bilinearPow2, evalFbm2, makeFbm2Data } from './cloudGenusNoise';
 import { alignedFbm, intDir, spectralNoise } from './cloudGenusFields';
 
 /**

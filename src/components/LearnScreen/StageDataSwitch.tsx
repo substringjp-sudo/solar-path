@@ -4,7 +4,6 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { L3, type Language } from '../../utils/ui/i18n';
-import { radius } from '../../theme/tokens';
 import { makeStyles, useThemeColors } from '../../theme/useTheme';
 import { PressScale } from '../ui';
 import { ChamferBorder } from '../glass/ChamferBorder';

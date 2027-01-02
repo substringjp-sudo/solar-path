@@ -14,10 +14,6 @@ import { mulberry32 as rng } from '../../utils/math';
 const PER = 12, OCT = 3, N = PER * OCT;
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
 
-const ST_GENUS = 'struct WeatherSample {\n  vec4 heightFraction;\n  vec4 density;\n  vec4 depth;\n};';
-const MIX_ANCHOR = '  weather.density = mix(weather.density, gDensity, genusOn);';
-const MEDIA_ANCHOR = '  vec4 density = weather.density;\n';
-
 /** 단위 방향 36 개(구 위 고르게)와 위상. 파장은 셰이더에서 단계별로 곱함. */
 function directions(seed: number): Vector4[] {
   const r = rng(seed * 104729 + 7), out: Vector4[] = [];

@@ -22,7 +22,6 @@ import { cloudBeamOf, cloudDiscOf } from './cloudBeam';
 import { createDemPatchLink } from './volumetricDemLink'; import type { DemPatch } from '../../utils/terrain/demTiles';
 import { Texture, Uniform, Vector4, WebGLRenderer } from 'three';
 import { type NightLights } from '../../utils/buildings/cityLightMap';
-import { atmosGeneratorCache } from './volumetricCache';
 import { setGenusDiffuse, setGenusPhysics, setGrainKnobs, withDeferredVariantRefresh } from './cloudGenusShaders';
 import { setCellUniforms } from './cloudCells';
 import { hdrAutoExposure, meterSmooth } from './exposureMeter';

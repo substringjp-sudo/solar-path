@@ -7,20 +7,7 @@
 import { laneField } from './roadLampAlign';
 import { fillDeckHoles } from './deckGores';
 import { buildDeckRibbons, skirtLiftM, thinRibbon } from './deckRibbons';
-import {
-  DECK_ABS_T_BASE,
-  UNDERPASS_CURB_H_M,
-  DECK_LAND_M,
-  DECK_LIFT_M,
-  DECK_STYLE,
-  type BridgeDeck,
-  type DeckSurroundings,
-  type DeckMesh,
-  type RoadPropLine,
-  type RoadPropPoint,
-  type TunnelPortal,
-  type XZ,
-} from './bridgeDecks';
+import { DECK_ABS_T_BASE, UNDERPASS_CURB_H_M, DECK_LAND_M, DECK_LIFT_M, DECK_STYLE, type BridgeDeck, type DeckSurroundings, type DeckMesh, type TunnelPortal, type XZ } from './bridgeDecks';
 
 /** 이보다 높이가 다르면 틈을 메울 짝이 아님 */
 const TWIN_LEVEL_M = 1.2;

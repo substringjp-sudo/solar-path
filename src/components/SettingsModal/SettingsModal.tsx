@@ -4,7 +4,7 @@ import { X, Shield, Info, Bell, Camera, MapPin, CheckCircle2, AlertCircle, Image
 import { DotIcon } from '../glass/pixelIcons';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { PressScale, Chip } from '../ui';
+import { PressScale } from '../ui';
 import { Segmented } from '../ui/SettingsKit';
 import { GenericSlider } from '../GenericSlider';
 import { GlassSurface } from '../glass/GlassSurface';

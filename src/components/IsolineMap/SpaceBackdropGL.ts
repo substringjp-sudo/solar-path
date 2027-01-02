@@ -419,36 +419,6 @@ function finishSpaceStarField(
   };
 }
 
-export function createSpaceStarField(maxPlanets = 8): SpaceStarFieldHandle {
-  const cat = getStarCatalog();
-  const total = cat.count + maxPlanets;
-  const positions = new Float32Array(total * 3);
-  const mags = new Float32Array(total);
-  const colors = new Float32Array(total * 3);
-  const kinds = new Float32Array(total);
-
-  for (let i = 0; i < cat.count; i++) {
-    const raRad = (cat.raHours[i] / 24) * Math.PI * 2;
-    const decRad = (cat.decDeg[i] * Math.PI) / 180;
-    const cd = Math.cos(decRad);
-    positions[i * 3] = cd * Math.cos(raRad);
-    positions[i * 3 + 1] = cd * Math.sin(raRad);
-    positions[i * 3 + 2] = Math.sin(decRad);
-    mags[i] = cat.magnitude[i];
-    const [r, g, b] = bvToLinearRGB(cat.colorIndex[i]);
-    colors[i * 3] = r;
-    colors[i * 3 + 1] = g;
-    colors[i * 3 + 2] = b;
-    kinds[i] = 0;
-  }
-  for (let i = cat.count; i < total; i++) {
-    mags[i] = 99;
-    kinds[i] = 1;
-  }
-
-  return finishSpaceStarField(positions, mags, colors, kinds, cat.count);
-}
-
 /** 8,355개 항성 버퍼를 청크 단위로 양보하며 생성해 컨텍스트 초기화 시 JS 정지를 방지합니다. */
 export async function createSpaceStarFieldAsync(maxPlanets = 8): Promise<SpaceStarFieldHandle> {
   const cat = getStarCatalog();

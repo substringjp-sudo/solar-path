@@ -15,16 +15,7 @@
  */
 import type { CloudData } from './weather';
 import { OKTA_PCT, metarBandBaseKmAgl, type MetarObs } from './metar'; import { addDeckBase, applyObservedBases, newDeckBaseAcc, remapProfileToBases } from './deckBaseObs'; import { addSurfThermo, applySurfaceThermo, newSurfThermoAcc } from './surfaceThermoObs';
-import {
-  MODEL_COVER_SIGMA,
-  MIN_CLEAR_GHI,
-  clearSkyGHIMean,
-  columnCover,
-  totalAfterLayers,
-  coverFromTau,
-  coverResolution,
-  tauFromCover,
-} from './satelliteBias';
+import { MODEL_COVER_SIGMA, MIN_CLEAR_GHI, clearSkyGHIMean, columnCover, totalAfterLayers, coverFromTau, coverResolution } from './satelliteBias';
 import { sunPosition } from '../astronomy/solarPosition';
 import { nativeAssimilateMacroRingSync } from '../../../modules/native-bake'; import { appendClearSkyVetoTerms, applyClearDeadZone } from './clearSkyVeto';
 

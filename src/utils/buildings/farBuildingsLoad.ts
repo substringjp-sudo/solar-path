@@ -11,25 +11,13 @@
  */
 import { dropSameBuildings } from './farSame';
 import { stageFarPicks, type FarStageLimit } from './farStage';
-import {
-  decodeMvtTile,
-  extractOuterRings,
-  fetchMvtTileRaw,
-  LAMP_ROAD_CLASSES,
-  LAMP_SPACING_M,
-  MAX_RENDER_HEIGHT_M,
-  ringSignedArea,
-  tileListForRadius,
-  tilePointToLonLat,
-  type MvtLayer,
-  type TileCoord,
-} from './mvtTiles';
+import { decodeMvtTile, extractOuterRings, fetchMvtTileRaw, LAMP_ROAD_CLASSES, LAMP_SPACING_M, MAX_RENDER_HEIGHT_M, ringSignedArea, tilePointToLonLat, type MvtLayer, type TileCoord } from './mvtTiles';
 import { decodeFar1Tile } from './far1TileCodec';
 import { loadFarLod } from './farLodLoad';
 import { farRoofKind, picksOf } from './farPickPack';
 import { fetchCustomFarCityTile, geoDataStamp, geoTileTag, hasCustomFarCityAt, hasCustomFarLodAt } from '../geo/geoTileRouter';
 import type { HeightSampler } from '../terrain/demPick';
-import { buildHorizonProfileOffThread, normAz, type HorizonProfile } from '../terrain/horizon';
+import { buildHorizonProfileOffThread, type HorizonProfile } from '../terrain/horizon';
 import type { BuildingMeshData, OsmBuildingElement } from './buildingTiles';
 import { inferLowRiseHeightM, isUntaggedLowHeight } from './buildingHeightInfer';
 import { concatPickIndex } from './buildingPick';
@@ -38,28 +26,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../cache/binaryCache';
 import { gzipSync, gunzipSync } from 'fflate';
 import { nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
 import { perfBegin, perfEnd, perfMark } from '../perf/appPerf';
-import {
-  FAR_CLUSTER_RINGS,
-  FAR_INNER_M,
-  FAR_MAX_BUILDINGS,
-  FAR_MAX_TILES,
-  FAR_OUTER_M,
-  isVolumeLandmark,
-  lonLatToEastSouth,
-  planFarTiles,
-  selectVisibleFar,
-  visibleAngleDeg,
-  type FarCandidate,
-  type FarPick,
-  type FarTilePlan,
-} from './farBuildings';
-import {
-  CITY_REF_LOCAL,
-  lightAt,
-  sampleCityLightPatch,
-  type CityLightField,
-  type NightLights,
-} from './cityLightMap';
+import { FAR_CLUSTER_RINGS, FAR_INNER_M, FAR_MAX_BUILDINGS, FAR_MAX_TILES, FAR_OUTER_M, isVolumeLandmark, lonLatToEastSouth, planFarTiles, selectVisibleFar, type FarCandidate, type FarPick, type FarTilePlan } from './farBuildings';
 
 /** 한 번 부를 때 받는 바이트 한도(압축 전 타일 크기 합) — 갯수/바이트 제한 해제. */
 export const FAR_MAX_BYTES = Number.POSITIVE_INFINITY;

@@ -62,10 +62,3 @@ export function getOverpassUrls(): readonly string[] {
   return DIRECT_OVERPASS_URLS;
 }
 
-/** 단일 Overpass 엔드포인트 (수계 마스크 등 경량 조회용) */
-export function getOverpassPrimaryUrl(): string {
-  if (isWebBrowserRuntime()) {
-    return `${getWebApiBase()}/api/overpass`;
-  }
-  return DIRECT_OVERPASS_URLS[0];
-}

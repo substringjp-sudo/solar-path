@@ -58,10 +58,6 @@ function cachePutTile(key: string, rgba: Uint8Array): void {
   }
 }
 
-export function clearFarHorizonTileCache(): void {
-  decodedTileCache.clear();
-}
-
 export interface FarHorizonBand {
   minDistKm: number;
   maxDistKm: number;

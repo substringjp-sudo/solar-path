@@ -313,7 +313,6 @@ export const TSUN_REF_TOP_STEP_M = 1000;
 type TsunInjector = (base: string, cfg: TsunShaderConfig) => string;
 let tsunInjector: TsunInjector | null = null;
 export function registerTsunShader(f: TsunInjector | null): void { tsunInjector = f; }
-export function tsunShaderInstalled(): boolean { return tsunInjector !== null; }
 /** 주입 전 글자 → T_sun(+ 아치·REF·진단) 글자(cloudTsunShader.ts injectTsunText). cloudGenus refreshVariant 가 부름. */
 export function injectTsun(base: string, cfg: TsunShaderConfig): string {
   if (!tsunInjector) throw new Error('cloudTsun: T_sun shader text is harness-only and not installed — call installTsunShader() from cloudTsunShader.ts (entry-tsun, verify scripts)');

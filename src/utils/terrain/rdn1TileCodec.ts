@@ -65,8 +65,6 @@ export const RDN1_CLASS_NAMES = [
   'tram',
 ] as const;
 
-export type Rdn1ClassName = (typeof RDN1_CLASS_NAMES)[number];
-
 const RAIL_CLASS_SET = new Set<string>(['rail', 'subway', 'light_rail', 'monorail', 'tram']);
 export function isRailClass(cls: string): boolean {
   return RAIL_CLASS_SET.has(cls);

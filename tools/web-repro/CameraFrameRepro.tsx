@@ -8,10 +8,8 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import { Layers, Lock, Moon, Camera } from 'lucide-react-native';
 import { CameraFrame, type CameraChipSpec } from '../../src/components/AstroCamera/CameraFrame';
-import { ExposureCells } from '../../src/components/AstroCamera/ExposureCells';
 import { GlassChip } from '../../src/components/glass/GlassChip';
 import { TEXT } from '../../src/theme/glassTokens';
-import { adviseExposure } from '../../src/utils/photo/exposureAdvice';
 import { AstroSettingsPanel } from '../../src/components/AstroCamera/AstroSettingsPanel';
 import { astroChipLabel, createDefaultAstroSettings, planAstroShotSummary, type AstroSettingsState } from '../../src/utils/photo/astroCameraUi';
 import { modeList, captureKeyFor, type AppMode } from '../../src/utils/ui/modeStrip';
@@ -33,7 +31,6 @@ export function CameraFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) 
   const log = React.useRef<any>({ shutter: 0, lock: 0, picks: [], times: [], commits: 0, nows: 0, dock: 0, drawer: 0 });
   log.current.zoom = zoom; log.current.view = view; log.current.timeMs = timeMs;
   (globalThis as any).__cam = log.current;
-  const advice = adviseExposure(6);
   // 천체 탭: 실제 설정 패널과 기본 설정(기기 정보 없음 = 대체 범위). 바뀐 설정은 window.__cam.astro 에 남깁니다.
   const [astro, setAstro] = React.useState<AstroSettingsState>(() => ({ ...createDefaultAstroSettings(), mode: 'trails', durationSec: 480 }));
   const caps: any = { available: false, cameraId: '', hardwareLevel: 0, rawSupported: false, manualSensorSupported: false, minExposureMs: 1, maxExposureMs: 30000, minIso: 100, maxIso: 6400, focalLengthMm: 6, focal35mm: 24, hfovDeg: 70, sensorOrientation: 90, supportsFocusDistance: false, rawWidth: 0, rawHeight: 0, yuvWidth: 0, yuvHeight: 0 };
@@ -45,7 +42,7 @@ export function CameraFrameRepro({ W, H, Q }: { W: number; H: number; Q: any }) 
       ? [{ id: 'astro', label: astroChipLabel(astro, summary, lang), mono: true, expands: true, openStage: 'full' as const }]
       : [{ id: 'exposure', label: lang === 'en' ? 'Exposure' : '노출', expands: true }]),
   ];
-  const panels = tab === 'photo' ? { exposure: <ExposureCells language={lang} advice={advice} lensMm="≈ 24 mm" lensText="1x" /> } : { astro: <AstroSettingsPanel settings={astro} onChange={setAstro} summary={summary} caps={caps} language={lang} /> };
+  const panels = tab === 'photo' ? { exposure: <Text>ISO · 셔터 · WB · 추천 · 맑은 하늘 기준 어림</Text> } : { astro: <AstroSettingsPanel settings={astro} onChange={setAstro} summary={summary} caps={caps} language={lang} /> };
   return (
     <View testID="camframe-root" style={[{ width: W, height: H, position: 'relative', overflow: 'hidden', backgroundColor: '#222' }, { backgroundImage: SKY[Q.sky ?? 'haze'] } as any]}>
       <Text style={{ position: 'absolute', top: 60, left: 12, color: '#000', fontSize: 12 }}>{`카메라 ${view} · ${tab}`}</Text>

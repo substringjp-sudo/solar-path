@@ -5,7 +5,6 @@
  *  - 단발 표식:      perfMark('앱:첫화면')                      → 프로세스 시작부터 경과(ms)
  *  - 구간(수동):     const id = perfBegin('날짜변경'); … perfEnd(id)
  *  - 구간(자동끝):   perfAction('탭:하늘→배우기')               → 화면이 가라앉으면(상호작용 끝 + 2프레임) 자동 종료
- *  - 구간(이름끝):   perfBegin('날짜로딩'); … perfEndByName('날짜로딩')
  *
  * 구간이 열려 있는 동안만 JS 프레임 감시(requestAnimationFrame)를 돌려 fps · 느린 프레임 · 최대 프레임 간격을 함께 기록합니다
  * (구간이 없으면 감시도 멈춰 비용 0).  로그는 `[성능]` 접두 한 줄 — `adb logcat -s ReactNativeJS | grep 성능`.
@@ -113,10 +112,6 @@ function record(name: string, ms: number, frames: number, slow: number): void {
 
 // ── 공개 API ─────────────────────────────────────────────────────────────────
 export function setPerfTraceEnabled(on: boolean): void { enabled = PERF_ALLOWED && on; }
-export function isPerfTraceEnabled(): boolean { return enabled; }
-
-/** 프로세스(JS 엔진) 시작부터 경과(ms). */
-export function perfSinceStart(): number { return sinceT0(); }
 
 /** 단발 표식 — 앱 시작 단계처럼 "몇 ms 에 여기까지 왔다"를 남깁니다. */
 export function perfMark(name: string, meta?: Meta): void {
@@ -144,13 +139,6 @@ export function perfEnd(id: number, extra?: Meta): number | null {
   emit(`[성능] ${s.name} ${ms < 10 ? ms.toFixed(1) : Math.round(ms)}ms${frameTxt}${metaText({ ...s.meta, ...extra })}`);
   record(s.name, ms, s.frames, s.slow);
   return ms;
-}
-
-/** 같은 이름으로 열린 구간 중 가장 오래된 것부터 끝냅니다(없으면 무시). */
-export function perfEndByName(name: string, extra?: Meta): number | null {
-  let pick: Span | null = null;
-  open.forEach((s) => { if (s.name === name && (!pick || s.t0 < pick.t0)) pick = s; });
-  return pick ? perfEnd((pick as Span).id, extra) : null;
 }
 
 export function perfIsOpen(name: string): boolean {
@@ -191,7 +179,6 @@ export function perfSpan<T>(name: string, fn: () => T, meta?: Meta): T {
 // ── 상시 JS 정지 감시: 100ms 타이머가 150ms 이상 밀리면 한 줄(어떤 동작 중이었는지 함께) ──
 let stallStarted = false;
 let lastAction = '';
-export function perfNoteAction(name: string): void { lastAction = name; }
 export function perfStartStallWatch(): void {
   if (!IS_DEV || !enabled || stallStarted) return;
   stallStarted = true;

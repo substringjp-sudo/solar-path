@@ -11,9 +11,7 @@
  *
  * 판정: `tools/shader-preview/verify-observation-override.js`.
  */
-import type { CloudData } from './weatherTypes';
 import { gridBucket } from './weatherCacheKey';
-import { remapProfileToBases } from './deckBaseObs';
 import { readJsonDiskCache, writeJsonDiskCache } from '../cache/jsonDiskCache';
 import { buildMetarUrl } from '../../config/endpoints';
 
@@ -189,8 +187,6 @@ export function metarSky(m: MetarObs): MetarSky {
     thunder: /TS/.test(wx),
   };
 }
-
-export interface MetarOverride { obs: CloudData; note: string; sky: MetarSky }
 
 const reportsCache = new Map<string, { at: number; reports: MetarObs[] }>();
 const CACHE_MS = 10 * 60_000;

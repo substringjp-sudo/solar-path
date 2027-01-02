@@ -1,5 +1,5 @@
 /** FIELD_FRAG 조각 1/4 — 이어 붙이면 원래 문자열(줄 단위 경계). 조립은 원본 파일. */
-import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
+import { demGlsl } from '../../utils/terrain/demTiles';
 import { ATMOSPHERE_GLSL, GROUND_DISPLAY_GLSL } from '../../utils/weather/atmosphere';
 import { CLOUD_SHADOW_GLSL } from '../../utils/weather/cloudShadowMap';
 import { TERRAIN_DIST_GLSL } from './SceneComposer';

@@ -46,8 +46,6 @@ const MIN_STRAIGHT = 0.9;
 /** 섬 · 모래톱을 사이에 둔 물은 한 다리로 봅니다. */
 const ISLAND_GAP_M = 400;
 const STEP_M = 5;
-/** 상판 끝에서 이만큼은 땅 위 도로 칠을 지우지 않습니다. */
-const END_KEEP_M = 25;
 const MESH_STEP_M = 10;
 /** 상판이 땅과 겹쳐 깜박이지 않게 띄우는 높이. */
 /** 띄움이 이보다 작은 상판은 구운 고도에서 실제 땅으로 서서히 옮겨 감(m). */
@@ -74,8 +72,6 @@ const PIER_STEP_M = 40;
 const PIER_THICK_M = 2;
 /** 끝에서 이만큼은 옆면을 땅속까지 내려 상판과 비탈 사이가 비지 않게(물 위 다리 교대). */
 const ABUT_M = 30;
-/** 땅속 · 물속으로 내리는 깊이. */
-const FOOT_M = 30;
 /** 도심 고가도로 최소 길이(연결/단독) · 기본 띄움 높이 · 층당 추가 높이 · 지상 고속화도로 성토 높이 · 진입/진출 램프 길이 · 최대 경사. */
 const MIN_VIADUCT_LEN_M = 6;
 const MIN_ISOLATED_VIADUCT_LEN_M = 12;
@@ -87,16 +83,8 @@ const VIADUCT_LAYER_STEP_M = 4.5;
 const EMBANKMENT_LIFT_M = 0.75;
 const VIADUCT_RAMP_M = 45;
 const VIADUCT_MAX_SLOPE = 0.14;
-/** 지상 성토 상판 옆면이 경사지에 뜨지 않도록 땅속으로 내리는 깊이(m). */
-const EMBANKMENT_SKIRT_M = 3.5;
-/** 상판 바깥쪽 콘크리트 난간(파라펫) 높이와 두께. */
-const PARAPET_H_M = 0.95;
-const PARAPET_W_M = 0.35;
-/** 터널/지하차도 입구 포탈 치수(m). */
-const PORTAL_OPEN_H_M = 5.4;
-const PORTAL_HEAD_EXTRA_H_M = 1.6;
+/** 터널 · 지하차도 입구 옆벽 폭(m). */
 const PORTAL_WING_W_M = 1.4;
-const PORTAL_DEPTH_M = 3.2;
 /** 도심 고가도로로 올릴 도로 등급(골목길·진입로 소교량 제외). */
 const VIADUCT_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 

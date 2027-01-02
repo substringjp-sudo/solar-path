@@ -1,10 +1,6 @@
 /** 슬랩 구름 셰이더 · 지평선 굽기가 같이 쓰는 상수와 공유 GLSL(CloudSlabShaders 에서 분리). */
 import { EARTH_RADIUS_KM_GLSL } from '../../utils/earth';
-import { DEM_GLSL, demGlsl } from '../../utils/terrain/demTiles';
 
-export const BEAM_LUT_N = 64;
-export const BEAM_LUT_SPAN = 4;
-export const HORIZON_BINS = 512;
 export const CIRRUS_FALL_DEPTH_KM = 1.5;
 export const CIRRUS_FALL_SPEED_MPS = 0.7;
 export const CLOUD_SLAB_GLSL = `
@@ -441,29 +437,4 @@ float nf_density(vec3 p, float genus, float cover){
  * 높이를 보면 굽힌 지평선이 구름 셰이더의 걸음질보다 낮게 나와, 건너뛰면 안
  * 되는 화소를 건너뜁니다.
  */
-export const SLAB_TERRAIN_GLSL = `
-${DEM_GLSL}
-${demGlsl('demFar')}
-uniform float uEyeHeightM;       // 발밑에서 눈까지 (m) — TerrainField 와 같은 값
 
-/** (동, 남) m 지점의 지형 고도 (m). 모르면 -1e4. */
-float slab_terrainM(vec2 g){
-  bool fine = uDemValid > 0.5 && dem_inside(g) > 0.5;
-  bool far  = uDemFarValid > 0.5 && demFar_inside(g) > 0.5;
-  if (fine) {
-    // TerrainField.fieldElev 와 같은 넘기기(촘촘 → 성김). 반지름 비율 0.30 도 같습니다.
-    if (!far) return dem_elevationAt(g);
-    float rp = dem_probeRadiusM();
-    float w = 1.0 - smoothstep(rp * 0.30, rp * 0.98, length(g));
-    return mix(demFar_elevationDespiked(g), dem_elevationAt(g), w);
-  }
-  if (far) return demFar_elevationDespiked(g);
-  return -1e4;
-}
-
-`;
-
-// ⚠ GLSL 에 **문자열로** 넣습니다. 숫자로 넣으면 JS 가 -20.0 을 "-20" 으로 찍어
-//   float − int 가 되고 셰이더가 통째로 컴파일되지 않습니다(한 번 그랬습니다).
-export const HORIZON_LO_DEG = '-20.0';
-export const HORIZON_SPAN_DEG = '90.0';

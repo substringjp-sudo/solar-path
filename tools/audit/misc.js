@@ -6,7 +6,7 @@ const ROOT = require('path').resolve(__dirname, '..', '..');
 function listTracked() { return cp.execSync('git ls-files', { cwd: ROOT, maxBuffer: 1e8 }).toString().split('\n').filter(Boolean); }
 const tracked = listTracked();
 // 1) 고아 후보의 참조를 전체 저장소 텍스트에서 이름으로 확인
-const cands = ['PostDetailModal', 'SettingsAccountSection', 'SceneBar', 'MapCanvas', 'CompareChips', 'reportContent', 'snsShare', 'AdaptiveDatePicker'];
+const cands = ['PostDetailModal', 'SettingsAccountSection', 'MapCanvas', 'CompareChips', 'reportContent', 'snsShare', 'AdaptiveDatePicker'];
 const textFiles = tracked.filter(f => /\.(ts|tsx|js|mjs|cjs|json|md|kt|gradle|sh)$/.test(f) && !/^(docs|node_modules|tools\/.*\.json)/.test(f) && !/pnpm-lock/.test(f));
 console.log('=== 고아 후보가 코드/설정 어디서든 참조되는지(자기 파일·docs 제외)');
 for (const c of cands) {

@@ -28,7 +28,7 @@ import { buildMacroTex, buildMacroTexAsync, macroMixAt, macroRingSamplesOf, macr
 import { perfMark } from '../../utils/perf/appPerf';
 import type { VolC2 } from './volumetricSceneBake';
 import { createUnifiedFrameState } from './unifiedFrame';
-import { MacroRingPoint, VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
+import { VolumetricSceneInput, LightningTriggerOptions, autoExposure, cityTimeScaleOf, MANUAL_EXPOSURE_BASE, WeatherPlan, weatherPlanForOptions, GENUS_TILE_KM, bandOfInput } from './volumetricSceneCore';
 
 export function runVolStage2(c: VolC2) {
   const { profile, clouds, camera, opt, aerial, applyInteractionLod, applyPrimaryMarch, updateLod, sun, renderer, getMacroPairTex, gpuWeatherSim, terrainWave, gpuFarSun, gpuCloudGrowthSim, customCloudPass, volSurfacePass, atmosTextures, genusMats, atmosphereParams, stepSunBake, bakeEnabled, vst } = c;

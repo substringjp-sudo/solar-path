@@ -15,95 +15,20 @@
  */
 import type { GroundInput } from './groundBounce';
 import { PIPELINE_THRESHOLDS } from './pipelineThresholds';
-import {
-  Camera,
-  ClampToEdgeWrapping,
-  DataUtils,
-  Texture,
-  Data3DTexture,
-  DataTexture,
-  FloatType,
-  HalfFloatType,
-  LinearFilter,
-  LinearMipMapLinearFilter,
-  Material,
-  Matrix4,
-  NearestFilter,
-  NoColorSpace,
-  PerspectiveCamera,
-  RedFormat,
-  RepeatWrapping,
-  RGBAFormat,
-  Scene,
-  Uniform,
-  UnsignedByteType,
-  Vector2,
-  Vector3,
-  Vector4,
-  WebGLRenderer,
-  WebGLArrayRenderTarget,
-} from 'three';
-import { EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
-import {
-  cityLightField,
-  CITY_REF_LOCAL,
-  getPrehydratedCityLightField,
-  type CityLightField,
-  type NightLights,
-} from '../../utils/buildings/cityLightMap';
-import { getMoonPositionPrecise } from '../../utils/astronomy/moonPosition';
-import { getApparentAltitude } from '../../utils/weather/sunsetPhysics';
-import { seaHorizonDipDeg } from '../../utils/earth';
+import { Camera, Texture, DataTexture, LinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
+import { ToneMappingEffect } from 'postprocessing';
+import { type NightLights } from '../../utils/buildings/cityLightMap';
 import type { NativeCloudState } from '../atmosphere';
-import {
-  atmosGeneratorCache,
-  cloudNoiseCache,
-  getNoiseDiskCacheAdapter,
-  hashString32,
-  LUT_CACHE_VERSION,
-  LUT_MAGIC,
-  LUT_RT_FIELDS,
-  makeWhiteNoise3DAsync,
-  NOISE_CACHE_HEADER,
-  NOISE_CACHE_MAGIC,
-  NOISE_CACHE_NAME,
-  readWaveDiskCache,
-  readWeatherDiskCache,
-  restoreLutTextures,
-  sharedWaveCpuCache,
-  sharedWaveInflight,
-  sharedWeatherCpuCache,
-  sharedWeatherInflight,
-  textureToWeatherCpuEntry,
-  touchWaveCpuCache,
-  touchWeatherCpuCache,
-  WAVE_CACHE_SIZE,
-  waveCpuEntryToField,
-  waveFieldToCpuEntry,
-  weatherCpuEntryToTexture,
-  writeWaveDiskCache,
-  writeWeatherDiskCache,
-  type MacroBand,
-  type WaveCpuEntry,
-  type WeatherCpuEntry,
-} from './volumetricCache';
+import { readWaveDiskCache, readWeatherDiskCache, sharedWaveCpuCache, sharedWaveInflight, sharedWeatherCpuCache, sharedWeatherInflight, textureToWeatherCpuEntry, touchWaveCpuCache, touchWeatherCpuCache, waveFieldToCpuEntry, writeWaveDiskCache, writeWeatherDiskCache, type MacroBand, type WaveCpuEntry, type WeatherCpuEntry } from './volumetricCache';
 export { setNoiseDiskCacheAdapter, setStbnDiskCacheAdapter } from './volumetricCache';
-import { patchAerialAtmosphereEffect, patchCloudsDepthAndLod, patchCloudsNanAndAccum } from './volumetricShaders';
-import { patchSpectralGenerator, renderAtmosphere, spectralBatches } from './spectralAtmosphere';
-import { SUN_BAKE_N, SUN_BAKE_S, setGenusDebugView, setGenusDiff3D, setGenusLight, setLegacySunLite, genusEnvelope, genusLayerShape, setGenusFrame, setGenusDiffuse, setGenusLightFloors, setGenusPhysics, setGenusSkeleton, setGenusUniforms, setGrainKnobs, setLightingFix, setTsunShader, setTsunUniforms, withDeferredVariantRefresh } from './cloudGenusShaders';
-import { flowCamCellOffsetKm, flowCoverIn, genusCoverIn, makeGenusWeather, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
+import { flowCoverIn, genusCoverIn, makeGenusWeatherAsync, mergeFlowOpts, morphCoverIn, morphShapeOpts, planFlowScene, type GenusKey, type GenusLayer, type GenusParams, GENUS } from './cloudGenus';
 import { morphParamsOf } from './cloudMorph';
-import { buildFarCoverGrids, buildFarSunMap, buildFarSunMapAsync, setFarSunUniforms, type FarCoverGrids, type FarSunMap } from './farSun';
-import { cellLanes, setCellUniforms } from './cloudCells';
-import { createExposureMeter, hdrAutoExposure, meterSmooth } from './exposureMeter';
-import { measureIlluminance, sampleIllum, type IlluminanceTable } from './illuminanceProbe';
+import { hdrAutoExposure } from './exposureMeter';
+import { sampleIllum, type IlluminanceTable } from './illuminanceProbe';
 import { HAZE_SCALE_HEIGHT_KM } from '../../utils/weather/sunVisibility';
-import { glCallDelta, glLinkMark } from '../../utils/perf/glCallStats';
-import { compileSingleMaterial, isMaterialCompiled } from '../../utils/perf/staggeredShaderCompiler';
-import { cancelNativeBake, isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
-import { PREWARM_SLICE_MS, PREWARM_SLICE_MS_STARTUP, isStartupPrewarmBoost } from '../../utils/time/sliderSettle';
-import { volumetricStats } from '../../utils/perf/volumetricGovernor';
-import { EDGE_ROUGH_DEFAULT, setEdgePixelRad, setEdgeRough } from './cloudEdge';
+import { isNativeBakeGenStale, nextNativeBakeGen } from '../../../modules/native-bake';
+import { PREWARM_SLICE_MS_STARTUP } from '../../utils/time/sliderSettle';
+import { EDGE_ROUGH_DEFAULT } from './cloudEdge';
 /**
  * §25.9 렌더가 구름 속 밀도를 남기는 몫(구름이 덮은 화소의 머리 위 기둥 τ 중앙값 ÷ 미세물리 tauRendered).
  * 하네스 측정(2026-11-26, 미세물리 · 흐름 · 세포 · 가장자리 거칠기 켬, 운량 0.6, 밀도 0.03 배 선형 구간):
@@ -119,21 +44,15 @@ export function physRenderComp(genus: string): number {
 export const FAR_NEAR_KM = 12;
 /** 해 쪽 추적 거리 상한(m) — 지도가 꺼져 있을 때. */
 export const SUN_MARCH_MAX_M = 40000;
-import { BILLOW_DEFAULT, setBillowUniforms, type BillowParams } from './cloudBillow';
-import { bakeWaveField, bakeWaveFieldAsync, prefetchWaveRaw, setWaveDrift, setWaveUniforms, type WaveField, type WaveParams } from './cloudWave';
-import { applyLightingFixAerial, applyLightingFixCloudsVertex, type LightingFixFlags } from './lightingFix';
-import { archWeight, checkTsunSamplerBudget, TSUN_OPTIONS_OFF, tsunUniformValues, validateTsunAtlas, validateTsunOptions, type TsunAtlas, type TsunOptions } from './cloudTsun';
+import { bakeWaveFieldAsync, type WaveParams } from './cloudWave';
+import { TSUN_OPTIONS_OFF, type TsunAtlas, type TsunOptions } from './cloudTsun';
 // §179 검토 반영(회귀 1): 구축기(tsunAtlas.ts)는 하네스(tools/genus-ruler/tsun/tsun-build.ts)만 부름 — 앱 묶음에는 형만(지워지는 import type).
-import type { TsunBuildInput, TsunLaneInput } from './tsunAtlas';
-import { GENUS_FLOW, type FlowSceneParams } from './cloudFlow';
-import { iceLaneHand, layerPhysics, particleOpticalLane, type LayerPhysics, type ThermoInput } from './cloudPhysics';
+import type { TsunBuildInput } from './tsunAtlas';
+import { type FlowSceneParams } from './cloudFlow';
+import { type LayerPhysics, type ThermoInput } from './cloudPhysics';
 import { skeletonOf, type SkeletonGenus } from './cloudSkeleton';
-import { flowParam, setFlowUniforms, setGenusDrift, setGenusLife, setSkeletonTilt } from './cloudFlowShader';
-import { macroLutVectors, makeMacroLutTexture, makeMacroTexture, makeMacroTextureFromBytes, macroThresholdTable, setMacroDrift, setMacroMix, setMacroUniforms, updateMacroPairTexture } from './macroShader';
-import { buildMacroCoverOnly, buildMacroField, samplesFromRing, stepMacroState, type MacroField, type MacroSample, type MacroState } from '../../utils/weather/macroField';
 import type { SpatialThermoField } from '../../utils/weather/spatialThermoField';
-import { hasNativeFarSunMap, nativeBarnesMacroAsync, nativeBarnesMacroSync } from '../../../modules/native-bake';
-import { perfMark, perfBegin, perfEnd } from '../../utils/perf/appPerf';
+import { perfMark } from '../../utils/perf/appPerf';
 import type { HazeInput, HazeRegion } from './hazeTypes';
 export type { HazeInput, HazeRegion };
 
@@ -230,8 +149,6 @@ export interface MacroRingPoint { distance: number; azimuthOffset: number; cover
  */
 // 연무층 높이는 시정→AOD 환산과 같은 값이어야 하므로 한곳(sunVisibility)에 둡니다.
 export { HAZE_SCALE_HEIGHT_KM };
-/** 구름 자기 그림자 반폭(m) — 해 쪽으로 본 구름 앞 공기가 그 구름 그늘에 드는 길이 R/sinθ 의 R(2026-11-18). 층적운·적운 덩어리 반폭 정도. */
-export const CLOUD_OWN_SHADOW_R_M = 1500;
 
 /** 시간대(현지 시각 0~24h)별 도시 조명 감쇠 단일 함수 — 볼륨·지형·건물 공용. */
 export function cityTimeScaleOf(localHour: number): number {
@@ -280,22 +197,6 @@ export function presetToInput(p: VolumetricPreset): VolumetricSceneInput {
     layers: ([0, 1, 2] as const).map(i => ({ genus: p.genus[i], cover: p.cover[i], baseKm: p.altKm[i], band: (['low', 'mid', 'high'] as const)[i] })),
   };
 }
-
-/** 사용자 QR 기록에서 가져온 세 장면. */
-export const VOLUMETRIC_PRESETS: VolumetricPreset[] = [
-  {
-    key: 'kz1029', label: '가나자와 10:29', lat: 36.5679, lon: 136.6774, heightM: 103, iso: '2026-10-03T01:29:00Z',
-    az: 161.6, el: 13.9, fov: 60, cover: [0.3, 0, 0], altKm: [1.5, 4.5, 10], exposure: 10, genus: ['cu', null, null]
-  },
-  {
-    key: 'fk1728', label: '후쿠이 17:28', lat: 36.0209, lon: 136.2894, heightM: 23, iso: '2026-10-02T08:28:00Z',
-    az: 265, el: 12, fov: 60, cover: [0, 0.6, 0], altKm: [1.5, 7.0, 10], exposure: 30, genus: [null, null, null]
-  },
-  {
-    key: 'fk1747', label: '후쿠이 17:47 잔광', lat: 36.0209, lon: 136.2894, heightM: 23, iso: '2026-10-02T08:47:00Z',
-    az: 255, el: 20, fov: 60, cover: [0, 0.6, 0], altKm: [1.5, 7.0, 10], exposure: 100, genus: [null, null, null]
-  },
-];
 
 export interface GLCapabilities {
   renderer: string;

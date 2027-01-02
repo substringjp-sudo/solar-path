@@ -16,7 +16,6 @@ import { ChamferBorder } from '../glass/ChamferBorder';
 import { GlassChip } from '../glass/GlassChip';
 import { GlassSurface } from '../glass/GlassSurface';
 import { SceneSheet } from './SceneSheet';
-import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { MoveStick } from './SandboxDials';
 import { AltitudeEdgeRail } from './AltitudeEdgeRail';
 import { ObjectInfoPanel } from './ObjectInfoPanel';

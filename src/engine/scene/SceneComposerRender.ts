@@ -329,4 +329,3 @@ export function runCmpStage3(c: CmpC3) {
 
   return { resize, renderTo, render, beginAccumulation, renderAccumStep, resolveAccumulation, endAccumulation, resizeAccumTargets };
 }
-export type CmpC4 = CmpC3 & ReturnType<typeof runCmpStage3>;

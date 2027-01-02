@@ -4,14 +4,7 @@ import type React from 'react';
 import { PixelRatio, Platform } from 'react-native';
 import * as THREE from 'three';
 import { TONE_CHROMA_ON } from '../../engine/volumetric/skyLight';
-import {
-  computeSeasonalSnowState,
-  computeSurfaceRainWetness,
-  mergeBuildingsAsync, promotedFarMeshAsync,
-  sceneHeightSampler,
-  type LayerState,
-  type SkySettings,
-} from '../../engine';
+import { mergeBuildingsAsync, promotedFarMeshAsync, sceneHeightSampler, type LayerState, type SkySettings } from '../../engine';
 import { readyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles'; import { readFarPromotedCache, writeFarPromotedCache, type FarPromoted } from '../../utils/buildings/farPromotedCache';
 import type { TerrainFieldHandle } from '../../engine';
 import type { FarHorizonFieldHandle } from '../../engine';

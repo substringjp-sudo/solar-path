@@ -54,7 +54,6 @@ const ENTRIES = [
   // 2D 수역 마스크. main 이 지면 셰이더를 uWaterTex2D 로 바꾸면서 필요해졌는데
   // 여기 목록에 안 들어와 있었습니다 — 그래서 물 하네스가 낡은 1D 텍스처를
   // 계속 쓰고 있었습니다.
-  'src/utils/terrain/waterMask.ts',
   // DEM 타일 (해안선 계획 1단계)
   'src/utils/terrain/demTiles.ts',
   // 지형이 눈을 따라가는 기하(눈의 블록 안 타일 좌표 · 블록이 덮는가) — verify-eye-follow.js
@@ -71,7 +70,6 @@ const ENTRIES = [
   'src/utils/terrain/terrainPick.ts',
   'src/utils/weather/cloudProfile.ts',
   // 스치는 햇빛 광선 적분(§106). 구름 슬랩이 임포트하지만, 판정이 따로 부르므로 명시합니다.
-  'src/utils/weather/grazingRay.ts',
   'src/utils/scene/simReport.ts',
   'src/utils/weather/weatherCacheKey.ts',
   'src/utils/weather/satelliteBias.ts',

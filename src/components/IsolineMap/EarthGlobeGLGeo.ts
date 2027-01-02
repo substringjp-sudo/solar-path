@@ -7,7 +7,7 @@ import { readAuxBinaryCache, writeAuxBinaryCache } from '../../utils/cache/binar
 import { GLOBE_VERT_EXAG } from './globeScale';
 import { hasNightLightData, sampleNightByte, type NightLights } from '../../utils/buildings/cityLightMap';
 import { nativeBuildEarthTerrainMeshSync, nativeBuildEarthTerrainMeshAsync, nativeBuildNightTextureSync, nativeBuildNightTextureAsync, nativeGzipAsync, nativeGunzipAsync } from '../../../modules/native-bake';
-import { EARTH_VERT, EARTH_FRAG, SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
+import { SHELL_TOP_KM, SHELL_VERT, SHELL_FRAG } from './EarthGlobeShaders';
 import { DecodedDem, DecodedLandMask, yieldFrame } from './EarthGlobeGLAssets';
 let cachedSphereGeo: THREE.BufferGeometry | null = null;
 

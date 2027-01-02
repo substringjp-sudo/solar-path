@@ -89,18 +89,6 @@ export const footprintWidthKm = (
   return (2 * slantM * Math.tan((fovVDeg * RAD) / 2) * aspect) / 1000;
 };
 
-/** 지상 3D 카메라가 관측점 상공 `altM` 에서 북쪽 −45° 로 내려다볼 때 화면 중앙이 닿는 지면 좌표. */
-export const handoffTargetCenter = (
-  home: { latitude: number; longitude: number },
-  altM: number,
-): { latitude: number; longitude: number } => {
-  const northKm = (Math.max(0, altM) / 1000) * Math.tan(HANDOFF_TILT_DEG * RAD);
-  return {
-    latitude: Math.max(-85, Math.min(85, home.latitude + northKm / KM_PER_DEG)),
-    longitude: home.longitude,
-  };
-};
-
 /** 땅 폭(km) → 그 위도의 경도 폭(°). */
 export const lonDeltaForWidthKm = (widthKm: number, latDeg: number) => widthKm / (KM_PER_DEG * cosLat(latDeg));
 
@@ -283,8 +271,6 @@ export const bridgeOpacityForProgress = (p: number) => smoothstep((p - P_FADE_ST
 /** 지구본 층 불투명도 — 위성 브릿지 위로 겹쳐 오릅니다(1.92 → 2.12). */
 export const globeOpacityForProgress = (p: number) =>
   smoothstep((p - P_GLOBE_FADE_START) / (P_GLOBE_FADE_END - P_GLOBE_FADE_START));
-/** 기존 호환 별칭: 브릿지/지도 층 진입 불투명도. */
-export const mapOpacityForProgress = bridgeOpacityForProgress;
 /** 3D 를 그릴 필요가 있는가 — 위성 브릿지가 완전히 덮으면 멈춥니다. */
 export const glVisibleForProgress = (p: number) => p < P_HANDOFF;
 /**

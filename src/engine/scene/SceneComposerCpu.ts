@@ -2,7 +2,7 @@
  * SceneComposerCpu.ts — CPU/네이티브 2D 후처리 · 장노출 누적 해소 캔버스(JS 참조 구현 + C++ 우선 진입점).
  * SceneComposer.ts 의 뒷부분을 그대로 옮긴 것(2026-12-09 분해). SceneComposer.ts 가 다시 내보내므로 import 경로는 그대로입니다.
  */
-import { isNativeBakeGenStale, nativeCanvasResolveAccum, nativeCanvasSkyPost } from '../../../modules/native-bake';
+import { isNativeBakeGenStale, nativeCanvasSkyPost } from '../../../modules/native-bake';
 
 // ── CPU/네이티브 2D 후처리 · 장노출 누적 해소 캔버스 (SceneComposerShaders.ts 동치) ──
 
@@ -289,10 +289,3 @@ export function resolveAccumCanvasJs(params: ResolveAccumCanvasParams): Float32A
   return out;
 }
 
-/** C++ 네이티브 우선 장노출 누적 해소(취소 시 null, 미지원/실패 시 JS 폴백, 결과 바이트 동일). */
-export async function resolveAccumCanvasAsync(params: ResolveAccumCanvasParams): Promise<Float32Array | null> {
-  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
-  const nativeOut = await nativeCanvasResolveAccum(params);
-  if (params.cancelled?.() || isNativeBakeGenStale('canvas', params.gen)) return null;
-  return nativeOut ?? resolveAccumCanvasJs(params);
-}

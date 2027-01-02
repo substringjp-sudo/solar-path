@@ -69,11 +69,10 @@ import { BottomCompassRuler, type BottomCompassRulerHandle } from './BottomCompa
 import { OffscreenSunEdgeIndicator, type OffscreenSunEdgeIndicatorHandle } from './OffscreenSunEdgeIndicator';
 import { PickedOutlineOverlay, type PickedOutlineCam } from './PickedOutlineOverlay';
 import { ViewfinderOverlay } from './ViewfinderOverlay';
-import { SatelliteBridge, type SatelliteBridgeHandle } from './SatelliteBridge';
-import { MapGlobe, type MapGlobeHandle } from '../IsolineMap/MapGlobe';
+import { type SatelliteBridgeHandle } from './SatelliteBridge';
+import { type MapGlobeHandle } from '../IsolineMap/MapGlobe';
 import { useSkyGlobeOverlays } from './useSkyGlobeOverlays';
 import { GlassSurface } from '../glass/GlassSurface';
-import { P_MAP_MOUNT } from '../../utils/navigation/zoomContinuum';
 import {
   azElToScreenPoint,
   buildHorizonProfileAsync,

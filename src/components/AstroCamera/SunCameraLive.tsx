@@ -6,12 +6,12 @@
 import { StyleSheet, View, Text, Platform, Pressable, Vibration } from 'react-native';
 import { CameraView } from 'expo-camera';
 import { apparentAltitude } from '../../utils/photo/arVision';
-import { X, RotateCcw, Sun, Moon, Lock, Unlock, Layers, Compass, Timer } from '../ui/icons';
+import { X, Moon, Lock, Unlock, Layers, Compass, Timer } from '../ui/icons';
 import { DotIcon } from '../glass/pixelIcons';
 import { styles } from './SunCamera.styles';
 import { useCelestialStore } from '../../store/useCelestialStore';
 import { t, L3 } from '../../utils/ui/i18n';
-import { PressScale, DotSpinner } from '../ui';
+import { DotSpinner } from '../ui';
 import { color, space } from '../../theme/tokens';
 import { SunPathOverlay } from '../SunPathOverlay';
 import { AstroForecastBanner } from './AstroForecastBanner';
@@ -22,7 +22,6 @@ import { TimelapsePanel, autoStackSize, kindLabel as timelapseKindLabel } from '
 import { clockLabel, planTimelapse, savedSoFar } from '../../utils/photo/timelapsePlan';
 import { RunExtras } from './RunExtras';
 import { TimelapseRunCard } from './TimelapseRunCard';
-import { GlassSurface } from '../glass/GlassSurface';
 import { sceneSummary } from '../../utils/scene/savedScenes';
 import { CameraFrame } from './CameraFrame';
 import { SandboxMasterDial } from '../glass/SandboxMasterDial';

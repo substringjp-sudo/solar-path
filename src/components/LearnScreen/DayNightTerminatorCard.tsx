@@ -2,7 +2,7 @@
  * DayNightTerminatorCard.tsx — 데이터 페이지 하단 `낮과 밤의 경계` 실시간 도해 SVG · 핵심 수치 · 3단계 해설.
  */
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { getSubsolarPoint, getSunDeclinationAndEquationOfTime, getSunPosition } from '../../utils/astronomy/celestial';
 import { L3, type Language } from '../../utils/ui/i18n';

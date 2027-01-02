@@ -36,7 +36,6 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   const store = read('src', 'store', 'useCelestialStore.ts');
   const sky = ['SkyScreen.tsx', 'SkyScreen.styles.ts', 'skyScreenShared.ts', 'skyScreenData.tsx', 'skyScreenTime.tsx', 'skyScreenScene.tsx', 'skyScreenStudio.tsx', 'skyScreenSheet.tsx', 'skyScreenViewScene.tsx', 'skyScreenViewOverlays.tsx', 'skyScreenViewFrame.tsx'].map((f) => read('src', 'components', 'SkyScreen', f)).join('\n');
   const sheet = read('src', 'components', 'SkyScreen', 'SceneSheet.tsx');
-  const bar = read('src', 'components', 'SkyScreen', 'SceneBar.tsx');
   const harness = read('tools', 'web-repro', 'App.tsx');
 
   console.log('\n[1] 저장소');
@@ -76,7 +75,6 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
 
   console.log('\n[5] 자리');
   ok(!/sceneRow/.test(sky) && !/sceneRow/.test(fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'SkyScreen', 'ObjectInfoPanel.tsx'), 'utf8')), '객체 정보 패널의 sceneRow 와 아래 따로 뜬 SceneBar 줄은 옛 UI 와 함께 지움(2026-11-21): 장면 저장 · 열기는 새 틀의 "장면" 칸이 맡는다');
-  ok(/scene: <SceneBar language=\{language\} scenes=\{savedScenes\} onSave=\{\(\) => setSceneSheetOpen\(true\)\} onOpen=\{openScene\} onAll=\{\(\) => setSceneSheetOpen\(true\)\} onShoot=\{shootScene\} \/>/.test(sky) && !/<SceneBar boxed/.test(sky), '새 틀의 "장면" 칸 안에 SceneBar(장면 저장 · 저장한 장면 · 이 장면 찍기)');
   ok(/sceneBar: \{ position: 'absolute', left: 12, right: 12, bottom: 72, zIndex: 22 \},/.test(sky), '그 자리는 bottom: 72 (하단 툴독 위)');
   ok(/<SceneSheet\s+visible=\{sceneSheetOpen\}/.test(sky) && /onOpen=\{openScene\}/.test(sky) && /renameSavedScene\(id, n\)/.test(sky) && /removeSavedScene\(id\)/.test(sky), '시트는 "장면 저장"을 누르면 열리고(옛 화면의 전문가 모드 조건은 없앰), 열기 · 이름 바꾸기 · 지우기가 이어진다');
 
@@ -84,7 +82,7 @@ const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
   ok(/sceneSummary\(s, ctx\)/.test(sheet) && /sceneNote\(s, sunNoteAt\(s\.timeMs, s\.latitude, s\.longitude\), language\)/.test(sheet), '요약 · 대상 글은 순수 로직으로, 해 위치는 sunNoteAt');
   ok(!/Alert/.test(sheet) && /지울까요\?/.test(sheet) && /setConfirmId\(s\.id\)/.test(sheet) && /onRemove\(s\.id\); setConfirmId\(null\)/.test(sheet), '지우기는 경고창 없이 줄 안에서 한 번 더 묻는다');
   ok(/SAVED_SCENE_MAX/.test(sheet) && /SCENE_NAME_MAX/.test(sheet) && /장면이 가득 찼어요/.test(sheet), '가득 참 안내 · 이름 길이 제한');
-  ok(/accessibilityLabel=\{`\$\{L3\(language, '열기', 'Open', '開く'\)\}: \$\{s\.name\}`\}/.test(sheet) && /accessibilityLabel=\{`\$\{L3\(language, '장면 열기', 'Open scene', 'シーンを開く'\)\}: \$\{s\.name\}`\}/.test(bar), '스크린리더 글에 장면 이름이 들어간다(시트의 열기 · 줄의 칩)');
+  ok(/accessibilityLabel=\{`\$\{L3\(language, '열기', 'Open', '開く'\)\}: \$\{s\.name\}`\}/.test(sheet), '스크린리더 글에 장면 이름이 들어간다(시트의 열기)');
 
   console.log('\n[7] 하네스');
   ok(/if \(Q\.scenes\) return <ScenesRepro W=\{W\} H=\{H\} \/>;/.test(harness), 'scenes:1');

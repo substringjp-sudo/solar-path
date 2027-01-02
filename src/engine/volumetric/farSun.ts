@@ -237,7 +237,6 @@ export function buildFarSunMap(
 }
 
 type PatchableMaterial = { fragmentShader: string; uniforms: Record<string, { value: unknown }>; needsUpdate: boolean };
-const SUN_ANCHOR = '      vec3 sunIrradiance = getCloudsSunSkyIrradiance(position, height, skyIrradiance);';
 
 
 /** laneCh: 레인마다 채널(저 0·중 1·상 2). map null 이면 끔. weight(0..1)로 경계 고도 전후를 서서히 섞음. */

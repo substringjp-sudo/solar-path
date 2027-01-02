@@ -113,7 +113,6 @@ export function createCloudDistValues() {
     },
   };
 }
-export type CloudDistValues = ReturnType<typeof createCloudDistValues>;
 
 /** 이름으로 찾은 값을 셰이더 칸에 채움(레인 넷짜리는 lane 번째 묶음). */
 export function packUniforms(pass: GeneratedPass, get: (name: string) => unknown, out: Float32Array, lane = 0): Float32Array {

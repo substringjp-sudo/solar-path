@@ -212,12 +212,6 @@ export function backgroundWorkInfo(
   return null;
 }
 
-export function backgroundWorkLabel(vol: VolumetricStatus, weatherLoading: boolean, language: Language): string | null {
-  const info = backgroundWorkInfo(vol, weatherLoading, language);
-  if (!info) return null;
-  return info.detail ? `${info.label} ${info.detail}` : info.label;
-}
-
 /**
  * 통합 진행률 훅. 한 번의 로딩(에피소드) 안에서는 값이 줄지 않고, 로딩이 끝나면(busy=false) 다음 에피소드를 위해 0으로 돌아갑니다.
  * 시작 로딩(스플래시)과 하늘 화면 배너가 같은 훅을 씁니다. 스토어 값(preloadStatus · sceneRendered)은 호출 쪽

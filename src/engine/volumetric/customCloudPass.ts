@@ -20,22 +20,7 @@
  *     정지 화면에서도 활성 셀을 히스토리와 시간 누적 블렌딩해 2×2 체커보드 격자 없이 16프레임 내 매끄럽게 수렴.
  */
 import type { GroundBounce } from './groundBounce';
-import {
-  GLSL3,
-  Color,
-  Matrix4,
-  Mesh,
-  OrthographicCamera,
-  PlaneGeometry,
-  RawShaderMaterial,
-  Scene,
-  Texture,
-  Vector2,
-  Vector3,
-  Vector4,
-  WebGLRenderer,
-  WebGLRenderTarget,
-} from 'three';
+import { Color, Matrix4, Mesh, OrthographicCamera, PlaneGeometry, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { makeBillowDirections, makeFallback2D, makeFallback3D, makeCloudRT, makeMarchMaterial, makeResolveMaterial } from './customCloudPassResources';
 import { createCloudSunBake, createSunBakeUniforms } from './customCloudSunBake';
 import { createCloudDistBake, createDistBakeUniforms } from './customCloudDistBake';

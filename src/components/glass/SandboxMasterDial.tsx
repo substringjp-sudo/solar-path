@@ -9,8 +9,7 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, Platform } from 'react-native';
-import { color as DARK, mono } from '../../theme/tokens';
-import { ACTIVE_CHIP_TEXT as ACTIVE_DARK, RING, TEXT as TEXT_DARK } from '../../theme/glassTokens';
+import { RING } from '../../theme/glassTokens';
 import { useGlassInk } from './useGlassTone';
 import { DockCollapseContext } from './DockSheet';
 import { glassTextShadow } from './GlassSurface';
@@ -30,7 +29,7 @@ import { DURATION_MIN_CHOICES, VIDEO_SEC_CHOICES, durationLabel } from '../Astro
 import { L3 } from '../../utils/ui/i18n';
 import { buildStageDialTicks, DEFAULT_STAGE_TELEMETRY, SAT_ALT_RANGE, SAT_ZOOM_RANGE, type StageDialParamId } from '../../utils/scene/stageDialConfig';
 import { buildStageParamTabs, formatStageHeadline, handleStageDialMove, handleStageDialRelease, initialStageDragVal, resetStageParam } from '../../utils/scene/stageDialHandlers';
-import { ALL_DIAL_PARAMS, ASTRO_SUB_STEPS_SEC, DAY_MS, DialTickItem, EYE_MAJOR_MARKS, HOUR_MS, LABEL_DROP, MIN_MS, SEL_WEIGHT, SandboxDialParam, SandboxMasterDialProps, TRACK_H, ZOOM_DIAL_RANGE, ZOOM_MAJOR_MARKS } from './SandboxMasterDialBase';
+import { ALL_DIAL_PARAMS, ASTRO_SUB_STEPS_SEC, DAY_MS, DialTickItem, EYE_MAJOR_MARKS, HOUR_MS, LABEL_DROP, MIN_MS, SEL_WEIGHT, SandboxDialParam, SandboxMasterDialProps, ZOOM_DIAL_RANGE, ZOOM_MAJOR_MARKS } from './SandboxMasterDialBase';
 import { DialTab, DialTabItem, buildDiscreteTicks, nearestStepIndex, projectCylinderTick } from './SandboxMasterDialHelpers';
 export type { SandboxDialParam, SandboxMasterDialProps } from './SandboxMasterDialBase';
 

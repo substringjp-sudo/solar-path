@@ -8,7 +8,6 @@ import { Platform, StyleSheet, View, Text, Image, Dimensions } from 'react-nativ
 import { Play, Square } from '../ui/icons';
 import { SkySceneHost } from '../SkyScene3D/SkySceneHost';
 import type { PickedTarget } from '../../utils/terrain/demPick';
-import { targetPointOf } from '../../utils/terrain/pickedTarget';
 import { HEADER_HEIGHT } from '../../utils/ui/headerLayout';
 import { L3 } from '../../utils/ui/i18n';
 

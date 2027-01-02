@@ -92,7 +92,6 @@ import type { Palette, Scheme } from './tokens';
 
 /** 모든 객체(버튼 · 칩 · 탭 · 스위치 · 슬라이더 · 셔터 · 패널)를 감싸는 공통 테두리 두께·간격 규칙. */
 export const RING_BORDER = 2;
-export const SHELL_BORDER = RING_BORDER;
 export const RING = {
   /** 모든 객체를 감싸는 통일 테두리 두께. */
   stroke: RING_BORDER,

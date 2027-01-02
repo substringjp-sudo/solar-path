@@ -26,7 +26,6 @@ export const REGIONAL_GRID_W = 160;
 export const REGIONAL_GRID_H = 160;
 export const REGIONAL_BLOCK_SIDE = 7;
 export const REGIONAL_TILE_PX = 256;
-export const REGIONAL_DEFAULT_EXAG = 3.2;
 
 /** 세로 과장 배율 — 확대 폭(lonDelta°)의 연속 함수(지상 핸드오프 1.0× → 광역 3.8×). */
 export function regionalExagForLonDelta(lonDelta: number): number {
@@ -34,15 +33,6 @@ export function regionalExagForLonDelta(lonDelta: number): number {
   if (d <= 0.14) return 1.0;
   if (d < 0.35) { const u = Math.log(d / 0.14) / Math.log(0.35 / 0.14); return 1.0 + u * u * (3 - 2 * u); }
   return 2.0 + 1.8 * Math.max(0, Math.min(1, Math.log(d / 0.35) / Math.log(4.0 / 0.35)));
-}
-
-/** 옛 호출부용: 줌 단계 → 대표 배율(블록 중심 확대 폭 기준). */
-export function regionalExagForZoom(zoom: number): number {
-  if (zoom >= 11) return 2.0;
-  if (zoom === 10) return 2.1;
-  if (zoom === 9) return 2.6;
-  if (zoom === 8) return 3.3;
-  return 3.8;
 }
 
 export interface RegionalBlockSpec {

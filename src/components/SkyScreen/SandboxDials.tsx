@@ -22,7 +22,6 @@ import {
   clampKnob, fmtAz, fmtEl, fmtEye, fmtZoom, roundEye, roundZoom, snapValue, stepToTick, stickState, tFromY, tToValue, valueToT, viewDiffers, yFromT,
   type DialRange, type StickState, type ViewAzEl,
 } from '../../utils/scene/sandboxDials';
-import { RING } from '../../theme/glassTokens';
 import { clamp01 } from '../../utils/math';
 
 type Lang = 'ko' | 'en' | 'ja';
