@@ -1,6 +1,6 @@
 /**
- * AltitudeEdgeRail.tsx — 모바일 화면 우측 가장자리 초슬림 세로 고도 레일 (지상 1.6m ↔ 위성 ↔ 우주).
- * 평상시 반투명 눈금·점만 보이며 드래그 시 불투명해지고 고도 배지를 표시, 짧은 탭(<6px)은 가장 가까운 앵커로 스냅합니다.
+ * AltitudeEdgeRail.tsx — 모바일 화면 우측 가장자리 초슬림 세로 조그 레버 (지상 1.6m ↔ 위성 ↔ 우주).
+ * 평상시 1px 세로 가이드선과 중앙 핸들만 은은하게 보이며, 위로 밀면 상승·아래로 당기면 하강·손을 떼면 중앙으로 복귀합니다.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
@@ -18,9 +18,13 @@ export const T_GROUND_MAX = 0.48;
 export const T_SAT_MAX = 0.74;
 export const T_MAX = 1.0;
 
-const RAIL_HEIGHT = 220;
+const JOG_HEIGHT = 116;
+const JOG_CENTER_Y = JOG_HEIGHT / 2;
+const JOG_MAX_TRAVEL = 42;
+const JOG_DEADZONE_PX = 6;
+const JOG_MAX_T_PER_SEC = 0.30;
+const JOG_TAP_STEP = 0.04;
 const HIT_WIDTH = 36;
-const BAND_GAP_PX = 2;
 const TAP_MOVE_PX = 6;
 const EMIT_THROTTLE_MS = 36;
 const TRANSITION_COOLDOWN_MS = 320;
@@ -76,13 +80,12 @@ export const RAIL_ZONES: readonly RailZone[] = [
   },
 ] as const;
 
-const ANCHORS = [0.0, T_GROUND_LOCK, T_GROUND_MAX, T_SAT_MAX, T_MAX] as const;
-const MINOR_TICKS: readonly number[] = [
-  0.09, 0.18, 0.27,
-  0.42,
-  0.545, 0.61, 0.675,
-  0.805, 0.87, 0.935,
-];
+const ZONE_DOT_COLOR: Record<ZoneId, string> = {
+  ground: '#E2E8F0',
+  lock: '#F87171',
+  satellite: '#38BDF8',
+  space: '#FBBF24',
+};
 
 function groundEyeToT(eyeM: number): number {
   if (eyeM <= EYE_PITCH_LOCK_M) {
@@ -184,16 +187,6 @@ export function labelForProgress(t: number, language: Language): string {
   }
   const km = roundSpaceDist(tToValue((c - T_SAT_MAX) / (T_MAX - T_SAT_MAX), SPACE_RANGE));
   return L3(language, `우주 ${km.toLocaleString('en-US')}km`, `Space ${km.toLocaleString('en-US')}km`, `宇宙 ${km.toLocaleString('en-US')}km`);
-}
-
-function nearestAnchor(t: number): number {
-  let best: number = ANCHORS[0];
-  let bestD = Infinity;
-  for (const a of ANCHORS) {
-    const d = Math.abs(t - a);
-    if (d < bestD) { bestD = d; best = a; }
-  }
-  return best;
 }
 
 function bandOfT(t: number): ViewStage {
@@ -328,6 +321,7 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
 }) => {
   const [dragging, setDragging] = useState(false);
   const [dragT, setDragT] = useState(0);
+  const [jogOffset, setJogOffset] = useState(0);
   const [gateHint, setGateHint] = useState<DetentGate>(null);
   const [lockLit, setLockLit] = useState(false);
   const stateT = progressFromState(viewStage, eyeH, satAltKm, globeDistKm);
@@ -342,9 +336,13 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
     onLandToGround, onSatelliteDial, onGlobeDial,
   };
 
-  const grantYRef = useRef(0);
+  const grantYRef = useRef(JOG_CENTER_Y);
   const movedRef = useRef(false);
   const armedGateRef = useRef<DetentGate>(null);
+  const curTRef = useRef(stateT);
+  const jogOffsetRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const lastFrameRef = useRef(0);
   const trackRef = useRef<RailTrackState>({
     lastEmitMs: 0, lastTransitionMs: 0, lastTickStep: -1, lastBand: viewStage,
     crossed: { sat: false, space: false, land: false },
@@ -353,6 +351,37 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
     caughtGate: null,
     lockActive: false,
   });
+
+  const stopJogLoop = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  const startJogLoop = () => {
+    stopJogLoop();
+    lastFrameRef.current = Date.now();
+    const tick = () => {
+      const now = Date.now();
+      const dt = Math.min(0.05, Math.max(0, (now - lastFrameRef.current) / 1000));
+      lastFrameRef.current = now;
+      const off = jogOffsetRef.current;
+      const absOff = Math.abs(off);
+      if (absOff > JOG_DEADZONE_PX && dt > 0) {
+        const norm = (absOff - JOG_DEADZONE_PX) / (JOG_MAX_TRAVEL - JOG_DEADZONE_PX);
+        const speed = Math.sign(off) * Math.pow(norm, 1.8) * JOG_MAX_T_PER_SEC;
+        const nextT = clamp01(curTRef.current + speed * dt);
+        const res = applyAltitudeTarget(nextT, false, cbRef.current, trackRef.current);
+        curTRef.current = res.t;
+        setDragT(res.t);
+        setGateHint(res.gate);
+        setLockLit(res.lockActive);
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  };
 
   // 외부에서 고도/단계가 경계 아래로 내려오면 무장 상태 해제
   useEffect(() => {
@@ -366,12 +395,16 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
   }, [viewStage, eyeH, satAltKm]);
 
   useEffect(() => () => {
+    stopJogLoop();
     gestureBlock(false);
     setLockBorder(false);
   }, []);
 
   const finishGesture = (finalRawT: number | null) => {
+    stopJogLoop();
     gestureBlock(false);
+    jogOffsetRef.current = 0;
+    setJogOffset(0);
     setDragging(false);
     const st = trackRef.current;
     if (finalRawT !== null) {
@@ -396,9 +429,10 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
       gestureBlock(true);
       const cb = cbRef.current;
       const rawY = e.nativeEvent.locationY;
-      const startY = Number.isFinite(rawY) ? clamp(rawY, 0, RAIL_HEIGHT) : (1 - cb.stateT) * RAIL_HEIGHT;
-      grantYRef.current = startY;
+      grantYRef.current = Number.isFinite(rawY) ? clamp(rawY, 0, JOG_HEIGHT) : JOG_CENTER_Y;
       movedRef.current = false;
+      curTRef.current = cb.stateT;
+      jogOffsetRef.current = 0;
       const alreadyAbove300 = cb.viewStage === 'ground' && cb.eyeH >= EYE_PITCH_LOCK_M - 0.5;
       const allowPastGround300 = armedGateRef.current === 'ground300' || (alreadyAbove300 && cb.eyeH > EYE_PITCH_LOCK_M + 1);
       const allowPastSat200 = armedGateRef.current === 'sat200';
@@ -413,32 +447,42 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
       };
       setGateHint(null);
       setLockLit(false);
-      setDragT(1 - clamp01(startY / RAIL_HEIGHT));
+      setDragT(cb.stateT);
+      setJogOffset(0);
       setDragging(true);
+      startJogLoop();
     },
     onPanResponderMove: (_e, g) => {
       if (!movedRef.current && Math.hypot(g.dx, g.dy) >= TAP_MOVE_PX) movedRef.current = true;
-      if (!movedRef.current) return;
-      const nextT = 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT);
-      const res = applyAltitudeTarget(nextT, false, cbRef.current, trackRef.current);
-      setDragT(res.t);
-      setGateHint(res.gate);
-      setLockLit(res.lockActive);
+      const off = clamp(-g.dy, -JOG_MAX_TRAVEL, JOG_MAX_TRAVEL);
+      jogOffsetRef.current = off;
+      setJogOffset(off);
     },
-    onPanResponderRelease: (_e, g) => {
-      const t = movedRef.current
-        ? 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT)
-        : nearestAnchor(1 - clamp01(grantYRef.current / RAIL_HEIGHT));
-      if (!movedRef.current) hapticTickMajor();
-      finishGesture(t);
+    onPanResponderRelease: () => {
+      if (movedRef.current) {
+        finishGesture(curTRef.current);
+        return;
+      }
+      // 짧은 탭: 위쪽 절반은 한 단계 상승, 아래쪽 절반은 한 단계 하강
+      const tapY = grantYRef.current;
+      if (tapY < JOG_HEIGHT * 0.42) {
+        hapticTick();
+        finishGesture(clamp01(curTRef.current + JOG_TAP_STEP));
+      } else if (tapY > JOG_HEIGHT * 0.58) {
+        hapticTick();
+        finishGesture(clamp01(curTRef.current - JOG_TAP_STEP));
+      } else {
+        finishGesture(null);
+      }
     },
-    onPanResponderTerminate: (_e, g) => {
-      finishGesture(movedRef.current ? 1 - clamp01((grantYRef.current + g.dy) / RAIL_HEIGHT) : null);
+    onPanResponderTerminate: () => {
+      finishGesture(movedRef.current ? curTRef.current : null);
     },
   })).current;
 
-  const thumbY = (1 - clamp01(displayT)) * RAIL_HEIGHT;
+  const knobY = JOG_CENTER_Y - jogOffset;
   const activeZone = zoneOfT(displayT);
+  const dotColor = lockLit ? '#EF4444' : ZONE_DOT_COLOR[activeZone];
   const baseLabel = labelForProgress(displayT, language);
   const badgeText = gateHint === 'ground300'
     ? L3(language, '300m · 다시 올리면 각도 고정', '300m · Push again: lock pitch', '300m · 再度上げると角度固定')
@@ -448,98 +492,59 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
         ? `${baseLabel} · ${L3(language, '각도 고정', 'Locked', '角度固定')}`
         : baseLabel;
 
+  const fillTop = Math.min(JOG_CENTER_Y, knobY);
+  const fillHeight = Math.abs(jogOffset);
+
   return (
     <>
       <View
         {...pan.panHandlers}
         style={[
           styles.container,
-          { bottom: dockInset + 72, opacity: dragging ? 0.96 : 0.78 },
+          { bottom: dockInset + 84, opacity: dragging ? 0.96 : 0.55 },
           Platform.OS === 'web' && ({ cursor: 'ns-resize', userSelect: 'none', touchAction: 'none' } as any),
         ]}
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={L3(language, '고도 레일', 'Altitude rail', '高度レール')}
+        accessibilityLabel={L3(language, '고도 조그 레버', 'Altitude jog lever', '高度ジョグレバー')}
         accessibilityValue={{ text: badgeText }}
       >
         <View pointerEvents="none" style={styles.railLayer}>
-          {RAIL_ZONES.map((zone) => {
-            const topPx = (1 - zone.tEnd) * RAIL_HEIGHT + (zone.tEnd < T_MAX ? BAND_GAP_PX / 2 : 0);
-            const bottomPx = (1 - zone.tStart) * RAIL_HEIGHT - (zone.tStart > 0 ? BAND_GAP_PX / 2 : 0);
-            const isActive = activeZone === zone.id;
-            return (
-              <View
-                key={zone.id}
-                style={[
-                  styles.zoneSegment,
-                  {
-                    top: topPx,
-                    height: Math.max(2, bottomPx - topPx),
-                    backgroundColor: zone.barColor,
-                    opacity: isActive ? 1 : 0.72,
-                  },
-                ]}
-              />
-            );
-          })}
-          {MINOR_TICKS.map((t, i) => <View key={i} style={[styles.minorTick, { top: (1 - t) * RAIL_HEIGHT - 0.5 }]} />)}
-          {ANCHORS.map((t, i) => (
+          {/* 초슬림 1px 세로 가이드선 */}
+          <View style={styles.trackLine} />
+          {/* 중앙 복귀 기준선 */}
+          <View style={styles.centerTick} />
+          {/* 위/아래 방향 미세 화살표 */}
+          <Text style={[styles.arrow, styles.arrowUp, jogOffset > JOG_DEADZONE_PX && styles.arrowActive]}>▲</Text>
+          <Text style={[styles.arrow, styles.arrowDown, jogOffset < -JOG_DEADZONE_PX && styles.arrowActive]}>▼</Text>
+          {/* 밀고 있는 방향의 얇은 활성 선 */}
+          {fillHeight > 1 && (
             <View
-              key={i}
               style={[
-                styles.anchorTick,
-                t === T_GROUND_LOCK && styles.lockTick,
-                t === T_GROUND_MAX && styles.satTick,
-                (t === T_SAT_MAX || t === T_MAX) && styles.spaceTick,
-                { top: (1 - t) * RAIL_HEIGHT - 0.75 },
+                styles.activeFill,
+                { top: fillTop, height: fillHeight, backgroundColor: dotColor },
               ]}
             />
-          ))}
+          )}
+          {/* 조그 핸들 */}
           <View
             style={[
-              styles.thumb,
-              dragging && styles.thumbActive,
-              lockLit && styles.thumbLocked,
-              { top: thumbY - 4 },
+              styles.knob,
+              dragging && styles.knobActive,
+              lockLit && styles.knobLocked,
+              { top: knobY - 11 },
             ]}
-          />
+          >
+            <View style={[styles.knobDot, { backgroundColor: dotColor }]} />
+          </View>
         </View>
       </View>
-      {!dragging && (
-        <View
-          pointerEvents="none"
-          style={[styles.labelsOverlay, { bottom: dockInset + 72 }]}
-        >
-          {RAIL_ZONES.map((zone) => {
-            const topPx = (1 - zone.tEnd) * RAIL_HEIGHT + (zone.tEnd < T_MAX ? BAND_GAP_PX / 2 : 0);
-            const bottomPx = (1 - zone.tStart) * RAIL_HEIGHT - (zone.tStart > 0 ? BAND_GAP_PX / 2 : 0);
-            const isActive = activeZone === zone.id;
-            return (
-              <Text
-                key={zone.id}
-                style={[
-                  styles.zoneLabel,
-                  {
-                    top: (topPx + bottomPx) / 2 - 7,
-                    color: zone.labelColor,
-                    opacity: isActive ? 1 : 0.65,
-                    fontWeight: isActive ? '700' : '600',
-                  },
-                ]}
-                numberOfLines={1}
-              >
-                {zone.label(language)}
-              </Text>
-            );
-          })}
-        </View>
-      )}
       {dragging && (
         <View
           pointerEvents="none"
-          style={[styles.badgeOverlay, { bottom: dockInset + 72 }]}
+          style={[styles.badgeOverlay, { bottom: dockInset + 84 }]}
         >
-          <View style={[styles.badge, lockLit && styles.badgeLocked, gateHint !== null && styles.badgeGate, { top: clamp(thumbY - 12, 0, RAIL_HEIGHT - 24) }]}>
+          <View style={[styles.badge, lockLit && styles.badgeLocked, gateHint !== null && styles.badgeGate, { top: clamp(knobY - 12, 0, JOG_HEIGHT - 24) }]}>
             <Text style={[styles.badgeText, lockLit && styles.badgeTextLocked]} numberOfLines={1}>{badgeText}</Text>
           </View>
         </View>
@@ -549,33 +554,69 @@ export const AltitudeEdgeRail: React.FC<AltitudeEdgeRailProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { position: 'absolute', right: 0, width: HIT_WIDTH, height: RAIL_HEIGHT, zIndex: 18, overflow: 'visible' },
+  container: { position: 'absolute', right: 0, width: HIT_WIDTH, height: JOG_HEIGHT, zIndex: 18, overflow: 'visible' },
   railLayer: { ...StyleSheet.absoluteFillObject, overflow: 'visible' },
-  zoneSegment: { position: 'absolute', right: 4, width: 3, borderRadius: 1.5 },
-  labelsOverlay: { position: 'absolute', right: 18, width: 64, height: RAIL_HEIGHT, zIndex: 18, alignItems: 'flex-end' },
-  zoneLabel: {
+  trackLine: {
     position: 'absolute',
-    right: 0,
-    fontSize: 9.5,
-    lineHeight: 14,
-    letterSpacing: 0.2,
-    textAlign: 'right',
-    textShadowColor: 'rgba(0, 0, 0, 0.85)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    right: 12,
+    top: 14,
+    bottom: 14,
+    width: 1,
+    backgroundColor: 'rgba(226, 232, 240, 0.38)',
   },
-  minorTick: { position: 'absolute', right: 4, width: 5, height: 1, backgroundColor: 'rgba(241, 245, 249, 0.44)' },
-  anchorTick: { position: 'absolute', right: 4, width: 11, height: 1.5, backgroundColor: 'rgba(241, 245, 249, 0.92)' },
-  lockTick: { backgroundColor: 'rgba(248, 113, 113, 0.95)' },
-  satTick: { backgroundColor: 'rgba(56, 189, 248, 0.95)' },
-  spaceTick: { backgroundColor: 'rgba(251, 191, 36, 0.95)' },
-  thumb: {
-    position: 'absolute', right: 1.5, width: 8, height: 8, borderRadius: 4, backgroundColor: color.accent,
-    shadowColor: color.accent, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.9, shadowRadius: 6, elevation: 4,
+  centerTick: {
+    position: 'absolute',
+    right: 9.5,
+    top: JOG_CENTER_Y - 0.5,
+    width: 6,
+    height: 1,
+    backgroundColor: 'rgba(226, 232, 240, 0.55)',
   },
-  thumbActive: { right: 0.5, width: 10, height: 8, borderRadius: 4, shadowRadius: 9 },
-  thumbLocked: { backgroundColor: '#EF4444', shadowColor: '#EF4444' },
-  badgeOverlay: { position: 'absolute', left: 16, right: 28, height: RAIL_HEIGHT, zIndex: 18, alignItems: 'flex-end' },
+  activeFill: {
+    position: 'absolute',
+    right: 11.75,
+    width: 1.5,
+    borderRadius: 1,
+    opacity: 0.9,
+  },
+  arrow: {
+    position: 'absolute',
+    right: 8.5,
+    width: 8,
+    textAlign: 'center',
+    fontSize: 6.5,
+    lineHeight: 9,
+    color: 'rgba(226, 232, 240, 0.52)',
+  },
+  arrowUp: { top: 2 },
+  arrowDown: { bottom: 2 },
+  arrowActive: { color: '#F8FAFC' },
+  knob: {
+    position: 'absolute',
+    right: 5.5,
+    width: 14,
+    height: 22,
+    borderRadius: 7,
+    backgroundColor: 'rgba(15, 23, 42, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(226, 232, 240, 0.48)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  knobActive: {
+    backgroundColor: 'rgba(15, 23, 42, 0.86)',
+    borderColor: 'rgba(248, 250, 252, 0.85)',
+  },
+  knobLocked: {
+    borderColor: 'rgba(248, 113, 113, 0.95)',
+    backgroundColor: 'rgba(127, 29, 29, 0.85)',
+  },
+  knobDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  badgeOverlay: { position: 'absolute', left: 16, right: 28, height: JOG_HEIGHT, zIndex: 18, alignItems: 'flex-end' },
   badge: {
     position: 'absolute', right: 0, height: 24, paddingHorizontal: 8, borderRadius: 4,
     backgroundColor: color.overlay, borderWidth: 1, borderColor: color.borderStrong, justifyContent: 'center', alignItems: 'center',
