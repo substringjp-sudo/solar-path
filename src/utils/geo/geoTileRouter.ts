@@ -6,7 +6,7 @@
  * - 요청 타일 `(z, x, y)`이 등록된 권역 bbox·줌 범위에 걸리면 PMTiles HTTP Range 요청으로 먼저 읽고,
  *   범위 밖이거나 오류·미설정 시 `null`을 반환해 기존 글로벌 소스(OpenFreeMap / AWS Terrarium)로 자동 폴백합니다.
  */
-import { Compression, EtagMismatch, PMTiles, SharedPromiseCache, type RangeResponse, type Source } from 'pmtiles';
+import { Compression, EtagMismatch, PMTiles, SharedPromiseCache, type Header, type RangeResponse, type Source } from 'pmtiles';
 import { nativeGunzipAsync } from '../../../modules/native-bake';
 import { gunzipSync } from 'fflate';
 import { riversOn } from '../terrain/riverTrial';
@@ -346,13 +346,30 @@ async function unzipOffThread(buf: ArrayBuffer, compression: Compression): Promi
 /** 받는 쪽(C++)이 풀 때까지 압축된 채로 둠 */
 const keepZipped = async (buf: ArrayBuffer): Promise<ArrayBuffer> => buf;
 
+/** 라이브러리 캐시는 못 받은 머리말 · 목차의 실패까지 기억해, 망이 한 번 끊기면 앱을 다시 켤 때까지 그 파일 전체가 죽음 → 실패는 잊음 */
+class ForgetFailuresCache extends SharedPromiseCache {
+  private forget<T>(key: string, job: Promise<T>): Promise<T> {
+    const at = this.cache.get(key);
+    job.catch(() => { if (this.cache.get(key) === at) { this.cache.delete(key); this.pendingFetches.delete(key); } });
+    return job;
+  }
+  getHeader(source: Source) { return this.forget(source.getKey(), super.getHeader(source)); }
+  getDirectory(source: Source, offset: number, length: number, header: Header, signal?: AbortSignal) {
+    return this.forget(`${source.getKey()}|${header.etag || ''}|${offset}|${length}`, super.getDirectory(source, offset, length, header, signal));
+  }
+}
+
+export function openArchive(source: Source | string, unzip?: typeof unzipOffThread, tileUnzip = unzip): PMTiles {
+  return new PMTiles(source, new ForgetFailuresCache(undefined, undefined, unzip), tileUnzip);
+}
+
 function getArchive(url: string, kind: GeoTileKind): PMTiles {
   let archive = archiveCache.get(url);
   if (!archive) {
     const keep = kind === 'bldg3d-lod2' || kind === 'bldg3d-lod3' ? keepZipped : undefined;
     archive = isReactNativeRuntime()
-      ? new PMTiles(new ReactNativeXhrSource(url), new SharedPromiseCache(undefined, undefined, unzipOffThread), keep ?? unzipOffThread)
-      : new PMTiles(url, undefined, keep);
+      ? openArchive(new ReactNativeXhrSource(url), unzipOffThread, keep ?? unzipOffThread)
+      : openArchive(url, undefined, keep);
     archiveCache.set(url, archive);
   }
   return archive;
@@ -373,7 +390,7 @@ function readVarintFast(b: Uint8Array, st: { p: number }): number {
 function skipFieldFast(b: Uint8Array, st: { p: number }, wt: number): void {
   if (wt === 0) readVarintFast(b, st);
   else if (wt === 1) st.p += 8;
-  else if (wt === 2) st.p += readVarintFast(b, st);
+  else if (wt === 2) { const n = readVarintFast(b, st); st.p += n; }   // 한 줄로 쓰면 st.p 를 먼저 읽음
   else if (wt === 5) st.p += 4;
   else st.p = b.length;
 }
@@ -488,6 +505,10 @@ export async function fetchCustomMvtLiteTile(z: number, x: number, y: number, si
   return fetchFromArchive('mvt-lite', z, x, y, signal);
 }
 
+/** 자체 서버가 실패해 공개 자료로 대신 그리는 땅 타일("z/x/y"). 매립지 · 인공섬이 바다로 나오므로 완성으로 치지 않고 다시 받음 */
+const demStandIns = new Set<string>();
+export const isDemStandIn = (z: number, x: number, y: number): boolean => demStandIns.has(`${z}/${x}/${y}`);
+
 /**
  * 등록된 자체 DEM(Terrarium PNG) PMTiles에서 `{z}/{x}/{y}` PNG 바이트를 읽습니다.
  * 받다가 실패하면 한 번 더 받습니다. `sure` = 서버의 답이 확실함(받았거나, 정말 없음). 확실하지 않은 타일(실패 뒤 다른 층 · AWS 로 대신한 것)은
@@ -518,9 +539,10 @@ export async function fetchCustomDemTile(
       parent?.removeEventListener('abort', onAbort);
     }
     if (ctl.signal.aborted && !got) miss.failed = true;
-    if (!miss.failed) return { bytes: got, sure: true };
+    if (!miss.failed) { demStandIns.delete(`${z}/${x}/${y}`); return { bytes: got, sure: true }; }
     bytes = got ?? bytes;
   }
+  if (!parent?.aborted) demStandIns.add(`${z}/${x}/${y}`);
   return { bytes, sure: false };
 }
 

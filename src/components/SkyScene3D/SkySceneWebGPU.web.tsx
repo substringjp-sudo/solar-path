@@ -21,7 +21,7 @@ import { computeSurfaceClimate, type SurfaceClimate } from '../../engine/terrain
 import { setVolumetricStatus } from '../../engine/volumetric/volumetricStatus';
 import { getCachedWebGpuCapability } from '../../engine-webgpu/detectWebGpu';
 import { advanceWebGpuCloudLayers, loadWebGpuCloudWeather } from '../../engine-webgpu/WebGpuCloudWeather.web';
-import { loadWebGpuDemBundle, observerGroundM, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
+import { demHasStandIn, loadWebGpuDemBundle, observerGroundM, sampleWebGpuDemElevM } from '../../engine-webgpu/WebGpuDemLoader.web';
 import { WebGpuGovernor } from '../../engine-webgpu/WebGpuGovernor';
 import { WebGpuSkyEngine } from '../../engine-webgpu/WebGpuSkyEngine.web';
 import { computeEarthCamera, pickEarthLatLon } from '../../engine-webgpu/WebGpuEarthViews.web';
@@ -265,6 +265,8 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
   const eyeOffsetRef = useRef<{ eastM: number; southM: number }>({ eastM: 0, southM: 0 });
   const eyeMovingRef = useRef<boolean>(false);
   const lastReloadNonceRef = useRef<number>(cityReloadNonce);
+  /** 공개 자료로 대신 그린 땅을 다시 받은 횟수(자리마다 세 번까지) */
+  const demRetryRef = useRef<{ key: string; n: number }>({ key: '', n: 0 });
   const syncEyeOffset = useCallback((eyeLat: number, eyeLon: number) => {
     const orig = loadedOriginRef.current;
     if (!orig) {
@@ -970,6 +972,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     };
     roads.update(latDeg, lonDeg);
 
+    let demRetryTimer: ReturnType<typeof setTimeout> | undefined;
     const demJob = loadWebGpuDemBundle(latDeg, lonDeg, ctl.signal);
     // 첫 로딩 화면 해제 조건: 지형(DEM) + 주변 건물 요청이 끝남(성공/실패 무관) 또는 15초 상한
     const gate = { dem: false, bld: false };
@@ -988,6 +991,11 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
         demBundleRef.current = { near, far };
         horizonCacheRef.current = null;
         engineRef.current.setDemPatches(near, far);
+        const spot = `${latDeg},${lonDeg}`, tries = demRetryRef.current.key === spot ? demRetryRef.current.n : 0;
+        if (demHasStandIn(near) && tries < 3) {
+          demRetryRef.current = { key: spot, n: tries + 1 };
+          demRetryTimer = setTimeout(() => { if (active) useCelestialStore.getState().requestCityReload(); }, 3000 * 2 ** (tries + 1));
+        }
         const { eastM: ex, southM: ez } = eyeOffsetRef.current;
         const ground = observerGroundM(near, ex, ez) ?? observerGroundM(far, ex, ez);
         if (ground != null) groundElevRef.current = ground;
@@ -1185,6 +1193,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     return () => {
       active = false;
       clearTimeout(gateTimer);
+      clearTimeout(demRetryTimer);
       roads.dispose();
       ctl.abort();
     };

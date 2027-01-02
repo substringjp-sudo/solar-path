@@ -53,6 +53,8 @@ const MESH_STEP_M = 10;
 /** 띄움이 이보다 작은 상판은 구운 고도에서 실제 땅으로 서서히 옮겨 감(m). */
 export const DECK_LAND_M = 4;
 export const DECK_LIFT_M = 0.15;
+/** 바다 칸에 선 건물 바닥의 최저 높이(m). 다리 상판은 수면(0 m)부터 잼 */
+export const SEA_SEAT_M = 0.6;
 /** 지하차도 바닥의 깊이(m). 깊이를 싣지 않은 옛 타일에서 씁니다. */
 const UNDERPASS_DEPTH_M = 4.8;
 /** 지하차도 진입로의 깊이(m). 새 타일은 lifts 에 싣고, 옛 타일은 한쪽 끝에서 다른 끝까지 내려가는 것으로 봅니다. */
@@ -658,11 +660,15 @@ export function decksFromChains(
       const allowClimb = elevated || isRamp;
       const startSnap = connectedDeckLift(allDecks, allAABBs, deck, deck.pts[0], dir0, wet, allowClimb);
       const endSnap = connectedDeckLift(allDecks, allAABBs, deck, deck.pts[deck.pts.length - 1], dir1, wet, allowClimb);
-      const startConn = startSnap !== null;
-      const endConn = endSnap !== null;
+      // 물 위에서 끝나는 상판은 거기서 내려앉는 것이 아니라 받은 지도가 끝난 것 → 높이를 그대로 둠
+      const p0 = deck.pts[0], p1 = deck.pts[deck.pts.length - 1];
+      const startCut = startSnap === null && elevated && wet(p0.x, p0.z);
+      const endCut = endSnap === null && elevated && wet(p1.x, p1.z);
+      const startConn = startSnap !== null || startCut;
+      const endConn = endSnap !== null || endCut;
       v.connected = startConn || endConn;
-      const targetStart = startSnap ?? 0;
-      const targetEnd = endSnap ?? 0;
+      const targetStart = startSnap ?? (startCut ? baseLift : 0);
+      const targetEnd = endSnap ?? (endCut ? baseLift : 0);
       const rampM = elevated ? Math.min(VIADUCT_RAMP_M, len * 0.48) : Math.min(28, len * 0.48);
       const slopeCap = !elevated
         ? baseLift
@@ -1357,25 +1363,25 @@ export function rememberDeckMesh(decks: readonly BridgeDeck[], portals: readonly
 export const DECK_ELEV_GLSL = /* glsl */ `${DECK_UNPACK_GLSL}// g = 상판이 아닐 때 쓰는 자리(건물 중심), gOwn = 이 정점의 자리. 둑이 상판보다 높은 곳에서는 땅을 따라가 묻히지 않습니다.
 float bf_deckElev(vec2 g, vec2 gOwn, vec2 eyeOffset) {
   if (aDeckEnd.y < 0.5) { dkAB = aDeckAB; dkT = aDeckT; dkEnd = vec3(0.0); }   // 가로등: 실수 속성 그대로
-  if (dkT < 0.5) return bf_groundElev(g);
+  if (dkT < 0.5) return bf_seatElev(g, ${SEA_SEAT_M.toFixed(1)});
   if (dkT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     float h = (dkT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
     // 땅에 내려앉는 구간은 구운 고도가 아니라 지금 그려지는 땅(길 · 건물로 다듬은 뒤)에 맞춤
-    if (dkEnd.z < -0.5) return bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
+    if (dkEnd.z < -0.5) return bf_seatElev(dkAB.xy - eyeOffset, 0.0) + dkEnd.x + ${DECK_LIFT_M.toFixed(2)};   // 지하차도: 지금 땅에서 깊이만큼 아래
     if (dkEnd.z > 0.2 && dkEnd.z < 0.4) return h - dkEnd.y + clamp(bf_groundElev(gOwn) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, dkEnd.y);   // 옹벽 윗변: 옆 땅 + 턱, 벽 높이 안에서
     if (dkEnd.z > 0.5) {
-      h = mix(bf_groundElev(dkAB.xy - eyeOffset) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
+      h = mix(bf_seatElev(dkAB.xy - eyeOffset, 0.0) + dkEnd.x + 0.15, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, dkEnd.x));
       h = max(h, bf_groundElev(gOwn) + 0.05);
     }
     return h;
   }
   if (dkT >= 2.5) {
     // 상판 가장자리(gOwn)의 노이즈 DEM 둔덕에 상판이 계단처럼 밀려 올라가지 않도록 중심선 고도 + 띄움을 그대로 씁니다.
-    float h = bf_groundElev(dkAB.xy - eyeOffset) + (dkT - 3.0);
+    float h = bf_seatElev(dkAB.xy - eyeOffset, 0.0) + (dkT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  float h = mix(bf_groundElev(dkAB.xy - eyeOffset), bf_groundElev(dkAB.zw - eyeOffset), dkT - 1.0);
-  if (dkEnd.z > 0.0) h = mix(h, bf_groundElev(dkEnd.xy - eyeOffset), dkEnd.z);
+  float h = mix(bf_seatElev(dkAB.xy - eyeOffset, 0.0), bf_seatElev(dkAB.zw - eyeOffset, 0.0), dkT - 1.0);
+  if (dkEnd.z > 0.0) h = mix(h, bf_seatElev(dkEnd.xy - eyeOffset, 0.0), dkEnd.z);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 // 그림자 지도(rasterizeDeck…)와 같은 기준의 띄움(m). 지금 땅과의 차이로 재면 구운 땅과 어긋난 만큼 상판이 제 그림자를 받습니다.

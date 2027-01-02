@@ -50,6 +50,7 @@
 import * as THREE from 'three';
 import { getDemTileUri, demTileUrl, invalidateDemTileCache } from './demTileCache';
 import { loadFarDemBlock } from './farDemTiles';
+import { isDemStandIn } from '../geo/geoTileRouter';
 import { createTerrariumDataTexture, isWebBrowserEnv, loadWebDemStitched } from './webDemLoader';
 export { demTileUrl };
 
@@ -562,13 +563,19 @@ export async function loadDemPatch(
   }
 
   const size = DEM_TILE_SIZE_PX * block;
+  // 공개 자료로 대신 받은 타일은 못 받은 것으로 셈(부르는 쪽이 다시 받고, 캐시에 굳지 않음)
+  const covered = (got: number): number => {
+    let n = got;
+    if (!deps.tileUrl && !deps.tileUri) for (let i = 0; i < block * block; i++) if (isDemStandIn(zoom, originX + (i % block), originY + Math.floor(i / block))) n--;
+    return Math.max(0, n) / (block * block);
+  };
   const keepStitched = (stitched: { rgba: Uint8Array; got: number; seaMask: Uint8Array | null }): DemPatch => {
     const hasSeaMask = Boolean(stitched.seaMask);
     if (stitched.seaMask) packSeaMaskIntoDemAlpha(stitched.rgba, stitched.seaMask, size);
     const dataTex = createTerrariumDataTexture(stitched.rgba, size);
     const patch: DemPatch = {
       texture: dataTex, originTileX: originX, originTileY: originY, zoom, blockTiles: block, tileSpanM,
-      observerU: t.x - originX, observerV: t.y - originY, coverage: stitched.got / (block * block), hasSeaMask, rawRgba: stitched.rgba,
+      observerU: t.x - originX, observerV: t.y - originY, coverage: covered(stitched.got), hasSeaMask, rawRgba: stitched.rgba,
       dispose: () => { if (cache.get(key) === patch) cache.delete(key); patch.flattenedTexture?.dispose(); dataTex.dispose(); },
     };
     if (patch.coverage >= 1) {
@@ -723,7 +730,7 @@ export async function loadDemPatch(
     tileSpanM,
     observerU: t.x - originX,
     observerV: t.y - originY,
-    coverage: got / (block * block),
+    coverage: covered(got),
     hasSeaMask: seaRes.hasSeaMask,
     rawRgba: seaRes.rawRgba,
     target: seaRes.dataTex ? undefined : target,

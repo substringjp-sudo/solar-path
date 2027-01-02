@@ -97,7 +97,7 @@ export function useSky3D4(c: C4) {
     // 받아 둔 블록이 이 자리 둘레를 이미 덮으면(가운데 타일 안) 다시 받지 않고 눈 좌표만 맞춥니다 —
     // 단, 저화질에서 고화질로 전환해 60km 물 마스크(demMaskPatchRef)가 비어 있다면 마스크만 추가로 받습니다.
     const cur = demPatchRef.current;
-    if (cur && blockCovers(cur, lat, lng, denseRadiusM(cur), 0) && (!wantMask || demMaskPatchRef.current)) {
+    if (cur && cur.coverage >= 1 && blockCovers(cur, lat, lng, denseRadiusM(cur), 0) && (!wantMask || demMaskPatchRef.current)) {
       if (terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       demLoadedKeyRef.current = key;
@@ -197,14 +197,14 @@ export function useSky3D4(c: C4) {
       if (patch && terrainFieldRef.current) terrainFieldRef.current.mesh.visible = true;
       if (patch && seaPlaneRef.current) seaPlaneRef.current.mesh.visible = true;
       const incompleteDem = patch.coverage < 1 || (wantMask && (!maskPatch || maskPatch.coverage < 1));
-      if (!incompleteDem || demRetryCountRef.current >= 3) {
+      if (!incompleteDem || demRetryCountRef.current >= 6) {
         demLoadedKeyRef.current = key;
         demRetryCountRef.current = 0;
       } else {
         const n = demRetryCountRef.current + 1;
         demRetryCountRef.current = n;
         if (demRetryTimerRef.current) clearTimeout(demRetryTimerRef.current);
-        demRetryTimerRef.current = setTimeout(() => { demRetryTimerRef.current = null; demLoadingKeyRef.current = null; setDemRetryTick(t => t + 1); }, Math.min(15000, 1500 * 2 ** n));
+        demRetryTimerRef.current = setTimeout(() => { demRetryTimerRef.current = null; demLoadingKeyRef.current = null; setDemRetryTick(t => t + 1); }, 1500 * 2 ** n);
       }
       setVolumetricStatus({ terrainReady: true });
       applyEye();

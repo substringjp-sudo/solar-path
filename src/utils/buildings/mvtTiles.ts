@@ -105,7 +105,7 @@ function zigzagDecode(n: number): number {
 function skipField(b: Uint8Array, st: { p: number }, wt: number): void {
   if (wt === 0) readVarint(b, st);
   else if (wt === 1) st.p += 8;
-  else if (wt === 2) st.p += readVarint(b, st);
+  else if (wt === 2) { const n = readVarint(b, st); st.p += n; }   // 한 줄로 쓰면 st.p 를 먼저 읽어 길이 바이트만큼 덜 나아감
   else if (wt === 5) st.p += 4;
 }
 

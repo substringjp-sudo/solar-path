@@ -121,6 +121,17 @@ float bf_groundElev(vec2 g) {
   if (w <= 0.001) return hFar;
   return mix(hFar, hFine, w);
 }
+/** 구조물이 놓이는 높이. 땅 다듬기가 땅(알파 160)으로 적은 칸은 잰 그대로, 바다 칸 · 모르는 칸은 바닥이 아니라 수면 위 lowM 아래로 내려가지 않음(WebGPU sampleSeatElevM 과 같은 규칙) */
+float bf_seatElev(vec2 g, float lowM) {
+  float h = bf_groundElev(g);
+  if (h >= lowM) return h;
+  if (uDemValid > 0.5 && dem_inside(g) > 0.5) {
+    float n = uDemBlock * 256.0;
+    float a = texture2D(uDemTex, (floor(dem_uv(g) * n) + 0.5) / n).a;
+    if (a > 0.5 && a < 0.7) return h;
+  }
+  return lowM;
+}
 ${DECK_ELEV_GLSL}
 float bf_ringRadius(float distM) {
   float t = log(max(distM, ${RADIUS_REF_NEAR_M.toFixed(1)}) / ${RADIUS_REF_NEAR_M.toFixed(1)})

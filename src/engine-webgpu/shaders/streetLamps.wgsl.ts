@@ -18,10 +18,10 @@ fn lampBaseElevM(xz: vec2<f32>, deckAB: vec4<f32>, deckT: f32) -> f32 {
     return (deckT - ${DECK_ABS_T_BASE.toFixed(1)}) + ${DECK_LIFT_M.toFixed(2)};
   }
   if (deckT >= 2.5) {
-    let h = sampleDemElevM(deckAB.xy) + (deckT - 3.0);
+    let h = sampleSeatElevM(deckAB.xy, 0.0) + (deckT - 3.0);
     return h + ${DECK_LIFT_M.toFixed(2)};
   }
-  let h = mix(sampleDemElevM(deckAB.xy), sampleDemElevM(deckAB.zw), deckT - 1.0);
+  let h = mix(sampleSeatElevM(deckAB.xy, 0.0), sampleSeatElevM(deckAB.zw, 0.0), deckT - 1.0);
   return h + ${DECK_LIFT_M.toFixed(2)};
 }
 `;

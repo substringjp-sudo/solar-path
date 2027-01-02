@@ -177,19 +177,19 @@ fn vsMain(packed: DeckPacked) -> DeckVsOut {
   if (in.deckT >= ${DECK_ABS_T_THRESHOLD.toFixed(1)}) {
     h = in.deckT - ${DECK_ABS_T_BASE.toFixed(1)};
     if (in.deckEnd.z < -0.5) {
-      h = sampleDemElevM(in.deckAB.xy) + in.deckEnd.x;   // 지하차도: 지금 땅에서 깊이만큼 아래
+      h = sampleSeatElevM(in.deckAB.xy, 0.0) + in.deckEnd.x;   // 지하차도: 지금 땅에서 깊이만큼 아래
     } else if (in.deckEnd.z > 0.2 && in.deckEnd.z < 0.4) {
       h = h - in.deckEnd.y + clamp(sampleDemElevM(in.position.xz) + ${UNDERPASS_CURB_H_M.toFixed(2)} - h, 0.0, in.deckEnd.y);   // 옹벽 윗변: 옆 땅 + 턱
     } else if (in.deckEnd.z > 0.5) {
-      h = mix(sampleDemElevM(in.deckAB.xy) + in.deckEnd.x, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, in.deckEnd.x));
+      h = mix(sampleSeatElevM(in.deckAB.xy, 0.0) + in.deckEnd.x, h, smoothstep(0.5, ${DECK_LAND_M.toFixed(1)}, in.deckEnd.x));
       h = max(h, sampleDemElevM(in.position.xz) + 0.05 - ${DECK_LIFT_M.toFixed(2)});
     }
   } else if (in.deckT >= 2.5) {
-    h = sampleDemElevM(in.deckAB.xy) + (in.deckT - 3.0);
+    h = sampleSeatElevM(in.deckAB.xy, 0.0) + (in.deckT - 3.0);
   } else {
-    h = mix(sampleDemElevM(in.deckAB.xy), sampleDemElevM(in.deckAB.zw), in.deckT - 1.0);
+    h = mix(sampleSeatElevM(in.deckAB.xy, 0.0), sampleSeatElevM(in.deckAB.zw, 0.0), in.deckT - 1.0);
     if (in.deckEnd.z > 0.0) {
-      h = mix(h, sampleDemElevM(in.deckEnd.xy), in.deckEnd.z);
+      h = mix(h, sampleSeatElevM(in.deckEnd.xy, 0.0), in.deckEnd.z);
     }
   }
   let deckY = h + ${DECK_LIFT_M.toFixed(2)} + in.position.y - earthCurvatureDrop(in.position.xz);

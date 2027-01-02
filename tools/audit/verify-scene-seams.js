@@ -17,9 +17,12 @@ fs.writeFileSync(entry, `export { seatPlatforms } from '${ROOT}/src/utils/buildi
 export { EYE_MAX_ALT_M } from '${ROOT}/src/utils/navigation/zoomContinuum';
 export { FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM } from '${ROOT}/src/utils/buildings/farBuildings';
 export { farLightDiskCacheKey } from '${ROOT}/src/utils/buildings/farBuildingsLoad';
+export { openArchive } from '${ROOT}/src/utils/geo/geoTileRouter';
+export { decodeMvtTile } from '${ROOT}/src/utils/buildings/mvtTiles';
+export { decksFromChains } from '${ROOT}/src/utils/buildings/bridgeDecks';
 export { ROAD_NEAR_M, URBAN_RELOAD_M } from '${ROOT}/src/utils/buildings/roadSurfaceMesh';`);
 execFileSync('npx', ['esbuild', entry, '--bundle', '--format=cjs', '--platform=node', '--define:__DEV__=false', `--alias:react-native=${path.join(__dirname, 'rn-stub.cjs')}`, `--alias:@=${ROOT}/src`, `--outfile=${out}`, '--log-level=error'], { cwd: ROOT });
-const { seatPlatforms, EYE_MAX_ALT_M, FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM, farLightDiskCacheKey, ROAD_NEAR_M, URBAN_RELOAD_M } = require(out);
+const { seatPlatforms, EYE_MAX_ALT_M, FAR_STREET_EYE_M, farEyeIsHigh, farPlanEyeM, farLightDiskCacheKey, ROAD_NEAR_M, URBAN_RELOAD_M, decksFromChains, decodeMvtTile, openArchive } = require(out);
 fs.rmSync(dir, { recursive: true, force: true });
 
 const pts = Array.from({ length: 21 }, (_, i) => ({ x: i * 10, z: 0 }));
@@ -67,4 +70,49 @@ check('상자 건물 사이 · 너머는 땅에 칠한 도시(두 엔진 같은 
   for (const s of [gl, gpu]) for (const k of ['FAR_CITY_WALL_M[0]', 'FAR_CITY_WALL_M[1]', 'FAR_CITY_GROUND_M[0]', 'CITY_FRONTAL_LAMBDA']) assert(s.includes(k), k);
   assert(/setCityPatch\(p\)/.test(read('src/components/SkyScene3D/SkySceneWebGPU.web.tsx')), 'WebGPU 에 불빛 지도를 안 넘김');
 });
-process.exit(bad ? 1 : 0);
+check('바다 위 다리 · 건물은 바닥이 아니라 수면에서 잼(두 엔진)', () => {
+  const deck = read('src/utils/buildings/bridgeDecks.ts'), elev = deck.slice(deck.indexOf('float bf_deckElev('), deck.indexOf('float bf_deckLocalH('));
+  assert(!/bf_groundElev\((g\)|dkAB|dkEnd)/.test(elev), 'WebGL 이 바다 바닥을 읽음');
+  for (const f of ['bridgeDecks', 'streetLamps']) assert(!/sampleDemElevM\((in\.)?deck/.test(read(`src/engine-webgpu/shaders/${f}.wgsl.ts`)), `WebGPU ${f} 가 바다 바닥을 읽음`);
+});
+check('바다로 나가는 다리는 지도가 끝난 자리에서 물로 내려가지 않음', () => {
+  const chain = { pts: [{ x: 0, z: 0 }, { x: 900, z: 0 }], widthM: 9, cls: 'motorway', layer: 1, elevated: true };
+  const [d] = decksFromChains([chain], (x) => x > 100), n = d.lifts.length;
+  assert(d.lifts[0] < 0.1, `땅 쪽 끝 ${d.lifts[0]} m`);
+  assert(d.lifts[n - 1] > 6, `물 위 끝 ${d.lifts[n - 1]} m`);
+  const [dry] = decksFromChains([chain], () => false);
+  assert(dry.lifts[n - 1] < 0.1, '땅에서 끝나는 다리가 안 내려옴');
+});
+check('공개 자료로 대신 받은 땅은 완성으로 치지 않고 다시 받음', () => {
+  const fx = read('src/components/SkyScene3D/skyScene3DEffects.tsx');
+  assert(/cur\.coverage >= 1 && blockCovers\(cur/.test(fx), '모자란 묶음을 그대로 씀');
+  assert(/isDemStandIn/.test(read('src/utils/terrain/demTiles.ts')), '대신 받은 타일을 셈에 넣음');
+  assert(/demHasStandIn\(near\)/.test(read('src/components/SkyScene3D/SkySceneWebGPU.web.tsx')), 'WebGPU 가 다시 안 받음');
+});
+check('가벼운 지도 타일의 점지도(길이 세 바이트) 뒤 층을 빠짐없이 읽음', () => {
+  const vi = (v) => { const o = []; while (v > 127) { o.push((v & 127) | 128); v >>>= 7; } o.push(v); return o; };
+  const sec = (no, b) => [...vi(no * 8 + 2), ...vi(b.length), ...b], str = (t) => [...Buffer.from(t)];
+  const layer = (name) => sec(3, [...sec(1, str(name)), ...sec(2, [24, 2, ...sec(4, [9, 0, 0, 10, 20, 20])])]);
+  const tile = Uint8Array.from([...sec(15, new Array(131074).fill(0)), ...layer('water'), ...layer('transportation')]);
+  const d = decodeMvtTile(tile);
+  assert(d.water && d.transportation, `읽은 층: ${Object.keys(d).join() || '없음'}`);
+  for (const f of ['src/utils/buildings/mvtTiles.ts', 'src/utils/geo/geoTileRouter.ts']) assert(!/st\.p \+= readVarint/.test(read(f)), `${f}: 길이를 읽기 전 자리에 더함`);
+});
+// 망이 한 번 끊겼다 돌아온 상황: 머리말 · 목차 · 타일 어디서 끊겨도 다음에는 다시 받아야 함
+(async () => {
+  const head = Buffer.alloc(16384), root = Buffer.from([1, 0, 0, 5, 1]), leaf = Buffer.from([1, 0, 1, 4, 1]);   // 목차 → 아래 목차(300) → 타일(400, 길이 4)
+  head.writeUInt16LE(19792, 0); head.writeUInt8(3, 7);
+  [[8, 127], [16, 5], [24, 200], [40, 300], [48, 5], [56, 400], [64, 4]].forEach(([at, v]) => head.writeBigUInt64LE(BigInt(v), at));
+  head.writeUInt8(1, 96); head.writeUInt8(1, 97); head.writeUInt8(1, 98);
+  root.copy(head, 127); leaf.copy(head, 300); head.write('땅', 400);
+  const ab = (b) => Uint8Array.from(b).buffer;
+  for (const broken of [0, 300, 400]) {
+    let down = true;
+    const archive = openArchive({ getKey: () => `t${broken}`, getBytes: async (o, n) => { if (down && o === broken) throw new Error('끊김'); return { data: ab(head.subarray(o, o + n)) }; } });
+    const first = await archive.getZxy(0, 0, 0).then(() => '받음', () => '실패');
+    down = false;
+    const again = await archive.getZxy(0, 0, 0).then((r) => r.data.byteLength, (e) => String(e));
+    check(`망이 끊겼다 돌아오면 다시 받음(${{ 0: '머리말', 300: '목차', 400: '타일' }[broken]})`, () => { assert(first === '실패', '첫 번째가 실패하지 않음'); assert(again === 4, `두 번째: ${again}`); });
+  }
+  process.exit(bad ? 1 : 0);
+})();
