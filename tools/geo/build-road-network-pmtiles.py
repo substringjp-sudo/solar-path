@@ -74,6 +74,7 @@ _far1_spec.loader.exec_module(far1)
 sys.path.insert(0, str(HERE))
 import bridge_frames  # noqa: E402
 import road_lanes  # noqa: E402
+import sea_works  # noqa: E402
 
 RDN1_MAGIC = b"RDN1"
 RDN1_VERSION = 3
@@ -2467,6 +2468,7 @@ def _extract_from_pbf(
         raise RuntimeError("PBF 직접 추출에는 osmium-tool이 필요합니다 (`brew install osmium-tool`). 또는 --mvt 모드를 쓰세요.")
 
     service_decks: List[tuple] = []
+    works: List[tuple] = []          # 방파제 · 부두
     raw_edges: List[Tuple] = []
     spins = [0, 0]      # 회전교차로가 도는 방향: 반시계, 시계
     raw_prop_lines: List[PropLine] = []
@@ -2499,6 +2501,7 @@ def _extract_from_pbf(
             "n/man_made=gantry",
             "w/man_made=gantry",
             "wr/man_made=bridge",
+            "wr/man_made=" + ",".join(sea_works.KINDS),
             "nw/bridge:support",
             "wr/tower:type=*ridge*",
             "-o", str(filtered),
@@ -2540,6 +2543,17 @@ def _extract_from_pbf(
                         else:
                             supports.append((sup if sup in ("pylon", "abutment") else "abutment" if sup == "anchorage" else "pier", sum(float(c[1]) for c in ring) / len(ring), sum(float(c[0]) for c in ring) / len(ring), _parse_float(tags.get("height"))))
                     continue
+
+                # 0b) 방파제 · 부두: 지도에 선이나 면으로 그려짐
+                if mm in sea_works.KINDS and str(tags.get("layer") or "0").strip()[:1] != "-":
+                    g = geom.get("coordinates") or []
+                    shapes = [(False, g)] if gtype == "LineString" else [(True, g[0])] if gtype == "Polygon" and g else [(True, q[0]) for q in g if q] if gtype == "MultiPolygon" else []
+                    for closed, ring in shapes:
+                        if len(ring) < 2 or (not closed and ring[0] == ring[-1] and tags.get("area") != "no"):
+                            continue                         # 닫힌 길은 면으로도 나오므로 거기서 한 번만
+                        works.append((mm, str(tags.get("floating") or "").lower() == "yes", _parse_float(tags.get("height")), _parse_float(tags.get("width")), closed, [(float(c[1]), float(c[0])) for c in ring]))
+                    if hw not in HW_CLASS_MAP:
+                        continue
 
                 # 1) 점형 도로 구조물 (요금소 · 톨 갠트리)
                 pt_kind = 0
@@ -2757,6 +2771,10 @@ def _extract_from_pbf(
     frames, kinds = bridge_frames.build(edges, outlines, supports, (lambda la, lo: dem_sampler.sample(la, lo) or 0.0) if dem_sampler is not None else (lambda _la, _lo: None), ref_lat, FLAG_TUNNEL, FLAG_BRIDGE)
     baked_plines += [PropLine(kind={bridge_frames.TOWER: PROP_LINE_BRIDGE_TOWER, bridge_frames.SPAN: PROP_LINE_BRIDGE_SPAN}.get(k, PROP_LINE_BRIDGE_MEMBER), height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for k, t, q in frames]
     print(f"[rdn1] 다리 상부 구조: 아치={kinds.get(1, 0)}, 트러스={kinds.get(2, 0)}, 사장교={kinds.get(3, 0)}, 현수교={kinds.get(4, 0)} (윤곽={len(outlines):,}, 받침={len(supports):,}, 부재={len(frames):,})")
+    if dem_sampler is not None and works:
+        bars = sea_works.build(works, dem_sampler.sample, ref_lat)
+        baked_plines += [PropLine(kind=PROP_LINE_BRIDGE_TOWER, height_m=t, flags=PROP_FLAG_ON_DECK | PROP_FLAG_HAS_Z, pts=q) for t, q in bars]
+        print(f"[rdn1] 방파제 · 부두 {len(works):,}개 → 막대 {len(bars):,}")
     raw_prop_lines.clear()
     raw_prop_points.clear()
     if dem_sampler is not None:
@@ -2768,6 +2786,8 @@ def _extract_from_pbf(
 
 
 def run_self_test() -> int:
+    sea_works.self_test()
+
     class _FlatDem:
         def sample(self, lat: float, lon: float) -> float:
             return 20.0
