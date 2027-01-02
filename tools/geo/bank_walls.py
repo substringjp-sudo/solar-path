@@ -32,11 +32,13 @@ WEAK_DROP_M, GAP_N = 0.3, 8      # 벽과 벽 사이에서 이만큼이라도 �
 SMOOTH_N = 4               # 윗면을 앞뒤 토막 이만큼과 고르게
 MIN_RUN_M = 30.0           # 이보다 짧게 동떨어진 벽은 뺌
 ROAD_NEAR_M = 40.0
-# 자연 물가는 벽을 안 세움
+# 자연 물가는 벽을 안 세움. 애매하면 안 세움(없어야 할 벽이 있는 것이, 있어야 할 벽이 없는 것보다 나쁨)
 BARE = ("cliff", "bare_rock", "rock", "stone", "scree", "beach", "sand", "shingle", "reef")      # 지도에 이렇게 적힌 곳은 늘 자연
 GREEN = ("wood", "scrub", "heath", "grassland")        # 둘레에 길이 적을 때만 자연(도심 비탈 숲은 아님)
-STRAIGHT_RUN_M = 25.0      # 바닷가: 곧은 조각(±80 m 가운데값)이 이보다 짧게 꺾이면 바위 해안. 실측 요코하마항 10 % 값 53 m / 미우라 가운데값 24 m
-TOWN_ROAD_M = 400.0        # 강: 둘레 100 m 안의 길이 이보다 적으면 계곡 · 들. 실측 가운데값 도쿄 도심 756 · 스미다강 824 / 오쿠타마 계곡 236 m
+STRAIGHT_RUN_M = 50.0      # 바닷가: 곧은 조각(±80 m 가운데값)이 이보다 짧게 꺾이면 바위 해안. 실측 요코하마항 10 % 값 53 m / 미우라 가운데값 24 m
+COAST_MAX_M = 6.0          # 바닷가 안벽 · 방조제는 이보다 높지 않음. 더 높으면 절벽
+SLOPE_TOWN_M = 700.0       # 벽 뒤로 땅이 계속 오르는 강가(계곡 꼴)는 길이 이만큼 많은 도심만(간다강 오차노미즈)
+TOWN_ROAD_M = 500.0        # 강: 둘레 100 m 안의 길이 이보다 적으면 계곡 · 들. 실측 가운데값 도쿄 도심 756 · 스미다강 824 / 오쿠타마 계곡 236 m
 MADE = ("canal", "moat", "dock", "harbour", "lock", "basin")      # 사람이 판 물은 늘 다듬은 물가
 UNDER_M = 0.10             # 막대 윗면 = 안쪽 땅 − 이만큼
 MOUTH_M = 15.0
@@ -157,15 +159,15 @@ class Nature:
         return [("", "green", "bare")[k] for k in out]
 
 
-def _natural(segs: List[tuple], side: int, kind: str, roads: Roads, nature: Optional[Nature]) -> List[bool]:
-    """토막마다 자연 물가인가. kind: coast(바닷가) · MADE(사람이 판 물) · 그 밖(강)"""
+def _natural(segs: List[tuple], side: int, kind: str, roads: Roads, nature: Optional[Nature]) -> Tuple[List[bool], List[float]]:
+    """토막마다 (자연 물가인가, 둘레 길 길이). kind: coast(바닷가) · MADE(사람이 판 물) · 그 밖(강)"""
     pts, size = [], []
     for a, b, _ in segs:
         l = math.dist(a, b)
         size.append(l)
         pts.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, -(b[1] - a[1]) / l * side, (b[0] - a[0]) / l * side))
     if not pts:
-        return []
+        return [], []
     tag = nature.at(pts) if nature is not None else [""] * len(pts)
     piece: Dict[int, float] = defaultdict(float)
     for (_, _, k), l in zip(segs, size):
@@ -174,7 +176,7 @@ def _natural(segs: List[tuple], side: int, kind: str, roads: Roads, nature: Opti
     for l in size:
         pos.append(pos[-1] + l)
     road = [roads.around(x, y) for x, y, _, _ in pts]
-    out = []
+    out, dense = [], []
     for i, t in enumerate(tag):
         mid = (pos[i] + pos[i + 1]) / 2
         i0, i1 = i, i
@@ -183,7 +185,8 @@ def _natural(segs: List[tuple], side: int, kind: str, roads: Roads, nature: Opti
         while i1 < len(pts) - 1 and pos[i1 + 1] - mid < 80:
             i1 += 1
         win = range(i0, i1 + 1)
-        town = _mid([road[k] for k in win]) >= TOWN_ROAD_M
+        dense.append(_mid([road[k] for k in win]))
+        town = dense[-1] >= TOWN_ROAD_M
         rough = False
         if kind == "coast":
             order, left = sorted((piece[segs[k][2]], size[k]) for k in win), sum(size[k] for k in win) / 2
@@ -193,7 +196,7 @@ def _natural(segs: List[tuple], side: int, kind: str, roads: Roads, nature: Opti
                     rough = run < STRAIGHT_RUN_M
                     break
         out.append(t == "bare" or rough or (t == "green" and not town) or (kind != "coast" and kind not in MADE and not town))
-    return out
+    return out, dense
 
 
 def _line(p: List[Pt], side: int, ground, roads: Optional[Roads], min_drop: float, lower: bool, given: Optional[float] = None, kind: str = "", nature: Optional[Nature] = None) -> List[tuple]:
@@ -207,7 +210,7 @@ def _line(p: List[Pt], side: int, ground, roads: Optional[Roads], min_drop: floa
             s0, s1 = (tuple(a[c] + (b[c] - a[c]) * t / n for c in (0, 1)) for t in (q, q + 1))
             if math.dist(s0, s1) > 0.5:
                 segs.append((s0, s1, k))
-    wild = _natural(segs, side, kind, roads, nature) if lower and roads is not None else [False] * len(segs)
+    wild, dense = _natural(segs, side, kind, roads, nature) if lower and roads is not None else ([False] * len(segs), None)
     raw: List[Optional[tuple]] = []      # (높은 쪽, 벽 발치, 낮은 쪽, 12 m 안쪽, 평평한 정도)
     for (a, b, _), skip in zip(segs, wild):
         if skip:
@@ -238,6 +241,11 @@ def _line(p: List[Pt], side: int, ground, roads: Optional[Roads], min_drop: floa
             continue
         sg, foot, lo, flat, _, x, y, nx, ny = v
         t = _mid([raw[k][4] for k in range(max(0, i - SMOOTH_N), min(len(raw), i + SMOOTH_N + 1)) if raw[k]])
+        if dense is not None and (
+            (kind == "coast" and (t < FLAT0 or flat - lo > COAST_MAX_M)) or (kind != "coast" and kind not in MADE and t < FLAT0 and dense[i] < SLOPE_TOWN_M)
+        ):
+            got.append(None)      # 비탈진 · 높은 바닷가와 계곡 꼴 강가
+            continue
         hi = foot + (flat - foot) * min(1.0, max(0.0, (t - FLAT0) / (FLAT1 - FLAT0)))
         drop = max(hi - lo, given or 0.0)
         if not min(WEAK_DROP_M, min_drop) <= drop <= MAX_DROP_M:
@@ -448,6 +456,9 @@ def self_test() -> None:
     for kind, walls_up in (("cliff", False), ("beach", False), ("wood", False)):
         assert bool(build([("coast", "", wavy)], [], bank, roads_of([far], 1, 35.0), 35.0, [(kind, True, box)])[0]) == walls_up, kind
     assert not build([("coast", "", wavy)], [], bank, roads_of([far], 1, 35.0), 35.0, [("cliff", False, [ll(0, 8), ll(200, 8)])])[0]
+    # 표시가 없어도 높은 절벽 · 계속 오르는 바닷가는 자연
+    assert not build([("coast", "", wavy)], [], lambda la, lo: max(0.0, min(12.0, (la - 35.0) * ml * 2.0)), roads_of([far], 1, 35.0), 35.0)[0]
+    assert not build([("coast", "", wavy)], [], lambda la, lo: max(0.0, (la - 35.0) * ml * 0.4), roads_of([far], 1, 35.0), 35.0)[0]
     assert not build([("line", "river", [ll(x, 0.0) for x in (0.0, 300.0)])], [], ditch, roads_of([road], 1, 35.0), 35.0)[0]
     assert build([("line", "canal", [ll(x, 0.0) for x in (0.0, 300.0)])], [], ditch, roads_of([road], 1, 35.0), 35.0)[0]
     # 축대: 높이를 땅에서 읽음
