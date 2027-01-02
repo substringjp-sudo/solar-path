@@ -740,10 +740,12 @@ export function buildMergedBuildingGeometry(
   centerLon: number,
   maxRadiusM = BUILDING_RADIUS_M,
   majorRoads?: MajorRoadSeg[],
+  detailZoom = 1,
 ): BuildingMeshData | null {
   const mPerDegLat = 111320.0;
   const mPerDegLon = 111320.0 * Math.cos((centerLat * Math.PI) / 180);
   const maxR2 = maxRadiusM * maxRadiusM;
+  const invZoomSq = 1 / Math.max(1, detailZoom * detailZoom);
   const region = roofRegionCode(centerLat, centerLon);
 
   const posOut: number[] = [];
@@ -854,16 +856,17 @@ export function buildMergedBuildingGeometry(
     const rawArea = signedAreaXZ(rawPts);
     const ccw = rawArea >= 0;
     const areaM2 = Math.abs(rawArea);
+    const effDistSq = distSq * invZoomSq;
     // 550m 밖의 아주 작은 부속 건물(창고·가건물 < 26m², 높이 < 6m)은 서브픽셀이므로 정점 폭증을 막기 위해 생략
-    if (distSq > (IS_WEB ? 1100 * 1100 : 550 * 550) && areaM2 < (IS_WEB ? 14 : 26) && topH < (IS_WEB ? 4.5 : 6)) continue;
+    if (effDistSq > (IS_WEB ? 1100 * 1100 : 550 * 550) && areaM2 < (IS_WEB ? 14 : 26) && topH < (IS_WEB ? 4.5 : 6)) continue;
     // 겉모습 씨앗은 건물 첫 점의 경위도(약 1 m 단위) — 어디서 보든, 미리 구워도 같은 건물은 같은 모습(C++ 와 같은 식)
     const seedX = geom[0].lon * 1e5, seedZ = -geom[0].lat * 1e5;
     const styleId = classifyBuildingStyle(el.tags, topH, areaM2, seedX, seedZ);
     const oriented = ccw ? rawPts : [...rawPts].reverse();
     // 근거리(320m 이내)는 곡률 보정을 위해 18m 간격 분할을 유지하고, 중거리(320~550m)는 36m, 원거리(>550m)는 원본 정점을 그대로 써 정점 수를 절감
-    const ring = distSq <= (IS_WEB ? 640 * 640 : 320 * 320)
+    const ring = effDistSq <= (IS_WEB ? 640 * 640 : 320 * 320)
       ? subdivideFootprintXZ(oriented, WALL_SUBDIV_M)
-      : distSq <= (IS_WEB ? 1100 * 1100 : 550 * 550)
+      : effDistSq <= (IS_WEB ? 1100 * 1100 : 550 * 550)
         ? subdivideFootprintXZ(oriented, WALL_SUBDIV_M * 2)
         : oriented;
     const roofTris = triangulatePolygonXZ(oriented);
@@ -872,7 +875,7 @@ export function buildMergedBuildingGeometry(
     const roofAcross = (el.tags?.['roof:orientation'] ?? '').trim().toLowerCase() === 'across';
     const roofDirDeg = parseRoofDirectionDeg(el.tags?.['roof:direction']);
     // 원거리 건물이나 공중 적층 building:part(minH > 0.2)는 명시적 roof:shape 태그가 없으면 평지붕으로 유지
-    let roofShape: RoofShape = ((distSq > (IS_WEB ? 950 * 950 : 420 * 420) || minH > 0.2) && !el.tags?.['roof:shape'])
+    let roofShape: RoofShape = ((effDistSq > (IS_WEB ? 950 * 950 : 420 * 420) || minH > 0.2) && !el.tags?.['roof:shape'])
       ? 'flat'
       : classifyRoofShape(el.tags, styleId, topH, areaM2, seedX, seedZ, region);
     const span = Math.min(maxX - minX, maxZ - minZ);
@@ -941,7 +944,7 @@ export function buildMergedBuildingGeometry(
     }
 
     const eaveR2 = IS_WEB ? 720 * 720 : 420 * 420;
-    const eaveOut = (distSq <= eaveR2 && span >= 4) ? Math.min(0.38, span * 0.08) : 0;
+    const eaveOut = (effDistSq <= eaveR2 && span >= 4) ? Math.min(0.38, span * 0.08) : 0;
     const eaveTipH = eaveOut > 0
       ? Math.max(minH + 0.3, eaveH - eaveOut * (ridgeH / Math.max(1.5, obb.lenV * 0.5)))
       : eaveH;
@@ -1189,8 +1192,8 @@ export function buildMergedBuildingGeometry(
         pushTri(a.x, eaveH, a.z, c.x, eaveH, c.z, b.x, eaveH, b.z, 0, 1, 0, cx, cz, -1, -1, -1, -1, -1, -1, 0, 0, styleId);
       }
       // 근·중거리 평지붕 건물에 옥상 난간(파라펫) + 옥탑 기계실/실외기 박스를 절차적으로 올려 스카이라인 디테일을 보강
-      const nearRoof = distSq <= 480 * 480 && topH >= 8.5 && areaM2 >= 75 && minH <= 0.2;
-      const midRoof = !nearRoof && distSq <= 900 * 900 && topH >= 12 && areaM2 >= 140 && minH <= 0.2;
+      const nearRoof = effDistSq <= 480 * 480 && topH >= 8.5 && areaM2 >= 75 && minH <= 0.2;
+      const midRoof = !nearRoof && effDistSq <= 900 * 900 && topH >= 12 && areaM2 >= 140 && minH <= 0.2;
       if (nearRoof || midRoof) {
         const paraH = styleId === 3 ? 0.72 : topH >= 30 ? 1.35 : 1.05;
         const paraTop = eaveH + paraH;

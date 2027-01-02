@@ -59,6 +59,21 @@ fn vsMain(in: FarSilVsIn) -> FarSilVsOut {
     return out;
   }
 
+  // 망원 부채꼴 고해상도 3D 건물 오버레이와 겹치는 원거리 실루엣 차단
+  if (farExtra.farCityMeta.z >= 0.0 && farExtra.farCityMeta.w > 1.0) {
+    let teleOuterM = floor(farExtra.farCityMeta.w) * 10.0;
+    if (distM < teleOuterM) {
+      let teleAz = farExtra.farCityMeta.z;
+      let teleCosHalf = fract(farExtra.farCityMeta.w);
+      let bldDir = g / max(distM, 1.0);
+      let secDir = vec2<f32>(sin(teleAz), -cos(teleAz));
+      if (dot(bldDir, secDir) >= teleCosHalf) {
+        out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+        return out;
+      }
+    }
+  }
+
   // 근거리 3D 건물 발자국과 겹치는 중거리 실루엣 차단 (WebGL2 bf_hasDetailBuildingAt 정합)
   if (farExtra.shadowMeta.y > 0.5 && farExtra.shadowMeta.x > 1.0 && distM < farExtra.shadowMeta.x) {
     let halfM = farExtra.shadowMeta.x;

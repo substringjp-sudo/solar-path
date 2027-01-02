@@ -34,6 +34,18 @@ import { useCelestialStore } from '../../store/useCelestialStore';
 import { mono as monoFont } from '../../theme/tokens';
 import { prepareFarVerts } from '../../utils/buildings/farVerts';
 import { BUILDING_RADIUS_M, fetchNearbyBuildings, type BuildingMeshData } from '../../utils/buildings/buildingTiles';
+import {
+  TELE_BLUR_DELAY_MS,
+  TELE_BLUR_TIMEOUT_MS,
+  TELE_SECTOR_DEBOUNCE_MS,
+  TELE_SECTOR_EXIT_ZOOM,
+  TELE_SECTOR_MIN_ZOOM,
+  computeTeleSectorSpec,
+  fetchTelephotoSectorBuildings,
+  getCachedTeleSector,
+  sectorCoversView,
+  type TeleSectorSpec,
+} from '../../utils/buildings/telephotoSector';
 import type { BuildingPickIndex } from '../../utils/buildings/buildingPick';
 import { buildCityLightPoints } from '../../utils/buildings/cityLightPoints';
 import {
@@ -245,6 +257,49 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     fullRateUntilRef.current = Math.max(fullRateUntilRef.current, now + holdMs);
   }, []);
 
+  /** 망원 줌 섹터 로딩 중 AF(초점 흐림→선명) 후처리 애니메이션 상태 */
+  const focusBlurRef = useRef<{
+    value: number;
+    target: number;
+    startValue: number;
+    startAt: number;
+    durationMs: number;
+    active: boolean;
+  }>({ value: 0, target: 0, startValue: 0, startAt: 0, durationMs: 1, active: false });
+
+  const sampleFocusBlur = useCallback((now: number): number => {
+    const fb = focusBlurRef.current;
+    if (!fb.active) return fb.value;
+    const t = Math.max(0, Math.min(1, (now - fb.startAt) / Math.max(1, fb.durationMs)));
+    const ease = 1 - Math.pow(1 - t, 3);
+    fb.value = fb.startValue + (fb.target - fb.startValue) * ease;
+    if (t >= 1) {
+      fb.value = fb.target;
+      fb.active = false;
+    }
+    return fb.value;
+  }, []);
+
+  const setFocusBlurTarget = useCallback((target: number, durationMs: number) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    const cur = sampleFocusBlur(now);
+    const clamped = Math.max(0, Math.min(1, target));
+    if (Math.abs(cur - clamped) < 0.002 && !focusBlurRef.current.active) {
+      focusBlurRef.current.value = clamped;
+      focusBlurRef.current.target = clamped;
+      return;
+    }
+    focusBlurRef.current = {
+      value: cur,
+      target: clamped,
+      startValue: cur,
+      startAt: now,
+      durationMs: Math.max(16, durationMs),
+      active: true,
+    };
+    wakeFullRate(durationMs + 180);
+  }, [sampleFocusBlur, wakeFullRate]);
+
   const showDiagnosticBadge = !hideHudOverlay && Boolean(isDebugMode);
   const showDiagRef = useRef(showDiagnosticBadge);
   showDiagRef.current = showDiagnosticBadge;
@@ -374,6 +429,151 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     onZoomMinLimit,
   };
 
+  const teleSectorCtlRef = useRef<{
+    debounceTimer: ReturnType<typeof setTimeout> | null;
+    blurDelayTimer: ReturnType<typeof setTimeout> | null;
+    blurTimeoutTimer: ReturnType<typeof setTimeout> | null;
+    abort: AbortController | null;
+    seq: number;
+    loadedSpec: TeleSectorSpec | null;
+    loadedOriginKey: string;
+  }>({
+    debounceTimer: null,
+    blurDelayTimer: null,
+    blurTimeoutTimer: null,
+    abort: null,
+    seq: 0,
+    loadedSpec: null,
+    loadedOriginKey: '',
+  });
+
+  const clearTeleSector = useCallback((resetGpu = true) => {
+    const st = teleSectorCtlRef.current;
+    st.seq += 1;
+    if (st.debounceTimer) { clearTimeout(st.debounceTimer); st.debounceTimer = null; }
+    if (st.blurDelayTimer) { clearTimeout(st.blurDelayTimer); st.blurDelayTimer = null; }
+    if (st.blurTimeoutTimer) { clearTimeout(st.blurTimeoutTimer); st.blurTimeoutTimer = null; }
+    if (st.abort) { st.abort.abort(); st.abort = null; }
+    setFocusBlurTarget(0, 180);
+    if (resetGpu && st.loadedSpec) {
+      st.loadedSpec = null;
+      st.loadedOriginKey = '';
+      engineRef.current?.setTeleSectorBuildings(null, null);
+      wakeFullRate(400);
+    } else if (resetGpu) {
+      st.loadedOriginKey = '';
+    }
+  }, [setFocusBlurTarget, wakeFullRate]);
+
+  const runTeleSectorCheck = useCallback(() => {
+    const st = teleSectorCtlRef.current;
+    st.debounceTimer = null;
+    const engine = engineRef.current;
+    const orig = loadedOriginRef.current;
+    const teleX = teleRef.current;
+    const wantOff = !engine || !orig || !liveRef.current.showBuildings || spaceStageRef.current !== 'ground';
+    if (wantOff || teleX < TELE_SECTOR_EXIT_ZOOM) {
+      clearTeleSector(true);
+      return;
+    }
+    if (!st.loadedSpec && teleX < TELE_SECTOR_MIN_ZOOM) return;
+
+    const { w, h } = canvasSizeRef.current;
+    const aspect = w / Math.max(1, h);
+    const originKey = `${orig.lat.toFixed(4)}_${orig.lon.toFixed(4)}`;
+    if (
+      st.loadedSpec &&
+      st.loadedOriginKey === originKey &&
+      sectorCoversView(st.loadedSpec, camRef.current.az, camRef.current.fov, aspect, teleX)
+    ) {
+      return;
+    }
+
+    const spec = computeTeleSectorSpec(camRef.current.az, camRef.current.fov, aspect, teleX);
+    const cached = getCachedTeleSector(orig.lat, orig.lon, spec);
+    if (cached.hit) {
+      if (st.blurDelayTimer) { clearTimeout(st.blurDelayTimer); st.blurDelayTimer = null; }
+      if (st.blurTimeoutTimer) { clearTimeout(st.blurTimeoutTimer); st.blurTimeoutTimer = null; }
+      if (st.abort) { st.abort.abort(); st.abort = null; }
+      st.seq += 1;
+      st.loadedSpec = spec;
+      st.loadedOriginKey = originKey;
+      engine.setTeleSectorBuildings(cached.mesh, cached.mesh ? spec : null);
+      setFocusBlurTarget(0, 180);
+      wakeFullRate(500);
+      return;
+    }
+
+    if (st.abort) st.abort.abort();
+    if (st.blurDelayTimer) { clearTimeout(st.blurDelayTimer); st.blurDelayTimer = null; }
+    if (st.blurTimeoutTimer) { clearTimeout(st.blurTimeoutTimer); st.blurTimeoutTimer = null; }
+
+    const ctl = new AbortController();
+    st.abort = ctl;
+    const seq = ++st.seq;
+
+    // 캐시 미스 시 110ms 이상 소요되면 AF 블러 시작, 최대 2.2s 안전 타임아웃
+    st.blurDelayTimer = setTimeout(() => {
+      st.blurDelayTimer = null;
+      if (teleSectorCtlRef.current.seq === seq) {
+        setFocusBlurTarget(1, 180);
+      }
+    }, TELE_BLUR_DELAY_MS);
+    st.blurTimeoutTimer = setTimeout(() => {
+      st.blurTimeoutTimer = null;
+      if (teleSectorCtlRef.current.seq === seq) {
+        setFocusBlurTarget(0, 280);
+      }
+    }, TELE_BLUR_TIMEOUT_MS);
+
+    void fetchTelephotoSectorBuildings(orig.lat, orig.lon, spec, ctl.signal)
+      .then((mesh) => {
+        const cur = teleSectorCtlRef.current;
+        if (cur.blurDelayTimer) { clearTimeout(cur.blurDelayTimer); cur.blurDelayTimer = null; }
+        if (cur.blurTimeoutTimer) { clearTimeout(cur.blurTimeoutTimer); cur.blurTimeoutTimer = null; }
+        if (cur.abort === ctl) cur.abort = null;
+        if (cur.seq !== seq || ctl.signal.aborted) return;
+        if (!engineRef.current || teleRef.current < TELE_SECTOR_EXIT_ZOOM || spaceStageRef.current !== 'ground' || !liveRef.current.showBuildings) {
+          setFocusBlurTarget(0, 200);
+          return;
+        }
+        if (mesh) {
+          cur.loadedSpec = spec;
+          cur.loadedOriginKey = originKey;
+          engineRef.current.setTeleSectorBuildings(mesh, spec);
+        }
+        setFocusBlurTarget(0, 280);
+        wakeFullRate(650);
+      })
+      .catch(() => {
+        const cur = teleSectorCtlRef.current;
+        if (cur.blurDelayTimer) { clearTimeout(cur.blurDelayTimer); cur.blurDelayTimer = null; }
+        if (cur.blurTimeoutTimer) { clearTimeout(cur.blurTimeoutTimer); cur.blurTimeoutTimer = null; }
+        if (cur.abort === ctl) cur.abort = null;
+        if (cur.seq === seq) setFocusBlurTarget(0, 240);
+      });
+  }, [clearTeleSector, setFocusBlurTarget, wakeFullRate]);
+
+  const scheduleTeleSectorCheck = useCallback((immediate = false) => {
+    const st = teleSectorCtlRef.current;
+    if (st.debounceTimer) {
+      clearTimeout(st.debounceTimer);
+      st.debounceTimer = null;
+    }
+    if (teleRef.current < TELE_SECTOR_EXIT_ZOOM || !liveRef.current.showBuildings || spaceStageRef.current !== 'ground') {
+      clearTeleSector(true);
+      return;
+    }
+    if (immediate) {
+      runTeleSectorCheck();
+    } else {
+      st.debounceTimer = setTimeout(runTeleSectorCheck, TELE_SECTOR_DEBOUNCE_MS);
+    }
+  }, [clearTeleSector, runTeleSectorCheck]);
+
+  const scheduleTeleSectorCheckRef = useRef(scheduleTeleSectorCheck);
+  scheduleTeleSectorCheckRef.current = scheduleTeleSectorCheck;
+
   useEffect(() => {
     if (typeof cameraAzimuthProp === 'number') camRef.current.az = cameraAzimuthProp;
     if (typeof cameraElevationProp === 'number') camRef.current.el = cameraElevationProp;
@@ -383,7 +583,14 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       camRef.current.fov = fovForTelephoto(telephotoX);
     }
     wakeFullRate(800);
-  }, [cameraAzimuthProp, cameraElevationProp, fovProp, telephotoX, wakeFullRate]);
+    scheduleTeleSectorCheck();
+  }, [cameraAzimuthProp, cameraElevationProp, fovProp, telephotoX, wakeFullRate, scheduleTeleSectorCheck]);
+
+  useEffect(() => {
+    scheduleTeleSectorCheck();
+  }, [layers.buildings, spaceStage, ready, scheduleTeleSectorCheck]);
+
+  useEffect(() => () => clearTeleSector(false), [clearTeleSector]);
 
   const earthViewRef = useRef({
     camLat: latDeg,
@@ -706,6 +913,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       seasonPhase: climate.seasonPhase,
       temperateFactor: climate.temperateFactor,
       stylizedGround: TERRAIN_LOOK.stylized > 0.5,
+      focusBlur: overrides?.dateMs == null ? sampleFocusBlur(performance.now()) : 0,
       eyeEastM: eyeOffsetRef.current.eastM,
       eyeSouthM: eyeOffsetRef.current.southM,
       timeSec: overrides?.timeSec ?? performance.now() * 0.001,
@@ -852,6 +1060,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
             isDraggingRef.current ||
             isScrubbingRef.current ||
             eyeMovingRef.current ||
+            focusBlurRef.current.active ||
             liveRef.current.wx.precip.active ||
             now < fullRateUntilRef.current;
 
@@ -941,8 +1150,10 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     setUrbanReady(false);
     setBldCount(0);
     setFarBldCount(0);
+    clearTeleSector(true);
     engine.setDemPatches(null, null);
     engine.setBuildings(null);
+    engine.setTeleSectorBuildings(null, null);
     engine.setRoads(null);
     engine.setUrbanMask(null);
     engine.setFarCity(null);
@@ -1281,6 +1492,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
     const markAdjusting = () => {
       setViewAdjusting(true);
       setHudPose({ ...camRef.current });
+      scheduleTeleSectorCheckRef.current();
       if (viewAdjustTimerRef.current) clearTimeout(viewAdjustTimerRef.current);
       viewAdjustTimerRef.current = setTimeout(() => {
         viewAdjustTimerRef.current = null;
@@ -1588,6 +1800,7 @@ export const SkySceneWebGPU = forwardRef<SkyScene3DHandle, SkySceneWebGPUProps>(
       camRef.current.el = Math.max(-85, Math.min(85, elDeg));
       if (typeof fovDeg === 'number') camRef.current.fov = Math.max(1.5, Math.min(120, fovDeg));
       wakeFullRate(800);
+      scheduleTeleSectorCheckRef.current();
       drawNow();
     },
     getHorizonProfile: () => {

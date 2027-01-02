@@ -275,6 +275,14 @@ export class WebGpuSkyEngine {
     this.world.setBuildings(mesh);
   }
 
+  setTeleSectorBuildings(
+    mesh: BuildingMeshData | null,
+    sector: { azDeg: number; halfWidthDeg: number; outerM: number } | null,
+  ): void {
+    if (this.disposed) return;
+    this.world.setTeleSectorBuildings(mesh, sector);
+  }
+
   setRoads(mesh: RoadMesh | null): void {
     if (!this.disposed) this.world.setRoads(mesh);
   }
@@ -642,6 +650,8 @@ export class WebGpuSkyEngine {
       toneChroma: input.toneChroma,
       shadowLift: input.shadowLift ?? 0,
       bloomStrength: input.highQuality ? 0.24 : 0.12,
+      focusBlur: input.focusBlur ?? 0,
+      dpr: input.dpr,
       width: pixelW,
       height: pixelH,
     }, finalHdrView);

@@ -320,6 +320,8 @@ export class WebGpuSceneWorld {
   /** 물 위 건물의 받침. 건물과 물 지도가 그대로면 다시 만들지 않음 */
   private pontoon: { pick: unknown; mask: unknown; mesh: PontoonFloats | null } | null = null;
   private buildingBuffers: BuildingGpuBuffers | null = null;
+  private teleBuffers: BuildingGpuBuffers | null = null;
+  private teleSector: { azRad: number; cosHalf: number; outerM: number } | null = null;
   private farSilBuffers: FarSilGpuBuffers | null = null;
   private readonly bridgeDecks: WebGpuBridgeDecks;
   private readonly roads: WebGpuRoads;
@@ -1027,6 +1029,47 @@ export class WebGpuSceneWorld {
     try { prevDeckHeight.destroy(); } catch { /* ignore */ }
   }
 
+  /** 망원 줌 시 시야 부채꼴(3.75~10.5 km) 정밀 3D 건물 전용 슬롯 업로드 (근거리 360° 버퍼와 완전 분리) */
+  setTeleSectorBuildings(
+    mesh: BuildingMeshData | null,
+    sector: { azDeg: number; halfWidthDeg: number; outerM: number } | null,
+  ): void {
+    if (this.disposed) return;
+    this.destroyTeleBuffers();
+    if (!mesh || mesh.vertexCount <= 0 || !sector) {
+      this.teleSector = null;
+      return;
+    }
+    const styles = mesh.styles && mesh.styles.length === mesh.vertexCount
+      ? mesh.styles
+      : new Float32Array(mesh.vertexCount);
+    const makeVb = (data: Float32Array, label: string): MinimalGPUBuffer => {
+      const size = Math.max(4, Math.ceil(data.byteLength / 4) * 4);
+      const buf = this.device.createBuffer({
+        label,
+        size,
+        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.device.queue.writeBuffer(buf, 0, data);
+      return buf;
+    };
+    this.teleBuffers = {
+      heightVerts: 0,
+      positions: makeVb(mesh.positions, 'ForeScape.TeleBldPosVB'),
+      normals: makeVb(mesh.normals, 'ForeScape.TeleBldNormVB'),
+      groundPos: makeVb(mesh.groundPos, 'ForeScape.TeleBldGroundVB'),
+      wallCoords: makeVb(mesh.wallCoords, 'ForeScape.TeleBldWallVB'),
+      styles: makeVb(styles, 'ForeScape.TeleBldStyleVB'),
+      vertexCount: mesh.vertexCount,
+      cells: [buildingCells(mesh)],
+      buildingCount: mesh.buildingCount,
+    };
+    const azRad = (((sector.azDeg % 360) + 360) % 360) * (Math.PI / 180);
+    const cosHalf = Math.max(0.05, Math.min(0.999, Math.cos(Math.max(1, Math.min(85, sector.halfWidthDeg)) * (Math.PI / 180))));
+    const outerM = Math.max(0, Math.min(30_000, sector.outerM));
+    this.teleSector = { azRad, cosHalf, outerM };
+  }
+
   /** 밤 불빛 지도(nightRadiance.ts). 없으면 먼 땅은 맨땅 색 그대로 */
   setCityPatch(patch: NightPatch | null): void {
     if (this.disposed) return;
@@ -1218,8 +1261,8 @@ export class WebGpuSceneWorld {
     bs[11] = params.climateSeason[0];
     bs[12] = this.farCityInnerM;
     bs[13] = this.farCityFadeIn1M;
-    bs[14] = 0;
-    bs[15] = 0;
+    bs[14] = this.teleSector ? this.teleSector.azRad : -1;
+    bs[15] = this.teleSector ? Math.floor(this.teleSector.outerM / 10) + this.teleSector.cosHalf : 0;
     this.device.queue.writeBuffer(this.buildingShadowUniformBuffer, 0, bs);
   }
 
@@ -1289,6 +1332,20 @@ export class WebGpuSceneWorld {
         for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
       }
     }
+    const tb = this.teleBuffers;
+    if (showBuildings && this.buildingPipeline && tb && tb.vertexCount > 0) {
+      pass.setPipeline(this.buildingPipeline);
+      pass.setBindGroup(0, this.worldBindGroup);
+      pass.setBindGroup(1, this.buildingShadowBindGroup);
+      pass.setVertexBuffer(0, tb.positions);
+      pass.setVertexBuffer(1, tb.normals);
+      pass.setVertexBuffer(2, tb.groundPos);
+      pass.setVertexBuffer(3, tb.wallCoords);
+      pass.setVertexBuffer(4, tb.styles);
+      const ranges: number[] = [];
+      for (const c of tb.cells) pushVisibleCells(c, this.wedge, this.eyeX, this.eyeZ, 0, ranges);
+      for (let i = 0; i < ranges.length; i += 2) pass.draw(ranges[i + 1], 1, ranges[i], 0);
+    }
 
     // 4) 원거리 건물 실루엣 + 야간 층별 창문 불빛 (900m ~ 30km)
     const fs = this.farSilBuffers;
@@ -1321,6 +1378,18 @@ export class WebGpuSceneWorld {
     try { b.styles.destroy(); } catch { /* ignore */ }
   }
 
+  private destroyTeleBuffers(): void {
+    const b = this.teleBuffers;
+    this.teleBuffers = null;
+    this.teleSector = null;
+    if (!b) return;
+    try { b.positions.destroy(); } catch { /* ignore */ }
+    try { b.normals.destroy(); } catch { /* ignore */ }
+    try { b.groundPos.destroy(); } catch { /* ignore */ }
+    try { b.wallCoords.destroy(); } catch { /* ignore */ }
+    try { b.styles.destroy(); } catch { /* ignore */ }
+  }
+
   private destroyFarCityBuffers(): void {
     const fs = this.farSilBuffers;
     this.farSilBuffers = null;
@@ -1336,6 +1405,7 @@ export class WebGpuSceneWorld {
     this.disposed = true;
     this.syncBaked([]);
     this.destroyBuildingBuffers();
+    this.destroyTeleBuffers();
     this.destroyFarCityBuffers();
     this.bridgeDecks.dispose();
     this.roads.dispose();

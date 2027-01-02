@@ -105,6 +105,8 @@ export interface WebGpuSkyFrameInput {
   /** 로드된 씬 원점 기준 눈 수평 이동 오프셋(동쪽 +X, 남쪽 +Z, m) */
   eyeEastM?: number;
   eyeSouthM?: number;
+  /** 망원 리포커스(자동초점) 블러 강도 (0..1) */
+  focusBlur?: number;
   timeSec: number;
 }
 

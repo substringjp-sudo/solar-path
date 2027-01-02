@@ -7,9 +7,9 @@ import { TONE_MAP } from './cloudWeather.generated';
 
 export const POST_PROCESS_WGSL = /* wgsl */ `
 struct PostUniforms {
-  // x: 노출(측광 전), y: unused, z: shadowLift (0..1), w: bloomStrength (0..1)
+  // x: 노출(측광 전), y: focusBlur (0..1, 망원 리포커스 디포커스 강도), z: shadowLift (0..1), w: bloomStrength (0..1)
   params: vec4<f32>,
-  // x: invWidth, y: invHeight, z: unused, w: unused
+  // x: invWidth, y: invHeight, z: dpr (CSS 픽셀 기준 블러 반경 보정), w: unused
   texel: vec4<f32>,
 };
 
@@ -47,10 +47,39 @@ fn brightPass(uv: vec2<f32>, exposure: f32) -> vec3<f32> {
   return c * (excess / (1.0 + 0.35 * excess) / max(luma, 1e-4));
 }
 
+// 망원 렌즈 초점 재조정(리포커스)용 선형 HDR 12-tap 원형 디포커스
+const FOCUS_DISK = array<vec2<f32>, 12>(
+  vec2<f32>( 0.326, -0.406),
+  vec2<f32>(-0.840, -0.074),
+  vec2<f32>(-0.696,  0.457),
+  vec2<f32>(-0.203,  0.621),
+  vec2<f32>( 0.962, -0.195),
+  vec2<f32>( 0.473, -0.480),
+  vec2<f32>( 0.519,  0.767),
+  vec2<f32>( 0.185, -0.893),
+  vec2<f32>( 0.507,  0.064),
+  vec2<f32>( 0.896,  0.412),
+  vec2<f32>(-0.322, -0.933),
+  vec2<f32>(-0.792, -0.598),
+);
+
 @fragment
 fn fsMain(in: VsOut) -> @location(0) vec4<f32> {
   let exposure = post.params.x * textureLoad(gainTex, vec2<i32>(0, 0), 0).r;
   var hdr = textureSampleLevel(hdrTex, linearSamp, in.uv, 0.0).rgb * exposure;
+  let focusBlur = clamp(post.params.y, 0.0, 1.0);
+  if (focusBlur > 0.002) {
+    let blurPx = focusBlur * 7.5 * max(1.0, post.texel.z);
+    let stepUv = post.texel.xy * blurPx;
+    var acc = hdr * 0.16;
+    var wSum: f32 = 0.16;
+    for (var i: i32 = 0; i < 12; i = i + 1) {
+      let sUv = clamp(in.uv + FOCUS_DISK[i] * stepUv, vec2<f32>(0.001), vec2<f32>(0.999));
+      acc += textureSampleLevel(hdrTex, linearSamp, sUv, 0.0).rgb * exposure * 0.07;
+      wSum += 0.07;
+    }
+    hdr = acc / wSum;
+  }
 
   // 태양 원반 · 아주 밝은 점 둘레의 가벼운 번짐 + 밝은 하늘↔어두운 실루엣 경계 1~2px 빛 번짐
   let d = post.texel.xy * 2.5;

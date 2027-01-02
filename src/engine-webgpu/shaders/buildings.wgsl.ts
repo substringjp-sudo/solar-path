@@ -457,6 +457,8 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   let roofPixM = clamp(max(length(dpdx(in.worldPos.xz)), length(dpdy(in.worldPos.xz))), 0.015, 8.0);
   let toSurf = in.worldPos - world.eye.xyz;
   let distM = length(toSurf);
+  let zoomScale = clamp(0.57735 / max(world.camUp.w, 0.015), 1.0, 12.0);
+  let effDistM = distM / zoomScale;
   let rd = toSurf / max(distM, 1e-4);
   let N = normalize(in.normal);
   let sunDir = normalize(world.sun.xyz);
@@ -604,8 +606,8 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
       let bRoofPick = bHash21(bSeed + vec2<f32>(43.7, 29.1));
       let bRoofSub = bHash21(bSeed + vec2<f32>(61.3, 19.7));
       let rPos = in.worldPos.xz - in.groundPos;
-      let distFadeR = 1.0 - smoothstep(950.0, 2400.0, distM);
-      let rDetFade = (1.0 - smoothstep(260.0, 720.0, distM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
+      let distFadeR = 1.0 - smoothstep(950.0, 2400.0, effDistM);
+      let rDetFade = (1.0 - smoothstep(260.0, 720.0, effDistM)) * (1.0 - smoothstep(0.16, 0.62, roofPixM));
       let isLowResOrCom = (st == 0 || st == 2) && in.localY < 22.0;
 
       // ① 권역별 평지붕 기본 색감 (한국 중저층 녹색·회색 우레탄 / 고층·오피스 밝은 콘크리트·자갈)
@@ -770,7 +772,7 @@ fn fsMain(in: BuildingVsOut) -> @location(0) vec4<f32> {
   }
   if (!isPontoon && !isRoof && in.localY >= 0.0 && in.wallCoord.z > 0.5 && in.wallCoord.w > 0.5) {
     let fadeEnd = select(1350.0, 1850.0, highQ);
-    let distFade = 1.0 - smoothstep(fadeEnd * 0.48, fadeEnd, distM);
+    let distFade = 1.0 - smoothstep(fadeEnd * 0.48, fadeEnd, effDistM);
     if (distFade > 0.01) {
       let winCellM = 3.2;
       let cellU = in.wallCoord.x / winCellM;

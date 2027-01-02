@@ -114,6 +114,9 @@ export interface PostFrameParams {
   toneChroma: boolean;
   shadowLift: number;
   bloomStrength: number;
+  /** 망원 리포커스 블러 강도 (0..1) */
+  focusBlur?: number;
+  dpr?: number;
   width: number;
   height: number;
 }
@@ -769,12 +772,12 @@ export class WebGpuAtmosphereEffects {
     if (this.disposed || !hdrView) return;
 
     this.postData[0] = p.exposure;
-    this.postData[1] = 0;
+    this.postData[1] = Math.max(0, Math.min(1, p.focusBlur ?? 0));
     this.postData[2] = p.shadowLift;
     this.postData[3] = p.bloomStrength;
     this.postData[4] = 1 / Math.max(1, p.width);
     this.postData[5] = 1 / Math.max(1, p.height);
-    this.postData[6] = 0;
+    this.postData[6] = Math.max(1, p.dpr ?? 1);
     this.postData[7] = 0;
     this.device.queue.writeBuffer(this.postUniformBuffer, 0, this.postData);
 
