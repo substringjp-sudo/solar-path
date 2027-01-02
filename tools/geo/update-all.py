@@ -629,7 +629,8 @@ def do_step(u: str, k: str, a, live: dict, workers: int, rest: list) -> None:
             if not f.exists() or time.time() - f.stat().st_mtime > 90 * 86400:
                 run([*uv("numpy", "pmtiles", "mapbox-vector-tile"), GEO / "gsi_shore.py", *band, "--out", f], workers)
             shore = ["--shore", f]
-        run([*sci, GEO / "build-road-network-pmtiles.py", *shore, "--pbf", pbf, "--dem", *src, *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", 115, "--rev", 1], workers)
+        pri = CITIES.get(u, {}).get("priority", 115)
+        run([*sci, GEO / "build-road-network-pmtiles.py", *shore, "--pbf", pbf, "--dem", *src, *band, *out, "--prefix", prefix, "--zoom", 13, "--priority", pri, "--rev", 1], workers)
     elif k == "pack":
         bbox = ",".join(map(str, layers[needs[0]]["bbox"]))
         run([*py, GEO / "build-roadpack-pmtiles.py", "--roads", src[0], "--bbox", bbox, *out], workers)
